@@ -447,10 +447,12 @@ impl Media {
         transfer: &str,
         encrypt: bool,
     ) -> Result<(MediaSource, Option<MediaSource>), UploadError> {
+        let outbox = &self.inner.outbox;
+        let unreadable = |error: io::Error| read_failure(&error);
         let thumbnail = match &recipe.thumbnail {
             Some(thumbnail) => {
                 let body = UploadBody {
-                    path: self.inner.outbox.thumbnail_path(&recipe.id),
+                    path: outbox.thumbnail_path(&recipe.id).map_err(unreadable)?,
                     size: thumbnail.size,
                     source: None,
                     mime_type: thumbnail.mime_type.clone(),
@@ -460,7 +462,7 @@ impl Media {
             None => None,
         };
         let body = UploadBody {
-            path: self.inner.outbox.file_path(recipe),
+            path: outbox.file_path(recipe).map_err(unreadable)?,
             size: recipe.size,
             source: recipe.source.clone(),
             mime_type: recipe.mime_type.clone(),
@@ -510,12 +512,14 @@ impl Media {
         thumbnail: Option<&MediaSource>,
     ) {
         let mut kept: Vec<(PathBuf, ImageRequest)> = Vec::new();
-        if recipe.mime_type.starts_with("image/") {
-            let path = self.inner.outbox.file_path(recipe);
+        if recipe.mime_type.starts_with("image/")
+            && let Ok(path) = self.inner.outbox.file_path(recipe)
+        {
             kept.push((path, ImageRequest::file(file.clone())));
         }
-        if let Some(thumbnail) = thumbnail {
-            let path = self.inner.outbox.thumbnail_path(&recipe.id);
+        if let Some(thumbnail) = thumbnail
+            && let Ok(path) = self.inner.outbox.thumbnail_path(&recipe.id)
+        {
             kept.push((path, ImageRequest::file(thumbnail.clone())));
         }
         let cache = self.inner.images.clone();

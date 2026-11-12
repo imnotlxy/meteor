@@ -141,6 +141,11 @@ pub(super) fn local_thumbnail_uri(id: &str) -> OwnedMxcUri {
     OwnedMxcUri::from(format!("mxc://{LOCAL_SERVER}/{id}{THUMBNAIL_SUFFIX}"))
 }
 
+/// An id that names no folder of the outbox.
+#[derive(Debug, thiserror::Error)]
+#[error("not the name of an attachment's folder")]
+struct NotAFolder;
+
 /// The folders of an account's attachments.
 pub(super) struct Outbox {
     root: PathBuf,
@@ -151,40 +156,57 @@ impl Outbox {
         Self { root }
     }
 
-    fn folder(&self, id: &str) -> PathBuf {
-        self.root.join(id)
+    /// An id reaches this from a row of the send queue, from an address in a
+    /// message and from what an older build left, so it is taken for a name
+    /// only when it is one a local address has room for. That leaves nothing
+    /// that leads to another folder.
+    fn folder(&self, id: &str) -> io::Result<PathBuf> {
+        let is_media_id = |id: &str| {
+            id.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        };
+        if id.is_empty() || !is_media_id(id) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, NotAFolder));
+        }
+        Ok(self.root.join(id))
+    }
+
+    /// Whether attachment `id` can have a folder here.
+    pub(super) fn has_room_for(&self, id: &str) -> bool {
+        self.folder(id).is_ok()
     }
 
     /// In the folder, or wherever the user keeps it.
-    pub(super) fn file_path(&self, recipe: &Recipe) -> PathBuf {
+    pub(super) fn file_path(&self, recipe: &Recipe) -> io::Result<PathBuf> {
         match &recipe.source {
-            Some(source) => source.path.clone(),
-            None => self.folder(&recipe.id).join(FILE),
+            Some(source) => Ok(source.path.clone()),
+            None => Ok(self.folder(&recipe.id)?.join(FILE)),
         }
     }
 
-    pub(super) fn thumbnail_path(&self, id: &str) -> PathBuf {
-        self.folder(id).join(THUMBNAIL)
+    pub(super) fn thumbnail_path(&self, id: &str) -> io::Result<PathBuf> {
+        Ok(self.folder(id)?.join(THUMBNAIL))
     }
 
     /// A new folder for attachment `id`.
     pub(super) fn create(&self, id: &str) -> io::Result<()> {
+        let folder = self.folder(id)?;
         create_private_folder(&self.root)?;
-        create_private_folder(&self.folder(id))
+        create_private_folder(&folder)
     }
 
     pub(super) fn store_file(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
-        write_durably(&self.folder(id).join(FILE), bytes)
+        write_durably(&self.folder(id)?.join(FILE), bytes)
     }
 
     pub(super) fn store_thumbnail(&self, id: &str, bytes: &[u8]) -> io::Result<()> {
-        write_durably(&self.thumbnail_path(id), bytes)
+        write_durably(&self.thumbnail_path(id)?, bytes)
     }
 
     /// Copies exactly `size` bytes of `file`, which fails on one that grew or
     /// shrunk since it was measured.
     pub(super) fn copy_file(&self, id: &str, file: &File, size: u64) -> io::Result<bool> {
-        let path = self.folder(id).join(FILE);
+        let path = self.folder(id)?.join(FILE);
         let mut target = create_private_file(&path)?;
         let copied = io::copy(&mut file.take(size + 1), &mut target)?;
         target.sync_all()?;
@@ -194,19 +216,19 @@ impl Outbox {
     /// Goes to disk before the rows that refer to it.
     pub(super) fn write_recipe(&self, recipe: &Recipe) -> io::Result<()> {
         let encoded = serde_json::to_vec(recipe).map_err(io::Error::other)?;
-        let folder = self.folder(&recipe.id);
+        let folder = self.folder(&recipe.id)?;
         let staged = folder.join(format!("{RECIPE}.new"));
         write_durably(&staged, &encoded)?;
         std::fs::rename(staged, folder.join(RECIPE))
     }
 
     pub(super) fn recipe(&self, id: &str) -> io::Result<Recipe> {
-        let encoded = std::fs::read(self.folder(id).join(RECIPE))?;
+        let encoded = std::fs::read(self.folder(id)?.join(RECIPE))?;
         serde_json::from_slice(&encoded).map_err(io::Error::other)
     }
 
     pub(super) fn remove(&self, id: &str) {
-        if let Err(error) = std::fs::remove_dir_all(self.folder(id))
+        if let Err(error) = self.folder(id).and_then(std::fs::remove_dir_all)
             && error.kind() != io::ErrorKind::NotFound
         {
             eprintln!("meteor: removing what was sent failed: {error}");
@@ -233,13 +255,13 @@ impl Outbox {
         if server.as_str() != LOCAL_SERVER {
             return None;
         }
-        Some(match media_id.strip_suffix(THUMBNAIL_SUFFIX) {
-            Some(id) => Ok(self.thumbnail_path(id)),
+        let path = match media_id.strip_suffix(THUMBNAIL_SUFFIX) {
+            Some(id) => self.thumbnail_path(id),
             None => self
                 .recipe(media_id)
-                .map(|recipe| self.file_path(&recipe))
-                .map_err(|_| HubError::new(ErrorCode::NotFound, "The attachment is gone")),
-        })
+                .and_then(|recipe| self.file_path(&recipe)),
+        };
+        Some(path.map_err(|_| HubError::new(ErrorCode::NotFound, "The attachment is gone")))
     }
 }
 

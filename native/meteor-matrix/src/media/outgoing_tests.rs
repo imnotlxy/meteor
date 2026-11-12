@@ -82,7 +82,12 @@ async fn a_file_is_copied_and_named_by_its_type() {
 
     let removed = std::fs::remove_file(&picked);
     assert!(removed.is_ok());
-    let copy = rig.media.inner.outbox.file_path(&recipe);
+    let copy = rig
+        .media
+        .inner
+        .outbox
+        .file_path(&recipe)
+        .unwrap_or_default();
     assert_eq!(std::fs::read(copy).ok().as_deref(), Some(&b"12345"[..]));
 }
 
@@ -157,7 +162,12 @@ async fn a_large_temporary_file_is_copied_into_the_outbox() {
     assert!(std::fs::remove_file(&picked).is_ok());
 
     assert_eq!(recipe.source, None);
-    let kept = std::fs::metadata(rig.media.inner.outbox.file_path(&recipe));
+    let kept = rig
+        .media
+        .inner
+        .outbox
+        .file_path(&recipe)
+        .and_then(std::fs::metadata);
     assert_eq!(kept.ok().map(|kept| kept.len()), Some(LARGE_FILE_BYTES));
 }
 
@@ -333,7 +343,13 @@ async fn a_voice_message_says_so_and_outlives_its_recording() {
     assert_eq!(recipe.message()["info"]["duration"], 1500);
     assert_eq!(recipe.message()["org.matrix.msc3245.voice"], json!({}));
     assert!(std::fs::remove_file(&recording).is_ok());
-    assert!(rig.media.inner.outbox.file_path(&recipe).exists());
+    assert!(
+        rig.media
+            .inner
+            .outbox
+            .file_path(&recipe)
+            .is_ok_and(|path| path.exists())
+    );
 }
 
 #[tokio::test]

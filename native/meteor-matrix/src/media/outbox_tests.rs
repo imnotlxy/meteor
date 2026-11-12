@@ -71,10 +71,10 @@ fn a_local_address_names_the_file_or_its_thumbnail_and_no_other_is_local() {
     let file = outbox.local_file(&local_file_uri("one"));
     let thumbnail = outbox.local_file(&local_thumbnail_uri("one"));
 
-    assert_eq!(file.and_then(Result::ok), Some(outbox.file_path(&recipe)));
+    assert_eq!(file.and_then(Result::ok), outbox.file_path(&recipe).ok());
     assert_eq!(
         thumbnail.and_then(Result::ok),
-        Some(outbox.thumbnail_path("one"))
+        outbox.thumbnail_path("one").ok()
     );
     let foreign = OwnedMxcUri::from("mxc://localhost/one");
     assert!(outbox.local_file(&foreign).is_none());
@@ -105,6 +105,46 @@ fn an_address_cannot_climb_out_of_the_outbox() {
     let answer = outbox.local_file(&uri);
 
     assert!(answer.is_none_or(|path| path.is_err()), "{uri}");
+}
+
+#[test]
+fn an_id_that_is_no_plain_name_has_no_folder_and_removes_none() {
+    let dir = scratch_dir("outbox-names");
+    let outbox = Outbox::new(dir.join("outbox"));
+    stored(&outbox, "one");
+    let outside = dir.join("outside");
+    assert!(std::fs::create_dir(&outside).is_ok());
+    let absolute = outside.to_string_lossy().into_owned();
+
+    for id in ["", ".", "..", "../outside", "one/../../outside", &absolute] {
+        outbox.remove(id);
+        let made = outbox.create(id).map_err(|error| error.kind());
+        assert_eq!(made, Err(io::ErrorKind::InvalidInput), "{id:?}");
+        let written = outbox.store_file(id, b"bytes");
+        assert!(written.is_err(), "{id:?}");
+        assert!(outbox.recipe(id).is_err(), "{id:?}");
+        assert!(outbox.thumbnail_path(id).is_err(), "{id:?}");
+        assert!(outbox.file_path(&recipe(id)).is_err(), "{id:?}");
+    }
+
+    assert!(outside.is_dir());
+    assert_eq!(
+        std::fs::read_dir(&outside).map(Iterator::count).ok(),
+        Some(0)
+    );
+    assert!(outbox.recipe("one").is_ok());
+}
+
+#[test]
+fn the_ids_this_app_and_the_sdk_made_keep_their_folders() {
+    let dir = scratch_dir("outbox-made");
+    let outbox = Outbox::new(dir.join("outbox"));
+    let made = TransactionId::new();
+
+    assert!(outbox.has_room_for("8f14e45f-ceea-467f-a8b1-3c0d5e1f2a3b"));
+    assert!(outbox.has_room_for("m_1700000000000"));
+    stored(&outbox, made.as_str());
+    assert!(outbox.recipe(made.as_str()).is_ok());
 }
 
 #[test]

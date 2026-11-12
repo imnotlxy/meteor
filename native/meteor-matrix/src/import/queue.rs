@@ -320,7 +320,7 @@ async fn import_attachment(
             .map(|bytes| (bytes, thumbnail.content_type.clone())),
         None => None,
     };
-    let recipe = stage_imported(
+    let staged = stage_imported(
         &dir.native().join("media"),
         ImportedAttachment {
             room_id: room_id.clone(),
@@ -331,6 +331,10 @@ async fn import_attachment(
             thumbnail,
         },
     )?;
+    let Some(recipe) = staged else {
+        eprintln!("meteor: an unsent attachment has a transaction no folder goes by, dropping it");
+        return Ok(());
+    };
     let upload_request = QueuedRequest::new("", recipe.row_content());
     let message_request = QueuedRequest::new(MESSAGE, recipe.message().clone())
         .with_attachment(recipe.folder().to_owned());

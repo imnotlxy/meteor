@@ -34,10 +34,17 @@ fn with_local_addresses(mut message: Value, id: &str, has_thumbnail: bool) -> Va
 
 /// Stores the attachment in the outbox below `media`, in a folder named by its
 /// message, so that an import that starts over finds what it left and replaces
-/// it.
-pub(crate) fn stage_imported(media: &Path, attachment: ImportedAttachment) -> io::Result<Recipe> {
+/// it. There is none for a transaction no folder can be named by, which this
+/// app and the SDK never made.
+pub(crate) fn stage_imported(
+    media: &Path,
+    attachment: ImportedAttachment,
+) -> io::Result<Option<Recipe>> {
     let outbox = Outbox::new(media.join("outbox"));
     let id = attachment.message_transaction.to_string();
+    if !outbox.has_room_for(&id) {
+        return Ok(None);
+    }
     outbox.remove(&id);
     outbox.create(&id)?;
     outbox.store_file(&id, &attachment.file)?;
@@ -69,5 +76,9 @@ pub(crate) fn stage_imported(media: &Path, attachment: ImportedAttachment) -> io
         message,
     };
     outbox.write_recipe(&recipe)?;
-    Ok(recipe)
+    Ok(Some(recipe))
 }
+
+#[cfg(test)]
+#[path = "imported_tests.rs"]
+mod tests;
