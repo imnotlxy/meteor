@@ -11,7 +11,8 @@ use super::{
     image_metadata::{CleanedImage, clean_image},
 };
 use image::{
-    DynamicImage, GenericImageView, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits,
+    DynamicImage, GenericImageView, ImageDecoder, ImageEncoder, ImageError, ImageFormat,
+    ImageReader, ImageResult, Limits,
     codecs::{
         jpeg::JpegEncoder,
         png::{CompressionType, FilterType as PngFilter, PngEncoder},
@@ -147,21 +148,30 @@ pub(crate) fn decodes_within(bytes: &[u8], budget: DecodeBudget) -> bool {
         .is_some()
 }
 
+/// What reading an image's header may allocate. The PNG decoder inflates
+/// what precedes the pixels, a colour profile among it, to find the
+/// dimensions, and a few bytes can inflate to as much as it is allowed.
+const HEADER_MAX_BYTES: u64 = 4 << 20;
+
 /// What decoding `bytes` would take, read from their header alone; `None`
 /// for what is not an image this app decodes, or more than `budget`.
 pub(crate) fn decoded_size(bytes: &[u8], budget: DecodeBudget) -> Option<u64> {
-    decoder_within_budget(bytes, budget).map(|(_, decoder)| decoder.total_bytes())
+    let (_, decoder) = decoder_allocating(bytes, HEADER_MAX_BYTES).ok()?;
+    let size = decoder.total_bytes();
+    fits_memory_budget(decoder.dimensions(), size, budget).then_some(size)
 }
 
 /// Whether the image in `bytes` says it has no more than `max_pixels`, read
 /// from its header alone. What this app cannot read passes: whoever shows it
-/// decodes it on its own terms, or fails to.
+/// decodes it on its own terms, or fails to. A header that takes more memory
+/// to read than one may does not.
 pub(crate) fn declares_at_most(bytes: &[u8], max_pixels: u64) -> bool {
-    let Ok(format) = image::guess_format(bytes) else {
-        return true;
-    };
-    match ImageReader::with_format(Cursor::new(bytes), format).into_dimensions() {
-        Ok((width, height)) => u64::from(width) * u64::from(height) <= max_pixels,
+    match decoder_allocating(bytes, HEADER_MAX_BYTES) {
+        Ok((_, decoder)) => {
+            let (width, height) = decoder.dimensions();
+            u64::from(width) * u64::from(height) <= max_pixels
+        }
+        Err(ImageError::Limits(_)) => false,
         Err(_) => true,
     }
 }
@@ -232,14 +242,21 @@ fn decoder_within_budget(
     bytes: &[u8],
     budget: DecodeBudget,
 ) -> Option<(ImageFormat, impl ImageDecoder + '_)> {
-    let format = image::guess_format(bytes).ok()?;
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(budget.bytes);
-    reader.limits(limits);
-    let decoder = reader.into_decoder().ok()?;
+    let (format, decoder) = decoder_allocating(bytes, budget.bytes).ok()?;
     fits_memory_budget(decoder.dimensions(), decoder.total_bytes(), budget)
         .then_some((format, decoder))
+}
+
+fn decoder_allocating(
+    bytes: &[u8],
+    max_alloc: u64,
+) -> ImageResult<(ImageFormat, impl ImageDecoder + '_)> {
+    let format = image::guess_format(bytes)?;
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_alloc = Some(max_alloc);
+    reader.limits(limits);
+    Ok((format, reader.into_decoder()?))
 }
 
 fn fits_memory_budget((width, height): (u32, u32), total_bytes: u64, budget: DecodeBudget) -> bool {
@@ -430,13 +447,14 @@ pub(crate) fn file_name_for(file_name: &str, mime_type: &mime::Mime) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALREADY_SMALL_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage, SENDING,
-        THUMBNAIL_LONG_SIDE, decoder_within_budget, file_name_for, fits_memory_budget,
-        prepare_outgoing_image as prepare,
+        ALREADY_SMALL_BYTES, HEADER_MAX_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage,
+        SENDING, THUMBNAIL_LONG_SIDE, declares_at_most, decoded_size, decoder_within_budget,
+        file_name_for, fits_memory_budget, prepare_outgoing_image as prepare,
     };
     use image::{
-        DynamicImage, GenericImageView, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage,
-        codecs::{gif::GifEncoder, jpeg::JpegEncoder},
+        DynamicImage, ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, Rgb,
+        RgbImage, Rgba, RgbaImage,
+        codecs::{gif::GifEncoder, jpeg::JpegEncoder, png::PngEncoder},
     };
     use meteor_dto::ErrorCode;
 
@@ -445,6 +463,59 @@ mod tests {
             Ok(image) => image,
             Err(error) => unreachable!("preparing failed: {error:?}"),
         }
+    }
+
+    /// A few kilobytes that say they hold a colour profile of `profile_bytes`.
+    fn png_with_profile(profile_bytes: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = PngEncoder::new(&mut bytes);
+        let profiled = encoder.set_icc_profile(vec![0; profile_bytes]);
+        assert!(profiled.is_ok());
+        let written = encoder.write_image(&[0; 12], 2, 2, ExtendedColorType::Rgb8);
+        assert!(written.is_ok(), "{written:?}");
+        bytes
+    }
+
+    /// The decoder drops a profile it may not inflate and still tells the
+    /// dimensions, so what is left to see is that it stopped inflating.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_header_inflates_no_further_than_it_may() {
+        use crate::media::heap_peak::{peak_growth, start_measuring};
+        let bomb = png_with_profile(12 * HEADER_MAX_BYTES as usize);
+        assert!(bomb.len() < 128 << 10, "{}", bomb.len());
+
+        let start = start_measuring();
+        let passes = declares_at_most(&bomb, 4);
+        let size = decoded_size(&bomb, SENDING);
+        let added = peak_growth(start);
+
+        assert!(passes);
+        assert_eq!(size, Some(12));
+        assert!(
+            added < 2 * HEADER_MAX_BYTES as usize,
+            "the heap grew by {added} bytes"
+        );
+    }
+
+    #[test]
+    fn every_format_shown_tells_its_pixels_from_its_header() {
+        let picture = DynamicImage::ImageRgb8(photo(1200, 900));
+        for format in [
+            ImageFormat::Png,
+            ImageFormat::Jpeg,
+            ImageFormat::Gif,
+            ImageFormat::WebP,
+            ImageFormat::Bmp,
+        ] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            let written = picture.write_to(&mut bytes, format);
+            assert!(written.is_ok(), "{format:?}: {written:?}");
+            let bytes = bytes.into_inner();
+            assert!(declares_at_most(&bytes, 1200 * 900), "{format:?}");
+            assert!(!declares_at_most(&bytes, 1200 * 900 - 1), "{format:?}");
+        }
+        assert!(declares_at_most(b"not an image", 0));
     }
 
     async fn is_refused(bytes: Vec<u8>) -> bool {

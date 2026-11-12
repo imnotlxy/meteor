@@ -239,6 +239,48 @@ async fn an_avatar_too_large_is_refused_by_its_thumbnail_and_its_file() {
     assert_eq!(rig.server.count("/thumbnail/"), 2);
     assert_eq!(rig.server.count("/download/"), 1);
     assert!(matches!(sticker, Ok(Some(_))));
+
+    // What the sticker left in the cache is still no avatar.
+    let again = rig.media.avatar_image("mxc://localhost/face", 64, 64).await;
+    assert_eq!(
+        again.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
+}
+
+#[tokio::test]
+async fn an_attached_thumbnail_being_checked_holds_its_bytes_and_its_pixels() {
+    let memory = budget(64 * MEBIBYTE);
+    let rig = rig_within("image-attached-budget", limits(MEBIBYTE, memory)).await;
+    let thumbnail = {
+        let varied = RgbImage::from_fn(40, 40, |x, y| {
+            Rgb([(x * 37 + y * 11) as u8, (x * y) as u8, (y * 53) as u8])
+        });
+        let mut bytes = Cursor::new(Vec::new());
+        let written = varied.write_to(&mut bytes, ImageFormat::Png);
+        assert!(written.is_ok(), "{written:?}");
+        bytes.into_inner()
+    };
+    let size = thumbnail.len() as u64;
+    assert!(size > 1024, "{size}");
+    rig.server.serve("thumb", Content::bytes(thumbnail.clone()));
+    rig.server.serve("photo", Content::bytes(png(64, 48)));
+    let checking = pause::arm(CHECKING_AN_ATTACHED_THUMBNAIL);
+
+    let looked = async {
+        checking.until_arrived().await;
+        let held = 64 * MEBIBYTE - memory.available();
+        checking.release();
+        held
+    };
+    let shown = rig
+        .media
+        .message_image(plain("photo"), Some(plain("thumb")), THUMBNAIL, false);
+    let (shown, held) = tokio::join!(shown, looked);
+
+    assert_eq!(shown.ok().flatten(), Some(thumbnail));
+    assert_eq!(held, (size + 40 * 40 * 3).div_ceil(1024) * 1024);
+    assert_eq!(memory.available(), 64 * MEBIBYTE);
 }
 
 /// A thumbnail its sender attached is decoded before it stands in for the

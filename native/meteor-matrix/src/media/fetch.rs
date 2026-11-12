@@ -5,7 +5,7 @@
 
 use super::{
     disk_cache::create_private_file,
-    memory_budget::{MemoryBudget, Reservation},
+    memory_budget::{IMAGE_MEMORY, MemoryBudget, Reservation},
     outgoing_image::declares_at_most,
     transfers::{Step, TransferError},
 };
@@ -526,13 +526,31 @@ async fn read_within(response: &mut Response, limit: u64) -> Result<Vec<u8>, Tra
     Ok(bytes)
 }
 
+/// Where a test finds a fetched avatar still holding its share of memory.
+pub(super) const HOLDING_A_FETCHED_AVATAR: &str = "media.avatar.fetched";
+
 /// A small picture of `uri` for what shows outside the app, where a failure
 /// only means going without it.
 pub(crate) async fn thumbnail_bytes(net: &Net, uri: &MxcUri, size: u32) -> Option<Vec<u8>> {
-    let bytes = fetch_bytes_within(net, uri, avatar_copy(size), AVATAR_MAX_BYTES)
-        .await
-        .ok()?;
-    declares_at_most(&bytes, AVATAR_MAX_PIXELS).then_some(bytes)
+    let response = respond(net, uri, avatar_copy(size)).await.ok()?;
+    avatar_within_limits(response).await.ok()
+}
+
+/// Reads an avatar within what one may be, holding its share of what images
+/// take together until its pixels are counted.
+async fn avatar_within_limits(mut response: Response) -> Result<Vec<u8>, TransferError> {
+    refuse_declared(&response, AVATAR_MAX_BYTES)?;
+    let expected = response.content_length().unwrap_or(AVATAR_MAX_BYTES);
+    let _reservation = IMAGE_MEMORY.reserve(expected).await;
+    let bytes = read_within(&mut response, AVATAR_MAX_BYTES).await?;
+    crate::crypto::pause::at(HOLDING_A_FETCHED_AVATAR).await;
+    if !declares_at_most(&bytes, AVATAR_MAX_PIXELS) {
+        return Err(TransferError::new(
+            TransferFailure::TooLarge,
+            "The picture has too many pixels",
+        ));
+    }
+    Ok(bytes)
 }
 
 fn avatar_copy(size: u32) -> Copy {
@@ -547,25 +565,20 @@ fn avatar_copy(size: u32) -> Copy {
 /// its next chance: a rate limit, a lost connection, and an attempt that the
 /// client's limit for one attempt ends all fail it, with what went wrong.
 pub(crate) async fn thumbnail_once(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, String> {
-    let bytes = one_thumbnail(net, uri, size)
+    one_thumbnail(net, uri, size)
         .await
-        .map_err(|error| error.message)?;
-    if !declares_at_most(&bytes, AVATAR_MAX_PIXELS) {
-        return Err("The picture has too many pixels".to_owned());
-    }
-    Ok(bytes)
+        .map_err(|error| error.message)
 }
 
 async fn one_thumbnail(net: &Net, uri: &MxcUri, size: u32) -> Result<Vec<u8>, TransferError> {
     let url = media_url(net, uri, avatar_copy(size)).await?;
-    let mut response = net
+    let response = net
         .send_streamed(Retry::Once, |client, token| {
             get_within_client_timeout(client, &url, token)
         })
         .await
         .map_err(|error| TransferError::from_net("Download failed", &error))?;
-    refuse_declared(&response, AVATAR_MAX_BYTES)?;
-    read_within(&mut response, AVATAR_MAX_BYTES).await
+    avatar_within_limits(response).await
 }
 
 fn decryption_error(error: impl std::fmt::Display) -> TransferError {

@@ -8,7 +8,7 @@ use super::{
     fetch::{
         AVATAR_MAX_BYTES, AVATAR_MAX_PIXELS, Copy, decrypt_bytes, fetch_bytes_reserving, uri_of,
     },
-    memory_budget::MemoryBudget,
+    memory_budget::{IMAGE_MEMORY, MemoryBudget},
     outgoing_image::{
         DecodeBudget, MAX_DECODED_PIXELS, declares_at_most, decoded_size, decodes_within,
     },
@@ -40,14 +40,11 @@ const ORIGINAL_MAX_BYTES: u64 = 64 << 20;
 const THUMBNAIL_MAX_BYTES: u64 = 16 << 20;
 /// Thumbnails are drawn at most at the size of a screen.
 const THUMBNAIL_MAX_PIXELS: u64 = 4096 * 4096;
-/// What every image on its way at once may hold. An encrypted one holds its
-/// ciphertext and its plaintext, so the largest original takes half of it.
-const IMAGE_MEMORY_BYTES: u64 = 256 << 20;
 
 /// Where a test finds a fetched image still holding its share of memory.
 pub(super) const HOLDING_A_FETCHED_IMAGE: &str = "media.image.fetched";
-
-static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BYTES);
+/// Where a test finds an attached thumbnail about to be decoded.
+pub(super) const CHECKING_AN_ATTACHED_THUMBNAIL: &str = "media.image.checking";
 
 const MESSAGE_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// The gallery asks for originals directly, which can be many megabytes; they
@@ -60,6 +57,19 @@ const MESSAGE_ORIGINAL_IMAGE_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60
 pub(super) struct CopyLimit {
     pub(super) bytes: u64,
     pub(super) pixels: u64,
+}
+
+impl CopyLimit {
+    fn admits(self, bytes: &[u8]) -> bool {
+        bytes.len() as u64 <= self.bytes && declares_at_most(bytes, self.pixels)
+    }
+}
+
+fn too_large_for_its_kind() -> TransferError {
+    TransferError::new(
+        TransferFailure::TooLarge,
+        "The image is larger than its kind may be",
+    )
 }
 
 /// The limits for each [`Kind`] of copy, and the memory they share.
@@ -379,7 +389,10 @@ impl Media {
         let Some(size) = decoded_size(bytes, check) else {
             return false;
         };
-        let reservation = limits.memory.reserve(size).await;
+        // Asked for at once: holding a part while waiting for the rest
+        // would let two of these wait for each other.
+        let reservation = limits.memory.reserve(bytes.len() as u64 + size).await;
+        crate::crypto::pause::at(CHECKING_AN_ATTACHED_THUMBNAIL).await;
         let bytes = Arc::clone(bytes);
         self.inner
             .tasks
@@ -469,8 +482,16 @@ impl Media {
                 .await
                 .flatten()
         };
+        let limits = &self.inner.image_limits;
+        let limit = limits.of(request.kind);
         if let Some(bytes) = stored {
-            return Ok(bytes);
+            // Another kind of request, or a build without these limits, may
+            // have stored more than this one takes.
+            return if limit.admits(&bytes) {
+                Ok(bytes)
+            } else {
+                Err(too_large_for_its_kind())
+            };
         }
         if let Some(local) = self.inner.outbox.local_file(uri_of(&request.source)) {
             let path = local?;
@@ -478,8 +499,6 @@ impl Media {
                 .await
                 .map_err(|error| TransferError::new(TransferFailure::NotFound, error.to_string()));
         }
-        let limits = &self.inner.image_limits;
-        let limit = limits.of(request.kind);
         // Decrypting makes a plaintext as long as the ciphertext beside it.
         let held_per_byte = match request.source {
             MediaSource::Plain(_) => 1,
@@ -512,10 +531,7 @@ impl Media {
                     }
                 };
                 if !declares_at_most(&plain, limit.pixels) {
-                    return Err(TransferError::new(
-                        TransferFailure::TooLarge,
-                        "The image has too many pixels",
-                    ));
+                    return Err(too_large_for_its_kind());
                 }
                 if plain.len() <= MAX_CACHED_IMAGE_BYTES
                     && let Err(error) = cache.store(&name, &plain)

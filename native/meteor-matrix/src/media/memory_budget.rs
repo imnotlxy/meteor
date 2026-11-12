@@ -8,6 +8,12 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 /// semaphore can give out at once.
 const UNIT: u64 = 1024;
 
+/// What every image on its way at once may hold. An encrypted one holds its
+/// ciphertext and its plaintext, so the largest original takes half of it.
+const IMAGE_MEMORY_BYTES: u64 = 256 << 20;
+
+pub(super) static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BYTES);
+
 pub(super) struct MemoryBudget {
     units: Semaphore,
     capacity: u32,

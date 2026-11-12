@@ -64,8 +64,12 @@ async fn all_writes_are_in_when_the_download_is_stopped() {
 }
 
 mod avatars {
-    use super::super::{AVATAR_MAX_BYTES, AVATAR_MAX_PIXELS, thumbnail_bytes, thumbnail_once};
+    use super::super::{
+        AVATAR_MAX_BYTES, AVATAR_MAX_PIXELS, HOLDING_A_FETCHED_AVATAR, thumbnail_bytes,
+        thumbnail_once,
+    };
     use crate::media::test_server::{BodyEnd, Content, HeldBody, Rig, write_pattern_file};
+    use crate::{crypto::pause, media::memory_budget::IMAGE_MEMORY};
     use image::{ImageFormat, Rgb, RgbImage};
     use ruma::OwnedMxcUri;
     use std::{io::Cursor, sync::Arc};
@@ -97,6 +101,30 @@ mod avatars {
 
         assert_eq!(fetched, None);
         held.until_hung_up().await;
+    }
+
+    #[tokio::test]
+    async fn an_avatar_holds_its_share_of_what_images_take_until_it_is_checked() {
+        let rig = Rig::start("avatar-budget").await;
+        let picture = png(64, 64);
+        let size = picture.len() as u64;
+        rig.server.serve("face", Content::bytes(picture.clone()));
+        let free = IMAGE_MEMORY.available();
+        let holding = pause::arm(HOLDING_A_FETCHED_AVATAR);
+
+        let looked = async {
+            holding.until_arrived().await;
+            let held = free - IMAGE_MEMORY.available();
+            holding.release();
+            held
+        };
+        let net = &rig.media.inner.net;
+        let face = face();
+        let (fetched, held) = tokio::join!(thumbnail_once(net, &face, 128), looked);
+
+        assert_eq!(fetched, Ok(picture));
+        assert_eq!(held, size.div_ceil(1024) * 1024);
+        assert_eq!(IMAGE_MEMORY.available(), free);
     }
 
     /// Notifications fetch avatars in a process of their own, which on some
