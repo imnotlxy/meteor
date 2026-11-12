@@ -3,6 +3,7 @@
 
 use super::*;
 use matrix_sdk_crypto::store::types::BackupDecryptionKey;
+use ruma::events::room::member::MembershipState;
 use std::fs;
 
 const BACKUP_VERSION: &str = "/room_keys/version";
@@ -110,10 +111,14 @@ async fn pushed_without_key(test: &str) -> Pushed {
 /// The app starting again, with a sync that begins past the pushed event.
 async fn app_starts(gone: Stopped) -> App {
     let later = message("$later", BOB, "later");
+    app_starts_syncing(gone, json!({ ROOM: encrypted_room(vec![later]) })).await
+}
+
+async fn app_starts_syncing(gone: Stopped, rooms: Value) -> App {
     gone.server
         .state()
         .room_responses
-        .push_back(json!({ "rooms": { ROOM: encrypted_room(vec![later]) } }));
+        .push_back(json!({ "rooms": rooms }));
     let ender = SessionEnder::default();
     let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
     App::on(gone.server, gone.dir, runtime, ender).await
@@ -197,5 +202,101 @@ async fn a_key_the_backup_could_not_be_asked_for_stays_wanted() {
     until_none_wanted(&account).await;
     assert!(holds_key(&app, &pushed.session_id).await);
     drop(session);
+    app.stop().await;
+}
+
+/// A push lacking a key no backup has, with the app gone.
+async fn pushed_without_backup(test: &str) -> (Stopped, Value) {
+    let (gone, _) = device_up_and_gone(test).await;
+    let sender = Sender::of(&gone).await;
+    sender.share_key_with_nobody().await;
+    let event = sender.encrypted("unreadable").await;
+    let response = push_response(encrypted_room(vec![event.clone()]));
+    gone.server.state().push_room_responses.push_back(response);
+    let data = gone.fetch().await;
+    assert!(data.awaiting_key);
+    assert_eq!(wanted_keys_of(&gone.account), 1);
+    (gone, event)
+}
+
+async fn membership_of(app: &App) -> Option<MembershipState> {
+    match session_of(app).rooms.membership(room_id()).await {
+        Ok(membership) => membership,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+async fn stores_event(app: &App, event_id: &str) -> bool {
+    let Ok(event_id) = ruma::OwnedEventId::try_from(event_id) else {
+        panic!("{event_id} is no event id");
+    };
+    let stored = session_of(app)
+        .store
+        .read(move |tx| tx.event(&room_id(), &event_id))
+        .await;
+    matches!(stored, Ok(Some(_)))
+}
+
+/// Any sign of the server, which tells nothing of the room.
+fn sync_goes_on(server: &TestServer) {
+    server
+        .state()
+        .room_responses
+        .push_back(json!({ "rooms": {} }));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_a_backup_a_key_is_wanted_no_longer_than_until_the_app_stores_the_event() {
+    let (gone, event) = pushed_without_backup("notify-wanted-key-stored").await;
+    let account = gone.account.clone();
+
+    let app = app_starts_syncing(gone, json!({ ROOM: encrypted_room(vec![event]) })).await;
+
+    until_none_wanted(&account).await;
+    assert!(stores_event(&app, EVENT).await);
+    app.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_of_a_room_left_since_is_wanted_no_longer() {
+    let (gone, _) = pushed_without_backup("notify-wanted-key-left").await;
+    let account = gone.account.clone();
+    let app = app_starts(gone).await;
+    while membership_of(&app).await != Some(MembershipState::Join) {
+        tokio::task::yield_now().await;
+    }
+    assert!(!stores_event(&app, EVENT).await);
+    assert_eq!(wanted_keys_of(&account), 1);
+
+    let left = session_of(&app).rooms.mark_left(&room_id()).await;
+    assert!(left.is_ok(), "{left:?}");
+    sync_goes_on(&app.server);
+
+    until_none_wanted(&account).await;
+    app.stop().await;
+}
+
+async fn until_caught_up(app: &App, times: u64) {
+    let mut caught_up = session_of(app).sync.subscribe_to_caught_up();
+    let reached = caught_up.wait_for(|count| *count >= times).await.is_ok();
+    assert!(reached);
+}
+
+/// Whether the app first looked at the entry before or after its sync first
+/// caught up is up to the scheduler. The second time it catches up is past
+/// that look either way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_of_a_room_the_account_has_no_more_is_wanted_no_longer_once_sync_caught_up() {
+    let (gone, _) = pushed_without_backup("notify-wanted-key-forgotten").await;
+    let account = gone.account.clone();
+    let app = app_starts_syncing(gone, json!({})).await;
+    until_caught_up(&app, 1).await;
+
+    let down = Route::with_status("502 Bad Gateway", json!({}));
+    app.server.state().failures.push(("/sync", down));
+    until_caught_up(&app, 2).await;
+
+    until_none_wanted(&account).await;
+    assert_eq!(membership_of(&app).await, None);
     app.stop().await;
 }
