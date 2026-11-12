@@ -51,8 +51,10 @@ import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/pages/invite_preview_sheet.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfers_button.dart';
@@ -951,7 +953,9 @@ class _RoomListPageState extends State<RoomListPage>
   /// page rather than in the list: every keystroke here filters the rooms,
   /// and should not go to the homeserver as a search.
   Widget _buildRoomListBody({required bool isTwoPane}) {
-    final content = _buildRoomListContent(isTwoPane: isTwoPane);
+    final content = LoadingTransition(
+      child: _buildRoomListContent(isTwoPane: isTwoPane),
+    );
     final query = _searchQuery.trim();
     if (query.isEmpty || _isLoading) {
       return content;
@@ -1014,7 +1018,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   Widget _buildRoomListContent({required bool isTwoPane}) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     if (!_rooms.any(_isListed)) {
@@ -2685,8 +2689,8 @@ class _SelectableRoomTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+        duration: Motion.of(context).short4,
+        curve: Motion.inPlace,
         decoration: ShapeDecoration(
           // The open room takes the detail pane's surface so it reads as
           // connected to it; tonal containers would hide fallback avatars.

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/theme/motion.dart';
 
 import 'anchored_overlay_layout.dart';
 import 'menu_row.dart';
@@ -51,7 +52,7 @@ Future<T?> showAnchoredContextMenu<T>({
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 160),
+    transitionDuration: Motion.of(context).short3,
     pageBuilder: (context, animation, secondaryAnimation) {
       return AnchoredContextMenu<T>(
         animation: animation,
@@ -108,8 +109,8 @@ class AnchoredContextMenu<T> extends StatelessWidget {
     );
     final curved = CurvedAnimation(
       parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
+      curve: Motion.enter,
+      reverseCurve: Motion.exit,
     );
     final scale = Tween<double>(begin: 0.92, end: 1).animate(curved);
     final bar = reactionBar;
@@ -429,8 +430,8 @@ class _ActionMenuState<T> extends State<_ActionMenu<T>> {
           ),
           child: IntrinsicWidth(
             child: AnimatedSize(
-              duration: const Duration(milliseconds: 140),
-              curve: Curves.easeOutCubic,
+              duration: Motion.of(context).short3,
+              curve: Motion.inPlace,
               alignment: Alignment.topCenter,
               child: SingleChildScrollView(
                 padding: const EdgeInsets.symmetric(vertical: 4),

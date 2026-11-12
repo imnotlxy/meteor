@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 import 'call_media_select.dart';
@@ -305,7 +306,7 @@ class CallTileContent extends StatelessWidget {
           // The ring goes over the video, which would hide a border under it.
           IgnorePointer(
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
+              duration: Motion.of(context).short3,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(compact ? 8 : 12),
                 border: Border.all(

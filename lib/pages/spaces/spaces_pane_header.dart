@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/motion.dart';
 
 /// Toolbar-height title row of the spaces pane, matching the room list header
 /// in both the single- and two-pane layouts.
@@ -40,7 +41,7 @@ class SpacesPaneHeader extends StatelessWidget {
             Expanded(
               child: AnimatedOpacity(
                 opacity: showsTitle ? 1 : 0,
-                duration: const Duration(milliseconds: 150),
+                duration: Motion.of(context).short3,
                 child: Text(
                   title,
                   maxLines: 1,

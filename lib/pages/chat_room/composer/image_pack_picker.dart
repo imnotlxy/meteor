@@ -16,6 +16,7 @@ import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 /// Remembers the last pack list per room so the picker opens instantly and
@@ -372,21 +373,23 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
               onDismiss: () => setState(() => _error = null),
             ),
           Expanded(
-            child: _packs == null
-                ? const Center(child: CircularProgressIndicator())
-                : selectedPack == null
-                ? const SizedBox.shrink()
-                : _ImagePackContent(
-                    pack: selectedPack,
-                    images: _imagesFor(selectedPack),
-                    tab: _tab,
-                    isBusy: _isBusy,
-                    onSelect: _select,
-                    onAdd: () => unawaited(_addingImage.run(_addImage)),
-                    onRemove: _removeImage,
-                    onSetEnabledGlobally: (enabled) =>
-                        _setEnabledGlobally(selectedPack, enabled),
-                  ),
+            child: LoadingTransition(
+              child: _packs == null
+                  ? const DelayedProgressIndicator()
+                  : selectedPack == null
+                  ? const SizedBox.shrink()
+                  : _ImagePackContent(
+                      pack: selectedPack,
+                      images: _imagesFor(selectedPack),
+                      tab: _tab,
+                      isBusy: _isBusy,
+                      onSelect: _select,
+                      onAdd: () => unawaited(_addingImage.run(_addImage)),
+                      onRemove: _removeImage,
+                      onSetEnabledGlobally: (enabled) =>
+                          _setEnabledGlobally(selectedPack, enabled),
+                    ),
+            ),
           ),
         ],
       ),
@@ -1016,60 +1019,62 @@ class _ReactionEmoticonPickerState extends State<ReactionEmoticonPicker> {
           ),
         ),
         Expanded(
-          child: switch ((packs, sections.isEmpty)) {
-            (null, _) when _error == null => const Center(
-              child: CircularProgressIndicator(),
-            ),
-            (_, true) => _ReactionEmoticonEmptyState(
-              message:
-                  _error ??
-                  (query.trim().isEmpty
-                      ? context.l10n.imagePackNoCustomEmoji
-                      : context.l10n.imagePackNoCustomEmojiMatch(query.trim())),
-            ),
-            _ => CustomScrollView(
-              slivers: [
-                for (final section in sections) ...[
-                  SliverToBoxAdapter(
-                    child: _ReactionEmoticonPackHeader(pack: section.pack),
-                  ),
-                  SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    sliver: SliverGrid.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 8,
-                            mainAxisSpacing: 6,
-                            crossAxisSpacing: 6,
-                          ),
-                      itemCount: section.images.length,
-                      itemBuilder: (context, index) {
-                        final image = section.images[index];
-                        final isPending = widget.isReactionPending(image.url);
-                        return Opacity(
-                          opacity: isPending ? 0.5 : 1,
-                          child: _PackImageTile(
-                            image: image,
-                            padding: 4,
-                            onTap: isPending
-                                ? null
-                                : () => Navigator.of(context).pop(
-                                    MessageMenuReaction(
-                                      image.url,
-                                      shortcode: image.shortcode,
-                                    ),
-                                  ),
-                            onLongPress: null,
-                          ),
-                        );
-                      },
+          child: LoadingTransition(
+            child: switch ((packs, sections.isEmpty)) {
+              (null, _) when _error == null => const DelayedProgressIndicator(),
+              (_, true) => _ReactionEmoticonEmptyState(
+                message:
+                    _error ??
+                    (query.trim().isEmpty
+                        ? context.l10n.imagePackNoCustomEmoji
+                        : context.l10n.imagePackNoCustomEmojiMatch(
+                            query.trim(),
+                          )),
+              ),
+              _ => CustomScrollView(
+                slivers: [
+                  for (final section in sections) ...[
+                    SliverToBoxAdapter(
+                      child: _ReactionEmoticonPackHeader(pack: section.pack),
                     ),
-                  ),
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      sliver: SliverGrid.builder(
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 8,
+                              mainAxisSpacing: 6,
+                              crossAxisSpacing: 6,
+                            ),
+                        itemCount: section.images.length,
+                        itemBuilder: (context, index) {
+                          final image = section.images[index];
+                          final isPending = widget.isReactionPending(image.url);
+                          return Opacity(
+                            opacity: isPending ? 0.5 : 1,
+                            child: _PackImageTile(
+                              image: image,
+                              padding: 4,
+                              onTap: isPending
+                                  ? null
+                                  : () => Navigator.of(context).pop(
+                                      MessageMenuReaction(
+                                        image.url,
+                                        shortcode: image.shortcode,
+                                      ),
+                                    ),
+                              onLongPress: null,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                  const SliverToBoxAdapter(child: SizedBox(height: 12)),
                 ],
-                const SliverToBoxAdapter(child: SizedBox(height: 12)),
-              ],
-            ),
-          },
+              ),
+            },
+          ),
         ),
       ],
     );

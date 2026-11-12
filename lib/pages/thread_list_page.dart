@@ -9,6 +9,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/content_width.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// Lists a room's threads in the homeserver's order. Selecting a thread pops
@@ -138,13 +139,13 @@ class _ThreadListPageState extends State<ThreadListPage> {
           ),
         ],
       ),
-      body: _buildBody(),
+      body: LoadingTransition(child: _buildBody()),
     );
   }
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     final l10n = context.l10n;
     final error = _error;

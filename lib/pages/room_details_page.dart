@@ -25,6 +25,7 @@ import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 import 'package:meteor/widgets/settings_group.dart';
@@ -289,7 +290,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(title: Text(context.l10n.roomDetailsTitle)),
-      body: _buildBody(),
+      body: LoadingTransition(child: _buildBody()),
     );
   }
 
@@ -298,7 +299,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     final details = _details;
     if (details == null) {
       if (_isLoading) {
-        return const Center(child: CircularProgressIndicator());
+        return const DelayedProgressIndicator();
       }
       return StatusView.error(
         message: switch (_error) {

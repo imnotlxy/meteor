@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/motion.dart';
 
 import 'anchored_overlay_layout.dart';
 import 'menu_row.dart';
@@ -33,7 +34,7 @@ Future<T?> showPopDialogMenu<T>({
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: Motion.of(context).short4,
     pageBuilder: (context, animation, secondaryAnimation) {
       return _PopDialogMenuRoute<T>(
         position: position,
@@ -49,8 +50,8 @@ Future<T?> showPopDialogMenu<T>({
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       final curvedAnimation = CurvedAnimation(
         parent: animation,
-        curve: Curves.easeOutCubic,
-        reverseCurve: Curves.easeInCubic,
+        curve: Motion.enter,
+        reverseCurve: Motion.exit,
       );
       return FadeTransition(opacity: curvedAnimation, child: child);
     },

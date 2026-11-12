@@ -11,6 +11,7 @@ import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
@@ -505,7 +506,7 @@ class EmojiButton extends StatelessWidget {
       onLongPress: onLongPress,
       onSecondaryTap: onSecondaryTap,
       child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 140),
+        duration: Motion.of(context).short3,
         opacity: enabled ? 1 : 0.5,
         child: SizedBox.square(
           dimension: size,

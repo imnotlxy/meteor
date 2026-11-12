@@ -56,6 +56,7 @@ import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/share_extension/main.dart' as share_extension;
 import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
 
 // Keeps the entrypoint of the debug build's DebugPushReceiver in the program,
@@ -764,48 +765,11 @@ class _StartupPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: isSwitchingAccount ? const _DelayedProgressIndicator() : null,
-    );
-  }
-}
-
-class _DelayedProgressIndicator extends StatefulWidget {
-  const _DelayedProgressIndicator();
-
-  @override
-  State<_DelayedProgressIndicator> createState() =>
-      _DelayedProgressIndicatorState();
-}
-
-class _DelayedProgressIndicatorState extends State<_DelayedProgressIndicator> {
-  static const _delay = Duration(milliseconds: 300);
-
-  late final Timer _timer;
-  bool _isVisible = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer(_delay, () => setState(() => _isVisible = true));
-  }
-
-  @override
-  void dispose() {
-    _timer.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: AnimatedOpacity(
-        opacity: _isVisible ? 1 : 0,
-        duration: const Duration(milliseconds: 200),
-        child: Semantics(
-          label: context.l10n.accountsSwitching,
-          child: const CircularProgressIndicator(),
-        ),
-      ),
+      body: isSwitchingAccount
+          ? DelayedProgressIndicator(
+              semanticsLabel: context.l10n.accountsSwitching,
+            )
+          : null,
     );
   }
 }

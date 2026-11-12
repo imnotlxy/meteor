@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/avatar.dart';
 
 import 'call_status.dart';
@@ -77,7 +78,7 @@ class _CallAvatarState extends State<CallAvatar>
     final colorScheme = Theme.of(context).colorScheme;
     final ringWidth = math.max(2.0, widget.radius / 15);
     final avatar = AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
+      duration: Motion.of(context).short3,
       padding: EdgeInsets.all(ringWidth),
       decoration: BoxDecoration(
         shape: BoxShape.circle,

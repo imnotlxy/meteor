@@ -8,8 +8,10 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// Opens [ForwardMessagePage] as a full-screen page on compact layouts and as
@@ -214,8 +216,8 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
               ),
             ),
             AnimatedSize(
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeOutCubic,
+              duration: Motion.of(context).short4,
+              curve: Motion.inPlace,
               alignment: Alignment.topCenter,
               child: _selectedRooms.isEmpty
                   ? const SizedBox(width: double.infinity, height: 12)
@@ -224,7 +226,11 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
                       onRemove: _toggleRoom,
                     ),
             ),
-            Expanded(child: _buildRoomList(context, visibleRooms)),
+            Expanded(
+              child: LoadingTransition(
+                child: _buildRoomList(context, visibleRooms),
+              ),
+            ),
           ],
         ),
         floatingActionButton: _ForwardButton(
@@ -238,7 +244,7 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
 
   Widget _buildRoomList(BuildContext context, List<RoomSummary> rooms) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     if (rooms.isEmpty) {
       return _EmptyRoomList(isSearching: _query.isNotEmpty);
@@ -526,7 +532,7 @@ class _SelectableAvatar extends StatelessWidget {
             bottom: -2,
             child: AnimatedScale(
               scale: isSelected ? 1 : 0,
-              duration: const Duration(milliseconds: 180),
+              duration: Motion.of(context).short4,
               curve: Curves.easeOutBack,
               child: Container(
                 padding: const EdgeInsets.all(2),
@@ -565,8 +571,8 @@ class _ForwardButton extends StatelessWidget {
     final l10n = context.l10n;
     return AnimatedScale(
       scale: targetCount == 0 ? 0 : 1,
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeOutCubic,
+      duration: Motion.of(context).short4,
+      curve: Motion.inPlace,
       child: FloatingActionButton.extended(
         onPressed: targetCount == 0 || isForwarding ? null : onPressed,
         icon: isForwarding

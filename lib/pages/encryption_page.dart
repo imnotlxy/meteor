@@ -10,6 +10,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 import 'package:meteor/widgets/settings_group.dart';
 
@@ -94,40 +95,42 @@ class _EncryptionPageState extends State<EncryptionPage> {
           ),
         ],
       ),
-      body: status == null
-          ? const Center(child: CircularProgressIndicator())
-          : SettingsListView(
-              children: [
-                _StatusSection(status: status),
-                _BackupSection(
-                  keyBackupState: status.keyBackupState,
-                  recoveryState: status.recoveryState,
-                  needsVerification: needsVerification,
-                  isEnabling: _isEnablingBackup,
-                  isResetting: _isResettingBackup,
-                  onEnable: _showEnableBackupDialog,
-                  onReset: _showResetBackupDialog,
-                ),
-                if (recoveryKeyUse != null)
-                  _RecoveryKeySection(
-                    controller: _recoveryKeyController,
-                    use: recoveryKeyUse,
-                    isLoading: _isRecovering,
-                    error: _recoveryError?.call(context.l10n),
-                    onSubmit: _recoverWithKey,
+      body: LoadingTransition(
+        child: status == null
+            ? const DelayedProgressIndicator()
+            : SettingsListView(
+                children: [
+                  _StatusSection(status: status),
+                  _BackupSection(
+                    keyBackupState: status.keyBackupState,
+                    recoveryState: status.recoveryState,
+                    needsVerification: needsVerification,
+                    isEnabling: _isEnablingBackup,
+                    isResetting: _isResettingBackup,
+                    onEnable: _showEnableBackupDialog,
+                    onReset: _showResetBackupDialog,
                   ),
-                _DevicesLinkSection(
-                  unverifiedOtherDeviceCount: status.devices
-                      .where(
-                        (device) =>
-                            !device.isCurrentDevice && !device.isVerified,
-                      )
-                      .length,
-                  onOpen: _openDevices,
-                ),
-                _DangerZoneSection(onResetIdentity: _showResetIdentityDialog),
-              ],
-            ),
+                  if (recoveryKeyUse != null)
+                    _RecoveryKeySection(
+                      controller: _recoveryKeyController,
+                      use: recoveryKeyUse,
+                      isLoading: _isRecovering,
+                      error: _recoveryError?.call(context.l10n),
+                      onSubmit: _recoverWithKey,
+                    ),
+                  _DevicesLinkSection(
+                    unverifiedOtherDeviceCount: status.devices
+                        .where(
+                          (device) =>
+                              !device.isCurrentDevice && !device.isVerified,
+                        )
+                        .length,
+                    onOpen: _openDevices,
+                  ),
+                  _DangerZoneSection(onResetIdentity: _showResetIdentityDialog),
+                ],
+              ),
+      ),
     );
   }
 

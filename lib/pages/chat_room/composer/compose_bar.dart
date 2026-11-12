@@ -34,6 +34,7 @@ import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
+import 'package:meteor/theme/motion.dart';
 
 part 'compose_voice_recording.dart';
 
@@ -270,8 +271,8 @@ class _ComposeFormattingToolbar extends StatelessWidget {
         final isVisible =
             focusNode.hasFocus && textController.hasFormattableSelection;
         return AnimatedSize(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: Motion.of(context).short3,
+          curve: Motion.inPlace,
           alignment: Alignment.bottomCenter,
           child: isVisible
               ? Padding(
@@ -778,9 +779,9 @@ class _ComposeInputField extends StatelessWidget {
               // The other children of the row come and go around it.
               key: const ValueKey('composerContent'),
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 180),
-                switchInCurve: Curves.easeOutCubic,
-                switchOutCurve: Curves.easeOutCubic,
+                duration: Motion.of(context).short4,
+                switchInCurve: Motion.enter,
+                switchOutCurve: Motion.exit,
                 child: voice.isRecording
                     ? _RecordingVoicePanel(
                         key: ValueKey(('recording', voice.contentSwap)),

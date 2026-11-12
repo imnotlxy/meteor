@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/status_view.dart';
@@ -171,7 +172,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
           ),
         ],
       ),
-      body: _buildBody(context),
+      body: LoadingTransition(child: _buildBody(context)),
     );
   }
 
@@ -182,7 +183,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
       if (loadError != null) {
         return StatusView.error(message: loadError, onRetry: _loadDevices);
       }
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     final currentDevice = devices

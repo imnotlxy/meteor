@@ -18,6 +18,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 typedef GlobalMessageSearchLoader = Future<GlobalMessageSearchPage> Function({
@@ -453,7 +454,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 searchedStoredMessages: _searchedStoredMessages,
                 skippedEncryptedRooms: _skippedEncryptedRooms,
               ),
-            Expanded(child: _buildBody()),
+            Expanded(child: LoadingTransition(child: _buildBody())),
           ],
         ),
       ),
@@ -466,7 +467,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       return StatusView(icon: Icons.search, message: l10n.globalSearchHint);
     }
     if (_isSearching && _results.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     final searchOnDevice = TextButton.icon(

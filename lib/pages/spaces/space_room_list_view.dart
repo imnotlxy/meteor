@@ -13,6 +13,7 @@ import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// The rooms and subspaces of one space, loaded page by page from the
@@ -429,7 +430,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     if (isLoading) {
       return const Padding(
         padding: EdgeInsets.all(24),
-        child: Center(child: CircularProgressIndicator()),
+        child: DelayedProgressIndicator(),
       );
     }
     if (hasMore) {

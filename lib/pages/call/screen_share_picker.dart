@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/call/screen_share_platform.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 /// Asks for the id of the source to share, `null` if the user picks none.
 /// Whoever pushes it removes it once the share has nothing left to go to;
@@ -41,22 +42,10 @@ class _ScreenShareSourceDialogState extends State<ScreenShareSourceDialog> {
         width: 640,
         child: FutureBuilder(
           future: _sources,
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return _Message(l10n.callScreenShareSourcesFailed);
-            }
-            final sources = snapshot.data;
-            if (sources == null) {
-              return const SizedBox(
-                height: 160,
-                child: Center(child: CircularProgressIndicator()),
-              );
-            }
-            if (sources.isEmpty) {
-              return _Message(l10n.callScreenShareNoSources);
-            }
-            return _SourceList(sources: sources);
-          },
+          builder: (context, snapshot) => LoadingTransition(
+            isLoading: !snapshot.hasData && !snapshot.hasError,
+            child: _buildSources(l10n, snapshot),
+          ),
         ),
       ),
       actions: [
@@ -66,6 +55,23 @@ class _ScreenShareSourceDialogState extends State<ScreenShareSourceDialog> {
         ),
       ],
     );
+  }
+
+  Widget _buildSources(
+    AppLocalizations l10n,
+    AsyncSnapshot<List<ScreenShareSource>> snapshot,
+  ) {
+    if (snapshot.hasError) {
+      return _Message(l10n.callScreenShareSourcesFailed);
+    }
+    final sources = snapshot.data;
+    if (sources == null) {
+      return const SizedBox(height: 160, child: DelayedProgressIndicator());
+    }
+    if (sources.isEmpty) {
+      return _Message(l10n.callScreenShareNoSources);
+    }
+    return _SourceList(sources: sources);
   }
 }
 

@@ -13,6 +13,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// Opens [ShareTargetPage] as a full-screen page on compact layouts and as a
@@ -184,14 +185,14 @@ class _ShareTargetPageState extends State<ShareTargetPage> {
           ],
         ),
       ),
-      Expanded(child: _buildRoomList(context)),
+      Expanded(child: LoadingTransition(child: _buildRoomList(context))),
     ];
   }
 
   Widget _buildRoomList(BuildContext context) {
     final allRooms = _rooms;
     if (allRooms == null || _isSwitchingAccount) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     final rooms = shareTargetRooms(allRooms, query: _query);
     if (rooms.isEmpty) {

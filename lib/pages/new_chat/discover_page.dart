@@ -10,9 +10,11 @@ import 'package:meteor/pages/room_link_sheet.dart';
 import 'package:meteor/pages/room_preview_details.dart';
 import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/status_view.dart';
 
@@ -232,7 +234,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 ),
                 const SizedBox(height: 8),
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 150),
+                  duration: Motion.of(context).short3,
                   child: _homeserverExpanded
                       ? TextField(
                           key: const ValueKey('homeserver-field'),
@@ -283,7 +285,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 Expanded(
                   child: ListenableBuilder(
                     listenable: Listenable.merge([_search, _ownKnocks]),
-                    builder: (context, _) => _buildResults(l10n),
+                    builder: (context, _) =>
+                        LoadingTransition(child: _buildResults(l10n)),
                   ),
                 ),
               ],
@@ -297,7 +300,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
   Widget _buildResults(AppLocalizations l10n) {
     final results = _search.items;
     if (results.isEmpty && _search.isLoading && _search.error == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     final error = _search.error;
     return Column(

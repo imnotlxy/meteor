@@ -255,7 +255,7 @@ class _MessageReactionChip extends StatelessWidget {
             onLongPressHint: l10n.messageReactionShowSenders,
             onDidGainAccessibilityFocus: onSummaryShown,
             child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 140),
+              duration: Motion.of(context).short3,
               opacity: isPending ? 0.62 : 1,
               child: Material(
                 color: backgroundColor,

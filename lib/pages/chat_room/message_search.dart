@@ -17,6 +17,7 @@ import 'package:meteor/pages/chat_room/message_search_result_tile.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/route_on_top.dart';
 
 typedef MessageSearchLoader = Future<MessageSearchPage> Function({
@@ -716,13 +717,16 @@ class _SearchBody extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      LoadingTransition(child: _buildState(context));
+
+  Widget _buildState(BuildContext context) {
     if (!hasCriteria) {
       return const _InitialSearchState();
     }
 
     if (isSearching && results.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     final onSearchInstead = serverSearchUnavailable ? onSearchOnDevice : null;

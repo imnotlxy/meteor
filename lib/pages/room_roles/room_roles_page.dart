@@ -8,6 +8,7 @@ import 'package:meteor/models/room_power_levels.dart';
 import 'package:meteor/pages/member_moderation_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
@@ -196,7 +197,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(title: Text(context.l10n.rolesTitle)),
-      body: _buildBody(),
+      body: LoadingTransition(child: _buildBody()),
     );
   }
 
@@ -204,7 +205,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
     final l10n = context.l10n;
     final settings = _settings;
     if (settings == null) {
-      if (_isLoading) return const Center(child: CircularProgressIndicator());
+      if (_isLoading) return const DelayedProgressIndicator();
       return StatusView.error(
         message: switch (_loadError) {
           final error? => hubErrorMessage(l10n, l10n.rolesLoadFailed, error),

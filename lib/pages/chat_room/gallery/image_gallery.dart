@@ -29,6 +29,7 @@ import 'package:meteor/widgets/blurhash_placeholder.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor_media/meteor_media.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/theme/motion.dart';
 
 part 'image_editor.dart';
 
@@ -296,8 +297,8 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
 
     _pageController.animateToPage(
       index,
-      duration: const Duration(milliseconds: 220),
-      curve: Curves.easeOutCubic,
+      duration: Motion.of(context).short4,
+      curve: Motion.inPlace,
     );
   }
 
@@ -736,10 +737,8 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   @override
   void initState() {
     super.initState();
-    _zoomAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-    )..addListener(_applyZoomAnimation);
+    _zoomAnimationController = AnimationController(vsync: this)
+      ..addListener(_applyZoomAnimation);
     _syncImageRequest();
   }
 
@@ -969,10 +968,12 @@ class _GalleryImageViewState extends State<_GalleryImageView>
         ).animate(
           CurvedAnimation(
             parent: _zoomAnimationController,
-            curve: Curves.easeOutCubic,
+            curve: Motion.inPlace,
           ),
         );
-    _zoomAnimationController.forward(from: 0);
+    _zoomAnimationController
+      ..duration = Motion.of(context).short4
+      ..forward(from: 0);
   }
 
   void _applyZoomAnimation() {

@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/pages/room_security/room_security_dialogs.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
@@ -218,7 +219,7 @@ class _RoomSecurityPageState extends State<RoomSecurityPage> {
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.surface,
       appBar: AppBar(title: Text(context.l10n.roomSecurityTitle)),
-      body: _buildBody(),
+      body: LoadingTransition(child: _buildBody()),
     );
   }
 
@@ -226,7 +227,7 @@ class _RoomSecurityPageState extends State<RoomSecurityPage> {
     final l10n = context.l10n;
     final settings = _settings;
     if (settings == null) {
-      if (_isLoading) return const Center(child: CircularProgressIndicator());
+      if (_isLoading) return const DelayedProgressIndicator();
       return StatusView.error(
         message: switch (_loadError) {
           final error? => hubErrorMessage(

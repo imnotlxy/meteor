@@ -8,6 +8,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 /// Lets room members search Matrix users and invite them to an existing room.
 class InviteUsersPage extends StatefulWidget {
@@ -128,7 +129,8 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
               Expanded(
                 child: ListenableBuilder(
                   listenable: _search,
-                  builder: (context, _) => _buildResults(),
+                  builder: (context, _) =>
+                      LoadingTransition(child: _buildResults()),
                 ),
               ),
             ],
@@ -142,7 +144,7 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
     final results = _search.items;
     final error = _search.error;
     if (results.isEmpty && _search.isLoading && error == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     if (error == null && results.isEmpty) {

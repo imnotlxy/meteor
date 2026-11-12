@@ -52,6 +52,8 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/message_time.dart';
+import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 part 'message_bubble_footer.dart';
 part 'message_reactions.dart';
@@ -120,8 +122,6 @@ class _SwipeToReplyState extends State<SwipeToReply>
   static const double _linuxTrackpadDragPerPan =
       _trackpadDragPerPan * 2.5 / 5.3;
 
-  static const Duration _settleDuration = Duration(milliseconds: 180);
-  static const Duration _reachBounceDuration = Duration(milliseconds: 300);
   static final Set<PointerDeviceKind> _swipingDevices = {
     ...PointerDeviceKind.values,
   }..remove(PointerDeviceKind.mouse);
@@ -146,10 +146,7 @@ class _SwipeToReplyState extends State<SwipeToReply>
   late final AnimationController _offset = AnimationController.unbounded(
     vsync: this,
   );
-  late final AnimationController _reach = AnimationController(
-    vsync: this,
-    duration: _reachBounceDuration,
-  );
+  late final AnimationController _reach = AnimationController(vsync: this);
 
   double _dragDistance = 0;
   bool _hasReachedThreshold = false;
@@ -186,6 +183,7 @@ class _SwipeToReplyState extends State<SwipeToReply>
     _offset.value = _offsetOfDrag(_dragDistance);
     if (!_hasReachedThreshold && _dragDistance >= _replyThreshold) {
       _hasReachedThreshold = true;
+      _reach.duration = Motion.of(context).medium2;
       unawaited(_reach.forward(from: 0));
       unawaited(
         _isTrackpadDrag
@@ -221,8 +219,8 @@ class _SwipeToReplyState extends State<SwipeToReply>
     unawaited(
       _offset.animateTo(
         0,
-        duration: _settleDuration,
-        curve: Curves.easeOutCubic,
+        duration: Motion.of(context).short4,
+        curve: Motion.inPlace,
       ),
     );
   }

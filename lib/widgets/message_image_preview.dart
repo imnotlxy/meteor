@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/media_autoplay.dart';
 import 'package:meteor/services/message_image_repository.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/blurhash_placeholder.dart';
 import 'package:meteor/widgets/display_sized_image.dart';
 
@@ -71,7 +72,6 @@ class MessageImagePreview extends StatefulWidget {
 }
 
 class MessageImagePreviewState extends State<MessageImagePreview> {
-  static const Duration _revealDuration = Duration(milliseconds: 200);
   static final MessageImageRepository _repository =
       MessageImageRepository.instance;
 
@@ -306,7 +306,7 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
   }
 
   Widget _buildRevealingFrame(
-    BuildContext context,
+    BuildContext imageContext,
     Widget child,
     int? frame,
     bool wasSynchronouslyLoaded,
@@ -317,8 +317,10 @@ class MessageImagePreviewState extends State<MessageImagePreview> {
     }
     return AnimatedOpacity(
       opacity: frame == null ? 0 : 1,
-      duration: _revealDuration,
-      curve: Curves.easeOut,
+      // [imageContext] sits under [_withAnimationPlayback], which reports
+      // reduced motion for every still image.
+      duration: Motion.of(context).short4,
+      curve: Motion.enter,
       onEnd: _handleRevealed,
       child: child,
     );

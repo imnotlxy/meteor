@@ -27,6 +27,7 @@ import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/theme/motion.dart';
 
 part 'message_list_items.dart';
 part 'message_deletion_dissolve.dart';
@@ -263,8 +264,8 @@ class MessageListState extends State<MessageList> {
     }
     await controller.animateTo(
       target,
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOutCubic,
+      duration: Motion.of(context).medium2,
+      curve: Motion.inPlace,
     );
   }
 

@@ -10,6 +10,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 /// "View source" of the developer options: an event as the store holds it,
 /// and for an encrypted one its clear copy or why there is none.
@@ -39,30 +40,36 @@ class _EventSourcePageState extends State<EventSourcePage> {
       appBar: AppBar(title: Text(context.l10n.eventSourceTitle)),
       body: FutureBuilder<EventSource>(
         future: _source,
-        builder: (context, snapshot) {
-          if (snapshot.data case final source?) {
-            return _EventSourceView(source);
-          }
-          if (snapshot.hasError) {
-            final l10n = context.l10n;
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: InlineError(switch (snapshot.error) {
-                  final HubException error => hubErrorMessage(
-                    l10n,
-                    l10n.eventSourceLoadFailed,
-                    error,
-                  ),
-                  _ => l10n.eventSourceLoadFailed,
-                }),
-              ),
-            );
-          }
-          return const Center(child: CircularProgressIndicator());
-        },
+        builder: (context, snapshot) =>
+            LoadingTransition(child: _buildSource(context, snapshot)),
       ),
     );
+  }
+
+  Widget _buildSource(
+    BuildContext context,
+    AsyncSnapshot<EventSource> snapshot,
+  ) {
+    if (snapshot.data case final source?) {
+      return _EventSourceView(source);
+    }
+    if (snapshot.hasError) {
+      final l10n = context.l10n;
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: InlineError(switch (snapshot.error) {
+            final HubException error => hubErrorMessage(
+              l10n,
+              l10n.eventSourceLoadFailed,
+              error,
+            ),
+            _ => l10n.eventSourceLoadFailed,
+          }),
+        ),
+      );
+    }
+    return const DelayedProgressIndicator();
   }
 }
 

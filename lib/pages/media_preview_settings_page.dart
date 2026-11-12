@@ -4,6 +4,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
 
@@ -119,49 +120,53 @@ class _MediaPreviewSettingsPageState extends State<MediaPreviewSettingsPage> {
       appBar: AppBar(title: Text(l10n.mediaPreviewSettingsTitle)),
       body: ValueListenableBuilder<MediaPreviewConfig?>(
         valueListenable: _policy.config,
-        builder: (context, config, _) {
-          if (config == null) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return SettingsListView(
-            children: [
-              _PreviewModeGroup(
-                mode: _chosenMode ?? config.mediaPreviews,
-                isSaving: _saving.contains(_Group.previews),
-                error: _errors[_Group.previews],
-                onChanged: _chooseMode,
-              ),
-              SettingsGroup(
-                title: l10n.mediaPreviewInvitesGroup,
-                children: [
-                  SwitchListTile(
-                    secondary: _saving.contains(_Group.invites)
-                        ? const SettingsSavingIndicator()
-                        : const Icon(Icons.no_photography_outlined),
-                    title: Text(l10n.mediaPreviewHideInviteAvatars),
-                    subtitle: Text(l10n.mediaPreviewHideInviteAvatarsHelp),
-                    value: _chosenHidesAvatars ?? config.hidesInviteAvatars,
-                    onChanged: _saving.contains(_Group.invites)
-                        ? null
-                        : _chooseHidesAvatars,
-                  ),
-                  if (_errors[_Group.invites] case final error?)
-                    SettingsGroupError(error),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text(
-                  l10n.mediaPreviewOwnNote,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+        builder: (context, config, _) =>
+            LoadingTransition(child: _buildSettings(context, config)),
       ),
+    );
+  }
+
+  Widget _buildSettings(BuildContext context, MediaPreviewConfig? config) {
+    final l10n = context.l10n;
+    if (config == null) {
+      return const DelayedProgressIndicator();
+    }
+    return SettingsListView(
+      children: [
+        _PreviewModeGroup(
+          mode: _chosenMode ?? config.mediaPreviews,
+          isSaving: _saving.contains(_Group.previews),
+          error: _errors[_Group.previews],
+          onChanged: _chooseMode,
+        ),
+        SettingsGroup(
+          title: l10n.mediaPreviewInvitesGroup,
+          children: [
+            SwitchListTile(
+              secondary: _saving.contains(_Group.invites)
+                  ? const SettingsSavingIndicator()
+                  : const Icon(Icons.no_photography_outlined),
+              title: Text(l10n.mediaPreviewHideInviteAvatars),
+              subtitle: Text(l10n.mediaPreviewHideInviteAvatarsHelp),
+              value: _chosenHidesAvatars ?? config.hidesInviteAvatars,
+              onChanged: _saving.contains(_Group.invites)
+                  ? null
+                  : _chooseHidesAvatars,
+            ),
+            if (_errors[_Group.invites] case final error?)
+              SettingsGroupError(error),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Text(
+            l10n.mediaPreviewOwnNote,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

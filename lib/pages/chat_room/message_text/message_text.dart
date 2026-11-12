@@ -24,6 +24,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/theme/content_colors.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/inline_code_background.dart';
 import 'package:meteor/widgets/mxc_image.dart';
@@ -1698,7 +1699,7 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
             children: [
               AnimatedRotation(
                 turns: _expanded ? 0.25 : 0,
-                duration: const Duration(milliseconds: 150),
+                duration: Motion.of(context).short3,
                 child: Icon(
                   Icons.arrow_right,
                   size: fontSize * 1.4,

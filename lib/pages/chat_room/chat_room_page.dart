@@ -43,9 +43,11 @@ import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
@@ -848,7 +850,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   Widget _buildHeader(bool isSelecting, double chatFontScale) {
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 180),
+      duration: Motion.of(context).short4,
       child: isSelecting
           ? SelectionHeader(
               key: const ValueKey('selection-header'),
@@ -892,102 +894,111 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   Widget _buildTimeline(BuildContext context, double chatFontScale) {
-    return _timeline.hasOpenFailed && _timeline.messages.isEmpty
-        ? TimelineUnavailable(onRetry: _timeline.reopen)
-        : _timeline.isLoading
-        ? const Center(child: CircularProgressIndicator())
-        : Stack(
-            children: [
-              Visibility(
-                visible: !_timeline.hidesMessagesUntilPlaced,
-                maintainState: true,
-                maintainAnimation: true,
-                maintainSize: true,
-                child: NotificationListener<Notification>(
-                  onNotification: _timeline.handleListNotification,
-                  child: MemberProfilesScope(
-                    notifier: _members.profiles,
-                    child: MessageList(
-                      key: _timeline.messageListKey,
-                      unreadDividerMessageId: _timeline.unreadDividerMessageId,
-                      messages: _timeline.messages,
-                      replyTargets: _timeline.timelineMessages,
-                      extentRevision: _timeline.messageExtentRevision,
-                      messageRevision: _timeline.messageDataRevision,
-                      readReceiptsByMessageId: _members.readReceiptsByMessageId(
-                        _timeline.messages,
-                        messageRevision: _timeline.messageDataRevision,
-                        joinedMembersCount: _status.joinedMembersCount,
+    return LoadingTransition(
+      child: _timeline.hasOpenFailed && _timeline.messages.isEmpty
+          ? TimelineUnavailable(onRetry: _timeline.reopen)
+          : _timeline.isLoading
+          ? const DelayedProgressIndicator()
+          : Stack(
+              children: [
+                Visibility(
+                  visible: !_timeline.hidesMessagesUntilPlaced,
+                  maintainState: true,
+                  maintainAnimation: true,
+                  maintainSize: true,
+                  child: LoadingTransition(
+                    isLoading: _timeline.hidesMessagesUntilPlaced,
+                    child: NotificationListener<Notification>(
+                      onNotification: _timeline.handleListNotification,
+                      child: MemberProfilesScope(
+                        notifier: _members.profiles,
+                        child: MessageList(
+                          key: _timeline.messageListKey,
+                          unreadDividerMessageId:
+                              _timeline.unreadDividerMessageId,
+                          messages: _timeline.messages,
+                          replyTargets: _timeline.timelineMessages,
+                          extentRevision: _timeline.messageExtentRevision,
+                          messageRevision: _timeline.messageDataRevision,
+                          readReceiptsByMessageId: _members
+                              .readReceiptsByMessageId(
+                                _timeline.messages,
+                                messageRevision: _timeline.messageDataRevision,
+                                joinedMembersCount: _status.joinedMembersCount,
+                              ),
+                          typingUsers: _status.typingUsers,
+                          scrollController: _timeline.scrollController,
+                          history: (
+                            isLoading:
+                                _timeline.pagination.isLoadingPreviousMessages,
+                            hasMore:
+                                _timeline.pagination.hasMorePreviousMessages,
+                            hasFailed: _timeline
+                                .pagination
+                                .hasPreviousMessagesLoadFailed,
+                            onRetry: _timeline.pagination.retryPreviousMessages,
+                            onOpenPredecessor: switch (_status.predecessor) {
+                              final predecessor? when !_isThread =>
+                                () => _openPredecessor(predecessor),
+                              _ => null,
+                            },
+                          ),
+                          rowInputs: (
+                            roomId: widget.roomId,
+                            threadRootEventId: widget.threadRootEventId,
+                            focusedEventId:
+                                _timeline.focusedTimeline?.focusedEventId,
+                            chatFontScale: chatFontScale,
+                            timelineGeneration: _timeline.generation,
+                            interactionRevision:
+                                _messageActions.interactionRevision,
+                            selection: _messageActions.selection,
+                            dissolveCaptures: _timeline.dissolveCaptures,
+                            actions: _messageActions.rowActions,
+                          ),
+                          dissolvingMessages: _timeline.dissolvingMessages,
+                        ),
                       ),
-                      typingUsers: _status.typingUsers,
-                      scrollController: _timeline.scrollController,
-                      history: (
-                        isLoading:
-                            _timeline.pagination.isLoadingPreviousMessages,
-                        hasMore: _timeline.pagination.hasMorePreviousMessages,
-                        hasFailed:
-                            _timeline.pagination.hasPreviousMessagesLoadFailed,
-                        onRetry: _timeline.pagination.retryPreviousMessages,
-                        onOpenPredecessor: switch (_status.predecessor) {
-                          final predecessor? when !_isThread =>
-                            () => _openPredecessor(predecessor),
-                          _ => null,
-                        },
-                      ),
-                      rowInputs: (
-                        roomId: widget.roomId,
-                        threadRootEventId: widget.threadRootEventId,
-                        focusedEventId:
-                            _timeline.focusedTimeline?.focusedEventId,
-                        chatFontScale: chatFontScale,
-                        timelineGeneration: _timeline.generation,
-                        interactionRevision:
-                            _messageActions.interactionRevision,
-                        selection: _messageActions.selection,
-                        dissolveCaptures: _timeline.dissolveCaptures,
-                        actions: _messageActions.rowActions,
-                      ),
-                      dissolvingMessages: _timeline.dissolvingMessages,
                     ),
                   ),
                 ),
-              ),
-              if (_timeline.hidesMessagesUntilPlaced)
-                const Center(child: CircularProgressIndicator()),
-              PositionedDirectional(
-                end: jumpButtonGap,
-                bottom: jumpButtonGap,
-                child: JumpToBottomButton(
-                  isShown: _timeline.showJumpToBottomButton,
-                  newMessageCount: _timeline.newMessageCount,
-                  heroTag:
-                      'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                  tooltip: _timeline.isFocused
-                      ? context.l10n.chatRoomJumpToLatest
-                      : context.l10n.chatRoomScrollToBottom,
-                  onPressed: _timeline.jumpToBottom,
+                if (_timeline.hidesMessagesUntilPlaced)
+                  const DelayedProgressIndicator(),
+                PositionedDirectional(
+                  end: jumpButtonGap,
+                  bottom: jumpButtonGap,
+                  child: JumpToBottomButton(
+                    isShown: _timeline.showJumpToBottomButton,
+                    newMessageCount: _timeline.newMessageCount,
+                    heroTag:
+                        'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
+                    tooltip: _timeline.isFocused
+                        ? context.l10n.chatRoomJumpToLatest
+                        : context.l10n.chatRoomScrollToBottom,
+                    onPressed: _timeline.jumpToBottom,
+                  ),
                 ),
-              ),
-              PositionedDirectional(
-                end: jumpButtonGap,
-                bottom: jumpButtonGap + jumpButtonStep,
-                child: JumpBackButton(
-                  isShown: _timeline.hasReturnPoints,
-                  heroTag:
-                      'jump-back-${widget.roomId}-${widget.threadRootEventId}',
-                  onPressed: _timeline.returnToPreviousPoint,
+                PositionedDirectional(
+                  end: jumpButtonGap,
+                  bottom: jumpButtonGap + jumpButtonStep,
+                  child: JumpBackButton(
+                    isShown: _timeline.hasReturnPoints,
+                    heroTag:
+                        'jump-back-${widget.roomId}-${widget.threadRootEventId}',
+                    onPressed: _timeline.returnToPreviousPoint,
+                  ),
                 ),
-              ),
-              UnreadMentionsButton(
-                count: _timeline.pendingMentionEventIds.length,
-                buttonsBelow:
-                    (_timeline.showJumpToBottomButton ? 1 : 0) +
-                    (_timeline.hasReturnPoints ? 1 : 0),
-                heroTag: 'unread-mentions-${widget.roomId}',
-                onPressed: _timeline.jumpToNextUnreadMention,
-              ),
-            ],
-          );
+                UnreadMentionsButton(
+                  count: _timeline.pendingMentionEventIds.length,
+                  buttonsBelow:
+                      (_timeline.showJumpToBottomButton ? 1 : 0) +
+                      (_timeline.hasReturnPoints ? 1 : 0),
+                  heroTag: 'unread-mentions-${widget.roomId}',
+                  onPressed: _timeline.jumpToNextUnreadMention,
+                ),
+              ],
+            ),
+    );
   }
 
   Widget _buildComposeBar(

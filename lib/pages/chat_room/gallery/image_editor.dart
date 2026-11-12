@@ -1744,7 +1744,7 @@ class _DoodleColorButton extends StatelessWidget {
         radius: 20,
         onTap: enabled ? onPressed : null,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+          duration: Motion.of(context).short2,
           width: 32,
           height: 32,
           decoration: BoxDecoration(
@@ -1796,7 +1796,7 @@ class _MosaicBrushButton extends StatelessWidget {
         radius: 20,
         onTap: enabled ? onPressed : null,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
+          duration: Motion.of(context).short2,
           width: 32,
           height: 32,
           alignment: Alignment.center,

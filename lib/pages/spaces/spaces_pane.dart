@@ -10,9 +10,11 @@ import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
@@ -182,9 +184,9 @@ class SpacesPaneState extends State<SpacesPane> {
         }
       },
       child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
+        duration: Motion.of(context).short4,
+        switchInCurve: Motion.enter,
+        switchOutCurve: Motion.exit,
         transitionBuilder: (child, animation) => FadeTransition(
           opacity: animation,
           child: SlideTransition(
@@ -271,7 +273,9 @@ class _SpaceListView extends StatelessWidget {
                 ),
               ],
             ),
-            Expanded(child: _buildBody(context, l10n)),
+            Expanded(
+              child: LoadingTransition(child: _buildBody(context, l10n)),
+            ),
           ],
         ),
         PositionedDirectional(
@@ -291,7 +295,7 @@ class _SpaceListView extends StatelessWidget {
   Widget _buildBody(BuildContext context, AppLocalizations l10n) {
     final spaces = this.spaces;
     if (spaces == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     if (spaces.isEmpty && invites.isEmpty) {
       return _NoSpacesState(onAddSpace: onAddSpace);

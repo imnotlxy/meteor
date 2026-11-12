@@ -23,6 +23,7 @@ import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/route_on_top.dart';
 
@@ -1269,8 +1270,8 @@ class ChatTimeline extends ChangeNotifier {
     unawaited(
       _scrollController.animateTo(
         _scrollController.position.minScrollExtent,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+        duration: Motion.of(context).short4,
+        curve: Motion.inPlace,
       ),
     );
   }

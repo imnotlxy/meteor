@@ -9,6 +9,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 /// New direct chat page backed by Matrix user directory search and DM creation.
 class NewDirectChatPage extends StatefulWidget {
@@ -124,7 +125,8 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
               Expanded(
                 child: ListenableBuilder(
                   listenable: _search,
-                  builder: (context, _) => _buildResults(l10n),
+                  builder: (context, _) =>
+                      LoadingTransition(child: _buildResults(l10n)),
                 ),
               ),
             ],
@@ -142,7 +144,7 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
     final items = _search.items;
     final error = _search.error;
     if (items.isEmpty && _search.isLoading && error == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     if (error == null && items.isEmpty) {
       return Center(child: Text(l10n.directChatNoUsersFound));

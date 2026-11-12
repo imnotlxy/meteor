@@ -93,7 +93,7 @@ class _SendStatusSlot extends StatelessWidget {
         child: SizedBox(
           width: _width,
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
+            duration: Motion.of(context).short4,
             transitionBuilder: (child, animation) => ScaleTransition(
               scale: animation,
               child: FadeTransition(opacity: animation, child: child),

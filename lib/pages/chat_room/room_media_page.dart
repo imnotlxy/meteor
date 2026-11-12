@@ -22,6 +22,7 @@ import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 typedef RoomMediaHistoryLoader = Future<RoomMediaHistoryPage> Function({
   required String roomId,
@@ -333,7 +334,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     return Scaffold(
       backgroundColor: colorScheme.surface,
       appBar: AppBar(title: Text(context.l10n.roomMediaTitle)),
-      body: _buildBody(context),
+      body: LoadingTransition(child: _buildBody(context)),
     );
   }
 
@@ -364,7 +365,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
           ),
         );
       }
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     return RefreshIndicator(

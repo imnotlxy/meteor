@@ -55,8 +55,8 @@ class VoicePlaybackBar extends StatelessWidget {
             !(track.roomId == shownRoomId &&
                 shownThreadRootEventIds.contains(track.threadRootEventId));
         return AnimatedSize(
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOutCubic,
+          duration: Motion.of(context).medium1,
+          curve: Motion.inPlace,
           alignment: Alignment.topCenter,
           child: isShown
               ? _VoicePlaybackBarContent(

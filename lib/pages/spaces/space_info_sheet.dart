@@ -5,6 +5,7 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 enum SpaceInfoAction { leave }
 
@@ -282,54 +283,54 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
       title: Text(l10n.spaceLeaveTitle(widget.space.name)),
       content: SizedBox(
         width: 420,
-        child: childRooms == null && error == null
-            ? const SizedBox(
-                height: 96,
-                child: Center(child: CircularProgressIndicator()),
-              )
-            : SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_isLastSpaceOwner)
-                      _LeaveWarning(text: l10n.spaceLeaveLastAdminWarning),
-                    if (childRooms != null && childRooms.isNotEmpty)
-                      _LeaveRoomSelection(
-                        rooms: childRooms,
-                        selectedRoomIds: _selectedRoomIds,
-                        enabled: !_isLeaving,
-                        onChanged: (roomId, selected) => setState(() {
-                          if (selected) {
-                            _selectedRoomIds.add(roomId);
-                          } else {
-                            _selectedRoomIds.remove(roomId);
-                          }
-                        }),
-                        onSelectAll: (selectAll) => setState(() {
-                          _selectedRoomIds.clear();
-                          if (selectAll) {
-                            _selectedRoomIds.addAll(
-                              childRooms
-                                  .where((entry) => !entry.isLastOwner)
-                                  .map((entry) => entry.room.roomId),
-                            );
-                          }
-                        }),
-                      )
-                    else if (childRooms != null)
-                      Text(l10n.spaceLeaveNoRoomsMessage),
-                    if (error != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12),
-                        child: Text(
-                          error,
-                          style: TextStyle(color: colorScheme.error),
+        child: LoadingTransition(
+          isLoading: childRooms == null && error == null,
+          child: childRooms == null && error == null
+              ? const SizedBox(height: 96, child: DelayedProgressIndicator())
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_isLastSpaceOwner)
+                        _LeaveWarning(text: l10n.spaceLeaveLastAdminWarning),
+                      if (childRooms != null && childRooms.isNotEmpty)
+                        _LeaveRoomSelection(
+                          rooms: childRooms,
+                          selectedRoomIds: _selectedRoomIds,
+                          enabled: !_isLeaving,
+                          onChanged: (roomId, selected) => setState(() {
+                            if (selected) {
+                              _selectedRoomIds.add(roomId);
+                            } else {
+                              _selectedRoomIds.remove(roomId);
+                            }
+                          }),
+                          onSelectAll: (selectAll) => setState(() {
+                            _selectedRoomIds.clear();
+                            if (selectAll) {
+                              _selectedRoomIds.addAll(
+                                childRooms
+                                    .where((entry) => !entry.isLastOwner)
+                                    .map((entry) => entry.room.roomId),
+                              );
+                            }
+                          }),
+                        )
+                      else if (childRooms != null)
+                        Text(l10n.spaceLeaveNoRoomsMessage),
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Text(
+                            error,
+                            style: TextStyle(color: colorScheme.error),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
+        ),
       ),
       actions: [
         TextButton(

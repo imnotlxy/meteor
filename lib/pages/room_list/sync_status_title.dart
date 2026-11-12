@@ -7,6 +7,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/sync_indicator.dart';
+import 'package:meteor/theme/motion.dart';
 
 /// Shared by the single- and two-pane headers so switching layouts neither
 /// restarts the grace period nor loses the current status.
@@ -48,7 +49,7 @@ class SyncStatusTitle extends StatelessWidget {
       builder: (context, status, _) {
         final indicator = SyncIndicator.of(status);
         return AnimatedSwitcher(
-          duration: const Duration(milliseconds: 200),
+          duration: Motion.of(context).short4,
           layoutBuilder: (currentChild, previousChildren) => Stack(
             alignment: AlignmentDirectional.centerStart,
             children: [...previousChildren, ?currentChild],

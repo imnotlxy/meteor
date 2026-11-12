@@ -131,8 +131,8 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
                 top: joinsPrevious ? 0 : 1,
                 bottom: -1,
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  curve: Curves.easeOutCubic,
+                  duration: Motion.of(context).short3,
+                  curve: Motion.inPlace,
                   decoration: BoxDecoration(
                     color: isSelected
                         ? highlightColor
@@ -149,8 +149,8 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
               ),
               TweenAnimationBuilder<double>(
                 tween: Tween(end: isActive ? 1 : 0),
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
+                duration: Motion.of(context).short4,
+                curve: Motion.inPlace,
                 builder: (context, progress, child) => Transform.translate(
                   offset: Offset(shift * progress, 0),
                   child: child,
@@ -167,7 +167,7 @@ class _SelectableMessageRowState extends State<_SelectableMessageRow> {
                 child: Center(
                   child: AnimatedScale(
                     scale: isActive ? 1 : 0,
-                    duration: const Duration(milliseconds: 200),
+                    duration: Motion.of(context).short4,
                     curve: Curves.easeOutBack,
                     child: _SelectionCheck(isSelected: isSelected),
                   ),
@@ -208,7 +208,7 @@ class _SelectionCheck extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 160),
+      duration: Motion.of(context).short3,
       width: 24,
       height: 24,
       decoration: BoxDecoration(
@@ -221,7 +221,7 @@ class _SelectionCheck extends StatelessWidget {
       ),
       child: AnimatedScale(
         scale: isSelected ? 1 : 0,
-        duration: const Duration(milliseconds: 160),
+        duration: Motion.of(context).short3,
         curve: Curves.easeOutBack,
         child: Icon(Icons.check, size: 16, color: colorScheme.onPrimary),
       ),
@@ -269,7 +269,7 @@ class SelectionHeader extends StatelessWidget {
               const SizedBox(width: 4),
               Expanded(
                 child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 150),
+                  duration: Motion.of(context).short3,
                   layoutBuilder: (current, previous) => Stack(
                     alignment: AlignmentDirectional.centerStart,
                     children: [...previous, ?current],

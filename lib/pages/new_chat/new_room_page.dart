@@ -15,6 +15,7 @@ import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
 class NewRoomPage extends StatefulWidget {
@@ -463,7 +464,7 @@ class _InviteeSearchResults extends StatelessWidget {
     if (isSearching && results.isEmpty && error == null) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 12),
-        child: Center(child: CircularProgressIndicator()),
+        child: DelayedProgressIndicator(),
       );
     }
 

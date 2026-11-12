@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/theme/motion.dart';
 
 /// More show as "99+".
 const maxShownNewMessageCount = 99;
@@ -25,11 +26,11 @@ class _JumpButtonVisibility extends StatelessWidget {
     return AnimatedScale(
       scale: isShown ? 1 : 0.85,
       duration: duration,
-      curve: Curves.easeOutCubic,
+      curve: Motion.inPlace,
       child: AnimatedOpacity(
         opacity: isShown ? 1 : 0,
         duration: duration,
-        curve: Curves.easeOutCubic,
+        curve: Motion.inPlace,
         child: IgnorePointer(
           ignoring: !isShown,
           child: ExcludeSemantics(excluding: !isShown, child: child),
@@ -39,10 +40,7 @@ class _JumpButtonVisibility extends StatelessWidget {
   }
 }
 
-Duration _jumpButtonDuration(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context)
-    ? Duration.zero
-    : const Duration(milliseconds: 160);
+Duration _jumpButtonDuration(BuildContext context) => Motion.of(context).short3;
 
 /// Leads to the room's oldest unread mention the user has not jumped to yet,
 /// counting those left, above the [buttonsBelow] other buttons that show.
@@ -67,7 +65,7 @@ class UnreadMentionsButton extends StatelessWidget {
     final isShown = count > 0;
     return AnimatedPositionedDirectional(
       duration: _jumpButtonDuration(context),
-      curve: Curves.easeOutCubic,
+      curve: Motion.inPlace,
       end: jumpButtonGap,
       bottom: jumpButtonGap + buttonsBelow * jumpButtonStep,
       child: _JumpButtonVisibility(

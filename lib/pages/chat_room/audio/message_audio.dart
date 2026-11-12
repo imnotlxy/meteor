@@ -28,6 +28,7 @@ import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/playback_problem_view.dart';
 import 'package:meteor_speech/meteor_speech.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/theme/motion.dart';
 
 part 'message_audio_repository.dart';
 part 'message_audio_transcription.dart';
@@ -259,8 +260,8 @@ class _AudioTranscriptionContentState
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: AnimatedSize(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+        duration: Motion.of(context).short4,
+        curve: Motion.inPlace,
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
@@ -693,7 +694,7 @@ class AudioPlayButton extends StatelessWidget {
             child: SizedBox.square(
               dimension: size,
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 160),
+                duration: Motion.of(context).short3,
                 // Loading can flip back to an icon that has not faded out yet;
                 // two children with one key would break the stack, so only the
                 // newest of each is kept.

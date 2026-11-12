@@ -10,6 +10,7 @@ import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 
 typedef RoomMembersLoader = Future<List<RoomMember>> Function(String roomId);
 
@@ -319,7 +320,8 @@ class _MessageSearchSenderPickerState extends State<MessageSearchSenderPicker> {
     );
     final list = ListenableBuilder(
       listenable: Listenable.merge([_directory, widget.senders.changes]),
-      builder: (context, _) => _buildList(ofAllRooms: ofAllRooms),
+      builder: (context, _) =>
+          LoadingTransition(child: _buildList(ofAllRooms: ofAllRooms)),
     );
     final actions = [
       TextButton(
@@ -387,7 +389,7 @@ class _MessageSearchSenderPickerState extends State<MessageSearchSenderPicker> {
   Widget _buildList({required bool ofAllRooms}) {
     final known = _known;
     if (known == null && !_loadFailed) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
     final offered = _offered(known ?? const []);
     if (offered.isEmpty) {
@@ -395,7 +397,7 @@ class _MessageSearchSenderPickerState extends State<MessageSearchSenderPicker> {
         return _SenderPickerError(onRetry: () => unawaited(_load()));
       }
       if (_directory.isLoading) {
-        return const Center(child: CircularProgressIndicator());
+        return const DelayedProgressIndicator();
       }
       return _NoSenders(
         message: ofAllRooms

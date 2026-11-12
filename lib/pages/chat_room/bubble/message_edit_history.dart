@@ -112,48 +112,53 @@ class _MessageEditHistoryViewState extends State<_MessageEditHistoryView> {
         Flexible(
           child: FutureBuilder<MessageEditHistory>(
             future: _history,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return _MessageEditHistoryError(
-                  error: asHubException(snapshot.error!),
-                  onRetry: _retry,
-                );
-              }
-              final history = snapshot.data;
-              if (history == null) {
-                return const Padding(
-                  padding: EdgeInsets.all(32),
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              }
-              final pendingEdit = widget.pendingEdit;
-              final versions = [
-                if (pendingEdit != null)
-                  MessageVersion(
-                    eventId: pendingEdit.id,
-                    timestamp: pendingEdit.timestamp,
-                    body: pendingEdit.body,
-                    formattedBody: pendingEdit.formattedBody,
-                    isCurrent: true,
-                  ),
-                ...history.versions,
-              ];
-              return ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                itemCount: versions.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 12),
-                itemBuilder: (context, index) => _MessageVersionTile(
-                  version: versions[index],
-                  isPending: pendingEdit != null && index == 0,
-                  isOriginal: index == versions.length - 1,
-                  onMentionTap: widget.onMentionTap,
-                ),
-              );
-            },
+            builder: (context, snapshot) => LoadingTransition(
+              isLoading: !snapshot.hasData && !snapshot.hasError,
+              child: _buildHistory(snapshot),
+            ),
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildHistory(AsyncSnapshot<MessageEditHistory> snapshot) {
+    if (snapshot.hasError) {
+      return _MessageEditHistoryError(
+        error: asHubException(snapshot.error!),
+        onRetry: _retry,
+      );
+    }
+    final history = snapshot.data;
+    if (history == null) {
+      return const Padding(
+        padding: EdgeInsets.all(32),
+        child: DelayedProgressIndicator(),
+      );
+    }
+    final pendingEdit = widget.pendingEdit;
+    final versions = [
+      if (pendingEdit != null)
+        MessageVersion(
+          eventId: pendingEdit.id,
+          timestamp: pendingEdit.timestamp,
+          body: pendingEdit.body,
+          formattedBody: pendingEdit.formattedBody,
+          isCurrent: true,
+        ),
+      ...history.versions,
+    ];
+    return ListView.separated(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      itemCount: versions.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 12),
+      itemBuilder: (context, index) => _MessageVersionTile(
+        version: versions[index],
+        isPending: pendingEdit != null && index == 0,
+        isOriginal: index == versions.length - 1,
+        onMentionTap: widget.onMentionTap,
+      ),
     );
   }
 }

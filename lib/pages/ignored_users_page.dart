@@ -6,6 +6,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 
 /// Lists account-wide ignored Matrix users and allows restoring them.
@@ -116,13 +117,13 @@ class _IgnoredUsersPageState extends State<IgnoredUsersPage> {
           ),
         ],
       ),
-      body: _buildBody(context),
+      body: LoadingTransition(child: _buildBody(context)),
     );
   }
 
   Widget _buildBody(BuildContext context) {
     if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
+      return const DelayedProgressIndicator();
     }
 
     final error = _error;

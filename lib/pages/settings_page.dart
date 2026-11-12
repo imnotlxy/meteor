@@ -30,6 +30,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/theme/content_colors.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -1437,7 +1438,7 @@ class _AccentColorPalette extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(16),
       child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 150),
+        duration: Motion.of(context).short3,
         opacity: isEnabled ? 1 : 0.38,
         child: Wrap(
           spacing: 12,
@@ -1487,7 +1488,7 @@ class _AccentColorButton extends StatelessWidget {
           customBorder: const CircleBorder(),
           radius: 28,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 150),
+            duration: Motion.of(context).short3,
             width: 44,
             height: 44,
             decoration: ShapeDecoration(
