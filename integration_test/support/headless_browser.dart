@@ -60,6 +60,10 @@ class HeadlessBrowser extends UrlLauncherPlatform {
       return true;
     } on SocketException {
       return false;
+    } on OSError {
+      // A listener closing while the connection is made resets it, which
+      // dart:io throws bare.
+      return false;
     }
   }
 }
