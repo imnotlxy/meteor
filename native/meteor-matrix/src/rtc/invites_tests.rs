@@ -848,6 +848,19 @@ fn a_ring_whose_caller_left_since_does_not_wait_for_the_membership_it_rang_for()
 }
 
 #[test]
+fn a_ring_whose_caller_left_does_not_ring_again_for_a_join_not_decrypted_yet() {
+    let mut room = Room::rung();
+    room.members = members(&[]);
+    room.callers_left.insert(owned_event_id!("$ring"));
+    room.unreadable = BTreeSet::from([owned_user_id!("@alice:localhost")]);
+
+    assert_eq!(ringing_event(&room, 2_000), None);
+    let rung = room.rung_for(user_id!("@bob:localhost"), 2_000);
+    assert_eq!(rung.silenced(event_id!("$ring")), Some(Silence::CallerLeft));
+    assert!(rung.unresolved().is_empty());
+}
+
+#[test]
 fn a_ring_without_a_membership_rings_while_its_caller_is_in_the_call() {
     let mut room = Room::rung();
     let mut content = ring_content(1_000);

@@ -18,6 +18,7 @@ class CallBookTest {
         eventId: String? = "\$ring",
         video: Boolean = false,
         accountId: String? = "me",
+        expiresAtMillis: Long? = 90_000,
     ) = CallBook.Call(
         roomId = roomId,
         accountId = accountId,
@@ -27,7 +28,7 @@ class CallBookTest {
         direction = CallBook.Direction.INCOMING,
         phase = CallBook.Phase.RINGING,
         video = video,
-        expiresAtMillis = 90_000,
+        expiresAtMillis = expiresAtMillis,
     )
 
     private val room = CallBook.Key("me", "!room")
@@ -71,6 +72,28 @@ class CallBookTest {
         book.ring(call(eventId = "\$older"), claim("push"))
         assertNull(book.release(room, "\$older", claim("push")))
         assertEquals(CallBook.Phase.RINGING, book.release(room, "\$ring", claim("app"))?.phase)
+    }
+
+    @Test
+    fun aLaterRingOfTheRoomRingsOnPastTheEndOfTheEarlierOne() {
+        val book = CallBook<String>()
+        book.ring(call(eventId = "\$older", expiresAtMillis = 30_000), claim("app", 1))
+        assertFalse(book.ring(call(expiresAtMillis = 40_000), claim("app", 2)))
+        assertEquals("\$ring", book[room]?.eventId)
+        assertNull(book.ringStopped(room, "\$older"))
+        assertNull(book.release(room, "\$older", claim("app", 1)))
+        assertEquals(CallBook.Phase.RINGING, book[room]?.phase)
+        assertEquals("\$ring", book.release(room, "\$ring", claim("app", 2))?.eventId)
+    }
+
+    @Test
+    fun aRingDoesNotTakeOverACallAnsweredHere() {
+        val book = CallBook<String>()
+        book.ring(call(eventId = "\$older", expiresAtMillis = 30_000), claim("app", 1))
+        book.answer(call(eventId = "\$older"), "app")
+        assertFalse(book.ring(call(expiresAtMillis = 40_000), claim("app", 2)))
+        assertEquals(CallBook.Phase.ANSWERING, book[room]?.phase)
+        assertEquals("\$older", book[room]?.eventId)
     }
 
     @Test

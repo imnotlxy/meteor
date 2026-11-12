@@ -422,7 +422,13 @@ impl Rung<'_> {
     /// `None` when the caller is not in the call at all.
     fn caller_still_calls_as(&self, event: &NotificationEvent) -> Option<CallerJoin> {
         if self.unreadable.contains(&event.sender) {
-            return Some(CallerJoin::Same);
+            // A caller seen to leave since the ring is back with whatever
+            // cannot be read yet, which the notification never rang for.
+            return Some(if self.callers_left.contains(&event.event_id) {
+                CallerJoin::Another
+            } else {
+                CallerJoin::Same
+            });
         }
         let callers: Vec<&CallMember> = self
             .members

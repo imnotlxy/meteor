@@ -69,6 +69,9 @@ object Calls : TelecomEvents {
     private var shownInService: CallBook.Call? = null
     private var lastPrimary: CallBook.Call? = null
 
+    /** Those of the call last told of, which [lastPrimary] is shown with once its own are forgotten. */
+    private var lastLabels: CallLabels? = null
+
     /** The screen share the service holds the screen for, and what watches its capture. */
     private val shares = ShareRounds<CallEngine>(UUID.randomUUID().toString())
     private var captureWatch: CaptureWatch? = null
@@ -113,11 +116,13 @@ object Calls : TelecomEvents {
 
     /** Returns whether [call] rings anew, rather than again. */
     fun ring(call: CallBook.Call, labels: CallLabels?, avatarPath: String?, claim: RingClaim): Boolean {
-        if (!book.ring(call, claim)) return false
+        val rang = book[call.key]
+        val anew = book.ring(call, claim)
+        if (!anew && book[call.key] == rang) return false
         remember(call.key, labels, avatarPath)
-        startTelecom(call, CallAttributesCompat.DIRECTION_INCOMING)
+        if (anew) startTelecom(call, CallAttributesCompat.DIRECTION_INCOMING)
         refresh()
-        return true
+        return anew
     }
 
     /** Whether Telecom took the call, and with it its audio. */
@@ -411,7 +416,10 @@ object Calls : TelecomEvents {
     // Bookkeeping.
 
     private fun remember(key: CallKey, callLabels: CallLabels?, avatarPath: String?) {
-        callLabels?.let { labels[key] = it }
+        callLabels?.let {
+            labels[key] = it
+            lastLabels = it
+        }
         avatarPath?.let { avatars[key] = it }
     }
 
@@ -434,7 +442,7 @@ object Calls : TelecomEvents {
     }
 
     private fun labelsOf(call: CallBook.Call): CallLabels =
-        labels[call.key] ?: labels.values.lastOrNull() ?: CallLabels("", "", "", "", "", "", "", "", "", "")
+        labels[call.key] ?: lastLabels ?: CallLabels("", "", "", "", "", "", "", "", "", "")
 
     private fun startTelecom(call: CallBook.Call, direction: Int): TelecomCall? {
         val manager = telecomManager ?: return null

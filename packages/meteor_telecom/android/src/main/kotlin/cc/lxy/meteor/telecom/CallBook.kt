@@ -64,15 +64,26 @@ class CallBook<E> {
     /**
      * Whether [call] is new, rather than a ring of a call the book has. The
      * claim holds it either way while the call still rings for that event.
+     *
+     * A ring that outlasts the one the book has is of a later notification,
+     * as the caller who hung up and calls again sends: the call rings on for
+     * it, and what happens to the earlier ring no longer ends it.
      */
     fun ring(call: Call, claim: Claim<E>): Boolean {
         val known = entries[call.key]
+        val ringing = call.copy(direction = Direction.INCOMING, phase = Phase.RINGING)
         if (known == null) {
-            val ringing = call.copy(direction = Direction.INCOMING, phase = Phase.RINGING)
             entries[call.key] = Entry(ringing, linkedSetOf(claim), owner = null)
             return true
         }
-        if (known.call.phase == Phase.RINGING && known.call.eventId == call.eventId) known.claims += claim
+        if (known.call.phase != Phase.RINGING) return false
+        if (known.call.eventId == call.eventId) {
+            known.claims += claim
+        } else if (ringing.outlasts(known.call)) {
+            known.call = ringing
+            known.claims.clear()
+            known.claims += claim
+        }
         return false
     }
 
@@ -156,6 +167,11 @@ class CallBook<E> {
     fun holderOf(key: Key): E? {
         val entry = entries[key] ?: return null
         return entry.owner ?: entry.claims.firstOrNull()?.engine
+    }
+
+    private fun Call.outlasts(other: Call): Boolean {
+        val until = expiresAtMillis ?: return false
+        return other.expiresAtMillis?.let { until > it } ?: false
     }
 
     private fun Entry<E>.rings(eventId: String) = call.phase == Phase.RINGING && call.eventId == eventId
