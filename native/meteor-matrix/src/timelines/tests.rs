@@ -7,6 +7,7 @@ mod edit_history;
 mod event_source;
 mod facts;
 mod gaps;
+mod global_search;
 mod ignoring;
 mod lookups;
 mod media_page;

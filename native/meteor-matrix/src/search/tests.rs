@@ -7,6 +7,7 @@ mod criteria;
 mod indexing;
 mod lifecycle;
 mod progress_fixture;
+mod rooms;
 
 use super::indexer::AccountSearchIndex;
 use super::source::{

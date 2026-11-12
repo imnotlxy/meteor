@@ -116,6 +116,29 @@ pub struct MessageSearchPage {
     pub searched_index: bool,
 }
 
+/// A message a search of all rooms found, and the room it is in.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalMessageSearchResult {
+    pub room_id: String,
+    pub message: ChatMessageData,
+}
+
+/// One page of a message search of all rooms, newest first.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalMessageSearchPage {
+    pub results: Vec<GlobalMessageSearchResult>,
+    /// Asks for the next page; `None` once the search has ended.
+    pub cursor: Option<String>,
+    /// Whether the rooms without encryption were searched in what this device
+    /// holds of them rather than on the homeserver.
+    pub searched_stored_messages: bool,
+    /// Whether there are encrypted rooms this search could not look into:
+    /// their index is out of use, or cannot look for a term such as this.
+    pub skipped_encrypted_rooms: bool,
+}
+
 /// A warning about the authenticity of a message in an encrypted room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

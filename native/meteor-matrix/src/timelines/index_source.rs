@@ -92,7 +92,7 @@ fn with_edit(
 }
 
 /// The edits of the message that stand, decrypted or not.
-fn standing_edits(
+pub(super) fn standing_edits(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
     message: &StoredEvent,

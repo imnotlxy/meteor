@@ -36,6 +36,7 @@
 use super::inbox::IndexInbox;
 use super::index::{
     HitPosition, IndexChange, IndexHit, IndexProgress, InterruptedRead, MessageIndex, ReadPosition,
+    RoomHit,
 };
 use super::source::{
     ChunkContent, EventEffect, IndexSource, MessageState, SourceError, SourceEvent, SourcePage,
@@ -656,6 +657,22 @@ impl AccountSearchIndex {
         let room_id = room_id.to_string();
         let hits = tokio::task::spawn_blocking(move || {
             index.search(&room_id, &groups, position.as_ref(), limit)
+        })
+        .await??;
+        Ok(hits)
+    }
+
+    /// See [`MessageIndex::search_rooms`].
+    pub(super) async fn search_rooms(
+        &self,
+        room_ids: Arc<Vec<String>>,
+        groups: Arc<Vec<Vec<String>>>,
+        position: Option<HitPosition>,
+        limit: usize,
+    ) -> Result<Vec<RoomHit>, IndexingError> {
+        let index = self.index.clone();
+        let hits = tokio::task::spawn_blocking(move || {
+            index.search_rooms(&room_ids, &groups, position.as_ref(), limit)
         })
         .await??;
         Ok(hits)

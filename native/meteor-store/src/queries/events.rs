@@ -66,6 +66,14 @@ pub(crate) fn related_events_sql() -> String {
     )
 }
 
+pub(crate) fn messages_newest_first_sql() -> String {
+    format!(
+        "SELECT {EVENT_COLUMNS} FROM events
+         WHERE type = 'm.room.message' AND (ts, event_id) < (?1, ?2)
+         ORDER BY ts DESC, event_id DESC LIMIT ?3"
+    )
+}
+
 /// Whoever stores a redaction event is the one to rewrite its target's row, so
 /// the row alone doesn't tell.
 const IS_REDACTED: &str = "(redacted OR EXISTS (
@@ -213,6 +221,25 @@ impl ReadTx<'_> {
             ],
             |row| Ok((row.get(POSITION_COLUMN)?, stored_event(row)?)),
         )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// At most `limit` events of every room that came as readable messages,
+    /// newest first and then by ID, from the one after `after` on. Edits are
+    /// among them, and so is what was redacted since.
+    pub fn messages_newest_first(
+        &self,
+        after: Option<(MilliSecondsSinceUnixEpoch, &EventId)>,
+        limit: u32,
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached(&messages_newest_first_sql())?;
+        let (ts, event_id) = match after {
+            Some((ts, event_id)) => (stored_timestamp(ts), event_id.as_str()),
+            None => (i64::MAX, ""),
+        };
+        let rows = statement.query_map(params![ts, event_id, limit], stored_event)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

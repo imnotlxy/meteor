@@ -2,7 +2,10 @@
 
 use super::{
     chunks::{EVENT_POSITION_SQL, gap_with_token_sql, last_chunk_sql},
-    events::{events_missing_session_sql, related_events_sql, thread_events_sql},
+    events::{
+        events_missing_session_sql, messages_newest_first_sql, related_events_sql,
+        thread_events_sql,
+    },
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
@@ -1424,6 +1427,7 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
         (events_missing_session_sql(), "events_utd"),
         (related_events_sql(), "events_rel"),
         (thread_events_sql(), "events_thread"),
+        (messages_newest_first_sql(), "events_messages_by_time"),
         (EVENT_POSITION_SQL.to_owned(), "chunk_events_event"),
         (last_chunk_sql(), "chunks_tail"),
         (gap_with_token_sql(), "chunks_gap"),
@@ -1439,6 +1443,59 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
         let plan: String = statement.query_row(params_from_iter(unbound), |row| row.get(3))?;
         assert!(plan.contains(index), "{query}: {plan}");
     }
+    Ok(())
+}
+
+fn message_at(
+    room_id: &RoomId,
+    id: &str,
+    ts: u32,
+) -> Result<StoredEvent, Box<dyn std::error::Error>> {
+    Ok(StoredEvent {
+        ts: MilliSecondsSinceUnixEpoch(UInt::from(ts)),
+        event_type: TimelineEventType::RoomMessage,
+        raw: raw(r#"{"type":"m.room.message"}"#)?,
+        ..event(room_id, id)?
+    })
+}
+
+#[tokio::test]
+async fn the_messages_of_all_rooms_come_newest_first_a_page_at_a_time() -> TestResult {
+    let fixture = fixture().await?;
+    let (here, there) = (room_id!("!here:server"), room_id!("!there:server"));
+    let stored = [
+        message_at(here, "$oldest", 10)?,
+        message_at(there, "$b", 20)?,
+        message_at(here, "$a", 20)?,
+        message_at(there, "$newest", 30)?,
+        StoredEvent {
+            ts: MilliSecondsSinceUnixEpoch(UInt::from(25_u32)),
+            ..event(here, "$encrypted")?
+        },
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| stored.iter().try_for_each(|event| tx.put_event(event)))
+        .await?;
+
+    let ids = |events: &[StoredEvent]| -> Vec<String> {
+        events
+            .iter()
+            .map(|event| event.event_id.to_string())
+            .collect()
+    };
+    let first = fixture
+        .store
+        .read(|tx| tx.messages_newest_first(None, 2))
+        .await?;
+    assert_eq!(ids(&first), ["$newest", "$b"]);
+    let last = first.last().ok_or("the page is empty")?.clone();
+    let rest = fixture
+        .store
+        .read(move |tx| tx.messages_newest_first(Some((last.ts, &last.event_id)), 5))
+        .await?;
+    assert_eq!(ids(&rest), ["$a", "$oldest"]);
+    assert_eq!(rest[0].room_id, here);
     Ok(())
 }
 

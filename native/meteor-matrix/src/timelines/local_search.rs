@@ -12,8 +12,8 @@ use crate::search::MessageSearchCriteria;
 use meteor_dto::{ChatMessageData, HubError, HubResult};
 use meteor_store::StoredEvent;
 use meteor_timeline::project::search_result_to_chat_message;
-use ruma::{EventId, OwnedUserId, RoomId, events::relation::RelationType};
-use std::collections::{BTreeMap, BTreeSet};
+use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, events::relation::RelationType};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tokio_util::sync::CancellationToken;
 
 const BACKFILL_BATCH: usize = 100;
@@ -201,7 +201,7 @@ impl Timelines {
             .map_err(store_error)?;
         Ok(HitLoader {
             ignored,
-            senders: SenderProfiles::default(),
+            senders: HashMap::new(),
         })
     }
 
@@ -241,8 +241,9 @@ impl Timelines {
 
 /// See [`Timelines::hit_loader`].
 pub(crate) struct HitLoader {
-    ignored: BTreeSet<OwnedUserId>,
-    senders: SenderProfiles,
+    pub(super) ignored: BTreeSet<OwnedUserId>,
+    /// By room, as a name is the one its bearer has there.
+    pub(super) senders: HashMap<OwnedRoomId, SenderProfiles>,
 }
 
 impl HitLoader {
@@ -254,6 +255,26 @@ impl HitLoader {
         room_id: &RoomId,
         event_id: &EventId,
     ) -> Option<ChatMessageData> {
+        let (mut message, sender) = self.load_unnamed(timelines, room_id, event_id).await?;
+        let (name, avatar_url) = self
+            .senders
+            .entry(room_id.to_owned())
+            .or_default()
+            .resolve(timelines, room_id, &sender, &BTreeMap::new())
+            .await;
+        message.sender_name = name;
+        message.sender_avatar_url = avatar_url;
+        Some(message)
+    }
+
+    /// [`Self::load`] without the name and avatar of the sender, which is
+    /// handed back for whoever finds them.
+    pub(crate) async fn load_unnamed(
+        &self,
+        timelines: &Timelines,
+        room_id: &RoomId,
+        event_id: &EventId,
+    ) -> Option<(ChatMessageData, OwnedUserId)> {
         timelines.fetch_event_if_missing(room_id, event_id).await;
         let (message, edits) = timelines.stored_with_edits(room_id, event_id).await?;
         if is_undecrypted(&message) || self.ignored.contains(&message.sender) {
@@ -261,10 +282,8 @@ impl HitLoader {
         }
         let rules = timelines.inner.rooms.rules();
         let latest = latest_version(&rules, &message, &edits)?;
-        let (name, avatar_url) = self
-            .senders
-            .resolve(timelines, room_id, &message.sender, &BTreeMap::new())
-            .await;
-        search_result_to_chat_message(&latest, name, avatar_url, &timelines.inner.own_user_id)
+        let own_user_id = &timelines.inner.own_user_id;
+        let unnamed = search_result_to_chat_message(&latest, String::new(), None, own_user_id)?;
+        Some((unnamed, message.sender))
     }
 }

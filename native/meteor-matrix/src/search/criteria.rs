@@ -69,8 +69,12 @@ impl MessageSearchCriteria {
     /// Whether `message` is older than the date range. The timeline is in
     /// time order, so everything before it is too.
     pub(crate) fn precedes_date_range(&self, message: &ChatMessageData) -> bool {
-        self.from_millis
-            .is_some_and(|from| message.timestamp_millis < from)
+        self.starts_after(message.timestamp_millis)
+    }
+
+    /// Whether the date range leaves out whatever is as old as this.
+    pub(crate) fn starts_after(&self, timestamp_millis: i64) -> bool {
+        self.from_millis.is_some_and(|from| timestamp_millis < from)
     }
 }
 

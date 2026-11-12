@@ -5,12 +5,13 @@ use super::analyzer::MessageTokenizer;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Bound,
     path::Path,
 };
 use tantivy::{
-    DocAddress, Index, IndexReader, IndexWriter, Order, ReloadPolicy, TantivyDocument, Term,
+    DocAddress, DocSet, Index, IndexReader, IndexWriter, Order, ReloadPolicy, Searcher,
+    TantivyDocument, Term,
     collector::TopDocs,
     directory::{Directory, MmapDirectory},
     indexer::IndexWriterOptions,
@@ -202,6 +203,13 @@ pub(super) struct IndexHit {
     pub(super) timestamp: i64,
 }
 
+/// A result of a search of several rooms, and the room it is in.
+#[derive(Debug, PartialEq)]
+pub(super) struct RoomHit {
+    pub(super) room_id: String,
+    pub(super) hit: IndexHit,
+}
+
 /// Where a search goes on: at this time, past the results already handed out.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub(super) struct HitPosition {
@@ -356,9 +364,13 @@ impl MessageIndex {
         ])
     }
 
+    fn room_term(&self, room_id: &str) -> Term {
+        Term::from_field_text(self.fields.room_id, room_id)
+    }
+
     fn room_query(&self, room_id: &str) -> Box<dyn Query> {
         Box::new(TermQuery::new(
-            Term::from_field_text(self.fields.room_id, room_id),
+            self.room_term(room_id),
             IndexRecordOption::Basic,
         ))
     }
@@ -437,11 +449,48 @@ impl MessageIndex {
         position: Option<&HitPosition>,
         limit: usize,
     ) -> tantivy::Result<Vec<IndexHit>> {
-        let query = self.query(room_id, groups, position);
-        let seen = position.map_or(0, |position| position.seen_at_timestamp.len());
+        let query = self.query(self.room_query(room_id), groups, position);
+        let found = self.newest(&self.reader.searcher(), &query, position, limit)?;
+        Ok(found.into_iter().map(|(_, hit)| hit).collect())
+    }
+
+    /// The newest `limit` messages of any of the rooms that have all of
+    /// `groups`, from `position` on, in one query whatever the number of
+    /// rooms.
+    pub(super) fn search_rooms(
+        &self,
+        room_ids: &[String],
+        groups: &[Vec<String>],
+        position: Option<&HitPosition>,
+        limit: usize,
+    ) -> tantivy::Result<Vec<RoomHit>> {
+        let rooms = room_ids.iter().map(|room_id| self.room_term(room_id));
+        let query = self.query(Box::new(TermSetQuery::new(rooms)), groups, position);
         let searcher = self.reader.searcher();
+        let found = self.newest(&searcher, &query, position, limit)?;
+        let addresses: Vec<DocAddress> = found.iter().map(|(address, _)| *address).collect();
+        let mut rooms = self.rooms_of(&searcher, room_ids, &addresses)?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(address, hit)| {
+                Some(RoomHit {
+                    room_id: rooms.remove(&address)?,
+                    hit,
+                })
+            })
+            .collect())
+    }
+
+    fn newest(
+        &self,
+        searcher: &Searcher,
+        query: &BooleanQuery,
+        position: Option<&HitPosition>,
+        limit: usize,
+    ) -> tantivy::Result<Vec<(DocAddress, IndexHit)>> {
+        let seen = position.map_or(0, |position| position.seen_at_timestamp.len());
         let found: Vec<(Option<i64>, DocAddress)> = searcher.search(
-            &query,
+            query,
             &TopDocs::with_limit(limit + seen)
                 .order_by_fast_field::<i64>(TIMESTAMP_FIELD, Order::Desc),
         )?;
@@ -459,24 +508,65 @@ impl MessageIndex {
                 position.timestamp == timestamp && position.seen_at_timestamp.contains(&event_id)
             });
             if !was_seen {
-                hits.push(IndexHit {
+                let hit = IndexHit {
                     event_id,
                     timestamp,
-                });
+                };
+                hits.push((address, hit));
             }
         }
         hits.truncate(limit);
         Ok(hits)
     }
 
+    /// Which of the rooms each document is in. A document does not store its
+    /// room, so this asks each room's postings for the documents instead,
+    /// which takes one pass over them per room and segment.
+    fn rooms_of(
+        &self,
+        searcher: &Searcher,
+        room_ids: &[String],
+        addresses: &[DocAddress],
+    ) -> tantivy::Result<HashMap<DocAddress, String>> {
+        let mut by_segment: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for address in addresses {
+            by_segment
+                .entry(address.segment_ord)
+                .or_default()
+                .push(address.doc_id);
+        }
+        let mut rooms = HashMap::with_capacity(addresses.len());
+        for (segment_ord, mut documents) in by_segment {
+            documents.sort_unstable();
+            let postings = searcher
+                .segment_reader(segment_ord)
+                .inverted_index(self.fields.room_id)?;
+            for room_id in room_ids {
+                if rooms.len() == addresses.len() {
+                    return Ok(rooms);
+                }
+                let term = self.room_term(room_id);
+                let Some(mut of_room) = postings.read_postings(&term, IndexRecordOption::Basic)?
+                else {
+                    continue;
+                };
+                for doc_id in &documents {
+                    if of_room.doc() <= *doc_id && of_room.seek(*doc_id) == *doc_id {
+                        rooms.insert(DocAddress::new(segment_ord, *doc_id), room_id.clone());
+                    }
+                }
+            }
+        }
+        Ok(rooms)
+    }
+
     fn query(
         &self,
-        room_id: &str,
+        rooms: Box<dyn Query>,
         groups: &[Vec<String>],
         position: Option<&HitPosition>,
     ) -> BooleanQuery {
-        let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-            vec![(Occur::Must, self.room_query(room_id))];
+        let mut clauses: Vec<(Occur, Box<dyn Query>)> = vec![(Occur::Must, rooms)];
         for group in groups {
             clauses.push((Occur::Must, self.group_query(group)));
         }

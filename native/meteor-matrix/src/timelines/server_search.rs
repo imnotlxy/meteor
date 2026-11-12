@@ -145,12 +145,29 @@ impl Timelines {
 }
 
 fn search_request(request: ServerSearchRequest) -> Request {
+    search_request_of(
+        Some(vec![request.room_id]),
+        request.query,
+        request.senders,
+        request.limit,
+        request.next_batch,
+    )
+}
+
+/// Without `rooms` the server searches every room the user is in.
+pub(super) fn search_request_of(
+    rooms: Option<Vec<OwnedRoomId>>,
+    query: String,
+    senders: Vec<OwnedUserId>,
+    limit: u32,
+    next_batch: Option<String>,
+) -> Request {
     let mut filter = RoomEventFilter::default();
-    filter.rooms = Some(vec![request.room_id]);
+    filter.rooms = rooms;
     filter.types = Some(vec!["m.room.message".to_owned()]);
-    filter.limit = Some(UInt::from(request.limit.clamp(1, 50)));
-    if !request.senders.is_empty() {
-        filter.senders = Some(request.senders);
+    filter.limit = Some(UInt::from(limit.clamp(1, 50)));
+    if !senders.is_empty() {
+        filter.senders = Some(senders);
     }
 
     // No surrounding events, only the senders' profiles.
@@ -159,7 +176,7 @@ fn search_request(request: ServerSearchRequest) -> Request {
     event_context.after_limit = UInt::MIN;
     event_context.include_profile = true;
 
-    let mut criteria = Criteria::new(request.query);
+    let mut criteria = Criteria::new(query);
     criteria.keys = Some(vec![SearchKeys::ContentBody]);
     criteria.filter = filter;
     criteria.order_by = Some(OrderBy::Recent);
@@ -168,7 +185,7 @@ fn search_request(request: ServerSearchRequest) -> Request {
     let mut categories = Categories::new();
     categories.room_events = Some(criteria);
     let mut search = Request::new(categories);
-    search.next_batch = request.next_batch;
+    search.next_batch = next_batch;
     search
 }
 

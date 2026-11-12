@@ -7,6 +7,7 @@
 mod analyzer;
 mod backfill;
 mod criteria;
+mod global;
 mod inbox;
 mod index;
 mod indexer;
@@ -18,6 +19,7 @@ mod tests;
 mod turns;
 
 pub(crate) use criteria::MessageSearchCriteria;
+pub use global::GlobalMessageSearchRequest;
 pub(crate) use inbox::IndexInbox;
 pub(crate) use source::{
     ChunkContent, EncryptedRoom, EventEffect, IndexSource, MessageState, SourceChunk, SourceError,
@@ -90,6 +92,7 @@ pub struct Search {
     /// One search per room: the search page only shows its latest request, so
     /// a new one supersedes whatever is still going on.
     searches: Mutex<RoomSearches>,
+    global: Mutex<Option<global::GlobalRun>>,
     next_search_id: AtomicU64,
 }
 
@@ -129,6 +132,7 @@ impl Search {
             opened_index: OpenedIndex::default(),
             tasks: account.tasks().clone(),
             searches: Mutex::default(),
+            global: Mutex::default(),
             next_search_id: AtomicU64::new(0),
         }
     }
@@ -368,6 +372,7 @@ impl Search {
         for (_, cancel) in self.locked_searches().values() {
             cancel.cancel();
         }
+        self.cancel_global();
         close_opened(&self.opened_index).await;
     }
 }

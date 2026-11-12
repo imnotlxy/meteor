@@ -9,6 +9,7 @@ mod decrypt;
 mod edit_history;
 mod event_source;
 mod focused;
+mod global_search;
 mod index_source;
 #[cfg(test)]
 mod live_tests;
@@ -55,6 +56,9 @@ use decrypt::LackingKeys;
 pub(crate) use decrypt::decrypt_event;
 pub use decrypt::run;
 pub use focused::FocusedOpening;
+pub(crate) use global_search::{
+    AllRoomsSearchPage, AllRoomsSearchRequest, FoundInRoom, StoredPosition,
+};
 pub(crate) use local_search::{HitLoader, WindowSearch};
 pub(crate) use room::RoomChange;
 use room::RoomCore;
