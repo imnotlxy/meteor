@@ -47,19 +47,17 @@ void main() {
     expect(Motion.inPlace, Easing.standard);
   });
 
+  test('loops keep the pace they had', () {
+    expect(Motion.ellipsisLoop, const Duration(milliseconds: 1200));
+    expect(Motion.ringingLoop, const Duration(milliseconds: 2200));
+  });
+
   testWidgets('every step takes no time under reduced motion', (tester) async {
     final motion = await _motion(tester, reduced: true);
 
     expect(motion.isReduced, isTrue);
     expect(_steps(motion), everyElement(Duration.zero));
   });
-
-  // These run for as long as they show and hold still under reduced motion
-  // on their own.
-  const loopingAnimations = {
-    'lib/pages/call/call_widgets.dart',
-    'lib/widgets/animated_ellipsis.dart',
-  };
 
   test('animations take their duration from the motion scale', () {
     final hardcodedDuration = RegExp(
@@ -70,7 +68,6 @@ void main() {
       for (final file in Directory('lib').listSync(recursive: true))
         if (file is File &&
             file.path.endsWith('.dart') &&
-            !loopingAnimations.contains(file.path) &&
             hardcodedDuration.hasMatch(file.readAsStringSync()))
           file.path,
     ];

@@ -39,10 +39,8 @@ class CallAvatar extends StatefulWidget {
 
 class _CallAvatarState extends State<CallAvatar>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 2200),
-  );
+  // Made only once the rings move, so a still avatar never has a ticker.
+  AnimationController? _pulse;
 
   @override
   void didChangeDependencies() {
@@ -57,11 +55,15 @@ class _CallAvatarState extends State<CallAvatar>
   }
 
   void _followPulsing() {
-    final animate = widget.pulsing && !MediaQuery.disableAnimationsOf(context);
-    if (animate && !_pulse.isAnimating) {
-      unawaited(_pulse.repeat());
-    } else if (!animate && _pulse.isAnimating) {
-      _pulse
+    final animate = widget.pulsing && !Motion.of(context).isReduced;
+    if (animate) {
+      final pulse = _pulse ??= AnimationController(
+        vsync: this,
+        duration: Motion.ringingLoop,
+      );
+      if (!pulse.isAnimating) unawaited(pulse.repeat());
+    } else if (_pulse case final pulse? when pulse.isAnimating) {
+      pulse
         ..stop()
         ..value = 0;
     }
@@ -69,7 +71,7 @@ class _CallAvatarState extends State<CallAvatar>
 
   @override
   void dispose() {
-    _pulse.dispose();
+    _pulse?.dispose();
     super.dispose();
   }
 
@@ -98,7 +100,7 @@ class _CallAvatarState extends State<CallAvatar>
     if (!widget.pulsing) return avatar;
     return CustomPaint(
       painter: _PulsePainter(
-        progress: _pulse,
+        progress: _pulse ?? kAlwaysDismissedAnimation,
         color: colorScheme.primaryContainer,
         radius: widget.radius,
       ),
@@ -135,7 +137,9 @@ class _PulsePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_PulsePainter oldDelegate) =>
-      color != oldDelegate.color || radius != oldDelegate.radius;
+      progress != oldDelegate.progress ||
+      color != oldDelegate.color ||
+      radius != oldDelegate.radius;
 }
 
 /// A round call control with its label under it; the label takes taps too.
