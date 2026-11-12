@@ -6,9 +6,9 @@
 //! HTML's text through [`formatted_plain_text`]. Media spoilers are not
 //! modelled by ruma, so their flags are read from the raw event JSON.
 
-use crate::text::trimmed_non_empty;
+use crate::{html_budget, text::trimmed_non_empty};
 use ruma::{
-    html::{Html, NodeData, NodeRef},
+    html::{NodeData, NodeRef},
     serde::Raw,
 };
 use serde_json::Value;
@@ -68,22 +68,28 @@ pub fn spoiler_fallback(reason: Option<&str>) -> String {
 
 /// The text `formatted_html` shows, without its reply fallback and with every
 /// spoiler replaced by its fallback. Previews prefer it to `body`, which
-/// clients fill with the Markdown source the HTML was rendered from.
-pub fn formatted_plain_text(formatted_html: &str) -> String {
-    SpoilerSafeText::of_html(formatted_html)
-        .output
-        .trim()
-        .to_owned()
+/// clients fill with the Markdown source the HTML was rendered from. `None`
+/// for HTML over the [`html_budget`], which is not shown anywhere.
+pub fn formatted_plain_text(formatted_html: &str) -> Option<String> {
+    Some(
+        SpoilerSafeText::of_html(formatted_html)?
+            .output
+            .trim()
+            .to_owned(),
+    )
 }
 
 /// Returns `body` unless it repeats text that `formatted_html` hides in a
 /// spoiler; such non-compliant bodies are rebuilt from the HTML with every
-/// spoiler replaced by its fallback.
+/// spoiler replaced by its fallback. HTML over the [`html_budget`] is not
+/// shown, so it hides nothing that `body` could repeat.
 pub fn spoiler_safe_body(body: &str, formatted_html: Option<&str>) -> String {
     let Some(html) = formatted_html.filter(|html| html.contains("data-mx-spoiler")) else {
         return body.to_owned();
     };
-    let text = SpoilerSafeText::of_html(html);
+    let Some(text) = SpoilerSafeText::of_html(html) else {
+        return body.to_owned();
+    };
     let leaks_spoiler = text
         .spoiled_texts
         .iter()
@@ -102,12 +108,12 @@ struct SpoilerSafeText {
 }
 
 impl SpoilerSafeText {
-    fn of_html(html: &str) -> Self {
+    fn of_html(html: &str) -> Option<Self> {
         let mut text = Self::default();
-        for child in Html::parse(html).children() {
+        for child in html_budget::parse(html)?.children() {
             text.visit(&child);
         }
-        text
+        Some(text)
     }
 
     fn visit(&mut self, node: &NodeRef) {
@@ -289,6 +295,17 @@ mod tests {
             spoiler_safe_body(body, Some(html)),
             "[Spoiler for x] b [Spoiler]"
         );
+    }
+
+    #[test]
+    fn html_over_budget_has_no_text_and_leaves_the_body() {
+        let html = format!(
+            "{}<span data-mx-spoiler>secret</span>",
+            "<div>".repeat(html_budget::MAX_DEPTH + 1)
+        );
+
+        assert_eq!(formatted_plain_text(&html), None);
+        assert_eq!(spoiler_safe_body("secret", Some(&html)), "secret");
     }
 
     #[test]

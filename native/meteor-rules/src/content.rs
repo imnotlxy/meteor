@@ -335,7 +335,7 @@ fn shown_html(formatted: Option<&FormattedBody>, hints: &MediaPreviewHints) -> O
     };
     formatted
         .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-        .map(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
+        .and_then(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
 }
 
 fn shown_plain_text<'a>(body: &'a str, hints: &MediaPreviewHints) -> &'a str {
@@ -349,7 +349,7 @@ fn shown_plain_text<'a>(body: &'a str, hints: &MediaPreviewHints) -> &'a str {
 /// The text of the HTML when there is any, so that formatting, which `body`
 /// may still spell out in Markdown, never shows.
 fn preview_plain_text(body: &str, html: Option<&str>) -> String {
-    html.map(formatted_plain_text)
+    html.and_then(formatted_plain_text)
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| body.to_owned())
 }

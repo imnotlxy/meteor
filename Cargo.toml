@@ -12,6 +12,8 @@ members = ["native/*", "packages/meteor_files/rust", "packages/meteor_gstreamer/
 # the crypto store's compatibility tests hold it against, for `libsqlite3-sys`
 # to link once. `matrix-sdk-base` and `matrix-sdk-sqlite` are for tests alone.
 [workspace.dependencies]
+# The version `ruma-html` builds its tree with, whose sink `meteor-rules` wraps.
+html5ever = "0.39.0"
 matrix-sdk-base = { version = "0.19.1", default-features = false }
 matrix-sdk-common = { version = "0.19.1", default-features = false }
 matrix-sdk-crypto = { version = "0.19.1", default-features = false, features = ["automatic-room-key-forwarding", "experimental-push-secrets", "qrcode"] }

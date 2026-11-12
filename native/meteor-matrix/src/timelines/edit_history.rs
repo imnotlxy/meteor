@@ -280,7 +280,7 @@ fn version(
         body: body.to_owned(),
         formatted_body: formatted
             .filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html")
-            .map(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
+            .and_then(|formatted| sanitized_message_html(&formatted.body, reply_fallback))
             .filter(|html| !is_plain_text_html(html, body)),
         is_unable_to_decrypt: false,
         is_current: false,

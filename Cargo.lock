@@ -2669,6 +2669,7 @@ dependencies = [
 name = "meteor-rules"
 version = "0.1.0"
 dependencies = [
+ "html5ever",
  "meteor-dto",
  "meteor-sync",
  "ruma",

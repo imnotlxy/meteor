@@ -371,6 +371,53 @@ fn messages_of_unknown_types_show_their_body_and_html() {
     assert_eq!(message.content_kind, Some(MessageContentKind::Text));
 }
 
+/// 13 000 levels of nesting fit into an event, and each is a level of
+/// recursion for whoever sanitizes, reads or drops the tree.
+fn html_nested_as_deep_as_an_event_holds() -> String {
+    "<blockquote>".repeat(13_000)
+}
+
+#[test]
+fn a_message_nested_too_deep_shows_and_previews_its_plain_body() {
+    let message = shown(json!({
+        "msgtype": "m.text",
+        "body": "plain",
+        "format": "org.matrix.custom.html",
+        "formatted_body": html_nested_as_deep_as_an_event_holds(),
+    }));
+    assert_eq!(message.body, "plain");
+    assert_eq!(message.formatted_body, None);
+    assert_eq!(preview_text(&message), "plain");
+}
+
+#[test]
+fn a_message_of_an_unknown_type_nested_too_deep_shows_its_plain_body() {
+    let message = shown(json!({
+        "msgtype": "org.example.weather",
+        "body": "Sunny",
+        "format": "org.matrix.custom.html",
+        "formatted_body": html_nested_as_deep_as_an_event_holds(),
+    }));
+    assert_eq!(message.body, "Sunny");
+    assert_eq!(message.formatted_body, None);
+    assert_eq!(preview_text(&message), "Sunny");
+}
+
+#[test]
+fn a_search_result_nested_too_deep_shows_its_plain_body() {
+    let result = found(json!({
+        "msgtype": "m.text",
+        "body": "plain",
+        "format": "org.matrix.custom.html",
+        "formatted_body": format!(
+            "{}<span data-mx-spoiler>x</span>",
+            html_nested_as_deep_as_an_event_holds()
+        ),
+    }));
+    assert_eq!(result.body, "plain");
+    assert_eq!(preview_text(&result), "plain");
+}
+
 fn preview_text(message: &ChatMessageData) -> String {
     match &message.preview {
         MessagePreviewData::Text { body, .. } => body.clone(),

@@ -1058,6 +1058,32 @@ void richHtmlTests() {
       expect(leftOf(tester, 'inner'), greaterThan(leftOf(tester, 'middle')));
     });
 
+    testWidgets('lay out as deep as the budget allows', (tester) async {
+      String nested(int depth) =>
+          '${'<blockquote>' * depth}innermost${'</blockquote>' * depth}';
+
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: nested(100),
+      );
+      expect(_richText('innermost'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('show only their text when nested past the budget', (
+      tester,
+    ) async {
+      await _pumpMessageText(
+        tester,
+        text: 'fallback',
+        formattedText: 'before ${'<blockquote>' * 5000}innermost',
+      );
+
+      expect(_richText('before innermost'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     test('ignore quotes inside the reply fallback', () {
       // Only the dropped fallback nests quotes, so the message stays a single
       // paragraph.

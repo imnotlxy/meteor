@@ -7,6 +7,7 @@ edition = "2024"
 workspace = true
 
 [dependencies]
+html5ever = { workspace = true }
 meteor-dto = { path = "../meteor-dto" }
 meteor-sync = { path = "../meteor-sync" }
 ruma = { workspace = true }

@@ -3,18 +3,19 @@
 //! The plain `body` of such a message only has the `:shortcode:`, so the
 //! preview is rebuilt from the formatted body as runs of text and emoticons.
 
-use crate::spoilers::spoiler_fallback;
+use crate::{html_budget, spoilers::spoiler_fallback};
 use meteor_dto::PreviewTextSpanData;
-use ruma::html::{ElementData, Html, NodeData, NodeRef};
+use ruma::html::{ElementData, NodeData, NodeRef};
 
 /// The runs of `html` with custom emoticons as images and every other markup
-/// flattened to single-line text, or `None` when it has no emoticons.
+/// flattened to single-line text, or `None` when it has no emoticons or is
+/// over the [`html_budget`].
 pub fn emoticon_spans(html: &str) -> Option<Vec<PreviewTextSpanData>> {
     if !html.contains("<img") {
         return None;
     }
     let mut spans = SpanBuilder::default();
-    for child in Html::parse(html).children() {
+    for child in html_budget::parse(html)?.children() {
         spans.visit(&child);
     }
     spans.has_emoticon.then(|| spans.finish())
@@ -178,6 +179,7 @@ fn is_shortcode(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{emoticon_spans, spans_plain_text};
+    use crate::html_budget;
     use meteor_dto::PreviewTextSpanData;
 
     fn text(text: &str) -> PreviewTextSpanData {
@@ -223,6 +225,16 @@ mod tests {
                 emoticon("mxc://localhost/b", ":b:"),
             ])
         );
+    }
+
+    #[test]
+    fn html_over_budget_has_no_spans() {
+        let html = format!(
+            r#"{}<img data-mx-emoticon src="mxc://localhost/a" alt=":a:">"#,
+            "<div>".repeat(html_budget::MAX_DEPTH + 1)
+        );
+
+        assert_eq!(emoticon_spans(&html), None);
     }
 
     #[test]

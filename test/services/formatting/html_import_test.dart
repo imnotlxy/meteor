@@ -144,6 +144,13 @@ void main() {
     expect(importFormattedBody(null), isNull);
   });
 
+  test('markup over the budget falls back', () {
+    String nested(int depth) => '${'<b>' * depth}x${'</b>' * depth}';
+
+    expect(importFormattedBody(nested(100))?.text.text, 'x');
+    expect(importFormattedBody(nested(101)), isNull);
+  });
+
   test('composed messages import back to the same document', () {
     const bob = MentionTarget(userId: '@bob:localhost', displayName: 'Bob');
     final original = FormattedText(

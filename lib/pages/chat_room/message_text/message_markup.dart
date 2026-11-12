@@ -322,8 +322,7 @@ class _MessageMarkupBuilder {
   }
 
   static _MessageMarkup parse(String html) =>
-      (_MessageMarkupBuilder()..visitAll(html_parser.parseFragment(html).nodes))
-          .takeMarkup();
+      (_MessageMarkupBuilder()..visitAll(messageHtmlNodes(html))).takeMarkup();
 
   void visitAll(Iterable<dom.Node> nodes) {
     for (final node in nodes) {

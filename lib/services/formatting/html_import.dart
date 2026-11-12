@@ -3,15 +3,16 @@
 ///
 /// Only the markup the composer can produce is understood. Custom emoticons
 /// come back as their `:shortcode:` alt text. Anything else (lists,
-/// headings, other images, …) makes the import fail, and the caller falls
-/// back to the plain-text body.
+/// headings, other images, …) makes the import fail, as does HTML over the
+/// budget of `html_budget.dart`, and the caller falls back to the plain-text
+/// body.
 library;
 
 import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' show parseFragment;
 import 'package:meta/meta.dart';
 
 import 'formatted_text.dart';
+import 'html_budget.dart';
 import 'message_html.dart';
 
 @immutable
@@ -74,7 +75,8 @@ class _HtmlImporter {
   int _preDepth = 0;
 
   ImportedMessage? run() {
-    if (!_visitAll(parseFragment(html).nodes)) return null;
+    final nodes = parseHtmlWithinBudget(html);
+    if (nodes == null || !_visitAll(nodes)) return null;
 
     var end = _text.length;
     while (end > 0 && _text.codeUnitAt(end - 1) == 0x0a) {

@@ -10,6 +10,7 @@ pub mod edits;
 pub mod emoticons;
 pub mod highlights;
 pub mod html;
+pub mod html_budget;
 pub mod polls;
 pub mod reactions;
 pub mod redactions;

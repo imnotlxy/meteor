@@ -575,7 +575,7 @@ fn fill_msgtype(data: &mut ChatMessageData, msgtype: &MessageType, is_reply: boo
             data.formatted_body = custom_formatted_body(other)
                 .as_ref()
                 .and_then(html_formatted_body)
-                .map(|html| sanitized_message_html(&html, reply_fallback));
+                .and_then(|html| sanitized_message_html(&html, reply_fallback));
             return;
         }
     };

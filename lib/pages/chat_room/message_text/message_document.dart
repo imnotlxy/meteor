@@ -207,7 +207,7 @@ class _MessageDocumentBuilder {
   final Map<String, int> _detailsOccurrences = {};
 
   _MessageDocument build(String html) {
-    final nodes = html_parser.parseFragment(html).nodes;
+    final nodes = messageHtmlNodes(html);
     if (_needsBlocks(nodes)) {
       final blocks = _blocks(nodes, const _MessageMarkupStyle());
       if (blocks.any((block) => block.markup == null)) {
