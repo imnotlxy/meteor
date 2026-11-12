@@ -18,11 +18,14 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/message_list/history_viewport.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/code_highlight.dart';
+import 'package:meteor/services/highlight/code_highlighter.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/theme/code_colors.dart';
 import 'package:meteor/theme/content_colors.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
@@ -281,6 +284,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   Set<int> _revealedSpoilers = const {};
   AppLocalizations? _l10n;
   AppFonts? _fonts;
+  CodeColors? _codeColors;
 
   @override
   void initState() {
@@ -291,13 +295,15 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    // Spoiler labels in the cached span are localized, and its code and
-    // emoji spans name font families.
+    // Spoiler labels in the cached span are localized, its code and emoji
+    // spans name font families, and its code tokens have theme colors.
     final l10n = context.l10n;
     final fonts = AppFonts.of(context);
-    if (l10n != _l10n || fonts != _fonts) {
+    final codeColors = CodeColors.of(context);
+    if (l10n != _l10n || fonts != _fonts || codeColors != _codeColors) {
       _l10n = l10n;
       _fonts = fonts;
+      _codeColors = codeColors;
       _rebuild();
     }
   }
@@ -663,8 +669,12 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         backgroundColor: foreground.withValues(alpha: 0.1),
       );
     }
+    final tokens = spoilerIndex == null
+        ? _tokenSpans(content, run, foreground)
+        : null;
     return TextSpan(
-      text: text.substring(run.start, run.end),
+      text: tokens == null ? text.substring(run.start, run.end) : null,
+      children: tokens,
       style: runStyle,
       mouseCursor: run.link || run.mention ? SystemMouseCursors.click : null,
       recognizer: run.link && run.linkUrl != null
@@ -673,6 +683,52 @@ class _MessageParagraphState extends State<_MessageParagraph> {
           ? _mentionRecognizer(run.mentionUserId!)
           : null,
     );
+  }
+
+  /// The text of [run] with its tokens colored, if it is in a highlighted
+  /// code block. What the sender colored or linked keeps that look.
+  List<InlineSpan>? _tokenSpans(
+    _MessageParagraphContent content,
+    _MessageMarkupRun run,
+    Color foreground,
+  ) {
+    if (!run.code || run.link || run.mention || run.color != null) {
+      return null;
+    }
+    final block = content.codeBlockRanges
+        .where((block) => block.start <= run.start && run.start < block.end)
+        .firstOrNull;
+    final tokens = block?.tokens;
+    if (block == null || tokens == null) {
+      return null;
+    }
+    final palette = _codeColors!.on(foreground);
+    final text = content.text;
+    final spans = <InlineSpan>[];
+    var cursor = run.start;
+    for (var index = 0; index + 2 < tokens.length; index += 3) {
+      final start = math.max(block.start + tokens[index], cursor);
+      final end = math.min(block.start + tokens[index + 1], run.end);
+      if (start >= end) {
+        continue;
+      }
+      if (start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, start)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(start, end),
+          style: TextStyle(
+            color: palette.of(CodeToken.values[tokens[index + 2]]),
+          ),
+        ),
+      );
+      cursor = end;
+    }
+    if (cursor < run.end) {
+      spans.add(TextSpan(text: text.substring(cursor, run.end)));
+    }
+    return spans;
   }
 
   /// Inline images never fall inside a markup run, so only the unstyled gaps
@@ -797,7 +853,7 @@ class _MessageParagraphContent {
   final String text;
   final List<_MessageMarkupRun> runs;
   final List<_MessageTextRange> quoteRanges;
-  final List<_MessageTextRange> codeBlockRanges;
+  final List<_MessageCodeBlockRange> codeBlockRanges;
 
   /// Code outside code blocks that [_MessageParagraphDecorationPainter]
   /// paints a background for, with adjacent runs joined.

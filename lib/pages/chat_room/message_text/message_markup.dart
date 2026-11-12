@@ -4,7 +4,7 @@ class _MessageMarkup {
   final String text;
   final List<_MessageMarkupRun> runs;
   final List<_MessageTextRange> quoteRanges;
-  final List<_MessageTextRange> codeBlockRanges;
+  final List<_MessageCodeBlockRange> codeBlockRanges;
   final List<_MessageLinkRange> linkRanges;
   final List<_MessageMentionRange> mentionRanges;
   final List<_MessageInlineImage> inlineImages;
@@ -104,6 +104,60 @@ class _MessageTextRange {
   const _MessageTextRange({required this.start, required this.end});
 }
 
+/// A `<pre>` block.
+class _MessageCodeBlockRange extends _MessageTextRange {
+  static const String _languageClass = 'language-';
+
+  /// What the block's `<code class="language-…">` calls its language, if
+  /// the block is nothing but the text of such an element. Only these
+  /// blocks are highlighted: the language of code is never guessed.
+  final String? language;
+
+  /// The tokens of the block as `start, end, token` for each, counted from
+  /// [start] and with the index of a [CodeToken], if its language is known
+  /// and it is short enough to highlight.
+  final List<int>? tokens;
+
+  const _MessageCodeBlockRange({
+    required super.start,
+    required super.end,
+    required this.language,
+    this.tokens,
+  });
+
+  /// This block as it ends up in [text], with its tokens.
+  _MessageCodeBlockRange within(String text) {
+    final clampedEnd = math.min(end, text.length);
+    final name = language;
+    return _MessageCodeBlockRange(
+      start: start,
+      end: clampedEnd,
+      language: name,
+      tokens: name == null
+          ? null
+          : CodeLanguage.named(name)
+                ?.highlight(text.substring(start, clampedEnd)),
+    );
+  }
+
+  static String? languageOf(dom.Element pre) {
+    final code = pre.nodes.length == 1 ? pre.nodes.single : null;
+    if (code is! dom.Element ||
+        code.localName != 'code' ||
+        code.nodes.any((node) => node is! dom.Text)) {
+      return null;
+    }
+    for (final name in (code.attributes['class'] ?? '').split(_asciiSpace)) {
+      if (name.startsWith(_languageClass)) {
+        return name.substring(_languageClass.length);
+      }
+    }
+    return null;
+  }
+
+  static final RegExp _asciiSpace = RegExp(r'[ \t\n\r\f]+');
+}
+
 class _MessageMarkupRun {
   final int start;
   final int end;
@@ -201,7 +255,7 @@ class _MessageMarkupBuilder {
   int _trailingNewlines = 0;
   final List<_MessageMarkupRun> _runs = [];
   final List<_MessageTextRange> _quoteRanges = [];
-  final List<_MessageTextRange> _codeBlockRanges = [];
+  final List<_MessageCodeBlockRange> _codeBlockRanges = [];
   final List<_MessageInlineImage> _inlineImages = [];
   final List<int> _horizontalRules = [];
   final List<String> _spoilerReasons = [];
@@ -261,13 +315,24 @@ class _MessageMarkupBuilder {
         );
         _appendBlockBreak();
       case 'blockquote':
-        _visitRange(element, _style.copyWith(quote: true), _quoteRanges);
+        final range = _visitRange(element, _style.copyWith(quote: true));
+        if (range != null) {
+          _quoteRanges.add(range);
+        }
       case 'pre':
-        _visitRange(
+        final range = _visitRange(
           element,
           _style.copyWith(code: true, preserveWhitespace: true),
-          _codeBlockRanges,
         );
+        if (range != null) {
+          _codeBlockRanges.add(
+            _MessageCodeBlockRange(
+              start: range.start,
+              end: range.end,
+              language: _MessageCodeBlockRange.languageOf(element),
+            ),
+          );
+        }
       case 'ul' || 'ol':
         _visitList(element);
       case 'li':
@@ -286,12 +351,11 @@ class _MessageMarkupBuilder {
     _style = outer;
   }
 
-  /// Visits a block whose text gets a quote bar or code background, which
-  /// [ranges] records.
-  void _visitRange(
+  /// Visits a block whose text gets a quote bar or code background, and
+  /// returns the range of that text unless it is empty.
+  _MessageTextRange? _visitRange(
     dom.Element element,
     _MessageMarkupStyle style,
-    List<_MessageTextRange> ranges,
   ) {
     _appendBlockBreak();
     final segment = _segment;
@@ -299,10 +363,10 @@ class _MessageMarkupBuilder {
     _visitChildren(element, style);
     final end = _buffer.length - _trailingNewlines;
     final rangeStart = segment == _segment ? start : 0;
-    if (rangeStart < end) {
-      ranges.add(_MessageTextRange(start: rangeStart, end: end));
-    }
     _appendBlockBreak();
+    return rangeStart < end
+        ? _MessageTextRange(start: rangeStart, end: end)
+        : null;
   }
 
   void _visitList(dom.Element list) {
@@ -590,7 +654,10 @@ class _MessageMarkupBuilder {
       text: text,
       runs: runs,
       quoteRanges: _clampedRanges(_quoteRanges, text.length),
-      codeBlockRanges: _clampedRanges(_codeBlockRanges, text.length),
+      codeBlockRanges: [
+        for (final range in _codeBlockRanges)
+          if (range.start < text.length) range.within(text),
+      ],
       linkRanges: [
         for (final run in runs)
           if (run.linkUrl case final url?)
