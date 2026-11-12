@@ -19,9 +19,11 @@ void main() {
     await app.tap(find.byTooltip('Settings'));
     await app.scrollUp(find.text('Encryption'), 300);
     await app.tap(find.text('App lock'));
-    await app.tap(
-      find.widgetWithText(SwitchListTile, 'Lock Meteor with a PIN'),
+    final lockSwitch = find.widgetWithText(
+      SwitchListTile,
+      'Lock Meteor with a PIN',
     );
+    await app.tap(lockSwitch);
     await app.waitFor(find.text('Choose a PIN of 4 digits'));
     await app.enterPin('1234');
     await app.waitFor(
@@ -70,5 +72,22 @@ void main() {
     await app.waitFor(find.text('Rocket lab').hitTestable());
     await app.waitFor(find.textContaining('Sent while locked'));
     expect(find.text('Enter your PIN'), findsNothing);
+
+    await app.tap(find.byTooltip('Settings'));
+    await app.scrollUp(find.text('Encryption'), 300);
+    await app.tap(find.text('App lock'));
+    await app.tap(lockSwitch);
+    await app.tap(find.text('Turn off'));
+    await app.waitFor(find.text('Enter your current PIN'));
+    await app.enterPin('1111');
+    await app.waitFor(find.text('Wrong PIN. 2 attempts left.'));
+    await app.enterPin('2580');
+    await app.waitUntil(
+      'the settings to show the lock turned off',
+      () =>
+          find.text('Enter your current PIN').evaluate().isEmpty &&
+          lockSwitch.hitTestable().evaluate().isNotEmpty &&
+          find.text('Change PIN').evaluate().isEmpty,
+    );
   });
 }

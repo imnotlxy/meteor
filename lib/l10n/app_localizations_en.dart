@@ -7150,6 +7150,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appLockDisableConfirm => 'Turn off';
 
   @override
+  String get appLockDisable => 'Turn off app lock';
+
+  @override
+  String get appLockEnterCurrentPin => 'Enter your current PIN';
+
+  @override
   String get appLockSaveFailed => 'The app lock could not be saved.';
 
   @override

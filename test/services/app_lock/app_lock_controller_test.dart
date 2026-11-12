@@ -210,6 +210,117 @@ void main() {
     });
   });
 
+  group('the PIN asked for again in an open app', () {
+    Future<AppLockController> open() async {
+      final controller = create();
+      await controller.setPin(_pin);
+      return controller;
+    }
+
+    test('is confirmed by the right one', () async {
+      final controller = await open();
+
+      expect(await controller.confirmPin(_pin), PinUnlockResult.unlocked);
+      expect(controller.isEnabled, isTrue);
+    });
+
+    test('costs an attempt when wrong and leaves the app open', () async {
+      final controller = await open();
+
+      expect(await controller.confirmPin(_wrongPin), PinUnlockResult.wrong);
+      expect(controller.remainingAttempts, AppLockController.maxAttempts - 1);
+      expect(controller.isLocked, isFalse);
+    });
+
+    test('is counted with the wrong ones on the lock screen', () async {
+      await (await open()).confirmPin(_wrongPin);
+
+      final next = await restart();
+      await next.unlockWithPin(_wrongPin);
+
+      expect(next.remainingAttempts, AppLockController.maxAttempts - 2);
+    });
+
+    test('gives the attempts back when right', () async {
+      final controller = await open();
+      await controller.confirmPin(_wrongPin);
+
+      await controller.confirmPin(_pin);
+
+      expect(controller.failedAttempts, 0);
+      expect((await restart()).failedAttempts, 0);
+    });
+
+    test('locks and signs every account out when the last is wrong', () async {
+      final controller = await open();
+      final began = Completer<void>();
+      final signedOut = Completer<void>();
+      var signOuts = 0;
+      controller.attachSignOut(() {
+        signOuts++;
+        began.complete();
+        return signedOut.future;
+      });
+
+      PinUnlockResult? last;
+      for (
+        var attempt = 0;
+        attempt < AppLockController.maxAttempts;
+        attempt++
+      ) {
+        last = await controller.confirmPin(_wrongPin);
+      }
+      await began.future;
+
+      expect(last, PinUnlockResult.attemptsExhausted);
+      expect(signOuts, 1);
+      expect(controller.isLocked, isTrue);
+
+      final unlocked = Completer<void>();
+      controller.addListener(() {
+        if (!controller.isLocked) unlocked.complete();
+      });
+      signedOut.complete();
+      await unlocked.future;
+
+      expect(controller.isEnabled, isFalse);
+    });
+
+    test('locks after the last wrong one where nothing signs out', () async {
+      final controller = await open();
+
+      for (
+        var attempt = 0;
+        attempt < AppLockController.maxAttempts;
+        attempt++
+      ) {
+        await controller.confirmPin(_wrongPin);
+      }
+
+      expect(controller.isLocked, isTrue);
+      expect(
+        await controller.confirmPin(_pin),
+        PinUnlockResult.attemptsExhausted,
+      );
+    });
+
+    test('does not open a locked app', () async {
+      final controller = await lockedWithPin();
+
+      expect(await controller.confirmPin(_pin), PinUnlockResult.unlocked);
+      expect(controller.isLocked, isTrue);
+    });
+
+    test('is not looked at when the attempt cannot be counted', () async {
+      final store = MemoryAppLockStore();
+      final controller = createAppLockOn(store);
+      await controller.setPin(_pin);
+      store.failsToWrite = true;
+
+      expect(await controller.confirmPin(_pin), PinUnlockResult.notCounted);
+    });
+  });
+
   group('an attempt that cannot be counted', () {
     late MemoryAppLockStore store;
 

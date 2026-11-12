@@ -217,3 +217,42 @@ class _DigitKey extends StatelessWidget {
     );
   }
 }
+
+/// What a PIN screen has to say about the last entry, in the place it keeps
+/// free between its title and the [PinPad].
+class PinNotice extends StatelessWidget {
+  const PinNotice(this.text, {super.key});
+
+  /// Null keeps the place empty.
+  final String? text;
+
+  static const _width = 320.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final text = this.text;
+    return ConstrainedBox(
+      // PIN screens are scaled down to fit, so a notice left to be one long
+      // line would shrink the keys with it.
+      constraints: const BoxConstraints(minHeight: 56, maxWidth: _width),
+      child: Center(
+        child: text == null
+            ? null
+            : Semantics(
+                liveRegion: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    text,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+}

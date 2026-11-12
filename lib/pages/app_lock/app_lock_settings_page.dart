@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/app_lock_labels.dart';
+import 'package:meteor/pages/app_lock/current_pin_page.dart';
 import 'package:meteor/pages/app_lock/pin_setup_page.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 import 'package:meteor/widgets/inline_error.dart';
@@ -11,8 +12,8 @@ import 'package:meteor/widgets/settings_group.dart';
 /// Turns the app lock on and off, changes its PIN, and lets a fingerprint or
 /// face unlock where the device has one enrolled.
 ///
-/// Like Element X it does not ask for the PIN again: whoever gets here has
-/// already unlocked the app.
+/// Turning it off and changing the PIN ask for the current PIN first, so
+/// that an app someone left open does not give its lock away.
 class AppLockSettingsPage extends StatefulWidget {
   const AppLockSettingsPage({super.key});
 
@@ -31,6 +32,21 @@ class _AppLockSettingsPageState extends State<AppLockSettingsPage> {
       _refreshedBiometrics = true;
       // A fingerprint may have been enrolled since the app started.
       AppLockScope.of(context).refreshBiometricKind();
+    }
+  }
+
+  /// Whether the user entered the PIN the lock has now.
+  Future<bool> _confirmCurrentPin(String title) async {
+    final confirmed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => CurrentPinPage(title: title)),
+    );
+    return confirmed ?? false;
+  }
+
+  Future<void> _changePin() async {
+    final title = context.l10n.appLockChangePin;
+    if (await _confirmCurrentPin(title) && mounted) {
+      await _choosePin(title);
     }
   }
 
@@ -67,7 +83,10 @@ class _AppLockSettingsPageState extends State<AppLockSettingsPage> {
         ],
       ),
     );
-    if (confirmed == true) {
+    if (confirmed != true || !mounted) {
+      return;
+    }
+    if (await _confirmCurrentPin(l10n.appLockDisable)) {
       await _save(l10n, controller.disable);
     }
   }
@@ -138,7 +157,7 @@ class _AppLockSettingsPageState extends State<AppLockSettingsPage> {
                   leading: const Icon(Icons.pin_outlined),
                   title: Text(l10n.appLockChangePin),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => _choosePin(l10n.appLockChangePin),
+                  onTap: _changePin,
                 ),
               if (controller.isEnabled && kind != null)
                 SwitchListTile(

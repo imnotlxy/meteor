@@ -11461,6 +11461,18 @@ abstract class AppLocalizations {
   /// **'Turn off'**
   String get appLockDisableConfirm;
 
+  /// No description provided for @appLockDisable.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off app lock'**
+  String get appLockDisable;
+
+  /// No description provided for @appLockEnterCurrentPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your current PIN'**
+  String get appLockEnterCurrentPin;
+
   /// No description provided for @appLockSaveFailed.
   ///
   /// In en, this message translates to:

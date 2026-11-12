@@ -134,8 +134,6 @@ class _AppLockScreenState extends State<AppLockScreen> {
     );
   }
 
-  static const _noticeWidth = 320.0;
-
   Widget _buildPinEntry(BuildContext context, AppLockController controller) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
@@ -155,31 +153,7 @@ class _AppLockScreenState extends State<AppLockScreen> {
         Icon(Icons.lock_outline, size: 40, color: colorScheme.primary),
         const SizedBox(height: 16),
         Text(l10n.appLockEnterPin, style: theme.textTheme.titleLarge),
-        ConstrainedBox(
-          // The screen is scaled down to fit, so a notice left to be one long
-          // line would shrink the keys with it.
-          constraints: const BoxConstraints(
-            minHeight: 56,
-            maxWidth: _noticeWidth,
-          ),
-          child: Center(
-            child: attemptsText == null
-                ? null
-                : Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        attemptsText,
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: colorScheme.error,
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-        ),
+        PinNotice(attemptsText),
         PinPad(
           length: AppLockController.pinLength,
           onCompleted: _submit,

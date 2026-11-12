@@ -282,6 +282,21 @@ class AppLockController extends ChangeNotifier {
     if (_record == null || !_isLocked) {
       return PinUnlockResult.unlocked;
     }
+    return _checkPin(pin, unlocks: true);
+  }
+
+  /// Checks [pin] in an app that is open, before the lock is turned off or
+  /// its PIN replaced: [PinUnlockResult.unlocked] says it was right. A wrong
+  /// one counts as it does on the lock screen, and the last one locks the app
+  /// and signs every account out.
+  Future<PinUnlockResult> confirmPin(String pin) async {
+    if (_record == null) {
+      return PinUnlockResult.unlocked;
+    }
+    return _checkPin(pin, unlocks: false);
+  }
+
+  Future<PinUnlockResult> _checkPin(String pin, {required bool unlocks}) async {
     final PinUnlockResult result;
     try {
       result = await _store.transaction((transaction) async {
@@ -333,8 +348,11 @@ class AppLockController extends ChangeNotifier {
     }
     switch (result) {
       case PinUnlockResult.unlocked:
-        _isLocked = false;
+        if (unlocks) {
+          _isLocked = false;
+        }
       case PinUnlockResult.attemptsExhausted:
+        _isLocked = true;
         unawaited(resumeSignOut());
       case PinUnlockResult.wrong || PinUnlockResult.notCounted:
         break;

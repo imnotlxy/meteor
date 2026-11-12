@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/app_lock_settings_page.dart';
+import 'package:meteor/pages/app_lock/current_pin_page.dart';
 import 'package:meteor/pages/app_lock/pin_setup_page.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 
@@ -145,37 +146,172 @@ void main() {
     expect(isOn(tester, lockSwitch), isFalse);
   });
 
-  testWidgets('changing the PIN replaces it', (tester) async {
-    await controller.setPin('2580');
-    await pumpPage(tester);
+  group('changing the PIN', () {
+    Future<void> open(WidgetTester tester) async {
+      await controller.setPin('2580');
+      await pumpPage(tester);
+      await tester.tap(find.text('Change PIN'));
+      await tester.pumpAndSettle();
+    }
 
-    await tester.tap(find.text('Change PIN'));
-    await tester.pumpAndSettle();
-    await enter(tester, '9731');
-    await enter(tester, '9731');
+    testWidgets('asks for the current one, then replaces it', (tester) async {
+      await open(tester);
 
-    expect(await store.record!.pin.matches('9731'), isTrue);
-    expect(await store.record!.pin.matches('2580'), isFalse);
+      expect(find.text('Enter your current PIN'), findsOneWidget);
+      expect(find.byType(PinSetupPage), findsNothing);
+      await enter(tester, '2580');
+      expect(find.byType(CurrentPinPage), findsNothing);
+      await enter(tester, '9731');
+      await enter(tester, '9731');
+
+      expect(await store.record!.pin.matches('9731'), isTrue);
+      expect(await store.record!.pin.matches('2580'), isFalse);
+    });
+
+    testWidgets('goes no further on a wrong current one, which counts', (
+      tester,
+    ) async {
+      await open(tester);
+
+      await enter(tester, '9731');
+
+      expect(find.text('Wrong PIN. 2 attempts left.'), findsOneWidget);
+      expect(find.byType(PinSetupPage), findsNothing);
+      expect(store.record!.failedAttempts, 1);
+
+      await enter(tester, '9731');
+      await enter(tester, '9731');
+
+      expect(await store.record!.pin.matches('2580'), isTrue);
+    });
+
+    testWidgets('is given up by leaving, which changes nothing', (
+      tester,
+    ) async {
+      await open(tester);
+      final before = store.record;
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CurrentPinPage), findsNothing);
+      expect(find.byType(PinSetupPage), findsNothing);
+      expect(store.record, same(before));
+    });
+
+    testWidgets('does not take the fingerprint or face instead', (
+      tester,
+    ) async {
+      system.kind = BiometricKind.biometrics;
+      await controller.setPin('2580');
+      await controller.setBiometricsEnabled(true, reason: '', cancelLabel: '');
+      system.prompts = 0;
+      await pumpPage(tester);
+
+      await tester.tap(find.text('Change PIN'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CurrentPinPage), findsOneWidget);
+      expect(system.prompts, 0);
+      expect(
+        find.descendant(
+          of: find.byType(CurrentPinPage),
+          matching: find.byTooltip('Unlock with fingerprint or face'),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('signs every account out after the last wrong current one', (
+      tester,
+    ) async {
+      var signOuts = 0;
+      controller.attachSignOut(() async => signOuts++);
+      await open(tester);
+
+      for (
+        var attempt = 0;
+        attempt < AppLockController.maxAttempts;
+        attempt++
+      ) {
+        await enter(tester, '9731');
+      }
+
+      expect(signOuts, 1);
+      expect(find.byType(CurrentPinPage), findsNothing);
+      expect(find.byType(PinSetupPage), findsNothing);
+      expect(store.record, isNull);
+    });
+
+    testWidgets('says so when storage cannot be written to', (tester) async {
+      await open(tester);
+      store.failsToWrite = true;
+
+      await enter(tester, '2580');
+
+      expect(find.textContaining('device storage'), findsOneWidget);
+      expect(find.byType(PinSetupPage), findsNothing);
+    });
   });
 
-  testWidgets('turning the lock off asks first', (tester) async {
-    await controller.setPin('2580');
-    await pumpPage(tester);
+  group('turning the lock off', () {
+    Future<void> confirmDialog(WidgetTester tester) async {
+      await controller.setPin('2580');
+      await pumpPage(tester);
+      await tester.tap(lockSwitch);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Turn off'));
+      await tester.pumpAndSettle();
+    }
 
-    await tester.tap(lockSwitch);
-    await tester.pumpAndSettle();
-    expect(find.text('Turn off app lock?'), findsOneWidget);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(isOn(tester, lockSwitch), isTrue);
+    testWidgets('asks first', (tester) async {
+      await controller.setPin('2580');
+      await pumpPage(tester);
 
-    await tester.tap(lockSwitch);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Turn off'));
-    await tester.pumpAndSettle();
+      await tester.tap(lockSwitch);
+      await tester.pumpAndSettle();
+      expect(find.text('Turn off app lock?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
 
-    expect(isOn(tester, lockSwitch), isFalse);
-    expect(store.record, isNull);
+      expect(find.byType(CurrentPinPage), findsNothing);
+      expect(isOn(tester, lockSwitch), isTrue);
+    });
+
+    testWidgets('takes the current PIN', (tester) async {
+      await confirmDialog(tester);
+
+      expect(find.text('Enter your current PIN'), findsOneWidget);
+      expect(store.record, isNotNull);
+      await enter(tester, '2580');
+
+      expect(find.byType(CurrentPinPage), findsNothing);
+      expect(isOn(tester, lockSwitch), isFalse);
+      expect(store.record, isNull);
+    });
+
+    testWidgets('does not happen on a wrong PIN, which counts', (tester) async {
+      await confirmDialog(tester);
+
+      await enter(tester, '9731');
+
+      expect(find.text('Wrong PIN. 2 attempts left.'), findsOneWidget);
+      expect(store.record!.failedAttempts, 1);
+      expect(controller.isEnabled, isTrue);
+    });
+
+    testWidgets('is given up by leaving, which changes nothing', (
+      tester,
+    ) async {
+      await confirmDialog(tester);
+      final before = store.record;
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(isOn(tester, lockSwitch), isTrue);
+      expect(store.record, same(before));
+    });
   });
 
   group('biometrics', () {

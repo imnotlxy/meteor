@@ -5070,6 +5070,8 @@
   "appLockDisableTitle": "Turn off app lock?",
   "appLockDisableMessage": "Meteor will open without asking for a PIN.",
   "appLockDisableConfirm": "Turn off",
+  "appLockDisable": "Turn off app lock",
+  "appLockEnterCurrentPin": "Enter your current PIN",
   "appLockSaveFailed": "The app lock could not be saved.",
   "appLockBiometricsFailed": "Could not confirm it is you with {method}.",
   "@appLockBiometricsFailed": {

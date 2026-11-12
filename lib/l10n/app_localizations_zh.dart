@@ -7150,6 +7150,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appLockDisableConfirm => 'Turn off';
 
   @override
+  String get appLockDisable => 'Turn off app lock';
+
+  @override
+  String get appLockEnterCurrentPin => 'Enter your current PIN';
+
+  @override
   String get appLockSaveFailed => 'The app lock could not be saved.';
 
   @override
@@ -14050,6 +14056,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get appLockDisableConfirm => '关闭';
+
+  @override
+  String get appLockDisable => '关闭应用锁';
+
+  @override
+  String get appLockEnterCurrentPin => '输入当前 PIN';
 
   @override
   String get appLockSaveFailed => '无法保存应用锁。';

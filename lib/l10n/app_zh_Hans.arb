@@ -1885,6 +1885,8 @@
   "appLockDisableTitle": "关闭应用锁？",
   "appLockDisableMessage": "打开 Meteor 时将不再需要输入 PIN。",
   "appLockDisableConfirm": "关闭",
+  "appLockDisable": "关闭应用锁",
+  "appLockEnterCurrentPin": "输入当前 PIN",
   "appLockSaveFailed": "无法保存应用锁。",
   "appLockBiometricsFailed": "{method}未能确认是你本人。",
   "appLockChoosePin": "{digits, plural, other{设置 {digits} 位 PIN}}",
