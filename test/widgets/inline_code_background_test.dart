@@ -163,6 +163,53 @@ List<Rect> _globalLines(RenderBox box, Iterable<TextBox> boxes) {
   ];
 }
 
+/// The rounded rects [renderObject] and its children paint in [color].
+List<RRect> _paintedRRects(RenderObject renderObject, Color color) {
+  final rrects = <RRect>[];
+  expect(
+    renderObject,
+    paints..everything((method, arguments) {
+      if (method == #drawRRect &&
+          (arguments[1] as Paint).color.toARGB32() == color.toARGB32()) {
+        rrects.add(arguments[0] as RRect);
+      }
+      return true;
+    }),
+  );
+  return rrects;
+}
+
+void _expectRadius(RRect rrect, Radius radius) {
+  expect([
+    rrect.tlRadius,
+    rrect.trRadius,
+    rrect.blRadius,
+    rrect.brRadius,
+  ], everyElement(radius));
+}
+
+/// Checks that [rrects] are the rounded backgrounds of [lines], each wider
+/// than its text by the padding on both sides.
+void _expectRoundedLines(List<RRect> rrects, List<Rect> lines) {
+  expect(rrects, hasLength(lines.length));
+  for (final (index, rrect) in rrects.indexed) {
+    _expectRadius(rrect, InlineCodeBackground.radius);
+    expect(
+      rrect.outerRect,
+      rectMoreOrLessEquals(
+        Rect.fromLTRB(
+          lines[index].left - InlineCodeBackground.horizontalPadding,
+          lines[index].top,
+          lines[index].right + InlineCodeBackground.horizontalPadding,
+          lines[index].bottom,
+        ),
+      ),
+    );
+  }
+}
+
+const _wrappingCode = 'abcdef ghijkl mnopqr stuvwx';
+
 const _cases = {
   'Latin and CJK': 'ab中文cd',
   'Latin and emoji': 'ab😀cd',
@@ -276,6 +323,100 @@ void main() {
         _expectSeamless(await _capture(tester), lines, origin);
       });
     }
+
+    testWidgets('rounds every line of code that wraps', (tester) async {
+      const style = TextStyle(fontSize: 16, color: _black);
+      await tester.pumpWidget(
+        _app(
+          messageTextForTesting(
+            text: 'unused',
+            formattedText: 'x <code>$_wrappingCode</code> y',
+            style: style,
+          ),
+          width: 120,
+        ),
+      );
+
+      final paragraph = _codeParagraph(tester);
+      final start = paragraph.text.toPlainText().indexOf('ab');
+      final decoration = tester.renderObject<RenderBox>(
+        find
+            .ancestor(
+              of: find.byType(RichText).first,
+              matching: find.byType(CustomPaint),
+            )
+            .first,
+      );
+      final lines =
+          InlineCodeBackground.lineRectsOf(
+                text: paragraph.text.toPlainText(),
+                range: TextRange(
+                  start: start,
+                  end: start + _wrappingCode.length,
+                ),
+                boxesFor: paragraph.getBoxesForSelection,
+                positionAt: paragraph.getPositionForOffset,
+              )
+              .map(
+                (line) => line.shift(
+                  paragraph.localToGlobal(Offset.zero, ancestor: decoration),
+                ),
+              )
+              .toList();
+      expect(lines.length, greaterThan(1));
+
+      _expectRoundedLines(
+        _paintedRRects(decoration, _black.withValues(alpha: 0.15)),
+        lines,
+      );
+      // Visibly round at the size of chat text, yet not the pill of a mention.
+      final lineHeight = lines.first.height;
+      expect(InlineCodeBackground.radius.x, greaterThan(lineHeight * 0.3));
+      expect(InlineCodeBackground.radius.x, lessThan(lineHeight * 0.5));
+    });
+
+    testWidgets('rounds a code block more than inline code', (tester) async {
+      await tester.pumpWidget(
+        _app(
+          messageTextForTesting(
+            text: 'unused',
+            formattedText: '<pre><code>ab cd</code></pre>',
+            style: const TextStyle(fontSize: 16, color: _black),
+          ),
+        ),
+      );
+
+      final paragraph = _codeParagraph(tester);
+      final decoration = tester.renderObject<RenderBox>(
+        find
+            .ancestor(
+              of: find.byType(RichText).first,
+              matching: find.byType(CustomPaint),
+            )
+            .first,
+      );
+      final block = _paintedRRects(
+        decoration,
+        _black.withValues(alpha: 0.15),
+      ).single;
+      final text = paragraph
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 5),
+          )
+          .single
+          .toRect()
+          .shift(paragraph.localToGlobal(Offset.zero, ancestor: decoration));
+
+      _expectRadius(block, block.tlRadius);
+      expect(block.tlRadiusX, greaterThan(InlineCodeBackground.radius.x));
+      // A block of one line keeps straight sides between its corners, and
+      // its text stays clear of them.
+      expect(block.height, greaterThan(block.tlRadiusY * 2));
+      expect(text.left - block.left, greaterThanOrEqualTo(8));
+      expect(block.right - text.right, greaterThanOrEqualTo(8));
+      expect(text.top - block.top, greaterThanOrEqualTo(6));
+      expect(block.bottom - text.bottom, greaterThanOrEqualTo(6));
+    });
 
     testWidgets(
       'select all copies the code as text',
@@ -398,6 +539,31 @@ void main() {
         _expectSeamless(await _capture(tester), lines, origin);
       });
     }
+
+    testWidgets('rounds every line of code that wraps', (tester) async {
+      final editable = await pumpComposer(tester, _wrappingCode, width: 120);
+
+      final backdrop = tester.renderObject<RenderBox>(
+        find.descendant(
+          of: find.byType(InlineCodeBackdrop),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget.runtimeType.toString() == '_InlineCodeBackdropPaint',
+          ),
+        ),
+      );
+      // The backdrop paints in the coordinates of the editable.
+      final lines = InlineCodeBackground.lineRectsOf(
+        text: editable.plainText,
+        range: const TextRange(start: 2, end: 2 + _wrappingCode.length),
+        boxesFor: editable.getBoxesForSelection,
+        positionAt: (offset) =>
+            editable.getPositionForPoint(editable.localToGlobal(offset)),
+      );
+      expect(lines.length, greaterThan(1));
+
+      _expectRoundedLines(_paintedRRects(backdrop, _black), lines);
+    });
 
     testWidgets('follows the field as it scrolls', skip: _missingFonts, (
       tester,

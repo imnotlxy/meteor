@@ -11,8 +11,8 @@ import 'package:flutter/widgets.dart';
 
 /// Shape and layout of an inline code background.
 abstract final class InlineCodeBackground {
-  static const double horizontalPadding = 2;
-  static const Radius radius = Radius.circular(4);
+  static const double horizontalPadding = 3;
+  static const Radius radius = Radius.circular(6);
 
   /// Paints [lines], from [lineRectsOf], shifted by [offset].
   static void paint(

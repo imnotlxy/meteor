@@ -756,8 +756,9 @@ class _InlineMessageImage extends StatelessWidget {
 class _MessageParagraphContent {
   static const double quoteInset = 14;
   static const double quoteStrokeWidth = 3;
-  static const double codeBlockInset = 6;
-  static const double codeBlockVerticalInset = 4;
+  static const double codeBlockInset = 8;
+  static const double codeBlockVerticalInset = 6;
+  static const Radius codeBlockRadius = Radius.circular(10);
   static const double horizontalRuleMinWidth = 96;
 
   final String text;
@@ -971,7 +972,7 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
         _MessageParagraphContent.codeBlockVerticalInset,
       );
       canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+        RRect.fromRectAndRadius(rect, _MessageParagraphContent.codeBlockRadius),
         paint,
       );
     }
