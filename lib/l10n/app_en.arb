@@ -5034,5 +5034,102 @@
   "qrLoginDeviceNotFound": "The new device did not show up in your account.",
   "qrLoginCannotOpenAccountPage": "Your account's page could not be opened.",
   "qrLoginNotVerified": "This device is not verified, so it cannot pass your encryption keys on. Verify it first.",
-  "qrLoginOtherDeviceFailed": "Something went wrong on the other device."
+  "qrLoginOtherDeviceFailed": "Something went wrong on the other device.",
+  "appLockTitle": "App lock",
+  "appLockEnable": "Lock Meteor with a PIN",
+  "appLockEnableDescription": "{minutes, plural, =1{Meteor asks for the PIN when it is opened, and after 1 minute in the background.} other{Meteor asks for the PIN when it is opened, and after {minutes} minutes in the background.}}",
+  "@appLockEnableDescription": {
+    "description": "Below the switch that turns the app lock on.",
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockChangePin": "Change PIN",
+  "appLockSetPin": "Set PIN",
+  "appLockUnlockWith": "Unlock with {method}",
+  "@appLockUnlockWith": {
+    "description": "Switch and button label; method is Touch ID, Face ID, Windows Hello and the like.",
+    "placeholders": {
+      "method": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockBiometrics": "fingerprint or face",
+  "appLockAttemptsNote": "{attempts, plural, =1{After 1 wrong PIN, Meteor signs out of every account on this device.} other{After {attempts} wrong PINs in a row, Meteor signs out of every account on this device.}} Sync and notifications go on while Meteor is locked.",
+  "@appLockAttemptsNote": {
+    "description": "Explains the app lock below its settings.",
+    "placeholders": {
+      "attempts": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockDisableTitle": "Turn off app lock?",
+  "appLockDisableMessage": "Meteor will open without asking for a PIN.",
+  "appLockDisableConfirm": "Turn off",
+  "appLockSaveFailed": "The app lock could not be saved.",
+  "appLockBiometricsFailed": "Could not confirm it is you with {method}.",
+  "@appLockBiometricsFailed": {
+    "description": "Turning on unlocking with a fingerprint or face failed; method is Touch ID and the like, or the generic words for it.",
+    "placeholders": {
+      "method": {
+        "type": "String"
+      }
+    }
+  },
+  "appLockChoosePin": "{digits, plural, other{Choose a PIN of {digits} digits}}",
+  "@appLockChoosePin": {
+    "description": "First step of setting a PIN.",
+    "placeholders": {
+      "digits": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockConfirmPin": "Enter the PIN again",
+  "appLockPinMismatch": "The PINs did not match. Start again.",
+  "appLockPinTooEasy": "This PIN is too easy to guess. Choose another.",
+  "appLockEnterPin": "Enter your PIN",
+  "appLockWrongPin": "{attempts, plural, =1{Wrong PIN. 1 attempt left.} other{Wrong PIN. {attempts} attempts left.}}",
+  "@appLockWrongPin": {
+    "description": "Lock screen after a wrong PIN, with the attempts left before every account is signed out.",
+    "placeholders": {
+      "attempts": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockAttemptsLeft": "{attempts, plural, =1{1 attempt left.} other{{attempts} attempts left.}}",
+  "@appLockAttemptsLeft": {
+    "description": "Lock screen when wrong PINs were entered before the app was restarted.",
+    "placeholders": {
+      "attempts": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockPinProgress": "{entered} of {digits} digits entered",
+  "@appLockPinProgress": {
+    "description": "Screen reader label of the dots that fill up as a PIN is typed.",
+    "placeholders": {
+      "entered": {
+        "type": "int"
+      },
+      "digits": {
+        "type": "int"
+      }
+    }
+  },
+  "appLockDeleteDigit": "Delete digit",
+  "appLockForgotPin": "Forgot PIN?",
+  "appLockForgotPinMessage": "Meteor can only be opened without the PIN by signing out of every account on this device. After signing in again you can set a new PIN.",
+  "appLockSignOut": "Sign out",
+  "appLockSigningOut": "Signing out of every account…",
+  "appLockSignOutFailed": "Signing out did not finish.",
+  "appLockSignOutRetry": "Try again",
+  "appLockOpenApp": "Too many wrong PINs. Open Meteor to go on.",
+  "appLockUnlockReason": "Unlock Meteor"
 }

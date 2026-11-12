@@ -7094,6 +7094,146 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get qrLoginOtherDeviceFailed =>
       'Something went wrong on the other device.';
+
+  @override
+  String get appLockTitle => 'App lock';
+
+  @override
+  String get appLockEnable => 'Lock Meteor with a PIN';
+
+  @override
+  String appLockEnableDescription(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other:
+          'Meteor asks for the PIN when it is opened, and after $minutes minutes in the background.',
+      one: 'Meteor asks for the PIN when it is opened, and after 1 minute in the background.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get appLockChangePin => 'Change PIN';
+
+  @override
+  String get appLockSetPin => 'Set PIN';
+
+  @override
+  String appLockUnlockWith(String method) {
+    return 'Unlock with $method';
+  }
+
+  @override
+  String get appLockBiometrics => 'fingerprint or face';
+
+  @override
+  String appLockAttemptsNote(int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other:
+          'After $attempts wrong PINs in a row, Meteor signs out of every account on this device.',
+      one: 'After 1 wrong PIN, Meteor signs out of every account on this device.',
+    );
+    return '$_temp0 Sync and notifications go on while Meteor is locked.';
+  }
+
+  @override
+  String get appLockDisableTitle => 'Turn off app lock?';
+
+  @override
+  String get appLockDisableMessage =>
+      'Meteor will open without asking for a PIN.';
+
+  @override
+  String get appLockDisableConfirm => 'Turn off';
+
+  @override
+  String get appLockSaveFailed => 'The app lock could not be saved.';
+
+  @override
+  String appLockBiometricsFailed(String method) {
+    return 'Could not confirm it is you with $method.';
+  }
+
+  @override
+  String appLockChoosePin(int digits) {
+    String _temp0 = intl.Intl.pluralLogic(
+      digits,
+      locale: localeName,
+      other: 'Choose a PIN of $digits digits',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get appLockConfirmPin => 'Enter the PIN again';
+
+  @override
+  String get appLockPinMismatch => 'The PINs did not match. Start again.';
+
+  @override
+  String get appLockPinTooEasy =>
+      'This PIN is too easy to guess. Choose another.';
+
+  @override
+  String get appLockEnterPin => 'Enter your PIN';
+
+  @override
+  String appLockWrongPin(int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other: 'Wrong PIN. $attempts attempts left.',
+      one: 'Wrong PIN. 1 attempt left.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String appLockAttemptsLeft(int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other: '$attempts attempts left.',
+      one: '1 attempt left.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String appLockPinProgress(int entered, int digits) {
+    return '$entered of $digits digits entered';
+  }
+
+  @override
+  String get appLockDeleteDigit => 'Delete digit';
+
+  @override
+  String get appLockForgotPin => 'Forgot PIN?';
+
+  @override
+  String get appLockForgotPinMessage =>
+      'Meteor can only be opened without the PIN by signing out of every account on this device. After signing in again you can set a new PIN.';
+
+  @override
+  String get appLockSignOut => 'Sign out';
+
+  @override
+  String get appLockSigningOut => 'Signing out of every account…';
+
+  @override
+  String get appLockSignOutFailed => 'Signing out did not finish.';
+
+  @override
+  String get appLockSignOutRetry => 'Try again';
+
+  @override
+  String get appLockOpenApp => 'Too many wrong PINs. Open Meteor to go on.';
+
+  @override
+  String get appLockUnlockReason => 'Unlock Meteor';
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -13853,4 +13993,136 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get qrLoginOtherDeviceFailed => '另一台设备出了问题。';
+
+  @override
+  String get appLockTitle => '应用锁';
+
+  @override
+  String get appLockEnable => '用 PIN 锁定 Meteor';
+
+  @override
+  String appLockEnableDescription(int minutes) {
+    String _temp0 = intl.Intl.pluralLogic(
+      minutes,
+      locale: localeName,
+      other: '打开 Meteor 时，以及在后台超过 $minutes 分钟后，需要输入 PIN。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get appLockChangePin => '更改 PIN';
+
+  @override
+  String get appLockSetPin => '设置 PIN';
+
+  @override
+  String appLockUnlockWith(String method) {
+    return '使用$method解锁';
+  }
+
+  @override
+  String get appLockBiometrics => '指纹或面容';
+
+  @override
+  String appLockAttemptsNote(int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other: '连续输错 $attempts 次 PIN 后，Meteor 会退出此设备上的所有账号。',
+    );
+    return '$_temp0锁定期间同步和通知照常。';
+  }
+
+  @override
+  String get appLockDisableTitle => '关闭应用锁？';
+
+  @override
+  String get appLockDisableMessage => '打开 Meteor 时将不再需要输入 PIN。';
+
+  @override
+  String get appLockDisableConfirm => '关闭';
+
+  @override
+  String get appLockSaveFailed => '无法保存应用锁。';
+
+  @override
+  String appLockBiometricsFailed(String method) {
+    return '$method未能确认是你本人。';
+  }
+
+  @override
+  String appLockChoosePin(int digits) {
+    String _temp0 = intl.Intl.pluralLogic(
+      digits,
+      locale: localeName,
+      other: '设置 $digits 位 PIN',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get appLockConfirmPin => '再次输入 PIN';
+
+  @override
+  String get appLockPinMismatch => '两次输入的 PIN 不一致，请重新设置。';
+
+  @override
+  String get appLockPinTooEasy => '这个 PIN 太容易被猜到，请换一个。';
+
+  @override
+  String get appLockEnterPin => '输入 PIN';
+
+  @override
+  String appLockWrongPin(int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other: 'PIN 错误，还可以尝试 $attempts 次。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String appLockAttemptsLeft(int attempts) {
+    String _temp0 = intl.Intl.pluralLogic(
+      attempts,
+      locale: localeName,
+      other: '还可以尝试 $attempts 次。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String appLockPinProgress(int entered, int digits) {
+    return '已输入 $entered 位，共 $digits 位';
+  }
+
+  @override
+  String get appLockDeleteDigit => '删除一位';
+
+  @override
+  String get appLockForgotPin => '忘记 PIN？';
+
+  @override
+  String get appLockForgotPinMessage =>
+      '不输入 PIN 就只能退出此设备上的所有账号才能打开 Meteor。重新登录后可以设置新的 PIN。';
+
+  @override
+  String get appLockSignOut => '退出登录';
+
+  @override
+  String get appLockSigningOut => '正在退出所有账号…';
+
+  @override
+  String get appLockSignOutFailed => '退出登录未完成。';
+
+  @override
+  String get appLockSignOutRetry => '重试';
+
+  @override
+  String get appLockOpenApp => 'PIN 输错次数过多。请打开 Meteor 继续。';
+
+  @override
+  String get appLockUnlockReason => '解锁 Meteor';
 }

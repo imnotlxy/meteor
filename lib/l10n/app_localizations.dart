@@ -11394,6 +11394,186 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Something went wrong on the other device.'**
   String get qrLoginOtherDeviceFailed;
+
+  /// No description provided for @appLockTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'App lock'**
+  String get appLockTitle;
+
+  /// No description provided for @appLockEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Lock Meteor with a PIN'**
+  String get appLockEnable;
+
+  /// Below the switch that turns the app lock on.
+  ///
+  /// In en, this message translates to:
+  /// **'{minutes, plural, =1{Meteor asks for the PIN when it is opened, and after 1 minute in the background.} other{Meteor asks for the PIN when it is opened, and after {minutes} minutes in the background.}}'**
+  String appLockEnableDescription(int minutes);
+
+  /// No description provided for @appLockChangePin.
+  ///
+  /// In en, this message translates to:
+  /// **'Change PIN'**
+  String get appLockChangePin;
+
+  /// No description provided for @appLockSetPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Set PIN'**
+  String get appLockSetPin;
+
+  /// Switch and button label; method is Touch ID, Face ID, Windows Hello and the like.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock with {method}'**
+  String appLockUnlockWith(String method);
+
+  /// No description provided for @appLockBiometrics.
+  ///
+  /// In en, this message translates to:
+  /// **'fingerprint or face'**
+  String get appLockBiometrics;
+
+  /// Explains the app lock below its settings.
+  ///
+  /// In en, this message translates to:
+  /// **'{attempts, plural, =1{After 1 wrong PIN, Meteor signs out of every account on this device.} other{After {attempts} wrong PINs in a row, Meteor signs out of every account on this device.}} Sync and notifications go on while Meteor is locked.'**
+  String appLockAttemptsNote(int attempts);
+
+  /// No description provided for @appLockDisableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off app lock?'**
+  String get appLockDisableTitle;
+
+  /// No description provided for @appLockDisableMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor will open without asking for a PIN.'**
+  String get appLockDisableMessage;
+
+  /// No description provided for @appLockDisableConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off'**
+  String get appLockDisableConfirm;
+
+  /// No description provided for @appLockSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The app lock could not be saved.'**
+  String get appLockSaveFailed;
+
+  /// Turning on unlocking with a fingerprint or face failed; method is Touch ID and the like, or the generic words for it.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not confirm it is you with {method}.'**
+  String appLockBiometricsFailed(String method);
+
+  /// First step of setting a PIN.
+  ///
+  /// In en, this message translates to:
+  /// **'{digits, plural, other{Choose a PIN of {digits} digits}}'**
+  String appLockChoosePin(int digits);
+
+  /// No description provided for @appLockConfirmPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter the PIN again'**
+  String get appLockConfirmPin;
+
+  /// No description provided for @appLockPinMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'The PINs did not match. Start again.'**
+  String get appLockPinMismatch;
+
+  /// No description provided for @appLockPinTooEasy.
+  ///
+  /// In en, this message translates to:
+  /// **'This PIN is too easy to guess. Choose another.'**
+  String get appLockPinTooEasy;
+
+  /// No description provided for @appLockEnterPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter your PIN'**
+  String get appLockEnterPin;
+
+  /// Lock screen after a wrong PIN, with the attempts left before every account is signed out.
+  ///
+  /// In en, this message translates to:
+  /// **'{attempts, plural, =1{Wrong PIN. 1 attempt left.} other{Wrong PIN. {attempts} attempts left.}}'**
+  String appLockWrongPin(int attempts);
+
+  /// Lock screen when wrong PINs were entered before the app was restarted.
+  ///
+  /// In en, this message translates to:
+  /// **'{attempts, plural, =1{1 attempt left.} other{{attempts} attempts left.}}'**
+  String appLockAttemptsLeft(int attempts);
+
+  /// Screen reader label of the dots that fill up as a PIN is typed.
+  ///
+  /// In en, this message translates to:
+  /// **'{entered} of {digits} digits entered'**
+  String appLockPinProgress(int entered, int digits);
+
+  /// No description provided for @appLockDeleteDigit.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete digit'**
+  String get appLockDeleteDigit;
+
+  /// No description provided for @appLockForgotPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Forgot PIN?'**
+  String get appLockForgotPin;
+
+  /// No description provided for @appLockForgotPinMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor can only be opened without the PIN by signing out of every account on this device. After signing in again you can set a new PIN.'**
+  String get appLockForgotPinMessage;
+
+  /// No description provided for @appLockSignOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out'**
+  String get appLockSignOut;
+
+  /// No description provided for @appLockSigningOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing out of every account…'**
+  String get appLockSigningOut;
+
+  /// No description provided for @appLockSignOutFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Signing out did not finish.'**
+  String get appLockSignOutFailed;
+
+  /// No description provided for @appLockSignOutRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Try again'**
+  String get appLockSignOutRetry;
+
+  /// No description provided for @appLockOpenApp.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many wrong PINs. Open Meteor to go on.'**
+  String get appLockOpenApp;
+
+  /// No description provided for @appLockUnlockReason.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlock Meteor'**
+  String get appLockUnlockReason;
 }
 
 class _AppLocalizationsDelegate

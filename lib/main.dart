@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
@@ -9,6 +10,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/call/call_layer.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart'
     show bindVoicePlaybackSettings;
+import 'package:meteor/pages/app_lock/app_lock_gate.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/media_preview_policy.dart';
@@ -44,6 +46,9 @@ import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_manager.dart' show PushManager;
 import 'package:meteor/services/sign_out.dart';
+import 'package:meteor/services/app_lock/app_lock_controller.dart';
+import 'package:meteor/services/app_lock/app_lock_store.dart';
+import 'package:meteor/services/app_lock/sign_out_everywhere.dart';
 import 'package:meteor/services/system_links.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
@@ -93,7 +98,17 @@ Future<void> main() async {
   final fonts = await (fontLanguage == systemFontLanguage
       ? systemFonts
       : _resolveFonts(fontLanguage));
-  runApp(MainApp(dataDir: dataDir, settings: settings, initialFonts: fonts));
+  // Loaded before the first frame as well: a locked app draws nothing else.
+  final appLock = AppLockController(store: AppLockStore(dataDir));
+  await appLock.load();
+  runApp(
+    MainApp(
+      dataDir: dataDir,
+      settings: settings,
+      initialFonts: fonts,
+      appLock: appLock,
+    ),
+  );
 }
 
 String _fontLanguage(AppLanguage language) {
@@ -118,6 +133,7 @@ class MainApp extends StatefulWidget {
     required this.dataDir,
     required this.settings,
     required this.initialFonts,
+    this.appLock,
     @visibleForTesting this.notificationTaps,
     super.key,
   });
@@ -125,6 +141,10 @@ class MainApp extends StatefulWidget {
   final String dataDir;
   final AppSettingsController settings;
   final AppFonts initialFonts;
+
+  /// Already loaded, so the first frame knows whether the app is locked.
+  /// Without one the app has no lock until the user sets it up.
+  final AppLockController? appLock;
   final NotificationTapRouter? notificationTaps;
 
   @override
@@ -151,6 +171,9 @@ class _MainAppState extends State<MainApp> {
         switchToAccount: switchToAccount,
       );
   late final SignOutController _signOut;
+  late final AppLockController _appLock;
+  late final _LockedBackButton _lockedBackButton;
+  final _lockNavigatorKey = GlobalKey<NavigatorState>();
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
   late Color _themeSeedColor;
@@ -207,6 +230,20 @@ class _MainAppState extends State<MainApp> {
       removePusher: _pushManager.removePusherBeforeLogout,
       discardPushRegistration: _pushManager.discardRegistrationAfterLogout,
     )..start();
+    _appLock =
+        widget.appLock ??
+        AppLockController(store: AppLockStore(widget.dataDir));
+    _appLock.attachSignOut(
+      () => signOutEverywhere(
+        listAccounts: Hub.listAccounts,
+        signOutActive: _signOut.signOut,
+        removeAccount: Hub.removeAccount,
+      ),
+    );
+    // Added before the app's navigator adds itself, so that this one is
+    // asked first about the back button.
+    _lockedBackButton = _LockedBackButton(_appLock, _lockNavigatorKey);
+    WidgetsBinding.instance.addObserver(_lockedBackButton);
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     bindVoicePlaybackSettings(_settings);
     AccountsStore.instance.start();
@@ -233,6 +270,7 @@ class _MainAppState extends State<MainApp> {
         _notificationCoordinator.setLifecycle(state);
         _cameraQuestionExit.lifecycleChanged(state);
         _ownPresenceReporter.setLifecycle(state);
+        _appLock.handleLifecycle(state);
         if (state != AppLifecycleState.resumed) {
           unawaited(ComposerDraftRegistry.instance.flushAll());
         }
@@ -320,6 +358,8 @@ class _MainAppState extends State<MainApp> {
     unawaited(_notificationCoordinator.stop());
     _callCenter?.dispose();
     _signOut.dispose();
+    WidgetsBinding.instance.removeObserver(_lockedBackButton);
+    _appLock.dispose();
     _pushManager.dispose();
     _ownPresenceReporter.dispose();
     _pendingNotificationTarget.dispose();
@@ -367,6 +407,10 @@ class _MainAppState extends State<MainApp> {
   void _setAuthState(AppAuthState state) {
     if (!mounted || _authState == state) {
       return;
+    }
+    if (state != AppAuthState.checking) {
+      // The accounts can only be listed and signed out once storage is up.
+      unawaited(_appLock.resumeSignOut());
     }
     setState(() {
       _authState = state;
@@ -571,58 +615,66 @@ class _MainAppState extends State<MainApp> {
   Widget build(BuildContext context) {
     final colorSchemeSeed = _themeSeedColor;
 
-    return SignOutScope(
-      controller: _signOut,
-      child: AppSettingsScope(
-        controller: _settings,
-        child: NotificationCoordinatorScope(
-          coordinator: _notificationCoordinator,
-          child: MaterialApp(
-            title: 'Meteor',
-            navigatorKey: _navigatorKey,
-            navigatorObservers: [_pageDepthObserver],
-            builder: (context, child) => LinuxHeaderBarSync(
-              isReady:
-                  _settings.hasLoaded && _authState != AppAuthState.checking,
-              isRoomListRoot: _authState == AppAuthState.authenticated,
-              pageDepth: _pageDepthObserver.depth,
-              child: AppShortcuts(
-                child: MenuRowButtonTheme(
-                  child: CallLayer(
-                    center: _callCenter,
-                    navigatorKey: _navigatorKey,
-                    pageDepth: _pageDepthObserver.depth,
-                    alertOutlets: _callAlertOutlets,
-                    openInAccount: _notificationTaps.open,
-                    child: child!,
+    return AppLockScope(
+      controller: _appLock,
+      child: SignOutScope(
+        controller: _signOut,
+        child: AppSettingsScope(
+          controller: _settings,
+          child: NotificationCoordinatorScope(
+            coordinator: _notificationCoordinator,
+            child: MaterialApp(
+              title: 'Meteor',
+              navigatorKey: _navigatorKey,
+              navigatorObservers: [_pageDepthObserver],
+              builder: (context, child) => LinuxHeaderBarSync(
+                isReady:
+                    _settings.hasLoaded && _authState != AppAuthState.checking,
+                isRoomListRoot:
+                    _authState == AppAuthState.authenticated &&
+                    !AppLockScope.of(context).isLocked,
+                pageDepth: _pageDepthObserver.depth,
+                child: AppLockGate(
+                  lockNavigatorKey: _lockNavigatorKey,
+                  child: AppShortcuts(
+                    child: MenuRowButtonTheme(
+                      child: CallLayer(
+                        center: _callCenter,
+                        navigatorKey: _navigatorKey,
+                        pageDepth: _pageDepthObserver.depth,
+                        alertOutlets: _callAlertOutlets,
+                        openInAccount: _notificationTaps.open,
+                        child: child!,
+                      ),
+                    ),
                   ),
                 ),
               ),
+              home: _AppRoot(
+                authState: _authState,
+                sessionCount: _sessionCount,
+                isSwitchingAccount: _isSwitchingAccount,
+                pendingNotificationTarget: _pendingNotificationTarget,
+                startupFailure: _startupFailure,
+              ),
+              theme: _buildAppTheme(
+                colorSchemeSeed: colorSchemeSeed,
+                brightness: Brightness.light,
+                usePureBackground: _themeUsePureBackground,
+                fonts: _fonts,
+              ),
+              darkTheme: _buildAppTheme(
+                colorSchemeSeed: colorSchemeSeed,
+                brightness: Brightness.dark,
+                usePureBackground: _themeUsePureBackground,
+                fonts: _fonts,
+              ),
+              themeMode: _themeMode,
+              locale: _language.locale,
+              localizationsDelegates: appLocalizationsDelegates,
+              supportedLocales: appSupportedLocales,
+              debugShowCheckedModeBanner: false,
             ),
-            home: _AppRoot(
-              authState: _authState,
-              sessionCount: _sessionCount,
-              isSwitchingAccount: _isSwitchingAccount,
-              pendingNotificationTarget: _pendingNotificationTarget,
-              startupFailure: _startupFailure,
-            ),
-            theme: _buildAppTheme(
-              colorSchemeSeed: colorSchemeSeed,
-              brightness: Brightness.light,
-              usePureBackground: _themeUsePureBackground,
-              fonts: _fonts,
-            ),
-            darkTheme: _buildAppTheme(
-              colorSchemeSeed: colorSchemeSeed,
-              brightness: Brightness.dark,
-              usePureBackground: _themeUsePureBackground,
-              fonts: _fonts,
-            ),
-            themeMode: _themeMode,
-            locale: _language.locale,
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            debugShowCheckedModeBanner: false,
           ),
         ),
       ),
@@ -755,5 +807,27 @@ class _DelayedProgressIndicatorState extends State<_DelayedProgressIndicator> {
         ),
       ),
     );
+  }
+}
+
+/// Answers the system's back button while the app is locked: it closes what
+/// the lock screen has open and otherwise leaves the app, instead of popping
+/// the pages behind the lock.
+class _LockedBackButton with WidgetsBindingObserver {
+  _LockedBackButton(this._appLock, this._lockNavigatorKey);
+
+  final AppLockController _appLock;
+  final GlobalKey<NavigatorState> _lockNavigatorKey;
+
+  @override
+  Future<bool> didPopRoute() async {
+    if (!_appLock.isLocked) {
+      return false;
+    }
+    final navigator = _lockNavigatorKey.currentState;
+    if (navigator == null || !await navigator.maybePop()) {
+      await SystemNavigator.pop();
+    }
+    return true;
   }
 }

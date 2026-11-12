@@ -1,0 +1,86 @@
+/// What the app lock needs from the system: its fingerprint or face prompt,
+/// and keeping the app's content out of the app switcher. Android, iOS, macOS
+/// and Windows have these; GNU/Linux has neither, and no channel.
+library;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// What the device unlocks with, for naming it the way its system does.
+enum BiometricKind {
+  /// Android does not tell fingerprint from face.
+  biometrics,
+  touchId,
+  faceId,
+  opticId,
+  windowsHello,
+}
+
+/// How a request to prove who is holding the device ended.
+enum BiometricOutcome {
+  success,
+
+  /// The user, or the system on their behalf, closed the prompt.
+  cancelled,
+
+  /// Not recognized, or locked after too many attempts.
+  failed,
+
+  /// Nothing is enrolled any more, or the hardware is gone.
+  unavailable,
+}
+
+class MeteorAppLock {
+  MeteorAppLock._();
+
+  static const MethodChannel _channel = MethodChannel('cc.lxy.meteor/app_lock');
+
+  static bool get isSupported =>
+      !kIsWeb &&
+      switch (defaultTargetPlatform) {
+        TargetPlatform.android ||
+        TargetPlatform.iOS ||
+        TargetPlatform.macOS ||
+        TargetPlatform.windows => true,
+        TargetPlatform.linux || TargetPlatform.fuchsia => false,
+      };
+
+  /// What can unlock the app right now, or null when nothing is enrolled or
+  /// the device has no such hardware.
+  static Future<BiometricKind?> biometricKind() async {
+    if (!isSupported) {
+      return null;
+    }
+    final name = await _channel.invokeMethod<String>('biometricKind');
+    return BiometricKind.values.asNameMap()[name];
+  }
+
+  /// Shows the system prompt. [reason] says what it is for; Android shows
+  /// [cancelLabel] on the prompt's own button.
+  static Future<BiometricOutcome> authenticate({
+    required String reason,
+    required String cancelLabel,
+  }) async {
+    if (!isSupported) {
+      return BiometricOutcome.unavailable;
+    }
+    final name = await _channel.invokeMethod<String>('authenticate', {
+      'reason': reason,
+      'cancelLabel': cancelLabel,
+    });
+    return BiometricOutcome.values.asNameMap()[name] ??
+        BiometricOutcome.unavailable;
+  }
+
+  /// Keeps what the app shows out of the app switcher: Android leaves the
+  /// thumbnail blank, iOS gets a blank cover whenever the app is not active.
+  /// Desktop systems show live windows, where this does nothing.
+  static Future<void> hideFromAppSwitcher(bool hidden) async {
+    if (!isSupported) {
+      return;
+    }
+    await _channel.invokeMethod<void>('hideFromAppSwitcher', {
+      'hidden': hidden,
+    });
+  }
+}

@@ -12,6 +12,7 @@
 #include <flutter_webrtc/flutter_web_r_t_c_plugin.h>
 #include <just_audio_windows/just_audio_windows_plugin.h>
 #include <livekit_client/live_kit_plugin.h>
+#include <meteor_app_lock/meteor_app_lock_plugin_c_api.h>
 #include <meteor_gstreamer/meteor_gstreamer_plugin_c_api.h>
 #include <meteor_media/meteor_media_plugin_c_api.h>
 #include <meteor_screen_share/meteor_screen_share_plugin_c_api.h>
@@ -31,6 +32,8 @@ void RegisterPlugins(flutter::PluginRegistry* registry) {
       registry->GetRegistrarForPlugin("JustAudioWindowsPlugin"));
   LiveKitPluginRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("LiveKitPlugin"));
+  MeteorAppLockPluginCApiRegisterWithRegistrar(
+      registry->GetRegistrarForPlugin("MeteorAppLockPluginCApi"));
   MeteorGstreamerPluginCApiRegisterWithRegistrar(
       registry->GetRegistrarForPlugin("MeteorGstreamerPluginCApi"));
   MeteorMediaPluginCApiRegisterWithRegistrar(

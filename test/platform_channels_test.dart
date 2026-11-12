@@ -35,6 +35,9 @@ void main() {
       'toast_history': {windows},
       'perf_window': {Target.macosPerf},
     },
+    'packages/meteor_app_lock': {
+      'app_lock': {android, ios, macos, windows},
+    },
     'packages/meteor_files': {
       'file_exporter': {android, ios},
       'image_clipboard': {linux, android},

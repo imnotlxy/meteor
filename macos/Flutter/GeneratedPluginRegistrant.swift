@@ -14,6 +14,7 @@ import flutter_local_notifications
 import flutter_webrtc
 import just_audio
 import livekit_client
+import meteor_app_lock
 import meteor_media
 import meteor_screen_share
 import meteor_speech
@@ -31,6 +32,7 @@ func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
   FlutterWebRTCPlugin.register(with: registry.registrar(forPlugin: "FlutterWebRTCPlugin"))
   JustAudioPlugin.register(with: registry.registrar(forPlugin: "JustAudioPlugin"))
   LiveKitPlugin.register(with: registry.registrar(forPlugin: "LiveKitPlugin"))
+  MeteorAppLockPlugin.register(with: registry.registrar(forPlugin: "MeteorAppLockPlugin"))
   MeteorMediaPlugin.register(with: registry.registrar(forPlugin: "MeteorMediaPlugin"))
   MeteorScreenSharePlugin.register(with: registry.registrar(forPlugin: "MeteorScreenSharePlugin"))
   MeteorSpeechPlugin.register(with: registry.registrar(forPlugin: "MeteorSpeechPlugin"))

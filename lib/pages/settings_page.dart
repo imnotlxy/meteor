@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/app_lock/app_lock_settings_page.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/pages/chat_background_page.dart';
@@ -277,6 +278,15 @@ class _SettingsPageState extends State<SettingsPage> {
                 MaterialPageRoute(
                   builder: (_) => const _NotificationSettingsPage(),
                 ),
+              );
+            },
+          ),
+          _SettingsTile(
+            icon: Icons.phonelink_lock_outlined,
+            title: l10n.appLockTitle,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AppLockSettingsPage()),
               );
             },
           ),

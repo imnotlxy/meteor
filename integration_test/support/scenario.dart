@@ -17,12 +17,14 @@ class Scenario {
 
   /// Without [signedInAs] the app starts on the sign-in page. [settings] are
   /// what the app finds in its settings file on starting. [alsoSignedIn] are
-  /// accounts next to the one that starts.
+  /// accounts next to the one that starts. With [appLockPin] the app starts
+  /// locked with that PIN.
   Future<MeteorApp> launchApp({
     Actor? signedInAs,
     List<Actor> alsoSignedIn = const [],
     Map<Actor, String> damagedStores = const {},
     Map<String, Object?> settings = const {},
+    String? appLockPin,
   }) async => _app = await MeteorApp.launch(
     _tester,
     homeserver: homeserver.url,
@@ -30,6 +32,7 @@ class Scenario {
     alsoSignedIn: alsoSignedIn,
     damagedStores: damagedStores,
     settings: settings,
+    appLockPin: appLockPin,
   );
 }
 

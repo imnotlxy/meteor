@@ -8,6 +8,7 @@ environment:
   flutter: ">=3.47.0"
 
 workspace:
+  - packages/meteor_app_lock
   - packages/meteor_cargo
   - packages/meteor_files
   - packages/meteor_gstreamer
@@ -34,6 +35,8 @@ dependencies:
   connectivity_plus: ^7.3.2
   connectivity_plus_platform_interface: ^2.1.0
   flutter_webrtc: ^1.6.3
+  meteor_app_lock:
+    path: packages/meteor_app_lock
   meteor_cargo:
     path: packages/meteor_cargo
   meteor_files:

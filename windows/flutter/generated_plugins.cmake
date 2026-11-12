@@ -9,6 +9,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   flutter_webrtc
   just_audio_windows
   livekit_client
+  meteor_app_lock
   meteor_gstreamer
   meteor_media
   meteor_screen_share

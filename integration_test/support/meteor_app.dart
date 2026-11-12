@@ -10,7 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart'
-    show Navigator, Offset, Size, SizedBox, Widget;
+    show Navigator, Offset, Size, SizedBox, ValueKey, Widget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -25,6 +25,9 @@ import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/main.dart' as meteor;
 import 'package:meteor/services/app_data_directory.dart';
+import 'package:meteor/services/app_lock/app_lock_controller.dart';
+import 'package:meteor/services/app_lock/app_lock_store.dart';
+import 'package:meteor/services/app_lock/pin_hash.dart';
 
 import 'actor.dart';
 import 'e2e_environment.dart';
@@ -58,6 +61,7 @@ class MeteorApp {
     List<Actor> alsoSignedIn = const [],
     Map<Actor, String> damagedStores = const {},
     Map<String, Object?> settings = const {},
+    String? appLockPin,
   }) async {
     final dataDir = await AppDataDirectory.resolve();
     final accountDirs = {
@@ -83,6 +87,9 @@ class MeteorApp {
       await _damageStore(accountDirs[actor.userId]!, database);
     }
     await _seedSettings(settings);
+    if (appLockPin != null) {
+      await _seedAppLock(dataDir, appLockPin);
+    }
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
@@ -140,6 +147,38 @@ class MeteorApp {
     final dataDir = await AppDataDirectory.resolve();
     await Directory(dataDir).create(recursive: true);
     await File('$dataDir/settings.json').writeAsString(jsonEncode(settings));
+  }
+
+  static Future<void> _seedAppLock(String dataDir, String pin) async {
+    await Directory(dataDir).create(recursive: true);
+    await AppLockStore(dataDir).write(
+      AppLockRecord(
+        pin: await PinHash.of(pin, salt: Uint8List.fromList([5, 4, 3, 2, 1])),
+      ),
+    );
+  }
+
+  /// Types [pin] on the PIN pad of the lock screen or of setting a PIN up.
+  Future<void> enterPin(String pin) async {
+    for (final digit in pin.split('')) {
+      await tap(find.byKey(ValueKey('pin-key-$digit')));
+    }
+  }
+
+  /// Takes the app off the screen and brings it back [away] later by the
+  /// clock the app lock reads. No workspace switch stands in for this: a
+  /// window sway does not show gets no frames to wait with.
+  Future<void> leaveFor(Duration away) async {
+    final binding = _tester.binding;
+    final left = AppLockController.debugClock?.call() ?? DateTime.now();
+    AppLockController.debugClock = () => left;
+    addTearDown(() => AppLockController.debugClock = null);
+    binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.hidden);
+    AppLockController.debugClock = () => left.add(away);
+    binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(ui.AppLifecycleState.resumed);
+    await _tester.pump();
   }
 
   /// Opens the account switcher and picks [actor]'s account.

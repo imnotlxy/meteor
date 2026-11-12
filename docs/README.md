@@ -11,4 +11,5 @@ Start with [`AGENTS.md`](../AGENTS.md) for the architecture and the coding rules
 - [Patched libwebrtc](libwebrtc.md): building the Linux libwebrtc that captures through the portals.
 - [Push notifications](push.md): enabling Firebase Cloud Messaging for the builds that need it.
 - [System integration](system-integration.md): single instance and opening `matrix:` links.
+- [App lock](app-lock.md): where the lock lives, what it hides, and its native parts.
 - [Packaging](packaging.md): the Windows MSIX and the Flatpak.
