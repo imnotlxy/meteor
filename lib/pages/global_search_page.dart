@@ -5,12 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/message_search_filters.dart';
 import 'package:meteor/pages/chat_room/message_search_result_tile.dart';
+import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
@@ -40,6 +43,7 @@ class GlobalSearchPage extends StatefulWidget {
   /// Replaceable so widget tests can run without Rust.
   final GlobalMessageSearchLoader searchMessages;
   final Future<void> Function() cancelSearch;
+  final MessageSearchSenders senders;
 
   GlobalSearchPage({
     super.key,
@@ -47,7 +51,9 @@ class GlobalSearchPage extends StatefulWidget {
     required this.roomOf,
     GlobalMessageSearchLoader? searchMessages,
     Future<void> Function()? cancelSearch,
+    MessageSearchSenders? senders,
   }) : searchMessages = searchMessages ?? Hub.searchAllMessages,
+       senders = senders ?? MessageSearchSenders.ofAllRooms(),
        cancelSearch = cancelSearch ?? Hub.cancelGlobalMessageSearch;
 
   @override
@@ -208,6 +214,27 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _filter = filter;
     _restartSearch(debounce: false);
   }
+
+  /// A result can only be from one of the senders searched for, so its
+  /// sender replaces them rather than joining them.
+  void _showOnlySender(ChatMessage message) {
+    _setFilter(
+      _filter.copyWith(
+        senders: [
+          RoomMemberProfile(
+            userId: message.senderId,
+            displayName: message.senderName,
+            avatarUrl: message.senderAvatarUrl,
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _showsOnlySender(String userId) => switch (_filter.senders) {
+    [final sender] => sender.userId == userId,
+    _ => false,
+  };
 
   /// Retries what failed, or goes on with a search that has not ended.
   void _searchFurther() {
@@ -406,6 +433,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
               filter: _filter,
               showsSearchBackwardsLimit: false,
               onFilterChanged: _setFilter,
+              senders: widget.senders,
             ),
             if (_hasSearched)
               _ScopeNotes(
@@ -483,6 +511,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           query: _query,
           chatFontScale: chatFontScale,
           onTap: () => _openResult(result),
+          onShowOnlySender: _showsOnlySender(result.message.senderId)
+              ? null
+              : () => _showOnlySender(result.message),
         );
       },
     );

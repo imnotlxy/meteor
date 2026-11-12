@@ -1,5 +1,5 @@
 import 'package:meteor/models/json.dart';
-import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_member_profile.dart';
 
 /// What a message carries, as message search filters it. Mirrors
 /// `MessageContentKind` in `native/meteor-dto/src/messages.rs`.
@@ -16,11 +16,11 @@ enum MessageContentKind {
   voice,
 }
 
-/// Narrows a room message search to some senders, days and kinds of
+/// Narrows a message search to some senders, days and kinds of
 /// message. Unset parts match everything; with any part set, a search needs
 /// no query.
 class MessageSearchFilter {
-  final List<RoomMember> senders;
+  final List<RoomMemberProfile> senders;
 
   /// Local calendar days, both inclusive; only the date part is used.
   final DateTime? firstDay;
@@ -41,7 +41,7 @@ class MessageSearchFilter {
   bool get hasDateRange => firstDay != null && lastDay != null;
 
   MessageSearchFilter copyWith({
-    List<RoomMember>? senders,
+    List<RoomMemberProfile>? senders,
     Set<MessageContentKind>? kinds,
   }) => MessageSearchFilter(
     senders: senders ?? this.senders,

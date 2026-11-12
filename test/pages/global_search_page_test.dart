@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,8 +8,12 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
+import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_media.dart';
+import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/pages/global_search_page.dart';
+import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
@@ -22,17 +27,20 @@ typedef _Request = ({
   String? cursor,
 });
 
-GlobalMessageSearchResult _found(String id, {String room = '!tea:test'}) =>
-    GlobalMessageSearchResult(
-      roomId: room,
-      message: ChatMessage(
-        id: id,
-        senderId: '@bob:test',
-        senderName: 'Bob',
-        body: 'meteor shower $id',
-        timestamp: DateTime(2026, 1, 1),
-      ),
-    );
+GlobalMessageSearchResult _found(
+  String id, {
+  String room = '!tea:test',
+  String sender = 'Bob',
+}) => GlobalMessageSearchResult(
+  roomId: room,
+  message: ChatMessage(
+    id: id,
+    senderId: '@${sender.toLowerCase()}:test',
+    senderName: sender,
+    body: 'meteor shower $id',
+    timestamp: DateTime(2026, 1, 1),
+  ),
+);
 
 GlobalMessageSearchPage _page(
   List<GlobalMessageSearchResult> results, {
@@ -57,6 +65,37 @@ const _storedScope =
 const _encryptedSkipped =
     'Encrypted rooms were not searched: their index cannot look for this';
 
+RoomMemberProfile _person(String name) =>
+    RoomMemberProfile(userId: '@${name.toLowerCase()}:test', displayName: name);
+
+/// The people of the rooms in the order the device gives them, and a
+/// directory that knows Carol too and one person no room has.
+final _senders = MessageSearchSenders(
+  load: (search) async => [
+    for (final person in [_person('Carol'), _person('Bob'), _person('Me')])
+      if (person.userId.contains(search.toLowerCase())) person,
+  ],
+  directory: (
+    search: (query, cancellation) async => [
+      for (final name in ['Carol', 'Caspar'])
+        if (name.toLowerCase().contains(query.toLowerCase()))
+          DirectChatUserEntry(
+            displayName: name,
+            mxid: '@${name.toLowerCase()}:test',
+          ),
+    ],
+    lookup: (query) async => null,
+  ),
+);
+
+Finder _offered(String name) => find.widgetWithText(CheckboxListTile, name);
+
+Finder _chip(String label) => find.widgetWithText(FilterChip, label);
+
+List<String> _senderIds(_Request request) => [
+  for (final sender in request.filter.senders) sender.userId,
+];
+
 /// What the page asked of the native side, and what came of it.
 class _Search {
   final List<_Request> requests = [];
@@ -75,7 +114,11 @@ Future<_Search> _open(
   bool useServerSearch = true,
   Future<void> Function()? cancel,
   bool staysSearching = false,
+  double width = 800,
 }) async {
+  tester.view.physicalSize = Size(width, 600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   MeteorNative.instanceForTesting = SyncEventsNative();
   addTearDown(() => MeteorNative.instanceForTesting = null);
   final settings = createTestSettings();
@@ -106,6 +149,7 @@ Future<_Search> _open(
                                 isSpace: false,
                               )
                             : null,
+                        senders: _senders,
                         cancelSearch:
                             cancel ?? () async => search.cancellations++,
                         searchMessages:
@@ -361,8 +405,13 @@ void main() {
       find.text('Type a keyword to search the messages of all your rooms'),
       findsOneWidget,
     );
-    expect(find.text('Sender'), findsNothing);
+    expect(find.text('Sender'), findsOneWidget);
     expect(find.text('Date'), findsOneWidget);
+    expect(
+      tester.testTextInput.hasAnyClients,
+      isTrue,
+      reason: 'the query can be typed right away',
+    );
   });
 
   testWidgets('a new query stops the search in flight before it starts', (
@@ -424,5 +473,199 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(search.cancellations, 0);
+  });
+
+  testWidgets('the senders picked are searched for and named on the chip', (
+    tester,
+  ) async {
+    final search = await _open(tester, [
+      _page([_found(r'$one')]),
+      _page([_found(r'$two', sender: 'Carol')]),
+      _page([_found(r'$three')]),
+      _page([_found(r'$four')]),
+    ]);
+
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widgetList<CheckboxListTile>(find.byType(CheckboxListTile)).map((
+        tile,
+      ) {
+        return (tile.title! as Text).data;
+      }),
+      ['Carol', 'Bob', 'Me'],
+      reason: 'in the order the device tells of, the user among them',
+    );
+    await tester.tap(_offered('Carol'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(_senderIds(search.requests.last), ['@carol:test']);
+    expect(search.requests.last.cursor, isNull);
+    expect(_hit(r'$one'), findsNothing);
+    expect(_hit(r'$two'), findsOneWidget);
+    expect(
+      find.descendant(of: _chip('Carol'), matching: find.byType(Avatar)),
+      findsOneWidget,
+      reason: 'one person is shown with their avatar',
+    );
+
+    await tester.tap(_chip('Carol'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CheckboxListTile>(_offered('Carol')).value,
+      isTrue,
+      reason: 'the picker opens with who is picked',
+    );
+    await tester.tap(_offered('Me'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(_senderIds(search.requests.last), ['@carol:test', '@me:test']);
+    expect(_chip('Carol +1'), findsOneWidget);
+    expect(
+      find.descendant(of: _chip('Carol +1'), matching: find.byType(Avatar)),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('Clear filters'));
+    await tester.pumpAndSettle();
+
+    expect(search.requests, hasLength(4));
+    expect(search.requests.last.filter.isEmpty, isTrue);
+    expect(_chip('Sender'), findsOneWidget);
+  });
+
+  testWidgets('the directory adds who no room has, each person once', (
+    tester,
+  ) async {
+    final search = await _open(tester, [
+      _page([_found(r'$one')]),
+      _page([]),
+    ]);
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    expect(_offered('Caspar'), findsNothing);
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(MessageSearchSenderPicker),
+        matching: find.byType(TextField),
+      ),
+      'ca',
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 300));
+
+    expect(_offered('Carol'), findsOneWidget);
+    expect(_offered('Caspar'), findsOneWidget);
+    expect(_offered('Bob'), findsNothing);
+
+    await tester.tap(_offered('Caspar'));
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(_senderIds(search.requests.last), ['@caspar:test']);
+
+    await tester.tap(_chip('Caspar'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<CheckboxListTile>(_offered('Caspar')).value,
+      isTrue,
+      reason: 'who was picked stays offered without a search',
+    );
+  });
+
+  testWidgets('the senders are picked in a sheet when narrow, else a dialog', (
+    tester,
+  ) async {
+    await _open(tester, [
+      _page([_found(r'$one')]),
+    ], width: 500);
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(1000, 600);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sender'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+  });
+
+  testWidgets('the menu of a result searches for its sender only', (
+    tester,
+  ) async {
+    final search = await _open(tester, [
+      _page([_found(r'$one'), _found(r'$two', sender: 'Carol')]),
+      _page([_found(r'$two', sender: 'Carol')]),
+    ]);
+
+    await tester.tap(_hit(r'$two'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Only messages from this person'));
+    await tester.pumpAndSettle();
+
+    expect(search.closed, isFalse);
+    expect(search.requests, hasLength(2));
+    expect(_senderIds(search.requests.last), ['@carol:test']);
+    expect(search.requests.last.query, 'meteor');
+    expect(_chip('Carol'), findsOneWidget);
+
+    await tester.tap(_hit(r'$two'), buttons: kSecondaryButton);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Only messages from this person'),
+      findsNothing,
+      reason: 'the search is already for them alone',
+    );
+    expect(search.closed, isFalse);
+  });
+
+  testWidgets('a long press on a result opens its menu too', (tester) async {
+    final search = await _open(tester, [
+      _page([_found(r'$one')]),
+      _page([_found(r'$one')]),
+    ]);
+
+    await tester.longPress(_hit(r'$one'));
+    await tester.pumpAndSettle();
+    expect(search.closed, isFalse);
+    await tester.tap(find.text('Only messages from this person'));
+    await tester.pumpAndSettle();
+
+    expect(_senderIds(search.requests.last), ['@bob:test']);
+  });
+
+  testWidgets('a sender picked stops the search in flight before the next', (
+    tester,
+  ) async {
+    final cancelled = Completer<void>();
+    final search = await _open(
+      tester,
+      [
+        Completer<Object>(),
+        _page([_found(r'$two', sender: 'Carol')]),
+      ],
+      cancel: () => cancelled.future,
+      staysSearching: true,
+    );
+
+    await tester.tap(find.text('Sender'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(_offered('Carol'));
+    await tester.tap(find.text('Apply'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(search.requests, hasLength(1));
+
+    cancelled.complete();
+    await tester.pumpAndSettle();
+    expect(_senderIds(search.requests.last), ['@carol:test']);
+    expect(_hit(r'$two'), findsOneWidget);
   });
 }

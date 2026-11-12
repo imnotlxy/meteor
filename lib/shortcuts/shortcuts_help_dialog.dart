@@ -46,6 +46,10 @@ class _ShortcutsHelpDialog extends StatelessWidget {
             l10n.shortcutsSearchRoom,
           ),
           _ShortcutEntry(
+            primaryShortcutLabel('F', platform, shift: true),
+            l10n.globalSearchTitle,
+          ),
+          _ShortcutEntry(
             primaryShortcutLabel('G', platform),
             l10n.shortcutsJumpToDate,
           ),

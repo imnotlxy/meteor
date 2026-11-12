@@ -2319,6 +2319,24 @@ abstract class AppLocalizations {
   /// **'Apply'**
   String get messageSearchSenderPickerApply;
 
+  /// No description provided for @messageSearchSenderPickerSearchPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name or user ID'**
+  String get messageSearchSenderPickerSearchPeople;
+
+  /// No description provided for @messageSearchSenderPickerNoPeople.
+  ///
+  /// In en, this message translates to:
+  /// **'No one found'**
+  String get messageSearchSenderPickerNoPeople;
+
+  /// No description provided for @messageSearchOnlyThisSender.
+  ///
+  /// In en, this message translates to:
+  /// **'Only messages from this person'**
+  String get messageSearchOnlyThisSender;
+
   /// No description provided for @messageSearchHint.
   ///
   /// In en, this message translates to:

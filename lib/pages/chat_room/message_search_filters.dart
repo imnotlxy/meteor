@@ -4,18 +4,19 @@ import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_search_filter.dart';
-import 'package:meteor/models/room_member.dart';
+import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 
-typedef RoomMembersLoader = Future<List<RoomMember>> Function(String roomId);
+export 'package:meteor/pages/chat_room/message_search_sender_picker.dart'
+    show RoomMembersLoader;
 
 /// The message search scope: how far back to look and the sender, date and
 /// type filters, each shown as a chip that names its current value and can
 /// be removed on its own, plus a way to clear all filters at once.
 class MessageSearchFilterBar extends StatelessWidget {
-  /// The room whose members the sender filter offers. Without one there is
-  /// no sender filter: a search across rooms has no one list of senders.
+  /// The room whose members the sender filter offers, loaded by
+  /// [loadMembers]. A search across rooms gives [senders] instead.
   final String? roomId;
   final MessageSearchFilter filter;
   final int searchBackwardsLimit;
@@ -27,6 +28,7 @@ class MessageSearchFilterBar extends StatelessWidget {
   final ValueChanged<int>? onSearchBackwardsLimitSelected;
   final ValueChanged<MessageSearchFilter> onFilterChanged;
   final RoomMembersLoader? loadMembers;
+  final MessageSearchSenders? senders;
 
   const MessageSearchFilterBar({
     super.key,
@@ -38,7 +40,9 @@ class MessageSearchFilterBar extends StatelessWidget {
     this.onSearchBackwardsLimitSelected,
     required this.onFilterChanged,
     this.loadMembers,
+    this.senders,
   }) : assert((roomId == null) == (loadMembers == null)),
+       assert((roomId == null) != (senders == null)),
        assert(
          !showsSearchBackwardsLimit || onSearchBackwardsLimitSelected != null,
        );
@@ -70,24 +74,28 @@ class MessageSearchFilterBar extends StatelessWidget {
                       options: searchBackwardsLimitOptions,
                       onSelected: onSelected,
                     ),
-                  if ((roomId, loadMembers) case (
-                    final roomId?,
-                    final loadMembers?,
-                  ))
-                    _FilterChipButton(
-                      icon: Icons.person_outline,
-                      label: filter.senders.isEmpty
-                          ? l10n.messageSearchFilterSender
-                          : _summary(l10n, [
-                              for (final sender in filter.senders)
-                                sender.displayName,
-                            ]),
-                      isActive: filter.senders.isNotEmpty,
-                      onPressed: () =>
-                          unawaited(_pickSenders(context, roomId, loadMembers)),
-                      onRemoved: () =>
-                          onFilterChanged(filter.copyWith(senders: [])),
-                    ),
+                  _FilterChipButton(
+                    icon: Icons.person_outline,
+                    avatar: switch (filter.senders) {
+                      [final sender] => Avatar(
+                        name: sender.displayName,
+                        avatarUrl: sender.avatarUrl,
+                        roomId: roomId,
+                        radius: 9,
+                      ),
+                      _ => null,
+                    },
+                    label: filter.senders.isEmpty
+                        ? l10n.messageSearchFilterSender
+                        : _summary(l10n, [
+                            for (final sender in filter.senders)
+                              sender.displayName,
+                          ]),
+                    isActive: filter.senders.isNotEmpty,
+                    onPressed: () => unawaited(_pickSenders(context)),
+                    onRemoved: () =>
+                        onFilterChanged(filter.copyWith(senders: [])),
+                  ),
                   _FilterChipButton(
                     icon: Icons.calendar_today_outlined,
                     label: filter.hasDateRange
@@ -123,21 +131,21 @@ class MessageSearchFilterBar extends StatelessWidget {
     );
   }
 
-  Future<void> _pickSenders(
-    BuildContext context,
-    String roomId,
-    RoomMembersLoader loadMembers,
-  ) async {
-    final senders = await showDialog<List<RoomMember>>(
-      context: context,
-      builder: (context) => MessageSearchSenderPicker(
-        roomId: roomId,
-        initialSelection: filter.senders,
-        loadMembers: loadMembers,
-      ),
+  Future<void> _pickSenders(BuildContext context) async {
+    final picked = await showMessageSearchSenderPicker(
+      context,
+      senders: switch ((senders, roomId, loadMembers)) {
+        (final senders?, _, _) => senders,
+        (_, final roomId?, final loadMembers?) => MessageSearchSenders.ofRoom(
+          roomId,
+          loadMembers,
+        ),
+        _ => throw StateError('A sender filter needs people to offer'),
+      },
+      initialSelection: filter.senders,
     );
-    if (senders != null) {
-      onFilterChanged(filter.copyWith(senders: senders));
+    if (picked != null) {
+      onFilterChanged(filter.copyWith(senders: picked));
     }
   }
 
@@ -189,6 +197,9 @@ String messageContentKindLabel(AppLocalizations l10n, MessageContentKind kind) {
 
 class _FilterChipButton extends StatelessWidget {
   final IconData icon;
+
+  /// Shown in place of [icon]: the one person a sender filter is set to.
+  final Widget? avatar;
   final String label;
   final bool isActive;
   final VoidCallback onPressed;
@@ -196,6 +207,7 @@ class _FilterChipButton extends StatelessWidget {
 
   const _FilterChipButton({
     required this.icon,
+    this.avatar,
     required this.label,
     required this.isActive,
     required this.onPressed,
@@ -205,7 +217,7 @@ class _FilterChipButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FilterChip(
-      avatar: Icon(icon, size: 18),
+      avatar: avatar ?? Icon(icon, size: 18),
       label: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 200),
         child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -316,214 +328,4 @@ String _formatBackwardsLimit(AppLocalizations l10n, int value) {
   return l10n.messageSearchMessageCount(
     NumberFormat.compact(locale: l10n.localeName).format(value),
   );
-}
-
-/// Picks any number of the room's members, searchable by name or user id.
-/// Pops the selection, or nothing when cancelled.
-///
-/// Members who left or were banned stay pickable: their messages remain.
-class MessageSearchSenderPicker extends StatefulWidget {
-  final String roomId;
-  final List<RoomMember> initialSelection;
-  final RoomMembersLoader loadMembers;
-
-  const MessageSearchSenderPicker({
-    super.key,
-    required this.roomId,
-    required this.initialSelection,
-    required this.loadMembers,
-  });
-
-  @override
-  State<MessageSearchSenderPicker> createState() =>
-      _MessageSearchSenderPickerState();
-}
-
-class _MessageSearchSenderPickerState extends State<MessageSearchSenderPicker> {
-  late Future<List<RoomMember>> _members;
-  late final Map<String, RoomMember> _selected = {
-    for (final member in widget.initialSelection) member.userId: member,
-  };
-  String _search = '';
-
-  @override
-  void initState() {
-    super.initState();
-    _members = _loadMembers();
-  }
-
-  Future<List<RoomMember>> _loadMembers() async {
-    final members = await widget.loadMembers(widget.roomId);
-    return [
-      for (final member in members)
-        if (member.membership != RoomMemberMembership.invited) member,
-    ]..sort((a, b) {
-      final byMembership = _membershipOrder(a).compareTo(_membershipOrder(b));
-      return byMembership != 0
-          ? byMembership
-          : a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
-    });
-  }
-
-  static int _membershipOrder(RoomMember member) =>
-      member.membership == RoomMemberMembership.joined ? 0 : 1;
-
-  bool _matchesSearch(RoomMember member) {
-    final search = _search.trim().toLowerCase();
-    return search.isEmpty ||
-        member.displayName.toLowerCase().contains(search) ||
-        member.userId.toLowerCase().contains(search);
-  }
-
-  void _toggle(RoomMember member) {
-    setState(() {
-      if (_selected.remove(member.userId) == null) {
-        _selected[member.userId] = member;
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-
-    return AlertDialog(
-      title: Text(l10n.messageSearchSenderPickerTitle),
-      contentPadding: const EdgeInsets.fromLTRB(0, 16, 0, 0),
-      content: SizedBox(
-        width: 400,
-        height: 420,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
-                autofocus: true,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search),
-                  hintText: l10n.messageSearchSenderPickerSearch,
-                ),
-                onChanged: (value) => setState(() => _search = value),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: FutureBuilder<List<RoomMember>>(
-                future: _members,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return _SenderPickerError(
-                      onRetry: () => setState(() => _members = _loadMembers()),
-                    );
-                  }
-                  final members = snapshot.data;
-                  if (members == null) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  return _SenderList(
-                    roomId: widget.roomId,
-                    members: members.where(_matchesSearch).toList(),
-                    selectedIds: _selected.keys.toSet(),
-                    onToggle: _toggle,
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_selected.values.toList()),
-          child: Text(l10n.messageSearchSenderPickerApply),
-        ),
-      ],
-    );
-  }
-}
-
-class _SenderList extends StatelessWidget {
-  final String roomId;
-  final List<RoomMember> members;
-  final Set<String> selectedIds;
-  final ValueChanged<RoomMember> onToggle;
-
-  const _SenderList({
-    required this.roomId,
-    required this.members,
-    required this.selectedIds,
-    required this.onToggle,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    if (members.isEmpty) {
-      return Center(
-        child: Text(
-          context.l10n.messageSearchSenderPickerEmpty,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
-      );
-    }
-    return ListView.builder(
-      itemCount: members.length,
-      itemBuilder: (context, index) {
-        final member = members[index];
-        return CheckboxListTile(
-          value: selectedIds.contains(member.userId),
-          onChanged: (_) => onToggle(member),
-          secondary: Avatar(
-            name: member.displayName,
-            avatarUrl: member.avatarUrl,
-            roomId: roomId,
-            radius: 16,
-          ),
-          title: Text(
-            member.displayName,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          subtitle: Text(
-            member.userId,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _SenderPickerError extends StatelessWidget {
-  final VoidCallback onRetry;
-
-  const _SenderPickerError({required this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            context.l10n.messageSearchSenderPickerFailed,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: colorScheme.error),
-          ),
-          const SizedBox(height: 8),
-          TextButton.icon(
-            icon: const Icon(Icons.refresh),
-            label: Text(context.l10n.retry),
-            onPressed: onRetry,
-          ),
-        ],
-      ),
-    );
-  }
 }

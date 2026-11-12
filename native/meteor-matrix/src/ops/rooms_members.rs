@@ -37,6 +37,9 @@ use std::sync::Arc;
 
 const PROFILES_FETCHED_AT_ONCE: usize = 8;
 
+/// As many as a picker shows before its search narrows them down.
+const SENDERS_OFFERED: u32 = 50;
+
 /// What the user's power level allows doing to one member.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct MemberActions {
@@ -287,6 +290,44 @@ pub async fn room_member_profiles(
         profiles,
         failed_user_ids,
     })
+}
+
+/// Who a search of all rooms can be narrowed to: the people in the user's
+/// rooms the store knows of, those last in touch first, whose name or user
+/// ID contains `search`. The user is always among them. Members are loaded
+/// lazily, so the store may lack some: the user directory finds those.
+pub async fn message_senders(
+    account: &Arc<Account>,
+    search: &str,
+) -> Result<Vec<RoomMemberProfileData>, HubError> {
+    let session = session_of(account)?;
+    let own_user_id = own_user(&session)?;
+    let search = search.trim().to_lowercase();
+    let wanted = search.clone();
+    let mates = session
+        .store
+        .read(move |tx| tx.room_mates(&wanted, SENDERS_OFFERED))
+        .await
+        .map_err(store_failure)?;
+    let mut senders: Vec<_> = mates
+        .into_iter()
+        .map(|mate| RoomMemberProfileData {
+            display_name: shown_name(&mate.user_id, mate.display_name.as_deref()),
+            avatar_url: mate.avatar.map(|url| url.to_string()),
+            user_id: mate.user_id.to_string(),
+        })
+        .collect();
+    let lists_user = senders
+        .iter()
+        .any(|sender| sender.user_id == own_user_id.as_str());
+    if !lists_user && own_user_id.as_str().to_lowercase().contains(&search) {
+        senders.push(RoomMemberProfileData {
+            display_name: shown_name(&own_user_id, None),
+            avatar_url: None,
+            user_id: own_user_id.to_string(),
+        });
+    }
+    Ok(senders)
 }
 
 fn stored_profile(member: MemberRow) -> RoomMemberProfileData {

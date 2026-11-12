@@ -65,6 +65,10 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
                 ops::room_member_profiles(account, &args.room_id, &args.user_ids).await?;
             CommandOutput::json(&profiles)
         })),
+        "message_senders" => Ok(Box::pin(async move {
+            let args: QueryArgs = parse(call.args)?;
+            CommandOutput::json(&ops::message_senders(call.account()?, &args.query).await?)
+        })),
         "kick_room_member" => Ok(Box::pin(async move {
             let args: ModerationArgs = parse(call.args)?;
             let account = call.account()?;

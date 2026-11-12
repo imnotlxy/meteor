@@ -89,6 +89,7 @@
     "message_media_file_release",
     "message_search",
     "message_search_cancel",
+    "message_senders",
     "mismatch_sas_verification",
     "mxc_image",
     "notification_defaults",

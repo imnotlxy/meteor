@@ -39,6 +39,7 @@ void main() {
     await me.join(harbour);
     await me.join(observatory);
     await friend.sendText(harbour, 'a comet stood over the harbour');
+    await me.sendText(harbour, 'my sketch of the comet');
     for (var number = 1; number <= _laterMessages; number++) {
       await friend.sendText(harbour, 'tide table $number');
     }
@@ -76,7 +77,7 @@ void main() {
     await app.waitFor(encryptedResult);
     await app.waitFor(clearResult);
     expect(_onSearchPage(find.text('Observatory')), findsOneWidget);
-    expect(_onSearchPage(find.text('Harbour')), findsOneWidget);
+    expect(_onSearchPage(find.text('Harbour')), findsNWidgets(2));
     expect(
       _top(encryptedResult),
       lessThan(_top(clearResult)),
@@ -99,6 +100,46 @@ void main() {
     );
     expect(searches, isNotEmpty);
     expect(searches.first.jsonBody.toString(), isNot(contains('rooms')));
+
+    final ownClearResult = _result('my sketch of the comet');
+    expect(ownClearResult, findsOneWidget);
+    await app.tap(_onSearchPage(find.text('Sender')));
+    final offeredMe = find.widgetWithText(CheckboxListTile, me.userId);
+    await app.waitFor(offeredMe);
+    expect(
+      find.widgetWithText(CheckboxListTile, friend.userId),
+      findsOneWidget,
+    );
+    await app.shot('senders');
+    await app.tap(offeredMe);
+    await app.tap(find.text('Apply'));
+    await app.waitUntil(
+      'only my messages to be left',
+      () => !clearResult.tryEvaluate(),
+    );
+    await app.waitFor(encryptedResult);
+    await app.waitFor(ownClearResult);
+    await app.shot('results-of-one-sender');
+    expect([
+      for (final search in scenario.homeserver.requests.fromApp(
+        method: 'POST',
+        pathEnding: '/search',
+      ))
+        search.jsonBody.toString(),
+    ], contains(allOf(contains('senders'), contains(me.userId))));
+
+    await app.tap(_onSearchPage(find.text('Clear filters')));
+    await app.waitFor(clearResult);
+    await app.secondaryTap(clearResult);
+    await app.tap(find.text('Only messages from this person'));
+    await app.waitUntil(
+      'only the messages of the friend to be left',
+      () => !encryptedResult.tryEvaluate() && !ownClearResult.tryEvaluate(),
+    );
+    await app.waitFor(clearResult);
+
+    await app.tap(_onSearchPage(find.text('Clear filters')));
+    await app.waitFor(encryptedResult);
 
     expect(_bubble('a comet stood over the harbour'), findsNothing);
     await app.tap(clearResult);

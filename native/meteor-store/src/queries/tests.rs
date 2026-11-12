@@ -341,6 +341,146 @@ async fn members_read_back_per_room() -> TestResult {
     Ok(())
 }
 
+fn mate(
+    room_id: &RoomId,
+    user_id: &str,
+    name: Option<&str>,
+) -> Result<MemberRow, ruma::IdParseError> {
+    Ok(MemberRow {
+        room_id: room_id.to_owned(),
+        user_id: ruma::UserId::parse(user_id)?,
+        membership: MembershipState::Join,
+        display_name: name.map(str::to_owned),
+        avatar: None,
+        power: 0,
+    })
+}
+
+fn sent(
+    room_id: &RoomId,
+    id: &str,
+    sender: &str,
+    ts: u32,
+) -> Result<StoredEvent, Box<dyn std::error::Error>> {
+    Ok(StoredEvent {
+        sender: ruma::UserId::parse(sender)?,
+        ts: MilliSecondsSinceUnixEpoch(UInt::from(ts)),
+        ..event(room_id, id)?
+    })
+}
+
+#[tokio::test]
+async fn room_mates_come_by_last_contact_then_direct_chats_then_name() -> TestResult {
+    let fixture = fixture().await?;
+    let group = room_id!("!group:server");
+    let direct = room_id!("!direct:server");
+    let quiet_direct = room_id!("!quiet:server");
+    let left = room_id!("!left:server");
+    let space = room_id!("!space:server");
+    let rows = vec![
+        RoomRow {
+            is_direct: false,
+            ..room(group.to_owned())
+        },
+        room(direct.to_owned()),
+        room(quiet_direct.to_owned()),
+        RoomRow {
+            membership: MembershipState::Leave,
+            is_direct: false,
+            ..room(left.to_owned())
+        },
+        RoomRow {
+            is_direct: false,
+            is_space: true,
+            ..room(space.to_owned())
+        },
+    ];
+    let members = vec![
+        mate(group, "@me:server", Some("Me"))?,
+        mate(group, "@zoe:server", Some("Zoe"))?,
+        mate(group, "@adam:server", None)?,
+        mate(group, "@bea:server", Some("Bea"))?,
+        mate(group, "@carol:server", Some("Carol in the group"))?,
+        MemberRow {
+            membership: MembershipState::Invite,
+            ..mate(group, "@invited:server", None)?
+        },
+        MemberRow {
+            membership: MembershipState::Leave,
+            ..mate(group, "@gone:server", Some("Gone"))?
+        },
+        mate(direct, "@me:server", Some("Me"))?,
+        mate(direct, "@carol:server", Some("Carol"))?,
+        mate(quiet_direct, "@zoe:server", None)?,
+        mate(quiet_direct, "@me:server", Some("Me"))?,
+        mate(quiet_direct, "@yan:server", Some("Yan"))?,
+        mate(left, "@stranger:server", Some("Stranger"))?,
+        mate(space, "@spacer:server", Some("Spacer"))?,
+    ];
+    let events = vec![
+        sent(group, "$1", "@zoe:server", 10)?,
+        sent(group, "$2", "@me:server", 20)?,
+        sent(group, "$3", "@bea:server", 25)?,
+        sent(group, "$6", "@unloaded:server", 15)?,
+        sent(direct, "$4", "@me:server", 30)?,
+        sent(left, "$5", "@stranger:server", 40)?,
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in &rows {
+                tx.put_room(row)?;
+            }
+            for member in &members {
+                tx.put_member(member)?;
+            }
+            for event in &events {
+                tx.put_event(event)?;
+            }
+            Ok(())
+        })
+        .await?;
+
+    let (all, named, by_id, few) = fixture
+        .store
+        .read(|tx| {
+            Ok((
+                tx.room_mates("", 50)?,
+                tx.room_mates("caro", 50)?,
+                tx.room_mates("@ad", 50)?,
+                tx.room_mates("", 2)?,
+            ))
+        })
+        .await?;
+
+    let ids = |mates: &[crate::RoomMate]| -> Vec<String> {
+        mates.iter().map(|mate| mate.user_id.to_string()).collect()
+    };
+    // Carol and the user were in touch in the direct chat last, Bea spoke
+    // before that and Zoe, though of a direct chat, earlier still; Yan of a
+    // direct chat precedes Adam and Gone, who never spoke either. Who spoke
+    // is offered even while lazy loading has not brought their membership.
+    assert_eq!(
+        ids(&all),
+        [
+            "@carol:server",
+            "@me:server",
+            "@bea:server",
+            "@unloaded:server",
+            "@zoe:server",
+            "@yan:server",
+            "@adam:server",
+            "@gone:server"
+        ]
+    );
+    assert_eq!(all[0].display_name.as_deref(), Some("Carol"));
+    assert_eq!(all[4].display_name.as_deref(), Some("Zoe"));
+    assert_eq!(ids(&named), ["@carol:server"]);
+    assert_eq!(ids(&by_id), ["@adam:server"]);
+    assert_eq!(ids(&few), ["@carol:server", "@me:server"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn account_data_is_kept_globally_and_per_room() -> TestResult {
     let fixture = fixture().await?;

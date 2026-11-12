@@ -549,6 +549,77 @@ async fn the_date_range_applies_to_the_server_and_the_index() {
     assert_eq!(chat.requests_with("/search").len(), 1);
 }
 
+fn by_carol(mut said: Value) -> Value {
+    said["sender"] = json!(CAROL);
+    said
+}
+
+fn of_carol() -> MessageSearchFilterData {
+    MessageSearchFilterData {
+        sender_ids: vec![CAROL.to_owned()],
+        ..MessageSearchFilterData::default()
+    }
+}
+
+#[tokio::test]
+async fn the_senders_asked_for_are_all_the_server_and_the_index_give() {
+    let chat = in_three_rooms("global-senders").await;
+    chat.say(vec![
+        text("$e1", "needle of Bob", 10),
+        by_carol(text("$e2", "needle of Carol", 20)),
+    ])
+    .await;
+    chat.answer(|line, _| {
+        line.contains("/search").then(|| {
+            let found = vec![
+                by_carol(said_in(CLEAR, "$s2", "needle", 40)),
+                said_in(CLEAR, "$s1", "needle a server filtering badly sent", 30),
+            ];
+            results(found, None)
+        })
+    });
+
+    let page = search(
+        &chat,
+        GlobalMessageSearchRequest {
+            filter: of_carol(),
+            ..request(10, None)
+        },
+    )
+    .await;
+
+    assert_eq!(ids(&page), [(CLEAR, "$s2"), (ROOM, "$e2")]);
+    let asked = chat.requests_with("/search");
+    let filter = &asked[0].1["search_categories"]["room_events"]["filter"];
+    assert_eq!(filter["senders"], json!([CAROL]));
+}
+
+#[tokio::test]
+async fn the_senders_asked_for_are_all_the_store_gives() {
+    let chat = in_three_rooms("global-senders-stored").await;
+    say_in(
+        &chat,
+        CLEAR,
+        vec![
+            said_in(CLEAR, "$c1", "needle of Bob", 10),
+            by_carol(said_in(CLEAR, "$c2", "needle of Carol", 20)),
+        ],
+    )
+    .await;
+
+    let page = search(
+        &chat,
+        GlobalMessageSearchRequest {
+            filter: of_carol(),
+            use_server_search: false,
+            ..request(10, None)
+        },
+    )
+    .await;
+
+    assert_eq!(ids(&page), [(CLEAR, "$c2")]);
+}
+
 #[tokio::test]
 async fn a_term_the_index_cannot_look_for_leaves_the_encrypted_rooms_out() {
     let chat = in_three_rooms("global-symbols").await;

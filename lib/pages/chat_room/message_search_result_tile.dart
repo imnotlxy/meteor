@@ -1,10 +1,15 @@
 import 'package:intl/intl.dart' show DateFormat;
+
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 
 /// The room a result of a search across rooms was found in, which then
@@ -24,6 +29,10 @@ class MessageSearchResultTile extends StatelessWidget {
   final bool isUnavailable;
   final VoidCallback onTap;
 
+  /// Narrows the search to the sender of this message. With it, a long
+  /// press or a right click opens a menu that offers to.
+  final VoidCallback? onShowOnlySender;
+
   const MessageSearchResultTile({
     super.key,
     required this.isHighlighted,
@@ -35,10 +44,73 @@ class MessageSearchResultTile extends StatelessWidget {
     this.isPreparing = false,
     this.isUnavailable = false,
     required this.onTap,
+    this.onShowOnlySender,
   });
+
+  Future<void> _showMenu(
+    BuildContext context,
+    Offset globalPosition,
+    VoidCallback onShowOnlySender,
+  ) async {
+    final chosen = await showPopDialogMenu<VoidCallback>(
+      context: context,
+      position: RelativeRect.fromLTRB(
+        globalPosition.dx,
+        globalPosition.dy,
+        globalPosition.dx,
+        globalPosition.dy,
+      ),
+      items: [
+        PopDialogMenuItem(
+          value: onShowOnlySender,
+          icon: Icons.person_search_outlined,
+          label: context.l10n.messageSearchOnlyThisSender,
+        ),
+      ],
+    );
+    chosen?.call();
+  }
+
+  void _showMenuAtCenter(BuildContext context, VoidCallback onShowOnlySender) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      return;
+    }
+    unawaited(
+      _showMenu(
+        context,
+        box.localToGlobal(box.size.center(Offset.zero)),
+        onShowOnlySender,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final tile = _buildTile(context);
+    final onShowOnlySender = this.onShowOnlySender;
+    if (onShowOnlySender == null) {
+      return tile;
+    }
+    return Semantics(
+      onLongPress: () => _showMenuAtCenter(context, onShowOnlySender),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onSecondaryTapDown: (details) => unawaited(
+          _showMenu(context, details.globalPosition, onShowOnlySender),
+        ),
+        onLongPressStart: (details) {
+          HapticFeedback.mediumImpact();
+          unawaited(
+            _showMenu(context, details.globalPosition, onShowOnlySender),
+          );
+        },
+        child: tile,
+      ),
+    );
+  }
+
+  Widget _buildTile(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final room = this.room;

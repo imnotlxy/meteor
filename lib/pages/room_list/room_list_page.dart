@@ -472,6 +472,9 @@ class _RoomListPageState extends State<RoomListPage>
         onInvoke: () => chatRoom()?.searchMessages(),
         enabledWhen: () => chatRoom() != null,
       ),
+      SearchAllMessagesIntent: AppShortcutAction<SearchAllMessagesIntent>(
+        onInvoke: () => unawaited(_openGlobalSearch('')),
+      ),
       // Escape closes a page open in the detail pane before it goes back to
       // the room's composer.
       FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
@@ -712,6 +715,11 @@ class _RoomListPageState extends State<RoomListPage>
               actions: [
                 const TransfersButton(),
                 IconButton(
+                  tooltip: l10n.globalSearchTitle,
+                  icon: const Icon(Icons.manage_search),
+                  onPressed: () => unawaited(_openGlobalSearch('')),
+                ),
+                IconButton(
                   tooltip: l10n.settingsTitle,
                   icon: const Icon(Icons.settings),
                   onPressed: _openSettings,
@@ -829,7 +837,11 @@ class _RoomListPageState extends State<RoomListPage>
                           // Lines the title up with the chat header inside the
                           // inset detail pane.
                           const SizedBox(height: 8),
-                          _RoomListHeader(onOpenSettings: _openSettings),
+                          _RoomListHeader(
+                            onSearchAllMessages: () =>
+                                unawaited(_openGlobalSearch('')),
+                            onOpenSettings: _openSettings,
+                          ),
                           if (_selectedRoom == null)
                             const VoicePlaybackBar(inset: true),
                           RoomSearchBar(controller: _searchController),
@@ -955,8 +967,33 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
+  /// The button and the shortcut that open the search stay within reach
+  /// while it is open in the detail pane, and must not open it once more.
+  bool _isGlobalSearchOpen = false;
+
   Future<void> _openGlobalSearch(String query) async {
-    final found = await _pageNavigator().push<GlobalMessageSearchResult>(
+    if (_isGlobalSearchOpen) {
+      return;
+    }
+    _isGlobalSearchOpen = true;
+    final GlobalMessageSearchResult? found;
+    try {
+      found = await _pushGlobalSearch(query);
+    } finally {
+      _isGlobalSearchOpen = false;
+    }
+    if (!mounted || found == null) {
+      return;
+    }
+    _showLinkedRoom(
+      _findRoom(found.roomId) ??
+          RoomSummary(id: found.roomId, name: found.roomId),
+      eventId: found.message.id,
+    );
+  }
+
+  Future<GlobalMessageSearchResult?> _pushGlobalSearch(String query) {
+    return _pageNavigator().push<GlobalMessageSearchResult>(
       MaterialPageRoute(
         builder: (context) => GlobalSearchPage(
           initialQuery: query,
@@ -972,14 +1009,6 @@ class _RoomListPageState extends State<RoomListPage>
           },
         ),
       ),
-    );
-    if (!mounted || found == null) {
-      return;
-    }
-    _showLinkedRoom(
-      _findRoom(found.roomId) ??
-          RoomSummary(id: found.roomId, name: found.roomId),
-      eventId: found.message.id,
     );
   }
 
@@ -2766,9 +2795,13 @@ class _FavouriteDragProxyState extends State<_FavouriteDragProxy> {
 }
 
 class _RoomListHeader extends StatelessWidget {
+  final VoidCallback onSearchAllMessages;
   final VoidCallback onOpenSettings;
 
-  const _RoomListHeader({required this.onOpenSettings});
+  const _RoomListHeader({
+    required this.onSearchAllMessages,
+    required this.onOpenSettings,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -2791,6 +2824,11 @@ class _RoomListHeader extends StatelessWidget {
                 ),
               ),
               const TransfersButton(),
+              IconButton(
+                tooltip: context.l10n.globalSearchTitle,
+                icon: const Icon(Icons.manage_search),
+                onPressed: onSearchAllMessages,
+              ),
               IconButton(
                 tooltip: context.l10n.settingsTitle,
                 icon: const Icon(Icons.settings),

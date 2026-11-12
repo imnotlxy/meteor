@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/global_search_page.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
@@ -114,6 +117,7 @@ void main() {
           locale: const Locale('en'),
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
+          builder: (context, child) => AppShortcuts(child: child!),
           home: NotificationCoordinatorScope(
             coordinator: NotificationCoordinator(
               settings: settings,
@@ -207,4 +211,68 @@ void main() {
       );
     });
   }
+
+  for (final width in [500.0, 1200.0]) {
+    testWidgets('the button of the top bar opens an empty search, '
+        'at width $width', (tester) async {
+      await pumpPage(tester, width: width);
+
+      await tester.tap(find.byTooltip('Search all messages'));
+      await tester.pumpAndSettle();
+
+      final page = find.byType(GlobalSearchPage);
+      expect(page, findsOneWidget);
+      expect(
+        find.descendant(
+          of: page,
+          matching: find.text(
+            'Type a keyword to search the messages of all your rooms',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(native.commandNames, isNot(contains('global_message_search')));
+
+      await tester.enterText(
+        find.descendant(of: page, matching: find.byType(TextField)),
+        'comet',
+      );
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+      expect(
+        find.textContaining('the comet plan', findRichText: true),
+        findsOneWidget,
+      );
+    });
+  }
+
+  testWidgets('Ctrl+Shift+F opens the search of all messages, and only once', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    await pumpPage(tester, width: 1200);
+
+    Future<void> pressShortcut() async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await pressShortcut();
+    expect(find.byType(GlobalSearchPage), findsOneWidget);
+
+    await pressShortcut();
+    await tester.tap(find.byTooltip('Search all messages'));
+    await tester.pumpAndSettle();
+    expect(find.byType(GlobalSearchPage), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(GlobalSearchPage), findsNothing);
+    await pressShortcut();
+    expect(find.byType(GlobalSearchPage), findsOneWidget);
+    debugDefaultTargetPlatformOverride = null;
+  });
 }

@@ -1416,6 +1416,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messageSearchSenderPickerApply => 'Apply';
 
   @override
+  String get messageSearchSenderPickerSearchPeople =>
+      'Search by name or user ID';
+
+  @override
+  String get messageSearchSenderPickerNoPeople => 'No one found';
+
+  @override
+  String get messageSearchOnlyThisSender => 'Only messages from this person';
+
+  @override
   String get messageSearchHint =>
       'Type a keyword, or filter by sender, date or type';
 
@@ -8621,6 +8631,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get messageSearchSenderPickerApply => '应用';
+
+  @override
+  String get messageSearchSenderPickerSearchPeople => '按名称或用户 ID 搜索';
+
+  @override
+  String get messageSearchSenderPickerNoPeople => '没有找到用户';
+
+  @override
+  String get messageSearchOnlyThisSender => '只看此人的消息';
 
   @override
   String get messageSearchHint => '输入关键词，或按发送者、日期、类型筛选';

@@ -16,6 +16,18 @@ pub struct MemberRow {
     pub power: i64,
 }
 
+/// Someone the user shares a joined room with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomMate {
+    pub user_id: OwnedUserId,
+    pub display_name: Option<String>,
+    pub avatar: Option<OwnedMxcUri>,
+}
+
+/// How many of the messages stored last tell who was in touch lately: enough
+/// to order the people one talks to, without reading all of a large store.
+const MESSAGES_TELLING_OF_CONTACT: u32 = 5000;
+
 const MEMBER_COLUMNS: &str = "room_id, user_id, membership, display_name, avatar, power";
 
 fn member_row(row: &Row<'_>) -> rusqlite::Result<MemberRow> {
@@ -48,6 +60,73 @@ impl ReadTx<'_> {
             "SELECT {MEMBER_COLUMNS} FROM members WHERE room_id = ?1"
         ))?;
         let rows = statement.query_map([room_id.as_str()], member_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The people in the joined rooms whose name or user ID contains
+    /// `search`, which is lowercase, or all of them for an empty one; at
+    /// most `limit`. Lazy loading leaves members out, so whoever spoke there
+    /// lately is among them without a membership, and then without a name. Those last in touch come first: whoever sent one of the
+    /// events stored last, and whoever is in a direct chat one of them was
+    /// sent in. The others follow by name, those of direct chats first.
+    /// Named as in a room they have a name in, a direct chat if there is
+    /// one: SQLite reads the other columns from the row its one `MAX` picked.
+    pub fn room_mates(&self, search: &str, limit: u32) -> Result<Vec<RoomMate>, StoreError> {
+        let mut statement = self.connection.prepare_cached(
+            "WITH recent AS (
+                 SELECT room_id, sender, ts FROM events
+                 WHERE type IN ('m.room.message', 'm.room.encrypted', 'm.sticker')
+                 ORDER BY rowid DESC LIMIT ?3
+             ),
+             contact AS (
+                 SELECT user_id, MAX(ts) AS ts FROM (
+                     SELECT recent.sender AS user_id, recent.ts
+                     FROM recent
+                     UNION ALL
+                     SELECT partner.user_id, recent.ts
+                     FROM recent
+                     JOIN rooms direct ON direct.room_id = recent.room_id
+                         AND direct.is_direct = 1 AND direct.membership = 'join'
+                     JOIN members partner ON partner.room_id = direct.room_id
+                 )
+                 GROUP BY user_id
+             ),
+             people AS (
+                 SELECT member.user_id, member.display_name, member.avatar, room.is_direct
+                 FROM members member
+                 JOIN rooms room ON room.room_id = member.room_id
+                 WHERE room.membership = 'join'
+                   AND room.is_space = 0
+                   AND member.membership NOT IN ('invite', 'knock')
+                 UNION ALL
+                 SELECT recent.sender, NULL, NULL, 0
+                 FROM recent
+                 JOIN rooms room ON room.room_id = recent.room_id
+                 WHERE room.membership = 'join' AND room.is_space = 0
+             )
+             SELECT people.user_id, people.display_name, people.avatar,
+                    MAX((people.display_name IS NOT NULL) * 2 + people.is_direct) AS naming,
+                    SUM(people.is_direct) > 0 AS in_direct,
+                    contact.ts AS contact_ts
+             FROM people
+             LEFT JOIN contact ON contact.user_id = people.user_id
+             WHERE ?1 = ''
+                OR instr(lower(people.user_id), ?1) > 0
+                OR instr(lower(coalesce(people.display_name, '')), ?1) > 0
+             GROUP BY people.user_id
+             ORDER BY contact_ts IS NULL, contact_ts DESC, in_direct DESC,
+                      lower(coalesce(people.display_name, substr(people.user_id, 2))),
+                      people.user_id
+             LIMIT ?2",
+        )?;
+        let rows =
+            statement.query_map(params![search, limit, MESSAGES_TELLING_OF_CONTACT], |row| {
+                Ok(RoomMate {
+                    user_id: row.get::<_, Parsed<_>>(0)?.0,
+                    display_name: row.get(1)?,
+                    avatar: row.get::<_, Option<String>>(2)?.map(OwnedMxcUri::from),
+                })
+            })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 }

@@ -17,6 +17,11 @@ class SearchRoomMessagesIntent extends Intent {
   const SearchRoomMessagesIntent();
 }
 
+/// Opens the search of the messages of all rooms.
+class SearchAllMessagesIntent extends Intent {
+  const SearchAllMessagesIntent();
+}
+
 class FocusComposerIntent extends Intent {
   const FocusComposerIntent();
 }
@@ -121,6 +126,8 @@ Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
         const OpenRoomSwitcherIntent(),
     primaryShortcut(LogicalKeyboardKey.keyF, platform):
         const SearchRoomMessagesIntent(),
+    primaryShortcut(LogicalKeyboardKey.keyF, platform, shift: true):
+        const SearchAllMessagesIntent(),
     primaryShortcut(LogicalKeyboardKey.slash, platform):
         const ShowShortcutsHelpIntent(),
     const CharacterActivator('?'): const ShowShortcutsHelpIntent(),

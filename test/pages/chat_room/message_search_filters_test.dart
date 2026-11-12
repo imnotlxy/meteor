@@ -8,6 +8,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 
 import '../../support/silent_native.dart';
@@ -144,7 +145,10 @@ void main() {
   useSilentNative();
   test('the filter covers whole local days, the last one included', () {
     final filter = MessageSearchFilter(
-      senders: [_member('Bob'), _member('Alice')],
+      senders: const [
+        RoomMemberProfile(userId: '@bob:test', displayName: 'Bob'),
+        RoomMemberProfile(userId: '@alice:test', displayName: 'Alice'),
+      ],
       firstDay: DateTime(2025, 3, 1, 15),
       lastDay: DateTime(2025, 3, 4),
       kinds: const {MessageContentKind.video, MessageContentKind.image},

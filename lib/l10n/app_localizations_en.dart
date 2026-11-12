@@ -1416,6 +1416,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageSearchSenderPickerApply => 'Apply';
 
   @override
+  String get messageSearchSenderPickerSearchPeople =>
+      'Search by name or user ID';
+
+  @override
+  String get messageSearchSenderPickerNoPeople => 'No one found';
+
+  @override
+  String get messageSearchOnlyThisSender => 'Only messages from this person';
+
+  @override
   String get messageSearchHint =>
       'Type a keyword, or filter by sender, date or type';
 

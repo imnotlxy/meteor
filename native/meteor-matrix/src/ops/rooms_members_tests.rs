@@ -1,6 +1,6 @@
 use super::{
     MemberActions, ban_room_member, kick_room_member, member_actions, members_changed,
-    room_member_profiles, room_members, unban_room_member,
+    message_senders, room_member_profiles, room_members, unban_room_member,
 };
 use crate::accounts::Account;
 use crate::crypto::test_server::ALICE;
@@ -793,4 +793,46 @@ fn writes_to(app: &App, text: &str) -> usize {
     let state = app.server.state();
     let lines = state.requests.iter().map(|(line, _)| line);
     lines.filter(|line| line.contains(text)).count()
+}
+
+async fn senders_named(account: &Arc<Account>, search: &str) -> Vec<String> {
+    let Ok(senders) = message_senders(account, search).await else {
+        panic!("the senders should load");
+    };
+    senders
+        .into_iter()
+        .map(|sender| sender.display_name)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_senders_offered_are_the_people_of_the_rooms_whoever_spoke_last_first() {
+    let (app, account) = moderation_room("senders_offered", 0).await;
+    let said = json!({
+        "type": "m.room.message",
+        "event_id": "$said",
+        "sender": MODERATOR,
+        "origin_server_ts": 10,
+        "content": { "msgtype": "m.text", "body": "hello" },
+    });
+    app.sync_rooms(json!({ ROOM: { "timeline": [said] } }))
+        .await;
+
+    assert_eq!(
+        senders_named(&account, "").await,
+        ["Moderator", "Admin", "Alice", "member", "spammer"]
+    );
+    assert_eq!(senders_named(&account, " MOD ").await, ["Moderator"]);
+    assert_eq!(senders_named(&account, "@spam").await, ["spammer"]);
+    assert!(senders_named(&account, "nobody").await.is_empty());
+}
+
+#[tokio::test]
+async fn the_user_is_a_sender_offered_without_any_room() {
+    let app = App::start("senders_alone").await;
+    let account = app.login("alice").await;
+
+    assert_eq!(senders_named(&account, "").await, ["alice"]);
+    assert_eq!(senders_named(&account, "ALI").await, ["alice"]);
+    assert!(senders_named(&account, "bob").await.is_empty());
 }

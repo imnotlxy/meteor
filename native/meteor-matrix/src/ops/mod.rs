@@ -86,7 +86,8 @@ pub use rooms_knocks::{
     room_knock_requests,
 };
 pub use rooms_members::{
-    ban_room_member, kick_room_member, room_member_profiles, room_members, unban_room_member,
+    ban_room_member, kick_room_member, message_senders, room_member_profiles, room_members,
+    unban_room_member,
 };
 pub use rooms_membership::{
     accept_room_invite, invite_user_to_room, leave_room, reject_room_invite, report_room,
