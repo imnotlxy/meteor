@@ -49,7 +49,12 @@ void main() {
     expect(_hiddenThumbnails(), 1);
     await app.shot('encrypted-gallery');
 
-    await app.tap(find.byTooltip('Back'));
+    await app.tap(
+      find.descendant(
+        of: find.byType(ImageGalleryPage),
+        matching: find.byTooltip('Back'),
+      ),
+    );
     await app.waitUntil(
       'the gallery to have shrunk back into the bubble',
       () => find.byType(ImageGalleryPage).evaluate().isEmpty,

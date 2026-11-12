@@ -73,7 +73,12 @@ void main() {
     await app.waitFor(find.byTooltip('Share'));
     await app.shot('gallery');
 
-    await app.tap(find.byTooltip('Back'));
+    await app.tap(
+      find.descendant(
+        of: find.byType(ImageGalleryPage),
+        matching: find.byTooltip('Back'),
+      ),
+    );
     await app.waitUntil(
       'the gallery to have shrunk back into the grid',
       () => find.byType(ImageGalleryPage).evaluate().isEmpty,
