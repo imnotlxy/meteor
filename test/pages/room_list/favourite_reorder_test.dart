@@ -162,6 +162,34 @@ void main() {
     ]);
   });
 
+  testWidgets('the rooms a dragged favourite pushed aside stay where the '
+      'drag left them when it is dropped', (tester) async {
+    await pumpPage(tester);
+    final gesture = await tester.startGesture(
+      tester.getCenter(row('Gamma')),
+      kind: PointerDeviceKind.mouse,
+      buttons: kPrimaryButton,
+    );
+    for (var step = 1; step <= 10; step++) {
+      await gesture.moveBy(Offset(0, -2.5 * rowHeight(tester) / 10));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    final pushedAside = {
+      for (final name in ['Alpha', 'Beta']) name: tester.getCenter(row(name)),
+    };
+
+    await gesture.up();
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      for (final MapEntry(key: name, value: place) in pushedAside.entries) {
+        expect(tester.getCenter(row(name)), place, reason: 'frame $frame');
+      }
+    }
+    expect(shownOrder(tester), ['Gamma', 'Alpha', 'Beta', 'Delta']);
+    expect(writtenOrders(), hasLength(1));
+  });
+
   testWidgets('a favourite dropped among the other rooms stays the last '
       'favourite', (tester) async {
     await pumpPage(tester);

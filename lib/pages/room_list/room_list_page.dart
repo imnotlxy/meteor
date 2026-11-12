@@ -41,6 +41,7 @@ import 'package:meteor/pages/room_list/room_folders.dart';
 import 'package:meteor/pages/room_list/room_folders_dialog.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_navigation.dart';
+import 'package:meteor/pages/room_list/room_row_motion.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -189,6 +190,11 @@ class _RoomListPageState extends State<RoomListPage>
   int? _dragStartIndex;
   int _favouriteDrag = 0;
   int _favouriteDragShown = 0;
+  final RoomRowMotion _rowMotion = RoomRowMotion();
+
+  /// What changed while the app could not be seen is simply there when it
+  /// shows again.
+  late final AppLifecycleListener _rowMotionLifecycle;
   final RoomFolderEdits _folderEdits = RoomFolderEdits();
   final SelectedRoomKey _responsiveChatRoomKey = SelectedRoomKey();
   final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
@@ -244,6 +250,7 @@ class _RoomListPageState extends State<RoomListPage>
     widget.pendingNotificationTarget?.addListener(_handlePendingOpenRoom);
     _searchController.addListener(_onSearchTextChanged);
     _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
+    _rowMotionLifecycle = AppLifecycleListener(onShow: _rowMotion.jumpNext);
     _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
       if (!mounted) {
         return;
@@ -415,6 +422,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   @override
   void dispose() {
+    _rowMotionLifecycle.dispose();
     _callPlacement?.detach(_callScreenNavigator);
     _tagWrites.cancelAll();
     MatrixLinkRouter.instance.detach(this);
@@ -933,7 +941,16 @@ class _RoomListPageState extends State<RoomListPage>
   /// The selected room, under whatever pages are open in the detail pane.
   Widget _buildDetailPaneRoot() {
     final selectedRoom = _selectedRoom;
-    final isTwoPane = _isTwoPane!;
+    return DetailPaneContent(
+      contentId: selectedRoom?.id,
+      child: _buildDetailPaneContent(selectedRoom, isTwoPane: _isTwoPane!),
+    );
+  }
+
+  Widget _buildDetailPaneContent(
+    RoomSummary? selectedRoom, {
+    required bool isTwoPane,
+  }) {
     if (selectedRoom == null) {
       // A single pane shows the pane only while pages are open in it, and
       // goes back to the list once they are closed.
@@ -1078,7 +1095,26 @@ class _RoomListPageState extends State<RoomListPage>
     final indexByRoomId = {
       for (final (index, room) in sortedRooms.indexed) room.id: index,
     };
-    final platform = Theme.of(context).platform;
+    final theme = Theme.of(context);
+    final platform = theme.platform;
+    final ground = isTwoPane
+        ? theme.colorScheme.surfaceContainer
+        : theme.colorScheme.surface;
+    _rowMotion.follow(
+      sortedRooms,
+      query: _searchQuery,
+      motion: Motion.of(context),
+    );
+
+    List<Widget> leavingRows(List<RoomSummary> rooms) => [
+      for (final room in rooms)
+        LeavingRoomRow(
+          key: ValueKey(room.id),
+          onGone: () => _forgetLeavingRow(room.id),
+          ground: ground,
+          child: _buildSelectableRoomTile(room, isTwoPane: isTwoPane),
+        ),
+    ];
 
     Widget rowAt(int index, {int? reorderIndex}) {
       final room = sortedRooms[index];
@@ -1088,10 +1124,17 @@ class _RoomListPageState extends State<RoomListPage>
         index: index,
         focusNodes: _roomTileFocusNodes,
         onRemovedWhileFocused: _handOffRoomTileFocus,
-        child: _buildSelectableRoomTile(
-          room,
-          isTwoPane: isTwoPane,
-          reorderIndex: reorderIndex,
+        child: RoomRowTransition(
+          roomId: room.id,
+          motion: _rowMotion,
+          ground: ground,
+          leavingAbove: leavingRows(_rowMotion.leavingAbove(room.id)),
+          leavingBelow: leavingRows(_rowMotion.leavingBelow(room.id)),
+          child: _buildSelectableRoomTile(
+            room,
+            isTwoPane: isTwoPane,
+            reorderIndex: reorderIndex,
+          ),
         ),
       );
       if (reorderIndex == null) {
@@ -1111,6 +1154,8 @@ class _RoomListPageState extends State<RoomListPage>
       delegate: SliverChildBuilderDelegate(
         (context, index) => rowAt(start + index),
         childCount: end - start,
+        // Each row has one of its own, under what moves it.
+        addRepaintBoundaries: false,
         findChildIndexCallback: (key) {
           final index = key is ValueKey<String>
               ? indexByRoomId[key.value]
@@ -1175,6 +1220,12 @@ class _RoomListPageState extends State<RoomListPage>
         fabClearance,
       ],
     );
+  }
+
+  void _forgetLeavingRow(String roomId) {
+    if (mounted && _rowMotion.forgetLeaving(roomId)) {
+      setState(() {});
+    }
   }
 
   Widget _buildSelectableRoomTile(
@@ -2245,6 +2296,8 @@ class _RoomListPageState extends State<RoomListPage>
 
   /// [from] and [to] index [favourites], [to] counted with the row taken out.
   void _dropFavourite(List<RoomSummary> favourites, int from, int to) {
+    // The list has moved the rows out of the dragged one's way already.
+    _rowMotion.jumpNext();
     setState(_endFavouriteDrag);
     _moveFavourite(favourites, from, to);
   }
@@ -2724,7 +2777,8 @@ class _SelectableRoomTile extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: AnimatedContainer(
-        duration: Motion.of(context).short4,
+        // In step with the room fading in next to it.
+        duration: Motion.of(context).short3,
         curve: Motion.inPlace,
         decoration: ShapeDecoration(
           // The open room takes the detail pane's surface so it reads as

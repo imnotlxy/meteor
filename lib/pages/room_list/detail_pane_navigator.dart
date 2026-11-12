@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/route_on_top.dart';
+import 'package:meteor/widgets/veil_transition.dart';
 
 /// The detail pane of the room list's list-detail layout, with a navigator
 /// of its own: pages opened from the room or for the list, such as room
@@ -81,4 +83,74 @@ class _DetailPaneRoot extends StatelessWidget {
         .dependOnInheritedWidgetOfExactType<_DetailPaneRootContent>()!
         .content;
   }
+}
+
+/// What the detail pane shows under its pages, faded in whenever it is
+/// replaced: [contentId] tells one room, or the placeholder, from the next.
+/// What was there before is taken away at once rather than faded out, so
+/// that no two timelines are ever laid out together.
+///
+/// The pane is a plain surface, which is what lets a [VeilTransition] do the
+/// fading.
+class DetailPaneContent extends StatefulWidget {
+  const DetailPaneContent({
+    required this.contentId,
+    required this.child,
+    super.key,
+  });
+
+  final String? contentId;
+  final Widget child;
+
+  @override
+  State<DetailPaneContent> createState() => _DetailPaneContentState();
+}
+
+class _DetailPaneContentState extends State<DetailPaneContent>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _fade = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  late final CurvedAnimation _opacity = CurvedAnimation(
+    parent: _fade,
+    curve: Motion.enter,
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final motion = Motion.of(context);
+    _fade.duration = motion.short3;
+    if (motion.isReduced) {
+      _fade.value = 1;
+    }
+  }
+
+  @override
+  void didUpdateWidget(DetailPaneContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.contentId == oldWidget.contentId) {
+      return;
+    }
+    if (_fade.duration != Duration.zero) {
+      _fade.forward(from: 0);
+    } else {
+      _fade.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => VeilTransition(
+    shown: _opacity,
+    color: Theme.of(context).colorScheme.surface,
+    child: widget.child,
+  );
 }
