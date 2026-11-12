@@ -111,7 +111,9 @@ impl AccountManager {
 
     /// Stores `login` as an account of its own and brings that to the front,
     /// as long as what is in front is still `started_in`: a move that finished
-    /// while this waited for its turn wins. A failure leaves nothing of the
+    /// while this waited for its turn wins. A login for `expected_user_id`
+    /// brings an account back, and is only taken up while that account is
+    /// still here. A failure leaves nothing of the
     /// login on disk, so its session can end on the server without the two
     /// disagreeing.
     async fn take_up_login(
@@ -127,6 +129,7 @@ impl AccountManager {
         let user_id = login.session.meta().user_id.to_string();
         // Only the server knows which account a username or a browser login
         // ends up in, so this can't be told before the login.
+        let signs_in_again = expected_user_id.is_some();
         if let Some(expected) = expected_user_id
             && expected != user_id
         {
@@ -136,6 +139,15 @@ impl AccountManager {
             ));
         }
         let identified = identify(app_dir.clone(), user_id.clone()).await?;
+        // Checked here, behind `moves`, as a removal takes that too: the
+        // user may have given up on the account while the server answered,
+        // and storing the login now would bring it back as a new one.
+        if signs_in_again && identified.same_user.is_empty() {
+            return Err(HubError::new(
+                ErrorCode::NotFound,
+                "The account this login was for is gone",
+            ));
+        }
         if identified
             .same_user
             .iter()

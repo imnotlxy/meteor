@@ -653,6 +653,60 @@ async fn signing_in_again_takes_over_from_an_account_still_waiting_for_its_store
     assert!(contains_file(account.dir().path(), "keep-me"));
 }
 
+/// Bob in front, and Alice waiting for a new login.
+async fn app_with_alice_waiting_for_sign_in(name: &str) -> (App, layout::AccountDir) {
+    let app = App::start(name).await;
+    let waiting = app.login("alice").await.dir().clone();
+    app.login("bob").await;
+    let marked = waiting.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+    (app, waiting)
+}
+
+fn signing_in_again_as_alice(app: &App) -> PasswordLogin {
+    let mut login = app.password_login("alice");
+    login.expected_user_id = Some(ALICE.to_owned());
+    login
+}
+
+#[tokio::test]
+async fn signing_in_again_to_an_account_removed_meanwhile_does_not_bring_it_back() {
+    let (app, waiting) = app_with_alice_waiting_for_sign_in("sign-in-again-removed").await;
+    let bob = app.foreground();
+    let held = app.server.requests.hold("POST /_matrix/client/v3/login");
+
+    let issued = app.issued();
+    let login = signing_in_again_as_alice(&app);
+    let signing_in = app.manager.password_login(&issued, login);
+    let removing = async {
+        held.until_arrived().await;
+        let id = waiting.id().unwrap_or_default();
+        let removed = app.manager.remove_account(&app.issued(), id).await;
+        assert!(removed.is_ok(), "{removed:?}");
+        held.release();
+    };
+    let (signed_in, ()) = tokio::join!(signing_in, removing);
+
+    assert_eq!(code(signed_in), Some(ErrorCode::NotFound));
+    assert!(Arc::ptr_eq(&app.foreground(), &bob));
+    assert_eq!(layout::account_dirs(&app.dir), [bob.dir().clone()]);
+    assert_eq!(app.server.state().logouts, ["DEVICE3"]);
+}
+
+#[tokio::test]
+async fn signing_in_again_brings_back_the_account_that_waits_for_it() {
+    let (app, waiting) = app_with_alice_waiting_for_sign_in("sign-in-again-waiting").await;
+
+    let login = signing_in_again_as_alice(&app);
+    let signed_in = app.manager.password_login(&app.issued(), login).await;
+
+    assert!(signed_in.is_ok(), "{signed_in:?}");
+    let account = app.foreground();
+    assert_eq!(account.dir().card().user_id.as_deref(), Some(ALICE));
+    assert!(!waiting.is_signed_in());
+    assert_eq!(accounts_on_disk(&app), 2);
+}
+
 /// Fails to bring up what a login stored.
 struct FailingRestore;
 
