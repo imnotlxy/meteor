@@ -191,6 +191,10 @@ class _GalleryTransition {
   /// page below is left to see around it.
   final ValueNotifier<double> dismissDrag = ValueNotifier(0);
 
+  /// Whether the gallery is in its first frame still, in which it shows the
+  /// image it was opened at.
+  bool isFirstFrame = true;
+
   GalleryThumbnails? get thumbnails => route?.thumbnails;
 
   void dispose() {
@@ -301,8 +305,12 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_transition == null) {
-      _transition = _GalleryTransition(ModalRoute.of(context))
-        ..status.addStatusListener(_handleRouteStatus);
+      final transition = _transition = _GalleryTransition(
+        ModalRoute.of(context),
+      )..status.addStatusListener(_handleRouteStatus);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => transition.isFirstFrame = false,
+      );
       _hideShownThumbnail();
     }
   }
@@ -999,12 +1007,18 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     ]);
     widget.transition.status.addStatusListener(_handleRouteStatus);
     _syncImageRequest();
-    if (widget.transition.status.status == AnimationStatus.forward) {
+    final isOnItsWayIn =
+        widget.transition.status.status == AnimationStatus.forward;
+    if (isOnItsWayIn) {
       final page = widget.transition.route?.navigator?.context
           .findRenderObject();
       if (page is RenderBox && page.hasSize) {
         _flight = _flightIn(page);
       }
+    }
+    // With reduced motion the gallery is there at once, and the image read
+    // no sooner.
+    if (isOnItsWayIn || widget.transition.isFirstFrame) {
       _thumbnailPicture = widget.transition.thumbnails?.pictureOf(
         widget.image.messageId,
       );

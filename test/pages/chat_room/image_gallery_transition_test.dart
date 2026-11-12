@@ -702,6 +702,16 @@ void main() {
       expect(gallery, findsNothing);
     });
 
+    testWidgets('what the thumbnail shows is there at once under reduced '
+        'motion', (tester) async {
+      final picture = await paintedPicture(tester);
+      await pumpList(tester, picture: picture, reducesMotion: true);
+
+      await startOpening(tester, 1);
+
+      expect(flying(picture), findsOneWidget);
+    });
+
     testWidgets('gives way to the image', (tester) async {
       final picture = await paintedPicture(tester);
       await pumpList(tester, picture: picture);
