@@ -76,12 +76,11 @@ function(expect_pinned what manifest_path sources_path)
 endfunction()
 expect_pinned("the wrapper's commit" "wrapper;commit" "wrapper;commit")
 expect_pinned("WebRTC's commit" "webrtc;commit" "webrtc;commit")
-expect_pinned("the LLVM release" "llvm;version" "llvm;version")
 if(TARGET_OS STREQUAL "windows")
   expect_pinned("the MSVC version" "toolchain;msvc" "windows;msvc")
   expect_pinned("the Windows SDK version" "toolchain;sdk" "windows;sdk")
   expect_pinned("the MSVC and Windows SDK files" "toolchain;toolchain" "windows;toolchain")
-  expect_pinned("clang's runtime for Windows" "llvm;runtime_sha256"
+  expect_pinned("clang's runtime for Windows" "toolchain;runtime"
     "windows;runtimes;${TARGET_CPU};sha256")
 endif()
 

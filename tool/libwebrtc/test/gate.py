@@ -118,12 +118,15 @@ def make_archive(directory, plugin, exports=build.EXPORTS, target='linux', machi
         'inputs': build.inputs_digest(),
         'interface': build.interface_digest(plugin / 'libwebrtc' / 'include'),
         'library': {'sha256': fetch.sha256_of(library)},
-        'llvm': {'version': sources['llvm']['version']},
+        'sdks': {name: {'ref': build.runtime_ref(sdk, 'aarch64'), 'commit': '1' * 64}
+                 for name, sdk in sources['sdks'].items()},
     }
     if target == 'windows':
         windows = sources['windows']
-        manifest['llvm']['runtime_sha256'] = windows['runtimes']['arm64']['sha256']
-        manifest['toolchain'] = {key: windows[key] for key in ('msvc', 'sdk', 'toolchain')}
+        manifest['toolchain'] = {
+            **{key: windows[key] for key in ('msvc', 'sdk', 'toolchain')},
+            'runtime': windows['runtimes']['arm64']['sha256'],
+        }
     if change:
         change(manifest)
     (directory / 'manifest.json').write_text(json.dumps(manifest))
@@ -299,18 +302,20 @@ def main():
             'win-toolchain', change=toolchain('toolchain', '0' * 64)),
             'the MSVC and Windows SDK files')
         case('refuses_another_clang_runtime', *windows(
-            'win-runtime', change=lambda manifest: manifest['llvm'].update(
-                {'runtime_sha256': '0' * 64})),
-            "clang's runtime")
+            'win-runtime', change=toolchain('runtime', '0' * 64)), "clang's runtime")
         case('refuses_another_wrapper_commit', *verify(archive(
             'wrapper-commit', change=lambda manifest: manifest['wrapper'].update(
                 {'commit': '0' * 40})), plugin), "the wrapper's commit")
         case('refuses_another_webrtc_commit', *verify(archive(
             'webrtc-commit', change=lambda manifest: manifest['webrtc'].update(
                 {'commit': '0' * 40})), plugin), "WebRTC's commit")
-        case('refuses_another_llvm', *verify(archive(
-            'llvm', change=lambda manifest: manifest['llvm'].update({'version': '1.0.0'})),
-            plugin), 'the LLVM release')
+
+        # Flatpak updates the SDK and its LLVM extension in place.
+        def updated(manifest):
+            for sdk in manifest['sdks'].values():
+                sdk['commit'] = '2' * 64
+        case('takes_a_library_built_with_updated_sdks', *verify(
+            archive('updated-sdks', change=updated), plugin))
         empty = make_plugin(scratch / 'empty-import-library', imports=[])
         case('refuses_a_plugin_without_imports', *windows('win-empty', plugin=empty),
              'found no function')

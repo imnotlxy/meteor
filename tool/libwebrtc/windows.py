@@ -6,8 +6,8 @@ docs/libwebrtc.md), checked against the digest of its files that
 sources.json names. Windows headers and sources name these files in any
 case, which a case-sensitive file system does not find, so the unpacked
 tree gets links in every spelling the headers and the sources use. The
-compiler is the host's clang-cl from the LLVM release the Linux build uses,
-with the clang runtime library taken from that release for Windows.
+compiler is the clang-cl of the LLVM extension the Linux build uses, with the
+clang runtime library for Windows taken from LLVM's release for Windows.
 """
 
 import hashlib
@@ -215,17 +215,39 @@ def sources_state(work):
 
 
 def fetch_runtime(work, downloads, cpu):
-    """Puts clang's runtime library for Windows on `cpu` next to the host's compiler."""
+    """Unpacks clang's runtime library for Windows on `cpu` from its pinned archive."""
     runtime = SOURCES['runtimes'][cpu]
-    llvm = fetch.SOURCES['llvm']
-    library = f"{llvm['runtime']}/windows"
-    stamp = work / 'llvm' / f'.meteor-windows-{cpu}'
-    if stamp.exists() and stamp.read_text() == runtime['sha256']:
-        return
-    archive = downloads / runtime['url'].rsplit('/', 1)[1]
-    fetch.download(runtime['url'], runtime['sha256'], archive)
-    fetch.unpack(archive, [f'{library}/clang_rt.builtins-{CPUS[cpu]}.lib'], work / 'llvm')
-    stamp.write_text(runtime['sha256'])
+    unpacked = work / f'windows-runtime-{cpu}'
+    stamp = unpacked / '.meteor-runtime'
+    name = f'clang_rt.builtins-{CPUS[cpu]}.lib'
+    if not (stamp.exists() and stamp.read_text() == runtime['sha256']):
+        shutil.rmtree(unpacked, ignore_errors=True)
+        archive = downloads / runtime['url'].rsplit('/', 1)[1]
+        fetch.download(runtime['url'], runtime['sha256'], archive)
+        fetch.unpack(archive, [f'lib/clang/*/lib/windows/{name}'], unpacked)
+        stamp.write_text(runtime['sha256'])
+    libraries = list(unpacked.glob(f'lib/clang/*/lib/windows/{name}'))
+    if len(libraries) != 1:
+        sys.exit(f"{runtime['url']} has {len(libraries)} {name}, and one was expected")
+    return libraries[0]
+
+
+def clang_tree(work, downloads, cpu, extension, version):
+    """A tree of links to the LLVM extension, which cannot be written to, with
+    the runtime library for Windows where GN looks for it under the compiler."""
+    runtime = fetch_runtime(work, downloads, cpu)
+    tree = work / 'llvm'
+    shutil.rmtree(tree, ignore_errors=True)
+    resources = Path('lib') / 'clang' / version
+    (tree / resources / 'lib' / 'windows').mkdir(parents=True)
+    (tree / 'bin').symlink_to(extension / 'bin')
+    for directory in (resources, resources / 'lib'):
+        for entry in (extension / directory).iterdir():
+            link = tree / directory / entry.name
+            if not link.exists():
+                link.symlink_to(entry)
+    (tree / resources / 'lib' / 'windows' / runtime.name).symlink_to(runtime)
+    return tree
 
 
 def gn_args(cpu):

@@ -3,14 +3,13 @@
 
 Stands in for depot_tools and gclient: every git source is one shallow fetch of
 a pinned commit, of which the large Chromium trees only check out the listed
-directories, and the compiler is the LLVM release archive checked against its
-SHA-256. Fetching again skips what is already at its pinned commit.
+directories. Fetching again skips what is already at its pinned commit. The
+compiler is not fetched: it comes with the Flatpak SDK (build.py).
 """
 
 import argparse
 import hashlib
 import json
-import platform
 import shutil
 import subprocess
 import sys
@@ -120,29 +119,7 @@ def unpack(archive, members, destination):
         sys.exit(f'could not unpack {archive}')
 
 
-def fetch_llvm(work, downloads, target_cpus):
-    """Unpacks the host's compiler, and the runtime libraries of other targets."""
-    llvm = SOURCES['llvm']
-    destination = work / 'llvm'
-    stamp = destination / '.meteor-llvm'
-    host = platform.machine()
-    wanted = ' '.join([llvm['version'], host, *sorted(target_cpus), *llvm['tools']])
-    if stamp.exists() and stamp.read_text() == wanted:
-        return
-    shutil.rmtree(destination, ignore_errors=True)
-    for cpu in [host, *sorted(set(target_cpus) - {host})]:
-        archive_source = llvm['archives'][cpu]
-        archive = downloads / archive_source['url'].rsplit('/', 1)[1]
-        download(archive_source['url'], archive_source['sha256'], archive)
-        if cpu == host:
-            unpack(archive, llvm['tools'], destination)
-        else:
-            unpack(archive, [f"{llvm['runtime']}/{cpu}-unknown-linux-gnu"], destination)
-    stamp.write_text(wanted)
-
-
-def fetch_all(work, downloads, target_cpus):
-    fetch_llvm(work, downloads, target_cpus)
+def fetch_all(work):
     fetch_git(work / 'gn', SOURCES['gn']['url'], SOURCES['gn']['commit'])
     fetch_git(work / 'wrapper', SOURCES['wrapper']['url'], SOURCES['wrapper']['commit'])
     fetch_git(work / 'src', SOURCES['webrtc']['url'], SOURCES['webrtc']['commit'])
@@ -153,14 +130,7 @@ def fetch_all(work, downloads, target_cpus):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('work', type=Path, help='directory the sources go into')
-    parser.add_argument('--cpu', action='append', choices=sorted(SOURCES['llvm']['archives']),
-                        help='target architecture, repeatable; defaults to the host')
-    parser.add_argument('--downloads', type=Path,
-                        help='where archives are kept; defaults to <work>/downloads')
-    args = parser.parse_args()
-    work = args.work.resolve()
-    fetch_all(work, (args.downloads or work / 'downloads').resolve(),
-              args.cpu or [platform.machine()])
+    fetch_all(parser.parse_args().work.resolve())
 
 
 if __name__ == '__main__':

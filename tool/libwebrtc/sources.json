@@ -1,42 +1,12 @@
 {
-  "llvm": {
-    "version": "23.1.5",
-    "archives": {
-      "aarch64": {
-        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-Linux-ARM64.tar.zst",
-        "sha256": "830ceb70edf63849ce66e97bf85310a3bf2bdd04c860a9f2fa4ef1560e290cef"
-      },
-      "x86_64": {
-        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-Linux-X64.tar.zst",
-        "sha256": "c3107384835f788768f614db610e87fba7077f125ca950eb02a78bab0a308065"
-      }
-    },
-    "tools": [
-      "bin/clang",
-      "bin/clang++",
-      "bin/clang-23",
-      "bin/clang-cl",
-      "bin/lld-link",
-      "bin/llvm-lib",
-      "bin/llvm-ml",
-      "bin/llvm-rc",
-      "bin/ld.lld",
-      "bin/lld",
-      "bin/llvm-ar",
-      "bin/llvm-nm",
-      "bin/llvm-objcopy",
-      "bin/llvm-ranlib",
-      "bin/llvm-readelf",
-      "bin/llvm-readobj",
-      "bin/llvm-strip",
-      "lib/clang"
-    ],
-    "runtime": "lib/clang/23/lib"
-  },
   "sdks": {
     "build": {
       "id": "org.gnome.Sdk",
       "branch": "51"
+    },
+    "llvm": {
+      "id": "org.freedesktop.Sdk.Extension.llvm23",
+      "branch": "26.08"
     }
   },
   "windows": {

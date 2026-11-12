@@ -121,11 +121,10 @@ just prefetch flatpak    # one or more of the groups below
 | | the GStreamer installer on Windows, `packages/meteor_gstreamer/hook/src/windows_gstreamer.dart` | `%LOCALAPPDATA%\meteor-build\gstreamer` |
 | `flutter` | the packages the Flutter SDK on `PATH` builds its tool from on its first run, its `pubspec.lock` | the pub cache |
 | `flatpak` | the archives of `flatpak/generated-sources` for this machine: crates, packages, Flutter artifacts, libwebrtc | `.flatpak-builder/downloads` |
-| `libwebrtc` | the LLVM of `tool/libwebrtc/sources.json` for every Linux target, as a build for another architecture needs both | `~/.cache/meteor-libwebrtc/downloads` |
-| `libwebrtc-windows` | the LLVM for this machine and the Windows runtime libraries, from the same file | the same |
+| `libwebrtc-windows` | clang's runtime library for Windows on this machine's architecture, `tool/libwebrtc/sources.json` | `~/.cache/meteor-libwebrtc/downloads` |
 | `e2e` | continuwuity, `tool/e2e/homeservers/continuwuity.sh` | `~/.cache/meteor-e2e` |
 
-Afterwards build as always: `flutter pub get` (also with `--enforce-lockfile`), `flutter build`, `just flatpak`, `just libwebrtc` and `just e2e` find these files and do not download them. Run it again after a lock file or a pin changes; what is in place is not fetched again. It needs Python 3.12 or newer; on Windows, run `python tool\prefetch.py`.
+Afterwards build as always: `flutter pub get` (also with `--enforce-lockfile`), `flutter build`, `just flatpak`, `just libwebrtc-windows` and `just e2e` find these files and do not download them. Run it again after a lock file or a pin changes; what is in place is not fetched again. It needs Python 3.12 or newer; on Windows, run `python tool\prefetch.py`.
 
 pub still asks pub.dev which versions exist, to tell of newer ones, and goes on without an answer. Where that takes long to fail, `flutter pub get --offline` and `flutter build --no-pub` do not ask.
 

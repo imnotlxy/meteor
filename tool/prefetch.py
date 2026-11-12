@@ -35,7 +35,7 @@ PARTIAL = '.prefetch-'
 PUB_DEV = 'https://pub.dev'
 PLACEHOLDER = re.compile(r'\{(\w+)\}')
 FLATPAK_ARCHES = {'aarch64': 'aarch64', 'arm64': 'aarch64', 'x86_64': 'x86_64', 'amd64': 'x86_64'}
-GSTREAMER_ARCHITECTURES = {'aarch64': 'arm64', 'x86_64': 'x64'}
+WINDOWS_ARCHITECTURES = {'aarch64': 'arm64', 'x86_64': 'x64'}
 
 
 class Problem(Exception):
@@ -274,7 +274,7 @@ def gstreamer_installer(host):
         return
     where = REPO / 'packages' / 'meteor_gstreamer' / 'hook' / 'src' / 'windows_gstreamer.dart'
     hook = read(where)
-    architecture = GSTREAMER_ARCHITECTURES.get(host.arch)
+    architecture = WINDOWS_ARCHITECTURES.get(host.arch)
     release = re.search(
         rf"Architecture\.{architecture} => \(\s*'(\w+)',\s*'([0-9a-f]{{64}})',\s*\)", hook)
     if release is None:
@@ -306,25 +306,14 @@ def libwebrtc_download(host, archive):
     )
 
 
-def llvm(host):
-    """The compiler `just libwebrtc-windows` builds with."""
-    archives = libwebrtc_sources()['llvm']['archives']
-    if host.arch not in archives:
-        raise Problem(f'tool/libwebrtc/sources.json pins no LLVM for {host.arch}')
-    yield libwebrtc_download(host, archives[host.arch])
-
-
-def llvm_of_every_target(host):
-    """What `just libwebrtc` builds with: the compiler is in the LLVM of this
-    machine, and the runtime libraries of another target in that target's."""
-    for archive in libwebrtc_sources()['llvm']['archives'].values():
-        yield libwebrtc_download(host, archive)
-
-
-def windows_runtimes(host):
-    """The runtime libraries `just libwebrtc-windows` links, for either architecture."""
-    for archive in libwebrtc_sources()['windows']['runtimes'].values():
-        yield libwebrtc_download(host, archive)
+def windows_runtime(host):
+    """The runtime library `just libwebrtc-windows` links, which builds for this
+    machine's architecture only."""
+    runtimes = libwebrtc_sources()['windows']['runtimes']
+    cpu = WINDOWS_ARCHITECTURES.get(host.arch)
+    if cpu not in runtimes:
+        raise Problem(f'tool/libwebrtc/sources.json pins no Windows runtime for {host.arch}')
+    yield libwebrtc_download(host, runtimes[cpu])
 
 
 def continuwuity(host):
@@ -353,8 +342,7 @@ GROUPS = {
     'app': (app_packages, prebuilt_libwebrtc, gstreamer_installer),
     'flutter': (flutter_tool_packages,),
     'flatpak': (flatpak_sources,),
-    'libwebrtc': (llvm_of_every_target,),
-    'libwebrtc-windows': (llvm, windows_runtimes),
+    'libwebrtc-windows': (windows_runtime,),
     'e2e': (continuwuity,),
 }
 

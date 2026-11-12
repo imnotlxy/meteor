@@ -2,12 +2,13 @@
 """Builds the patched libwebrtc that Meteor bundles on Linux and Windows.
 
 Fetches the pinned sources (fetch.py), builds gn from source, applies the
-patches under patches/ and runs the upstream GN build with the LLVM release
-named in sources.json, with no depot_tools, gclient or Chromium sysroot. The
-result is a zip laid out like the ones flutter_webrtc downloads, plus a
-manifest of what it was made from, which the build of the app checks
-(verify.cmake). Meant to run inside the GNOME SDK that the Flatpak builds
-against, also when it builds for Windows (windows.py), see docs/libwebrtc.md.
+patches under patches/ and runs the upstream GN build with the clang of the
+Flatpak LLVM extension named in sources.json, with no depot_tools, gclient or
+Chromium sysroot. The result is a zip laid out like the ones flutter_webrtc
+downloads, plus a manifest of what it was made from, which the build of the
+app checks (verify.cmake). Meant to run inside the GNOME SDK that the Flatpak
+builds against, also when it builds for Windows (windows.py), see
+docs/libwebrtc.md.
 """
 
 import argparse
@@ -33,7 +34,8 @@ SOURCES = fetch.SOURCES
 EXPORTS = (TOOL_DIR / 'exports.txt').read_text().split()
 OSES = ['linux', 'windows']
 FLATPAK_INFO = Path('/.flatpak-info')
-COMMIT = re.compile('[0-9a-f]{64}')
+# Where a Flatpak SDK has its extensions, each under the last part of its name.
+EXTENSIONS = Path('/usr/lib/sdk')
 GN_CPUS = {'aarch64': 'arm64', 'x86_64': 'x64'}
 WRAPPER_PARTS = ['include', 'src', 'BUILD.gn', 'LICENSE']
 # The patches the wrapper's own release builds apply to WebRTC, those of the
@@ -90,19 +92,18 @@ def run(*command, cwd=None, env=None):
     subprocess.run([str(part) for part in command], cwd=cwd, env=env, check=True)
 
 
-def toolchain_env(work):
-    llvm = work / 'llvm' / 'bin'
+def toolchain_env(tools):
     return {
         **os.environ,
-        'PATH': f"{llvm}{os.pathsep}{os.environ['PATH']}",
-        'CC': str(llvm / 'clang'),
-        'CXX': str(llvm / 'clang++'),
-        'AR': str(llvm / 'llvm-ar'),
+        'PATH': f"{tools}{os.pathsep}{os.environ['PATH']}",
+        'CC': str(tools / 'clang'),
+        'CXX': str(tools / 'clang++'),
+        'AR': str(tools / 'llvm-ar'),
         'LDFLAGS': '-fuse-ld=lld',
     }
 
 
-def build_gn(work):
+def build_gn(work, tools):
     source = work / 'gn'
     out = source / 'out'
     gn = out / 'gn'
@@ -110,7 +111,7 @@ def build_gn(work):
     commit = SOURCES['gn']['commit']
     if gn.exists() and stamp.exists() and stamp.read_text() == commit:
         return gn
-    env = toolchain_env(work)
+    env = toolchain_env(tools)
     # The shallow fetch has no tags for gen.py to derive a version from.
     run(sys.executable, 'build/gen.py', '--no-last-commit-position', '--no-static-libstdc++',
         cwd=source, env=env)
@@ -176,42 +177,30 @@ def write_gclient_outputs(src):
     (build / 'util' / 'LASTCHANGE.committime').write_text(committed)
 
 
-def make_sysroot(work, cpu, sdk_files):
-    """Shapes a Flatpak runtime's files, which hold only /usr, like a root."""
-    sysroot = work / f'sysroot-{cpu}'
-    shutil.rmtree(sysroot, ignore_errors=True)
-    sysroot.mkdir()
-    (sysroot / 'usr').symlink_to(sdk_files)
-    for name in ('lib', 'lib64', 'bin'):
-        if (sdk_files / name).exists():
-            (sysroot / name).symlink_to(f'usr/{name}')
-    return sysroot
-
-
-def gn_args(work, target, cpu, sysroot):
+def gn_args(clang, target, cpu):
     args = [
         *GN_ARGS,
-        f'clang_base_path="{work / "llvm"}"',
-        f'clang_version="{SOURCES["llvm"]["version"].split(".")[0]}"',
+        f'clang_base_path="{clang}"',
+        f'clang_version="{clang_version(clang)}"',
     ]
     if target == 'windows':
         return ' '.join(args + windows.gn_args(cpu))
-    args += [*LINUX_GN_ARGS, f'target_cpu="{GN_CPUS[cpu]}"']
-    if sysroot:
-        args += [
-            f'target_sysroot="{sysroot}"',
-            f'system_libdir="lib/{cpu}-linux-gnu"',
-        ]
-    return ' '.join(args)
+    return ' '.join([*args, *LINUX_GN_ARGS, f'target_cpu="{GN_CPUS[cpu]}"'])
 
 
-def build(work, gn, target, cpu, sysroot, jobs):
+def build(work, gn, target, cpu, clang, llvm, winsysroot, jobs):
+    """Builds the library with the compiler under `clang`, which `llvm` describes."""
     out = work / 'out' / (cpu if target == 'linux' else f'{target}-{cpu}')
-    env = toolchain_env(work)
+    # Ninja does not tell an updated compiler from the one that built what is
+    # there, and the manifest names only one.
+    stamp = out / '.meteor-llvm'
+    if out.exists() and not (stamp.exists() and stamp.read_text() == llvm['commit']):
+        shutil.rmtree(out)
+    env = toolchain_env(clang / 'bin')
     if target == 'windows':
-        env.update(windows.environment(sysroot))
-    args = gn_args(work, target, cpu, sysroot)
-    run(gn, 'gen', out, f'--root={work / "src"}', f'--args={args}', env=env)
+        env.update(windows.environment(winsysroot))
+    run(gn, 'gen', out, f'--root={work / "src"}', f'--args={gn_args(clang, target, cpu)}', env=env)
+    stamp.write_text(llvm['commit'])
     ninja = ['ninja', '-C', out]
     if jobs:
         ninja += ['-j', str(jobs)]
@@ -246,83 +235,114 @@ def interface_digest(include):
         for header in include.rglob('*') if header.is_file()})
 
 
-def sdk_ref(cpu):
-    """The Flatpak runtime sources.json names, by its branch and at any commit of it."""
-    sdk = SOURCES['sdks']['build']
-    return f"runtime/{sdk['id']}/{cpu}/{sdk['branch']}"
+def runtime_ref(runtime, cpu):
+    """A Flatpak runtime sources.json names, by its branch and at any commit of it."""
+    return f"runtime/{runtime['id']}/{cpu}/{runtime['branch']}"
+
+
+def sandbox(flatpak_info):
+    host = platform.machine()
+    if not flatpak_info.exists():
+        sys.exit(f"not running inside {runtime_ref(SOURCES['sdks']['build'], host)}; "
+                 'see docs/libwebrtc.md')
+    info = configparser.ConfigParser(interpolation=None)
+    info.read(flatpak_info)
+    return info
 
 
 def build_sdk(flatpak_info=FLATPAK_INFO):
     """The Flatpak runtime this runs in."""
-    host = platform.machine()
-    if not flatpak_info.exists():
-        sys.exit(f'not running inside {sdk_ref(host)}; see docs/libwebrtc.md')
-    info = configparser.ConfigParser(interpolation=None)
-    info.read(flatpak_info)
+    info = sandbox(flatpak_info)
+    ref = runtime_ref(SOURCES['sdks']['build'], platform.machine())
     found = {'ref': info['Runtime']['runtime'], 'commit': info['Instance']['runtime-commit']}
-    return require_sdk(found, host, 'this runs in')
-
-
-def sysroot_sdk(cpu, deployment):
-    """The same runtime for the target architecture, when that is not the host's."""
-    # Flatpak deploys to runtime/<id>/<architecture>/<branch>/<commit>.
-    *ref, commit = deployment.parts[-5:]
-    if (len(ref) != 4 or ref[0] != 'runtime' or not COMMIT.fullmatch(commit)
-            or not (deployment / 'files').is_dir()):
-        sys.exit(f'{deployment} is not where Flatpak has a runtime;\n'
-                 f'take it from: flatpak info --show-location {sdk_ref(cpu)}')
-    found = {'ref': '/'.join(ref), 'commit': commit}
-    return require_sdk(found, cpu, f'{deployment} is')
-
-
-def require_sdk(found, cpu, where):
-    ref = sdk_ref(cpu)
     if found['ref'] != ref:
-        sys.exit(f"sources.json names {ref},\nbut {where} {found['ref']}.")
+        sys.exit(f"sources.json names {ref},\nbut this runs in {found['ref']}.")
     return found
 
 
-def exported(work, target, library):
+def llvm_directory(extensions=EXTENSIONS):
+    return extensions / SOURCES['sdks']['llvm']['id'].rsplit('.', 1)[1]
+
+
+def llvm_extension(flatpak_info=FLATPAK_INFO, extensions=EXTENSIONS):
+    """The SDK extension with the compiler, as the sandbox has it."""
+    extension = SOURCES['sdks']['llvm']
+    ref = runtime_ref(extension, platform.machine())
+    mounted = dict(
+        entry.split('=', 1)
+        for entry in sandbox(flatpak_info)['Instance'].get('runtime-extensions', '').split(';')
+        if '=' in entry)
+    description = llvm_directory(extensions) / 'manifest.json'
+    if extension['id'] not in mounted or not description.exists():
+        sys.exit(f'the sandbox has no {ref}; install it with `just flatpak-deps`')
+    described = json.loads(description.read_text())
+    found = {
+        'ref': f"runtime/{described['id']}/{platform.machine()}/{described['branch']}",
+        'commit': mounted[extension['id']],
+    }
+    if found['ref'] != ref:
+        sys.exit(f"sources.json names {ref},\nbut the sandbox has {found['ref']}.")
+    return found
+
+
+def clang_version(clang):
+    """The name of clang's resource directory, which is its major version."""
+    versions = sorted(entry.name for entry in (clang / 'lib' / 'clang').iterdir())
+    if len(versions) != 1:
+        sys.exit(f'{clang}/lib/clang has {versions}, and one version was expected')
+    return versions[0]
+
+
+def require_host(parser, target, cpu):
+    """The extension's clang only has the code generator of its own architecture."""
+    host = platform.machine()
+    buildable = host if target == 'linux' else GN_CPUS[host]
+    if cpu != buildable:
+        parser.error(
+            f"{SOURCES['sdks']['llvm']['id']} on {host} compiles for {buildable} only; "
+            f'build for {cpu} on a machine of that architecture')
+
+
+def exported(tools, target, library):
     """The names of EXPORTS' kind that `library` defines."""
     if target == 'windows':
         listing = subprocess.run(
-            [work / 'llvm' / 'bin' / 'llvm-readobj', '--coff-exports', library],
+            [tools / 'llvm-readobj', '--coff-exports', library],
             check=True, capture_output=True, text=True).stdout
         symbols = re.findall(r'^\s*Name: (\S+)$', listing, re.MULTILINE)
     else:
         symbols = subprocess.run(
-            [work / 'llvm' / 'bin' / 'llvm-nm', '--dynamic', '--defined-only',
+            [tools / 'llvm-nm', '--dynamic', '--defined-only',
              '--format=just-symbols', library],
             check=True, capture_output=True, text=True).stdout.split()
     return sorted(name for name in symbols if name.startswith('meteor_'))
 
 
-def loaded_dlls(work, library):
+def loaded_dlls(tools, library):
     """The DLLs `library` loads, delay-loaded ones too, in lower case."""
     listing = subprocess.run(
-        [work / 'llvm' / 'bin' / 'llvm-readobj', '--coff-imports', library],
+        [tools / 'llvm-readobj', '--coff-imports', library],
         check=True, capture_output=True, text=True).stdout
     return sorted({name.lower() for name in re.findall(r'^\s*Name: (\S+\.dll)$', listing,
                                                        re.MULTILINE | re.IGNORECASE)})
 
 
-def needed_glibc(work, library):
+def needed_glibc(tools, library):
     """The oldest glibc that has every symbol `library` takes from it."""
     symbols = subprocess.run(
-        [work / 'llvm' / 'bin' / 'llvm-nm', '--dynamic', '--undefined-only', '--format=just-symbols',
+        [tools / 'llvm-nm', '--dynamic', '--undefined-only', '--format=just-symbols',
          library],
         check=True, capture_output=True, text=True).stdout.split()
     versions = {name.rpartition('@GLIBC_')[2] for name in symbols if '@GLIBC_' in name}
     return max(versions, key=lambda version: tuple(map(int, version.split('.'))))
 
 
-def manifest(work, target, cpu, library, sdks):
-    exports = exported(work, target, library)
+def manifest(work, tools, target, cpu, library, sdks):
+    exports = exported(tools, target, library)
     # The Windows library has none of the portal code these belong to.
     expected = sorted(EXPORTS) if target == 'linux' else []
     if exports != expected:
         sys.exit(f'{library} exports {exports}, and {expected} were expected')
-    llvm = SOURCES['llvm']
     described = {
         'os': target,
         'cpu': GN_CPUS.get(cpu, cpu),
@@ -334,33 +354,30 @@ def manifest(work, target, cpu, library, sdks):
             'sha256': fetch.sha256_of(library),
             'exports': exports,
         },
-        'llvm': {
-            'version': llvm['version'],
-            'sha256': llvm['archives'][platform.machine()]['sha256'],
-        },
         'sdks': sdks,
     }
     if target == 'linux':
-        described['library']['glibc'] = needed_glibc(work, library)
+        described['library']['glibc'] = needed_glibc(tools, library)
     else:
         # verify.cmake refuses the DLL otherwise; telling it here saves the copy.
         known = (TOOL_DIR / 'windows-dependents.txt').read_text().split()
-        unknown = [name for name in loaded_dlls(work, library) if name not in known]
+        unknown = [name for name in loaded_dlls(tools, library) if name not in known]
         if unknown:
             sys.exit(f'{library} loads {unknown}, which windows-dependents.txt does not name')
-        described['llvm']['runtime_sha256'] = windows.SOURCES['runtimes'][cpu]['sha256']
         described['toolchain'] = {
-            key: windows.SOURCES[key] for key in ('msvc', 'sdk', 'toolchain')}
+            **{key: windows.SOURCES[key] for key in ('msvc', 'sdk', 'toolchain')},
+            'runtime': windows.SOURCES['runtimes'][cpu]['sha256'],
+        }
     return described
 
 
-def package(work, target, cpu, library, sdks, destination):
+def package(work, tools, target, cpu, library, sdks, destination):
     """Writes the zip with the layout of the wrapper's release archives."""
     top = f'{RELEASES[target]}-{GN_CPUS.get(cpu, cpu)}-release'
     in_tree = work / 'src' / 'libwebrtc'
     archive = destination / f'libwebrtc-{top}.zip'
     destination.mkdir(parents=True, exist_ok=True)
-    described = json.dumps(manifest(work, target, cpu, library, sdks), indent=2) + '\n'
+    described = json.dumps(manifest(work, tools, target, cpu, library, sdks), indent=2) + '\n'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as out:
         out.write(library, f'{top}/lib/{LIBRARIES[target]}')
         out.writestr(f'{top}/manifest.json', described)
@@ -380,11 +397,8 @@ def main():
     parser.add_argument('--os', choices=OSES, default='linux', dest='target',
                         help='the OS the library is for; defaults to Linux')
     parser.add_argument('--cpu', choices=sorted({*GN_CPUS, *windows.CPUS}),
-                        help='target architecture; defaults to the host, '
+                        help="target architecture, which has to be the host's; "
                              'by the names of Linux (aarch64, x86_64) or of Windows (arm64, x64)')
-    parser.add_argument('--sdk', type=Path,
-                        help="where Flatpak has the target architecture's SDK (flatpak info "
-                             "--show-location), when building for Linux on another than the host's")
     parser.add_argument('--toolchain', type=Path,
                         help='the archive of MSVC and the Windows SDK, when building for Windows; '
                              'see docs/libwebrtc.md')
@@ -395,8 +409,8 @@ def main():
         cpu = args.cpu or GN_CPUS[host]
         if cpu not in windows.CPUS:
             parser.error(f'Windows runs on {", ".join(windows.CPUS)}, not {cpu}')
-        if args.sdk or not args.toolchain:
-            parser.error('a build for Windows takes --toolchain, and no --sdk')
+        if not args.toolchain:
+            parser.error('a build for Windows takes --toolchain')
         if not args.toolchain.is_file():
             parser.error(f'{args.toolchain} is missing; make it with:\n'
                          f'{windows.toolchain_command()}')
@@ -406,27 +420,22 @@ def main():
             parser.error(f'Linux is built for {", ".join(GN_CPUS)}, not {cpu}')
         if args.toolchain:
             parser.error('--toolchain is for building for Windows')
-        if (cpu != host) != bool(args.sdk):
-            parser.error(f'--sdk is for building for another architecture than {host}, '
-                         'and needed then')
-    deployment = args.sdk.resolve() if args.sdk else None
+    require_host(parser, args.target, cpu)
 
-    sdks = {
-        'build': build_sdk(),
-        'sysroot': sysroot_sdk(cpu, deployment) if deployment else None,
-    }
+    sdks = {'build': build_sdk(), 'llvm': llvm_extension()}
+    extension = llvm_directory()
+    tools = extension / 'bin'
     work = args.work.resolve()
-    downloads = work / 'downloads'
-    fetch.fetch_all(work, downloads, [cpu if args.target == 'linux' else host])
-    gn = build_gn(work)
+    fetch.fetch_all(work)
+    gn = build_gn(work, tools)
     prepare_sources(work)
+    clang, winsysroot = extension, None
     if args.target == 'windows':
-        windows.fetch_runtime(work, downloads, cpu)
-        sysroot = windows.prepare_toolchain(work, args.toolchain.resolve(), work / 'src')
-    else:
-        sysroot = make_sysroot(work, cpu, deployment / 'files') if deployment else None
-    library = build(work, gn, args.target, cpu, sysroot, args.jobs)
-    package(work, args.target, cpu, library, sdks, (args.out or work / 'dist').resolve())
+        clang = windows.clang_tree(
+            work, work / 'downloads', cpu, extension, clang_version(extension))
+        winsysroot = windows.prepare_toolchain(work, args.toolchain.resolve(), work / 'src')
+    library = build(work, gn, args.target, cpu, clang, sdks['llvm'], winsysroot, args.jobs)
+    package(work, tools, args.target, cpu, library, sdks, (args.out or work / 'dist').resolve())
 
 
 if __name__ == '__main__':

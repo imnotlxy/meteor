@@ -3,7 +3,7 @@ flatpak_manifest := "flatpak/cc.lxy.meteor.yml"
 
 # Install the Flatpak runtimes and SDK extensions the build needs, once
 flatpak-deps:
-    flatpak install --user flathub org.gnome.Sdk//51 org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08
+    flatpak install --user flathub org.gnome.Sdk//51 org.gnome.Platform//51 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08 org.freedesktop.Sdk.Extension.llvm23//26.08
 
 # Build the Flatpak into flatpak-build without installing it
 flatpak:
@@ -40,23 +40,13 @@ prefetch *args:
 
 # Build the patched libwebrtc for Linux into linux/libwebrtc, which later Linux builds bundle; see docs/libwebrtc.md
 libwebrtc cpu=arch() work=(cache_directory() / "meteor-libwebrtc"):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    target=()
-    filesystems=()
-    if [ "{{ cpu }}" != "{{ arch() }}" ]; then
-        ref="org.gnome.Sdk/{{ cpu }}/51"
-        sdk="$(flatpak info --show-location "$ref")"
-        target=(--sdk "$sdk")
-        filesystems=(--filesystem="$sdk:ro")
-    fi
     mkdir -p "{{ work }}"
     flatpak run --share=network --filesystem="{{ justfile_directory() }}" --filesystem="{{ work }}" \
-        "${filesystems[@]}" --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
-        tool/libwebrtc/build.py "{{ work }}" --cpu {{ cpu }} "${target[@]}" --out linux/libwebrtc
+        --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
+        tool/libwebrtc/build.py "{{ work }}" --cpu {{ cpu }} --out linux/libwebrtc
 
 # Build the patched libwebrtc.dll for Windows into windows/libwebrtc, from an archive of MSVC and the Windows SDK; see docs/libwebrtc.md
-libwebrtc-windows cpu="arm64" toolchain=(cache_directory() / "meteor-libwebrtc" / "msvc-sdk.tar") work=(cache_directory() / "meteor-libwebrtc"):
+libwebrtc-windows cpu=(if arch() == "aarch64" { "arm64" } else { "x64" }) toolchain=(cache_directory() / "meteor-libwebrtc" / "msvc-sdk.tar") work=(cache_directory() / "meteor-libwebrtc"):
     #!/usr/bin/env bash
     set -euo pipefail
     toolchain="$(realpath "{{ toolchain }}")"

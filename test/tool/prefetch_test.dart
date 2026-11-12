@@ -536,8 +536,9 @@ modules:
     expect(outside.readAsStringSync(), 'kept');
   });
 
-  test('the homeserver and the compilers are fetched as their scripts pin '
-      'them, and without rules from where they pin them', () async {
+  test('the homeserver and the Windows runtime of this machine are fetched '
+      'as their scripts pin them, and without rules from where they pin '
+      'them', () async {
     final server = utf8.encode('#!/bin/sh\n');
     final archive = utf8.encode('an archive');
     // The pins as they are, but of files this test has, on a server it plays.
@@ -553,7 +554,7 @@ modules:
       onMirror('tool/libwebrtc/sources.json', archive),
     );
     File(_in(_home, '.config/meteor-build/mirrors.toml')).deleteSync();
-    const groups = ['e2e', 'libwebrtc', 'libwebrtc-windows'];
+    const groups = ['e2e', 'libwebrtc-windows'];
     final pins = _listed(await _prefetch(['--list', ...groups]));
     for (final (url, sha256, _) in pins) {
       _mirror.files[Uri.parse(url).path] = sha256 == _sha256(server)
@@ -571,7 +572,7 @@ modules:
     );
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(result.stdout, contains('5 fetched, 1 already in place'));
+    expect(result.stdout, contains('2 fetched, 0 already in place'));
     expect(
       {
         for (final file in Directory(
@@ -584,17 +585,12 @@ modules:
           if (sha256 == _sha256(archive)) Uri.parse(url).pathSegments.last,
       },
     );
-    // A build for the other architecture takes its runtime libraries from
-    // that one's LLVM, so both are fetched whatever this machine is.
-    expect(
-      pins.map((pin) => pin.$1),
-      containsAll([
-        endsWith('-Linux-ARM64.tar.zst'),
-        endsWith('-Linux-X64.tar.zst'),
-        endsWith('-aarch64-pc-windows-msvc.tar.xz'),
-        endsWith('-x86_64-pc-windows-msvc.tar.xz'),
-      ]),
-    );
+    // The compiler comes with the Flatpak SDK and builds for this machine's
+    // architecture only, so nothing of LLVM for Linux or for the other one.
+    final machine = (await Process.run('uname', ['-m'])).stdout.trim();
+    expect(pins.map((pin) => pin.$1).where((url) => url.contains('llvm')), [
+      endsWith('-$machine-pc-windows-msvc.tar.xz'),
+    ]);
     // The script that runs the server takes it without downloading.
     expect(binary.exitCode, 0, reason: '${binary.stderr}');
     final path = (binary.stdout as String).trim();
