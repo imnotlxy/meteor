@@ -737,6 +737,26 @@ async fn a_device_that_gave_up_after_it_said_something_ends_the_wait_for_the_che
 }
 
 #[tokio::test]
+async fn a_device_code_that_ran_out_before_the_other_device_took_it_ends_the_attempt() {
+    let grants = FakeDeviceGrant::of(ALICE).with_codes_lasting(1);
+    let home = Home::serving(FakeRendezvous::default(), grants, false).await;
+    let (mut new, mut stranger) = new_device_with_a_stranger(&home, Sequenced).await;
+    let protocols = Message::Protocols {
+        homeserver: home.url.clone(),
+        offers_device_grant: true,
+    };
+    said(&mut stranger, protocols).await;
+    assert!(matches!(heard(&mut stranger).await, Message::Protocol(_)));
+
+    assert_eq!(new.failed().await, QrLoginFailure::Expired);
+    assert!(matches!(
+        heard(&mut stranger).await,
+        Message::Failure(FailureReason::AuthorizationExpired)
+    ));
+    assert_eq!(home.grants.asked_for_tokens(), 0);
+}
+
+#[tokio::test]
 async fn a_login_whose_secrets_never_came_is_kept() {
     let home = Home::with(Etag).await;
     let (mut new, mut stranger) = new_device_with_a_stranger(&home, Etag).await;

@@ -10,6 +10,8 @@ use crate::{
 };
 use meteor_dto::ErrorCode;
 use serde_json::json;
+use std::time::Duration;
+use tokio::time::Instant;
 use url::Url;
 
 async fn net_of(server: &FakeDeviceGrant) -> Net {
@@ -125,6 +127,54 @@ async fn a_code_nobody_answered_in_time_has_expired() {
         "{error:?}"
     );
     assert_eq!(error.code(), ErrorCode::Timeout);
+}
+
+#[tokio::test]
+async fn a_code_lasts_from_when_the_server_handed_it_out() {
+    let server = FakeDeviceGrant::of("@me:localhost").with_codes_lasting(90);
+    let net = net_of(&server).await;
+    let before = Instant::now();
+
+    let grant = requested(&net).await;
+
+    let lasts = Duration::from_secs(90);
+    assert!(grant.expires() >= before + lasts);
+    assert!(grant.expires() <= Instant::now() + lasts);
+}
+
+#[tokio::test]
+async fn a_code_whose_time_went_by_before_anyone_asked_for_the_tokens_has_expired() {
+    let server = FakeDeviceGrant::of("@me:localhost").with_codes_lasting(1);
+    let net = net_of(&server).await;
+    let grant = requested(&net).await;
+    tokio::time::sleep_until(grant.expires()).await;
+
+    let ended = grant.wait(&net).await;
+
+    assert!(
+        matches!(ended, Err(NetError::OAuth(OAuthError::DeviceCodeExpired))),
+        "{:?}",
+        ended.map(|_| ())
+    );
+    assert_eq!(server.asked_for_tokens(), 0);
+}
+
+#[tokio::test]
+async fn a_code_has_expired_in_time_when_the_server_stopped_answering() {
+    let server = FakeDeviceGrant::of("@me:localhost").with_codes_lasting(1);
+    let net = net_of(&server).await;
+    let grant = requested(&net).await;
+    let expires = grant.expires();
+
+    let ended = grant.wait(&net).await;
+
+    assert!(
+        matches!(ended, Err(NetError::OAuth(OAuthError::DeviceCodeExpired))),
+        "{:?}",
+        ended.map(|_| ())
+    );
+    assert_eq!(server.asked_for_tokens(), 1);
+    assert!(Instant::now() >= expires);
 }
 
 #[tokio::test]

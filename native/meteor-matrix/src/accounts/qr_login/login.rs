@@ -68,13 +68,20 @@ pub(super) async fn sign_in(flow: &mut Flow, start: LoginStart) -> Result<QrSign
     let user_code = grant.user_code().to_owned();
     let step = flow.step();
     flow.reached_with(step, |progress| progress.user_code = Some(user_code));
-    flow.send(Message::Protocol(DeviceGrantRequest {
+    let request = Message::Protocol(DeviceGrantRequest {
         device_id: grant.device_id().to_string(),
         verification_uri: grant.verification_uri().to_owned(),
         verification_uri_complete: grant.verification_uri_complete().map(str::to_owned),
-    }))
-    .await?;
-    match flow.receive().await? {
+    });
+    // The code gets older while the user carries the check code over to the
+    // other device, which answers only after that.
+    let accepted = tokio::time::timeout_at(grant.expires(), async {
+        flow.send(request).await?;
+        flow.receive().await
+    })
+    .await
+    .map_err(|_| FlowEnd::AuthorizationExpired)?;
+    match accepted? {
         Message::ProtocolAccepted => {}
         _ => return Err(unexpected()),
     }

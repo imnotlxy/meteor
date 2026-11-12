@@ -28,6 +28,8 @@ struct State {
     /// The device the code was asked for, from the scope.
     device_id: Option<String>,
     revoked: bool,
+    expires_in: u64,
+    asked_for_tokens: usize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -51,6 +53,8 @@ impl FakeDeviceGrant {
                 token_of: None,
                 device_id: None,
                 revoked: false,
+                expires_in: 1200,
+                asked_for_tokens: 0,
             })),
             pending: HeldAnswers::default(),
         }
@@ -73,6 +77,18 @@ impl FakeDeviceGrant {
     pub fn issuing(self, token_of: fn(&str, &str) -> String) -> Self {
         self.state().token_of = Some(token_of);
         self
+    }
+
+    /// Hands out codes that last `seconds`, and says nothing when one is
+    /// older, like a server that can't be reached any more.
+    pub fn with_codes_lasting(self, seconds: u64) -> Self {
+        self.state().expires_in = seconds;
+        self
+    }
+
+    /// How often a device asked whether its code was answered.
+    pub fn asked_for_tokens(&self) -> usize {
+        self.state().asked_for_tokens
     }
 
     /// Also names the page that has the code filled in.
@@ -156,7 +172,7 @@ impl FakeDeviceGrant {
                     "device_code": DEVICE_CODE,
                     "user_code": USER_CODE,
                     "verification_uri": format!("{base}/link"),
-                    "expires_in": 1200,
+                    "expires_in": state.expires_in,
                     "interval": 0,
                 });
                 if state.completes_uri {
@@ -169,6 +185,7 @@ impl FakeDeviceGrant {
                 if form_value(&asked.body, "device_code").as_deref() != Some(DEVICE_CODE) {
                     return Some(refusal("invalid_grant"));
                 }
+                state.asked_for_tokens += 1;
                 match state.decision {
                     Decision::Pending => refusal("authorization_pending").held_by(&self.pending),
                     Decision::Denied => refusal("access_denied"),

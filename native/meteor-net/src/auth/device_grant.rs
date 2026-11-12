@@ -19,6 +19,7 @@ use oauth2::{
 use oauth2_reqwest::ReqwestClient;
 use ruma::{DeviceId, OwnedDeviceId};
 use serde_json::json;
+use tokio::time::Instant;
 use url::Url;
 
 const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -40,6 +41,7 @@ pub struct DeviceGrant {
     token_endpoint: Url,
     revocation_endpoint: Url,
     response: StandardDeviceAuthorizationResponse,
+    expires: Instant,
 }
 
 impl std::fmt::Debug for DeviceGrant {
@@ -77,13 +79,23 @@ impl DeviceGrant {
             .map_err(|error| {
                 OAuthError::DeviceAuthorization(oauth::token_error(error, oauth::server_error))
             })?;
+        // The server counts from when it made the code, which the moment its
+        // answer arrives is the closest to that this device knows.
+        let expires = Instant::now() + response.expires_in();
         Ok(Self {
             client_id,
             device_id,
             token_endpoint: metadata.token_endpoint,
             revocation_endpoint: metadata.revocation_endpoint,
             response,
+            expires,
         })
+    }
+
+    /// When the server stops taking the code, however much of the time until
+    /// then went by before anyone asked for the tokens.
+    pub fn expires(&self) -> Instant {
+        self.expires
     }
 
     /// The device the session will be of.
@@ -109,14 +121,19 @@ impl DeviceGrant {
     }
 
     /// Asks for the tokens as often as the server allows, until the code is
-    /// approved, refused, or as old as the server lets it get.
+    /// approved, refused, or as old as the server lets it get, whether or
+    /// not the server is there to say so.
     pub async fn wait(self, net: &Net) -> Result<UnfinishedLogin, NetError> {
+        let left = self.expires.saturating_duration_since(Instant::now());
         let http = ReqwestClient::from(net.undirected_http().clone());
-        let response = BasicClient::new(ClientId::new(self.client_id.clone()))
-            .set_token_uri(TokenUrl::from_url(self.token_endpoint))
+        let client = BasicClient::new(ClientId::new(self.client_id.clone()))
+            .set_token_uri(TokenUrl::from_url(self.token_endpoint));
+        let asking = client
             .exchange_device_access_token(&self.response)
-            .request_async(&http, tokio::time::sleep, None)
+            .request_async(&http, tokio::time::sleep, Some(left));
+        let response = tokio::time::timeout_at(self.expires, asking)
             .await
+            .map_err(|_| OAuthError::DeviceCodeExpired)?
             .map_err(|error| oauth::token_error(error, device_error))
             .map_err(|error| match error {
                 DeviceGrantEnd::Declined => OAuthError::Cancelled,
