@@ -420,6 +420,14 @@ impl ServerState {
 
     /// Drops the cross-signing keys of `user`, for them to start over with
     /// another identity.
+    /// The public master key `user` has, without what signed it.
+    pub(crate) fn master_key_of(&self, user: &str) -> Value {
+        self.signing_keys
+            .get(user)
+            .and_then(|keys| keys.get("master_key"))
+            .map_or(Value::Null, |key| key["keys"].clone())
+    }
+
     pub(crate) fn forget_signing_keys(&mut self, user: &str) {
         self.signing_keys.remove(user);
     }

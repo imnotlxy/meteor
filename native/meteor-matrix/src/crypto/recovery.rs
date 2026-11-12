@@ -12,7 +12,7 @@ use meteor_dto::RecoveryStateData;
 use ruma::events::GlobalAccountDataEventType;
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::{Mutex, Notify, watch};
+use tokio::sync::{Notify, watch};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RecoveryState {
@@ -38,8 +38,6 @@ impl From<RecoveryState> for RecoveryStateData {
 pub(super) struct RecoverySide {
     pub(super) state: watch::Sender<RecoveryState>,
     pub(super) recheck: Notify,
-    /// Held by what writes secret storage: the writes are read-modify-write.
-    pub(super) modifying: Mutex<()>,
 }
 
 impl Default for RecoverySide {
@@ -47,7 +45,6 @@ impl Default for RecoverySide {
         Self {
             state: watch::Sender::new(RecoveryState::Unknown),
             recheck: Notify::new(),
-            modifying: Mutex::default(),
         }
     }
 }
@@ -142,7 +139,7 @@ impl Security {
 
     /// Sets up a backup and secret storage. Returns the new recovery key.
     pub async fn enable_recovery(&self) -> Result<String, SecurityError> {
-        let _modifying = self.recovery.modifying.lock().await;
+        let _changing = self.changing_secrets().await;
         if !self.backup_is_enabled().await {
             if self.refresh_backup_existence().await? {
                 return Err(SecurityError::BackupExistsOnServer);
@@ -157,7 +154,7 @@ impl Security {
 
     /// Replaces the recovery key. Returns the new one.
     pub async fn reset_recovery_key(&self) -> Result<String, SecurityError> {
-        let _modifying = self.recovery.modifying.lock().await;
+        let _changing = self.changing_secrets().await;
         let store = SecretStore::create(self.account_data(), self).await?;
         self.finish_recovery_change(store).await
     }
@@ -170,6 +167,7 @@ impl Security {
 
     /// Takes in what secret storage holds for `recovery_key`.
     pub async fn recover(&self, recovery_key: &str) -> Result<(), SecurityError> {
+        let _changing = self.changing_secrets().await;
         let store = SecretStore::open(self.account_data(), recovery_key.trim()).await?;
         store.import_secrets(self).await?;
         self.update_recovery_state().await?;

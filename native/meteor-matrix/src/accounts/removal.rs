@@ -169,6 +169,10 @@ mod tests {
     use crate::accounts::layout::{
         self, AccountDir, AccountLockError, DOOMED_DATA_DIR, SESSION_FILE,
     };
+    use crate::crypto::{
+        Holder, new_identity_kept,
+        test_server::{ALICE, TestDevice, TestServer},
+    };
     use crate::import::MIGRATION_LOCK;
     use crate::notify::{INBOX_DIR, WANTED_KEYS_DIR};
     use crate::testing::{OtherProcess, scratch_dir};
@@ -198,6 +202,38 @@ mod tests {
 
         assert!(!gone.path().exists());
         assert!(kept.has_session() && kept.store().exists());
+    }
+
+    /// What `account` keeps of the identities its resets made, after
+    /// keeping one more if `making_one` says so.
+    async fn kept_identities(account: &AccountDir, making_one: bool) -> usize {
+        let created = std::fs::create_dir_all(account.store());
+        assert!(created.is_ok(), "{created:?}");
+        let server = TestServer::start().await;
+        let device = TestDevice::at(
+            &account.store(),
+            &server.url,
+            ALICE,
+            "DEVICE",
+            Holder::MainApp,
+        )
+        .await;
+        if making_one {
+            new_identity_kept(&device.driver).await;
+        }
+        crate::crypto::kept_identities(&device.driver.machine()).await
+    }
+
+    #[tokio::test]
+    async fn a_removed_account_leaves_none_of_the_identities_its_resets_made() {
+        let app = scratch_dir("remove-kept-identities");
+        let gone = account(&app, "gone");
+        assert_eq!(kept_identities(&gone, true).await, 1);
+        assert_eq!(kept_identities(&gone, false).await, 1);
+
+        assert!(remove_account(&gone).is_ok());
+
+        assert_eq!(kept_identities(&gone, false).await, 0);
     }
 
     #[test]

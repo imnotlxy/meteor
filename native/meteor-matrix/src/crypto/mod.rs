@@ -18,6 +18,7 @@ mod early_dones;
 mod handover;
 mod identity_reset;
 mod identity_warnings;
+mod kept_identities;
 mod key_downloads;
 mod outgoing;
 mod parked;
@@ -45,6 +46,8 @@ pub use driver::{
     CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, Holder, LeaseLooks, Reader,
     VerificationHold,
 };
+#[cfg(test)]
+pub(crate) use kept_identities::{kept_identities, new_identity_kept};
 #[cfg(test)]
 pub(crate) use key_downloads::UNDECRYPTABLE_GRACE;
 pub use key_downloads::{

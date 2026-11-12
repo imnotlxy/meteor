@@ -14,8 +14,10 @@ use super::{
     driver::{CryptoDriver, CryptoError},
     identity_reset::ResetSide,
     identity_warnings::WarningsSide,
+    kept_identities,
     key_downloads::KeyDownloads,
     outgoing::{OutgoingHost, OutgoingRequests},
+    pause,
     recovery::{RecoverySide, RecoveryState},
     room_messages::RoomEvents,
     verification::VerificationSide,
@@ -23,7 +25,7 @@ use super::{
 use crate::accounts::AccountTasks;
 use futures_util::{StreamExt, future::BoxFuture};
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
-use matrix_sdk_crypto::types::requests::RoomMessageRequest;
+use matrix_sdk_crypto::{types::requests::RoomMessageRequest, vodozemac::Ed25519PublicKey};
 use meteor_dto::{
     KeyBackupStateData, OwnDeviceVerificationStatusData, VerificationDeviceData,
     VerificationStatusResponse,
@@ -38,7 +40,7 @@ use ruma::{
 };
 use serde::Deserialize;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
-use tokio::sync::{Notify, watch};
+use tokio::sync::{Mutex, MutexGuard as ChangingSecrets, Notify, watch};
 
 const ROOM_KEY: &str = "m.room_key";
 const FORWARDED_ROOM_KEY: &str = "m.forwarded_room_key";
@@ -46,11 +48,17 @@ const SECRET_REQUEST: &str = "m.secret.request";
 const BACKUP_KEY_SECRET: &str = "m.megolm_backup.v1";
 const SECRET_SEND: &str = "m.secret.send";
 const SECRET_PUSH: &str = "io.element.msc4385.secret.push";
+pub(super) const QUEUED_BEHIND_A_CHANGE: &str = "crypto.secrets.queued";
 
 /// What the sending side tells [`Security`] of. Its own type because the
 /// sending side exists before [`Security`] does.
 #[derive(Default)]
-struct OwnKeysQueried(Notify);
+struct OwnKeysQueried {
+    answered: Notify,
+    /// The master key the latest answer had for the account, `None` inside
+    /// for an account without an identity and outside before any answer.
+    master_key: watch::Sender<Option<Option<Ed25519PublicKey>>>,
+}
 
 struct Host {
     /// [`OutgoingRequests`] hold their host, so this has to be weak.
@@ -81,7 +89,11 @@ impl OutgoingHost for Host {
         if response.master_keys.contains_key(&self.own_user)
             || response.device_keys.contains_key(&self.own_user)
         {
-            self.own_keys_queried.0.notify_one();
+            let master_key = kept_identities::master_key_of(response, &self.own_user);
+            self.own_keys_queried
+                .master_key
+                .send_replace(Some(master_key));
+            self.own_keys_queried.answered.notify_one();
         }
     }
 }
@@ -99,6 +111,8 @@ pub struct Security {
     pub(super) verification: VerificationSide,
     pub(super) reset: ResetSide,
     pub(super) warnings: WarningsSide,
+    /// See [`Security::changing_secrets`].
+    secret_changes: Mutex<()>,
     own_keys_queried: Arc<OwnKeysQueried>,
     status_changes: watch::Sender<u64>,
     decryption_chances: watch::Sender<u64>,
@@ -148,6 +162,7 @@ impl Security {
             verification: VerificationSide::default(),
             reset: ResetSide::default(),
             warnings: WarningsSide::default(),
+            secret_changes: Mutex::default(),
             own_keys_queried,
             status_changes: watch::Sender::new(0),
             decryption_chances: watch::Sender::new(0),
@@ -168,9 +183,44 @@ impl Security {
         }
     }
 
+    /// One at a time for what replaces the account's identity or writes
+    /// secret storage, from its first request to the answer to its last:
+    /// resetting the identity, recovering and changing the recovery key. Each
+    /// reads what the others write, and an identity only goes up once the
+    /// upload of the one before it was answered, so that the server never
+    /// ends up with the earlier of the two.
+    pub(super) async fn changing_secrets(&self) -> ChangingSecrets<'_, ()> {
+        match self.secret_changes.try_lock() {
+            Ok(changing) => changing,
+            Err(_) => {
+                pause::at(QUEUED_BEHIND_A_CHANGE).await;
+                self.secret_changes.lock().await
+            }
+        }
+    }
+
+    /// For what has to hold on while one of those runs without being one
+    /// that the others queue behind.
+    pub(super) fn secret_changes(&self) -> &Mutex<()> {
+        &self.secret_changes
+    }
+
+    /// The master key the homeserver last said the account has: `None`
+    /// before any key query for the own user was answered, `None` inside
+    /// for an account without an identity.
+    pub(super) fn own_master_key_on_server(&self) -> Option<Option<Ed25519PublicKey>> {
+        *self.own_keys_queried.master_key.borrow()
+    }
+
+    pub(super) fn own_master_keys_on_server(
+        &self,
+    ) -> watch::Receiver<Option<Option<Ed25519PublicKey>>> {
+        self.own_keys_queried.master_key.subscribe()
+    }
+
     #[cfg(test)]
     pub(super) async fn until_own_keys_queried(&self) {
-        self.own_keys_queried.0.notified().await;
+        self.own_keys_queried.answered.notified().await;
     }
 
     pub(super) fn status_changed(&self) {
@@ -299,6 +349,7 @@ impl Security {
             self.follow_own_verification(),
             self.follow_machine(),
             self.keep_opening_held_events(),
+            self.keep_kept_identities_settled(),
         );
     }
 
@@ -306,7 +357,7 @@ impl Security {
         loop {
             tokio::select! {
                 () = self.recovery.recheck.notified() => {}
-                () = self.own_keys_queried.0.notified() => self.status_changed(),
+                () = self.own_keys_queried.answered.notified() => self.status_changed(),
             }
             if let Err(error) = self.update_recovery_state().await {
                 eprintln!("meteor: updating the recovery state failed: {error}");

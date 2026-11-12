@@ -3,7 +3,9 @@
 //! without another device being online.
 
 use super::{
-    account_data::AccountData, driver::CryptoGuard, security::Security,
+    account_data::AccountData,
+    driver::{CryptoError, CryptoGuard},
+    security::Security,
     security_error::SecurityError,
 };
 use matrix_sdk_crypto::{secret_storage::SecretStorageKey, store::types::CrossSigningKeyExport};
@@ -212,7 +214,10 @@ fn import_failure(name: &SecretName, error: impl std::fmt::Display) -> SecurityE
     }
 }
 
-async fn sign_own_device(security: &Security, guard: CryptoGuard) -> Result<(), SecurityError> {
+pub(super) async fn sign_own_device(
+    security: &Security,
+    guard: CryptoGuard,
+) -> Result<(), SecurityError> {
     let device = guard
         .get_device(guard.user_id(), guard.device_id(), None)
         .await?;
@@ -227,6 +232,9 @@ async fn sign_own_device(security: &Security, guard: CryptoGuard) -> Result<(), 
             reason: error.to_string(),
         })?;
     drop(guard);
-    security.net.send(request).await?;
+    let response = security.net.send(request).await?;
+    if !response.failures.is_empty() {
+        return Err(CryptoError::SignaturesRefused(response.failures).into());
+    }
     Ok(())
 }

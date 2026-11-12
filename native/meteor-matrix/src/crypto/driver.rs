@@ -128,6 +128,10 @@ pub enum CryptoError {
     /// account can run into.
     #[error("the crypto store of this account was closed")]
     Closed,
+    /// The private keys of the identity a reset just made are not, or no
+    /// longer, the ones in the crypto store.
+    #[error("this device does not hold the encryption identity it just made")]
+    NewIdentityNotHeld,
     /// The server turned down signatures, by user and signed key.
     #[error("the server turned down signatures: {0:?}")]
     SignaturesRefused(BTreeMap<OwnedUserId, BTreeMap<String, Failure>>),
