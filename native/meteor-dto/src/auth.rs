@@ -77,8 +77,9 @@ pub struct BrowserLoginUrl {
     /// event is its outcome.
     pub attempt: u64,
     pub auth_url: String,
-    /// On mobile platforms the in-app webview needs this to know which
-    /// navigation URL to intercept as the redirect.
+    /// On mobile platforms, where the system's authentication session comes
+    /// back to: it watches for this URI's scheme, and what it comes back with
+    /// goes to `oauth_redirect`.
     pub redirect_uri: Option<String>,
 }
 

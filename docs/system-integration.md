@@ -25,6 +25,15 @@ Meteor opens `matrix:` links (`matrix:r/room:example.org`, `matrix:u/user:exampl
 - **iOS and macOS**: `Info.plist` registers the `matrix` URL scheme.
 - **Windows**: only the MSIX package registers `matrix:`, in its manifest; the plain executable registers nothing.
 
+## Signing in through the browser
+
+OAuth 2.0 and SSO logins open the server's page outside the app (RFC 8252), so it shares the browser's cookies, passwords and passkeys. `BrowserLogins` in `native/meteor-net/src/auth/browser.rs` picks the way back by platform (`WayBack`).
+
+- **Desktop**: the system browser, which comes back to a loopback listener (`http://127.0.0.1:<port>/callback`).
+- **Android and iOS**: `BrowserSignIn` in `packages/meteor_files`, which comes back to `com.github.imnotlxy.meteor:/login/callback` (`APP_REDIRECT_URI`). Servers such as MAS only register a private-use scheme that is the reverse of the host of the client's `client_uri` (or of a parent of it) with further labels after it, and only with a single slash, so the scheme follows `CLIENT_URI` and not the application id.
+  - **Android**: `BrowserSignInActivity` opens a Custom Tab of the default browser, which is a plain browser tab if that browser has no Custom Tabs, and stays under it; coming back to it without a redirect counts as closing the page. The manifest claims the scheme for `BrowserSignInRedirectActivity` (a Rust test holds it to `APP_REDIRECT_URI`), which shows nothing and hands the address to the waiting sign-in in the process. `MainActivity` has no task affinity, so the system could not route the redirect into its task by launch mode; it sees none of this but an activity result.
+  - **iOS**: `ASWebAuthenticationSession` with a non-ephemeral session takes the scheme for as long as it is open, so `Info.plist` does not register it.
+
 ## Clipboard on Android
 
 Android's clipboard holds URIs, not image bytes, so "Copy image" writes the image (decrypted, for encrypted rooms) to `cache/meteor_files/copied_images` and puts a content URI of `ClipboardImageProvider` on the clipboard. The provider is not exported; apps read the file only through the grant the clipboard gives them. The clip's description names the file, and every other file there is deleted when Meteor can see what the clipboard holds: after the next copy, when the clipboard changes while Meteor is in front, and when its window gains focus (including app start). The file the clipboard still offers stays, so pasting it later in another app works. The clip is not marked sensitive, so the system shows its preview.

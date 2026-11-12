@@ -30,7 +30,7 @@ use serde_json::json;
 use std::{borrow::Cow, fmt};
 use url::Url;
 
-const CLIENT_URI: &str = "https://github.com/meteor";
+pub(super) const CLIENT_URI: &str = "https://github.com/meteor";
 const API_SCOPE: &str = "urn:matrix:org.matrix.msc2967.client:api:*";
 const DEVICE_SCOPE_PREFIX: &str = "urn:matrix:org.matrix.msc2967.client:device:";
 
@@ -146,7 +146,8 @@ async fn register(
 ) -> Result<String, OAuthError> {
     // RFC 8252 §7.3: loopback redirect URIs are registered without a port,
     // and the authorization server must accept any port at authorization time.
-    // Some servers reject registration if a port is given.
+    // Some servers reject registration if a port is given. The app's own
+    // scheme has none to begin with.
     let mut registered_redirect_uri = redirect_uri.clone();
     let _ = registered_redirect_uri.set_port(None);
 

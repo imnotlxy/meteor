@@ -9,7 +9,6 @@ import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
-import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
@@ -36,62 +35,42 @@ class _Browser extends UrlLauncherPlatform {
   }
 }
 
-class _WebViews extends WebViewPlatform {
-  NavigationRequestCallback? onNavigationRequest;
+/// Stands in for the system's authentication session, which the page under
+/// test reaches through the channel of `BrowserSignIn`.
+class _SignInSession {
+  static const _channel = MethodChannel('cc.lxy.meteor/browser_sign_in');
 
-  @override
-  PlatformNavigationDelegate createPlatformNavigationDelegate(
-    PlatformNavigationDelegateCreationParams params,
-  ) => _Delegate(params, this);
+  final opened = <Object?>[];
+  Completer<String?>? _answer;
 
-  @override
-  PlatformWebViewController createPlatformWebViewController(
-    PlatformWebViewControllerCreationParams params,
-  ) => _Controller(params);
+  void install(TestDefaultBinaryMessenger messenger) {
+    messenger.setMockMethodCallHandler(_channel, (call) {
+      opened.add(call.arguments);
+      return (_answer = Completer()).future;
+    });
+  }
 
-  @override
-  PlatformWebViewWidget createPlatformWebViewWidget(
-    PlatformWebViewWidgetCreationParams params,
-  ) => _WebViewWidget(params);
-}
+  void uninstall(TestDefaultBinaryMessenger messenger) =>
+      messenger.setMockMethodCallHandler(_channel, null);
 
-class _Delegate extends PlatformNavigationDelegate {
-  _Delegate(super.params, this._webViews) : super.implementation();
+  void _end(void Function(Completer<String?> answer) end) {
+    final answer = _answer!;
+    _answer = null;
+    end(answer);
+  }
 
-  final _WebViews _webViews;
+  void comeBackWith(String redirect) => _end((it) => it.complete(redirect));
 
-  @override
-  Future<void> setOnNavigationRequest(
-    NavigationRequestCallback onNavigationRequest,
-  ) async => _webViews.onNavigationRequest = onNavigationRequest;
-}
+  void close() => _end((it) => it.complete(null));
 
-class _Controller extends PlatformWebViewController {
-  _Controller(super.params) : super.implementation();
-
-  @override
-  Future<void> setJavaScriptMode(JavaScriptMode mode) async {}
-
-  @override
-  Future<void> setPlatformNavigationDelegate(
-    PlatformNavigationDelegate handler,
-  ) async {}
-
-  @override
-  Future<void> loadRequest(LoadRequestParams params) async {}
-}
-
-class _WebViewWidget extends PlatformWebViewWidget {
-  _WebViewWidget(super.params) : super.implementation();
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.expand();
+  void failWith(String code) =>
+      _end((it) => it.completeError(PlatformException(code: code)));
 }
 
 final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 
 const _authUrl = 'https://auth.example.org/authorize';
-const _redirectUri = 'http://127.0.0.1:1234/callback';
+const _redirectUri = 'org.example.meteor:/login/callback';
 
 Map<String, Object?> _loginUrl(int attempt, {String? redirectUri}) => {
   'attempt': attempt,
@@ -102,7 +81,7 @@ Map<String, Object?> _loginUrl(int attempt, {String? redirectUri}) => {
 void main() {
   late FakeNative native;
   late _Browser browser;
-  late _WebViews webViews;
+  late _SignInSession session;
   late AppSettingsController settings;
   var nextAttempt = 1;
 
@@ -129,11 +108,16 @@ void main() {
     MeteorNative.instanceForTesting = native;
     browser = _Browser();
     UrlLauncherPlatform.instance = browser;
-    webViews = _WebViews();
-    WebViewPlatform.instance = webViews;
+    session = _SignInSession()
+      ..install(
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+      );
     settings = createTestSettings();
   });
   tearDown(() {
+    session.uninstall(
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+    );
     MeteorNative.instanceForTesting = null;
     settings.dispose();
   });
@@ -453,31 +437,47 @@ void main() {
           _loginUrl(nextAttempt++, redirectUri: _redirectUri);
     });
 
-    testWidgets('the system back button aborts and allows another try', (
+    List<Map<String, Object?>> delivered() => [
+      for (final command in native.commands)
+        if (command.name == 'oauth_redirect') command.args,
+    ];
+
+    testWidgets('the page opens in the session of the system', (tester) async {
+      await showSsoSection(tester);
+      await startLogin(tester);
+
+      expect(session.opened, [
+        {'url': _authUrl, 'callbackScheme': 'org.example.meteor'},
+      ]);
+      expect(browser.opened, isEmpty);
+      expect(find.text('Waiting for browser…'), findsOneWidget);
+      expect(aborted(), isEmpty);
+    });
+
+    testWidgets('closing the page aborts and allows another try', (
       tester,
     ) async {
       await showSsoSection(tester);
       await startLogin(tester);
-      await tester.pump(const Duration(seconds: 1));
-      expect(browser.opened, isEmpty);
 
-      await tester.binding.handlePopRoute();
+      session.close();
       await tester.pumpAndSettle();
 
       expect(aborted(), [1]);
-      expect(find.text('Continue with Single Sign-On'), findsOneWidget);
-    });
+      expect(delivered(), isEmpty);
+      expect(find.text('Waiting for browser…'), findsNothing);
+      expect(find.text('Login failed'), findsNothing);
 
-    testWidgets('the close button aborts as well', (tester) async {
-      await showSsoSection(tester);
       await startLogin(tester);
-      await tester.pumpAndSettle();
+      const redirect = '$_redirectUri?state=s&code=c';
+      session.comeBackWith(redirect);
+      await tester.pump();
 
-      await tester.tap(find.byIcon(Icons.close));
-      await tester.pumpAndSettle();
-
+      expect(session.opened, hasLength(2));
+      expect(delivered(), [
+        {'attempt': 2, 'redirectUrl': redirect},
+      ]);
       expect(aborted(), [1]);
-      expect(find.text('Continue with Single Sign-On'), findsOneWidget);
     });
 
     testWidgets('the redirect goes to its attempt and aborts nothing', (
@@ -485,22 +485,74 @@ void main() {
     ) async {
       await showSsoSection(tester);
       await startLogin(tester);
-      await tester.pumpAndSettle();
 
       const redirect = '$_redirectUri?state=s&code=c';
-      final decision = await webViews.onNavigationRequest!(
-        const NavigationRequest(url: redirect, isMainFrame: true),
-      );
+      session.comeBackWith(redirect);
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
 
-      expect(decision, NavigationDecision.prevent);
-      final delivered = native.commands.last;
-      expect(delivered.name, 'oauth_redirect');
-      expect(delivered.args, {'attempt': 1, 'redirectUrl': redirect});
+      expect(delivered(), [
+        {'attempt': 1, 'redirectUrl': redirect},
+      ]);
       expect(aborted(), isEmpty);
       expect(find.text('Waiting for browser…'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    for (final code in [
+      'no_browser',
+      'sign_in_in_progress',
+      'sign_in_failed',
+    ]) {
+      testWidgets('a page that does not open ($code) allows another try', (
+        tester,
+      ) async {
+        await showSsoSection(tester);
+        await startLogin(tester);
+
+        session.failWith(code);
+        await tester.pumpAndSettle();
+
+        expect(aborted(), [1]);
+        expect(delivered(), isEmpty);
+        expect(
+          find.text('Could not open browser for OAuth login'),
+          findsOneWidget,
+        );
+        expect(find.text('Continue with Single Sign-On'), findsOneWidget);
+        expect(find.text('Waiting for browser…'), findsNothing);
+      });
+    }
+
+    testWidgets('a redirect after leaving still goes to its own attempt', (
+      tester,
+    ) async {
+      await showSsoSection(tester);
+      await startLogin(tester);
+      await leaveMethodsPage(tester);
+      expect(aborted(), [1]);
+
+      const redirect = '$_redirectUri?state=s&code=c';
+      session.comeBackWith(redirect);
+      await tester.pump();
+
+      expect(delivered(), [
+        {'attempt': 1, 'redirectUrl': redirect},
+      ]);
+      expect(aborted(), [1]);
+    });
+
+    testWidgets('closing the page of an attempt left behind aborts no other', (
+      tester,
+    ) async {
+      await showSsoSection(tester);
+      await startLogin(tester);
+      await leaveMethodsPage(tester);
+
+      session.close();
+      await tester.pump();
+
+      expect(aborted(), [1]);
     });
 
     testWidgets('no redirect to watch for ends the wait', (tester) async {

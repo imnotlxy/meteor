@@ -2,7 +2,10 @@
 //! authorization URL: what happens to an attempt that was given up, replaced
 //! or answered with something else than it asked for.
 
-use super::{BrowserLoginHost, BrowserLogins, Installing, sso_provider_icon};
+use super::{
+    APP_REDIRECT_URI, BrowserLoginHost, BrowserLogins, Installing, WayBack, oauth::CLIENT_URI,
+    sso_provider_icon,
+};
 use crate::{
     auth::LoggedIn,
     session::StoredAuthSession,
@@ -80,8 +83,17 @@ impl BrowserLoginHost for Host {
 }
 
 fn logins() -> (Arc<Host>, Arc<BrowserLogins>) {
+    logins_coming_back(WayBack::Loopback)
+}
+
+/// The logins of a phone, which an authentication session brings back.
+fn session_logins() -> (Arc<Host>, Arc<BrowserLogins>) {
+    logins_coming_back(WayBack::AppScheme)
+}
+
+fn logins_coming_back(way_back: WayBack) -> (Arc<Host>, Arc<BrowserLogins>) {
     let host = Arc::new(Host::default());
-    let logins = BrowserLogins::new(host.clone());
+    let logins = BrowserLogins::coming_back(host.clone(), way_back);
     (host, logins)
 }
 
@@ -322,7 +334,103 @@ async fn the_registration_names_no_port() {
     assert_eq!(body["client_name"], "Meteor");
     let redirect = redirect_of(&login, "code=code");
     assert!(redirect.port().is_some(), "{redirect}");
+    assert_eq!(login.redirect_uri, None);
     logins.abort(login.attempt);
+}
+
+/// RFC 8252 §7.1: an authentication session comes back to a scheme of the
+/// app's own, which is what gets registered, asked for and exchanged, and no
+/// port waits for a browser that never connects to one.
+#[tokio::test]
+async fn a_session_login_comes_back_to_the_scheme_of_the_app() {
+    let (host, logins) = session_logins();
+    let (homeserver, requests) = oauth_server_with_tokens().await;
+
+    let login = started_login(&logins, &homeserver).await;
+
+    assert_eq!(login.redirect_uri.as_deref(), Some(APP_REDIRECT_URI));
+    let Some(registration) = requests.json_body("/oauth2/registration") else {
+        panic!("no registration");
+    };
+    assert_eq!(registration["redirect_uris"], json!([APP_REDIRECT_URI]));
+    assert_eq!(registration["application_type"], "native");
+    let auth_url = parsed(&login.auth_url);
+    assert_eq!(query_value(&auth_url, "redirect_uri"), APP_REDIRECT_URI);
+
+    let redirect = redirect_of(&login, "code=the-code");
+    logins
+        .complete_from_redirect(login.attempt, redirect.as_str())
+        .await;
+
+    assert_eq!(locked(&host.installed).len(), 1);
+    assert!(matches!(locked(&host.reports).as_slice(), [(_, Ok(()))]));
+    let Some(exchange) = requests.text_body("/oauth2/token") else {
+        panic!("no token request");
+    };
+    let asked_for: Vec<_> = url::form_urlencoded::parse(exchange.as_bytes())
+        .filter(|(name, _)| name == "redirect_uri")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    assert_eq!(asked_for, [APP_REDIRECT_URI]);
+}
+
+/// The authorization servers that take a scheme at all take the reverse of the
+/// client URI's host, with whatever follows it.
+#[test]
+fn the_scheme_of_the_app_is_the_reverse_of_where_the_client_lives() {
+    let redirect = parsed(APP_REDIRECT_URI);
+    let client = parsed(CLIENT_URI);
+    let Some(host) = client.host_str() else {
+        panic!("{client} has no host");
+    };
+    let reversed_host: Vec<_> = host.split('.').rev().collect();
+    let scheme: Vec<_> = redirect.scheme().split('.').collect();
+
+    assert!(
+        scheme.starts_with(&reversed_host),
+        "{redirect} for {client}"
+    );
+    assert!(
+        scheme.len() > reversed_host.len(),
+        "{redirect} names no app"
+    );
+    // RFC 8252 §7.1 and the registration both want the form with one slash.
+    assert!(!redirect.has_authority(), "{redirect}");
+    assert_eq!(redirect.query(), None);
+}
+
+/// The browser can only come back to a scheme Android knows to be Meteor's.
+#[test]
+fn android_claims_the_scheme_of_the_app() {
+    let manifest =
+        include_str!("../../../../packages/meteor_files/android/src/main/AndroidManifest.xml");
+    let redirect = parsed(APP_REDIRECT_URI);
+    let claimed: Vec<_> = manifest
+        .split("android:scheme=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+
+    assert_eq!(claimed, [redirect.scheme()]);
+}
+
+#[tokio::test]
+async fn a_session_redirect_that_is_no_url_ends_the_attempt() {
+    let (host, logins) = session_logins();
+    let (homeserver, requests) = oauth_server().await;
+    let login = started_login(&logins, &homeserver).await;
+
+    logins
+        .complete_from_redirect(login.attempt, "not a url")
+        .await;
+
+    let reports = locked(&host.reports);
+    let [(attempt, Err(error))] = reports.as_slice() else {
+        panic!("{} reports", reports.len());
+    };
+    assert_eq!(*attempt, login.attempt);
+    assert_eq!(error.code, ErrorCode::Invalid);
+    assert!(!requests.has("/oauth2/token"));
 }
 
 #[tokio::test]
@@ -414,8 +522,8 @@ async fn aborting_an_old_attempt_leaves_the_one_that_replaced_it() {
 }
 
 #[tokio::test]
-async fn a_webview_redirect_of_a_replaced_attempt_leaves_the_current_one_alone() {
-    let (_, logins) = logins();
+async fn a_session_redirect_of_a_replaced_attempt_leaves_the_current_one_alone() {
+    let (_, logins) = session_logins();
     let (homeserver, requests) = oauth_server().await;
     let replaced = started_login(&logins, &homeserver).await;
     let current = started_login(&logins, &homeserver).await;
@@ -724,6 +832,31 @@ async fn a_legacy_login_goes_to_the_chosen_provider_and_comes_back_with_a_state(
     assert!(!query_value(&back, "state").is_empty());
     assert!(can_connect(&back).await);
     logins.abort(login.attempt);
+}
+
+#[tokio::test]
+async fn a_legacy_session_login_comes_back_to_the_scheme_of_the_app() {
+    let (host, logins) = session_logins();
+    let (homeserver, _) = legacy_sso_server(Route::ok(json!({
+        "user_id": "@me:localhost",
+        "access_token": "access",
+        "device_id": "DEVICE",
+    })))
+    .await;
+
+    let login = started_sso_login(&logins, &homeserver).await;
+
+    assert_eq!(login.redirect_uri.as_deref(), Some(APP_REDIRECT_URI));
+    let back = sso_redirect_of(&login, "loginToken=token");
+    assert_eq!(back.scheme(), parsed(APP_REDIRECT_URI).scheme());
+    assert_eq!(back.path(), parsed(APP_REDIRECT_URI).path());
+    assert!(!query_value(&back, "state").is_empty());
+
+    logins
+        .complete_from_redirect(login.attempt, back.as_str())
+        .await;
+
+    assert_eq!(locked(&host.installed).len(), 1);
 }
 
 #[tokio::test]

@@ -5,5 +5,25 @@
             android:authorities="${applicationId}.meteor_files.clipboard"
             android:exported="false"
             android:grantUriPermissions="true" />
+        <activity
+            android:name="cc.lxy.meteor.files.BrowserSignInActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
+        <!-- Exported for the browser to come back to at the end of a sign-in.
+             The scheme is the one of APP_REDIRECT_URI in meteor-net. -->
+        <activity
+            android:name="cc.lxy.meteor.files.BrowserSignInRedirectActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.github.imnotlxy.meteor" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

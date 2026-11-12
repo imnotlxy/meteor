@@ -11,8 +11,8 @@ import 'package:meteor/models/login_types.dart';
 import 'package:meteor/pages/share_target_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/account_switcher.dart';
+import 'package:meteor_files/meteor_files.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 /// The entry point for users to sign in to their Matrix account.
 ///
@@ -695,32 +695,43 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
   void _openAuthUrl(BrowserLoginUrl response) {
     if (defaultTargetPlatform
         case TargetPlatform.android || TargetPlatform.iOS) {
-      unawaited(_completeInWebView(response));
+      unawaited(_signInWithSystemSession(response));
     } else {
       unawaited(_launchInBrowser(response));
     }
   }
 
-  Future<void> _completeInWebView(BrowserLoginUrl response) async {
+  /// Mobile systems bring the redirect back themselves, so the page they
+  /// open ends with either the redirect or the user closing it.
+  Future<void> _signInWithSystemSession(BrowserLoginUrl response) async {
+    final l10n = context.l10n;
     final redirectUri = response.redirectUri;
     if (redirectUri == null) {
-      _giveUp(errorMessage: context.l10n.loginFailed);
+      _giveUp(errorMessage: l10n.loginFailed);
       return;
     }
-    final redirected = await Navigator.of(context).push<bool>(
-      MaterialPageRoute(
-        builder: (_) => _OAuthWebViewPage(
-          attempt: response.attempt,
-          authUrl: response.authUrl,
-          redirectUri: redirectUri,
-        ),
-        fullscreenDialog: true,
-      ),
-    );
-    if (redirected != true && mounted && _attempt == response.attempt) {
+    final String? redirect;
+    try {
+      redirect = await BrowserSignIn.open(
+        url: response.authUrl,
+        callbackScheme: Uri.parse(redirectUri).scheme,
+      );
+    } on BrowserSignInException {
+      if (_isWaitingFor(response)) {
+        _giveUp(errorMessage: l10n.loginBrowserLaunchFailed);
+      }
+      return;
+    }
+    if (redirect != null) {
+      // An attempt given up meanwhile is gone in Rust, which then drops this.
+      unawaited(Hub.oauthRedirect(response.attempt, redirect));
+    } else if (_isWaitingFor(response)) {
       _giveUp();
     }
   }
+
+  bool _isWaitingFor(BrowserLoginUrl response) =>
+      mounted && _attempt == response.attempt && !_isFinishing;
 
   Future<void> _launchInBrowser(BrowserLoginUrl response) async {
     final launchFailed = context.l10n.loginBrowserLaunchFailed;
@@ -733,9 +744,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
     } on PlatformException {
       launched = false;
     }
-    final isStillWaiting =
-        mounted && _attempt == response.attempt && !_isFinishing;
-    if (!launched && isStillWaiting) {
+    if (!launched && _isWaitingFor(response)) {
       _giveUp(errorMessage: launchFailed);
     }
   }
@@ -950,68 +959,6 @@ class _ProviderIconState extends State<_ProviderIcon> {
         ),
         null => fallback,
       },
-    );
-  }
-}
-
-/// Full-screen in-app webview for completing a browser login on mobile
-/// platforms. The navigation delegate intercepts the redirect to the
-/// loopback URI, forwards it to Rust via [Hub.oauthRedirect], and closes the
-/// page with `true`. However else it closes, also through the system back
-/// button, the login section gives the attempt up.
-class _OAuthWebViewPage extends StatefulWidget {
-  const _OAuthWebViewPage({
-    required this.attempt,
-    required this.authUrl,
-    required this.redirectUri,
-  });
-
-  final int attempt;
-  final String authUrl;
-  final String redirectUri;
-
-  @override
-  State<_OAuthWebViewPage> createState() => _OAuthWebViewPageState();
-}
-
-class _OAuthWebViewPageState extends State<_OAuthWebViewPage> {
-  late final WebViewController _controller;
-  bool _redirectHandled = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: (request) {
-            if (!_redirectHandled &&
-                request.url.startsWith(widget.redirectUri)) {
-              _redirectHandled = true;
-              unawaited(Hub.oauthRedirect(widget.attempt, request.url));
-              if (mounted) Navigator.of(context).pop(true);
-              return NavigationDecision.prevent;
-            }
-            return NavigationDecision.navigate;
-          },
-        ),
-      )
-      ..loadRequest(Uri.parse(widget.authUrl));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          icon: const Icon(Icons.close),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: Text(context.l10n.loginSignIn),
-      ),
-      body: WebViewWidget(controller: _controller),
     );
   }
 }

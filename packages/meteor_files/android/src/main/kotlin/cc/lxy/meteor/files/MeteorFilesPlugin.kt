@@ -15,7 +15,8 @@ import io.flutter.plugin.common.PluginRegistry
  * Saves a downloaded file where the user picks, through the system's
  * document creator, for the `cc.lxy.meteor/file_exporter` channel, and
  * copies images to and pastes attachments from the clipboard, through
- * [ImageClipboard] and [AttachmentClipboard].
+ * [ImageClipboard] and [AttachmentClipboard]. Sign-in pages open through
+ * [BrowserSignIn].
  */
 class MeteorFilesPlugin :
     FlutterPlugin,
@@ -30,6 +31,8 @@ class MeteorFilesPlugin :
     private var imageClipboardChannel: MethodChannel? = null
     private var attachmentClipboardChannel: MethodChannel? = null
     private var imageClipboard: ImageClipboard? = null
+    private var browserSignInChannel: MethodChannel? = null
+    private val browserSignIn = BrowserSignIn()
     private var activityBinding: ActivityPluginBinding? = null
     private var pendingFileExportResult: MethodChannel.Result? = null
     private var pendingFileExportSource: String? = null
@@ -48,10 +51,16 @@ class MeteorFilesPlugin :
         attachmentClipboardChannel = MethodChannel(messenger, "cc.lxy.meteor/attachment_transfer").also {
             it.setMethodCallHandler(AttachmentClipboard(context))
         }
+        browserSignInChannel = MethodChannel(messenger, "cc.lxy.meteor/browser_sign_in").also {
+            it.setMethodCallHandler(browserSignIn)
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         abandonPendingFileExport()
+        browserSignIn.abandon()
+        browserSignInChannel?.setMethodCallHandler(null)
+        browserSignInChannel = null
         channel?.setMethodCallHandler(null)
         channel = null
         imageClipboardChannel?.setMethodCallHandler(null)
@@ -65,6 +74,7 @@ class MeteorFilesPlugin :
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activityBinding = binding
         binding.addActivityResultListener(this)
+        browserSignIn.attach(binding.activity)
         imageClipboard?.attach(binding.activity)
     }
 
@@ -83,10 +93,12 @@ class MeteorFilesPlugin :
     override fun onDetachedFromActivity() {
         releaseActivity()
         abandonPendingFileExport()
+        browserSignIn.abandon()
     }
 
     private fun releaseActivity() {
         activityBinding?.removeActivityResultListener(this)
+        browserSignIn.detach()
         activityBinding = null
         imageClipboard?.detach()
     }
@@ -117,7 +129,7 @@ class MeteorFilesPlugin :
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode != FILE_EXPORT_REQUEST_CODE) {
-            return false
+            return browserSignIn.onActivityResult(requestCode, resultCode, data)
         }
         completeFileExport(resultCode, data)
         return true

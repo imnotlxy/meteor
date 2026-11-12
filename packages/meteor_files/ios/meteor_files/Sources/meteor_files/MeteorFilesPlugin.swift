@@ -3,7 +3,8 @@ import UIKit
 import meteor_plugin_support
 
 /// Saves a downloaded file where the user picks, through the system's
-/// document picker, for the `cc.lxy.meteor/file_exporter` channel.
+/// document picker, for the `cc.lxy.meteor/file_exporter` channel. Sign-in
+/// pages open through `BrowserSignIn`.
 public final class MeteorFilesPlugin: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
   private var pendingFileExportResult: FlutterResult?
 
@@ -13,6 +14,7 @@ public final class MeteorFilesPlugin: NSObject, FlutterPlugin, UIDocumentPickerD
       binaryMessenger: registrar.messenger()
     )
     registrar.addMethodCallDelegate(MeteorFilesPlugin(), channel: channel)
+    BrowserSignIn.register(with: registrar)
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

@@ -7,7 +7,9 @@ mod callback;
 pub(crate) mod oauth;
 mod sso;
 
-pub use browser::{BrowserLoginHost, BrowserLogins, Installing, sso_provider_icon};
+pub use browser::{
+    APP_REDIRECT_URI, BrowserLoginHost, BrowserLogins, Installing, WayBack, sso_provider_icon,
+};
 pub use oauth::{account_management_url, device_delete_url};
 
 use crate::{

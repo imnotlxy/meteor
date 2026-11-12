@@ -63,8 +63,9 @@ class BrowserLoginUrl {
   final int attempt;
   final String authUrl;
 
-  /// On mobile platforms the in-app webview needs this to know which
-  /// navigation URL to intercept as the redirect.
+  /// Where the page comes back to when the app has to take the redirect
+  /// itself, as on mobile platforms, whose authentication session watches
+  /// for the scheme of it.
   final String? redirectUri;
 
   const BrowserLoginUrl({

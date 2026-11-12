@@ -1,10 +1,10 @@
 //! Logins that finish in a browser, through OAuth 2.0 or, on servers without
 //! it, the older `m.login.sso` redirect. An attempt waits here until the
 //! browser comes back, on desktop through the loopback server of
-//! [`super::callback`] and on mobile through the webview that intercepts the
-//! redirect. Each attempt has an ID: Dart aborts or completes only the attempt
-//! it means, and an answer for one that was replaced in the meantime reaches
-//! nothing.
+//! [`super::callback`] and on mobile through the system's authentication
+//! session, which hands the redirect to the app's own URI scheme back to Dart.
+//! Each attempt has an ID: Dart aborts or completes only the attempt it means,
+//! and an answer for one that was replaced in the meantime reaches nothing.
 //!
 //! Once the browser is back the attempt is exchanged for a session, and the
 //! host hears that it can't be cancelled any more. Only an abort that crossed
@@ -32,7 +32,35 @@ use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-const IS_MOBILE: bool = cfg!(any(target_os = "android", target_os = "ios"));
+/// Where the system's authentication session comes back to (RFC 8252 §7.1).
+/// An authorization server only registers a scheme that is the reverse of the
+/// host in [`oauth::CLIENT_URI`], and the Android manifest of `meteor_files`
+/// has to claim the same one.
+pub const APP_REDIRECT_URI: &str = "com.github.imnotlxy.meteor:/login/callback";
+
+/// How the browser gets back to the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WayBack {
+    /// To a server on a loopback port, which lives as long as the attempt.
+    Loopback,
+    /// To [`APP_REDIRECT_URI`], which whoever opened the browser passes on
+    /// with [`BrowserLogins::complete_from_redirect`].
+    AppScheme,
+}
+
+impl WayBack {
+    /// A phone's browser can't be counted on to reach a port of an app in the
+    /// background, and a desktop has no authentication session to claim a
+    /// scheme for the length of a login.
+    pub const fn of_platform() -> Self {
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            Self::AppScheme
+        } else {
+            Self::Loopback
+        }
+    }
+}
+
 const MAX_PROVIDER_ICON_BYTES: usize = 1 << 20;
 
 /// A future of [`BrowserLoginHost::install`].
@@ -94,13 +122,19 @@ struct Attempts {
 /// The attempts of one app.
 pub struct BrowserLogins {
     host: Arc<dyn BrowserLoginHost>,
+    way_back: WayBack,
     attempts: Mutex<Attempts>,
 }
 
 impl BrowserLogins {
     pub fn new(host: Arc<dyn BrowserLoginHost>) -> Arc<Self> {
+        Self::coming_back(host, WayBack::of_platform())
+    }
+
+    pub fn coming_back(host: Arc<dyn BrowserLoginHost>, way_back: WayBack) -> Arc<Self> {
         Arc::new(Self {
             host,
+            way_back,
             attempts: Mutex::default(),
         })
     }
@@ -124,7 +158,7 @@ impl BrowserLogins {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
-        let (redirect_uri, listener) = bind_redirect().await?;
+        let (redirect_uri, listener) = self.way_back.bind().await?;
         let authorization = oauth::authorize(auth.net(), &redirect_uri)
             .await
             .map_err(|error| NetError::from(error).to_hub("Failed to start OAuth login"))?;
@@ -155,7 +189,7 @@ impl BrowserLogins {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
-        let (redirect_uri, listener) = bind_redirect().await?;
+        let (redirect_uri, listener) = self.way_back.bind().await?;
         // The server keeps the query of the URL it redirects to, and
         // `m.login.sso` has no state of its own to tell this attempt's
         // redirect by.
@@ -221,7 +255,7 @@ impl BrowserLogins {
             }
             id
         };
-        let webview_redirect = IS_MOBILE.then(|| redirect_uri.to_string());
+        let session_redirect = listener.is_none().then(|| redirect_uri.to_string());
         if let Some(listener) = listener {
             self.spawn_callback_server(
                 attempt,
@@ -236,7 +270,7 @@ impl BrowserLogins {
         BrowserLoginUrl {
             attempt,
             auth_url,
-            redirect_uri: webview_redirect,
+            redirect_uri: session_redirect,
         }
     }
 
@@ -368,8 +402,8 @@ impl BrowserLogins {
         }
     }
 
-    /// The webview's way back. A redirect of an attempt that is gone is
-    /// ignored like one reaching a closed port on desktop.
+    /// The authentication session's way back. A redirect of an attempt that
+    /// is gone is ignored like one reaching a closed port on desktop.
     pub async fn complete_from_redirect(&self, attempt: u64, redirect_url: &str) {
         match Url::parse(redirect_url) {
             Ok(url) => {
@@ -412,23 +446,29 @@ impl BrowserLogins {
     }
 }
 
-/// The redirect URI of a new attempt, and on desktop the listener behind it.
-/// On mobile the webview intercepts the redirect, so only the port is needed:
-/// the listener goes right away and nothing ever connects to it.
-async fn bind_redirect() -> HubResult<(Url, Option<TcpListener>)> {
-    let failed = |context: &str, error: &dyn std::fmt::Display| {
-        HubError::new(ErrorCode::Unknown, format!("{context}: {error}"))
-    };
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|error| failed("Failed to start redirect server", &error))?;
-    let port = listener
-        .local_addr()
-        .map_err(|error| failed("Failed to get redirect port", &error))?
-        .port();
-    let uri = Url::parse(&format!("http://127.0.0.1:{port}/callback"))
-        .map_err(|error| failed("Failed to parse redirect URI", &error))?;
-    Ok((uri, (!IS_MOBILE).then_some(listener)))
+impl WayBack {
+    /// The redirect URI of a new attempt, and the listener behind a loopback
+    /// one.
+    async fn bind(self) -> HubResult<(Url, Option<TcpListener>)> {
+        let failed = |context: &str, error: &dyn std::fmt::Display| {
+            HubError::new(ErrorCode::Unknown, format!("{context}: {error}"))
+        };
+        if self == Self::AppScheme {
+            let uri = Url::parse(APP_REDIRECT_URI)
+                .map_err(|error| failed("Failed to parse redirect URI", &error))?;
+            return Ok((uri, None));
+        }
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|error| failed("Failed to start redirect server", &error))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| failed("Failed to get redirect port", &error))?
+            .port();
+        let uri = Url::parse(&format!("http://127.0.0.1:{port}/callback"))
+            .map_err(|error| failed("Failed to parse redirect URI", &error))?;
+        Ok((uri, Some(listener)))
+    }
 }
 
 async fn redeem(
