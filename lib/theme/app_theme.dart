@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/theme/app_fonts.dart';
+import 'package:meteor/theme/code_colors.dart';
 
 /// Material 3 color scheme and component themes shared by the light and dark
 /// app themes, so both modes get the same tonal surface hierarchy and shapes.
@@ -269,6 +270,10 @@ ThemeData buildAppTheme({required ColorScheme colorScheme, AppFonts? fonts}) {
       switch (colorScheme.brightness) {
         Brightness.light => TrustColors.light,
         Brightness.dark => TrustColors.dark,
+      },
+      switch (colorScheme.brightness) {
+        Brightness.light => CodeColors.light,
+        Brightness.dark => CodeColors.dark,
       },
       ScrimColors.from(colorScheme),
       QrCodeColors.from(colorScheme),
