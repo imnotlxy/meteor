@@ -156,7 +156,7 @@ pub async fn fetch(
         Some((account, session)) => {
             drop(hold);
             let ended = account.tasks().token();
-            in_session::resolve(&session, ended, &scope.app_dir, &pushed, &resolving).await
+            in_session::resolve(&session, ended, &dir, &scope.app_dir, &pushed, &resolving).await
         }
         None => {
             let resolved =

@@ -553,6 +553,41 @@ async fn look(
     Ok(looked)
 }
 
+/// What `event` shows as with its room as the server has it now, for a
+/// running session that has not synced the event yet: what such a session
+/// has stored is older than the push, and tells nothing of a call that
+/// started since. `event` is decrypted if the session could.
+pub(super) async fn present_from_server(
+    net: &Net,
+    dir: &AccountDir,
+    rooms: &RoomsModel,
+    pushed: &Pushed,
+    event: &StoredEvent,
+    cancel: &CancellationToken,
+) -> Result<PushNotificationData, String> {
+    let turns = STANDALONE_TURNS.of(dir.path());
+    let Some(turn) = cancel.run_until_cancelled(turns.lock()).await else {
+        return Err(CALLED_OFF.to_owned());
+    };
+    let view = RoomView::open(
+        dir,
+        ROOM_VIEW_DATABASE,
+        rooms.own_user_id().to_owned(),
+        rooms.hides_unknown_msgtypes(),
+    )
+    .await?;
+    let work = async {
+        view.bring_in_room(net, &pushed.room_id, &pushed.event_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        present_event(&view.rooms, pushed, event).await
+    };
+    let presented = cancel.run_until_cancelled(work).await;
+    view.remove().await;
+    drop(turn);
+    presented.ok_or_else(|| CALLED_OFF.to_owned())?
+}
+
 async fn look_up(
     standalone: &Standalone,
     dir: &AccountDir,

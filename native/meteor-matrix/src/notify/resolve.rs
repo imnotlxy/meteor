@@ -15,7 +15,6 @@ use ruma::{
     EventId, OwnedEventId, OwnedRoomId, RoomId,
     api::{client::room::get_room_event, error::ErrorKind},
     events::AnySyncTimelineEvent,
-    serde::Raw,
 };
 
 /// What a push is about.
@@ -102,7 +101,7 @@ pub(super) async fn present_event(
         return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
     }
     let mut ringing = None;
-    if is_call_notification(&raw) && !is_undecrypted(event) {
+    if is_call_notification(event) {
         ringing = notification_ringing(rooms.store(), &pushed.room_id, rooms.own_user_id(), &raw)
             .await
             .map_err(|error| error.to_string())?;
@@ -146,11 +145,14 @@ pub(super) async fn present_event(
     })
 }
 
-fn is_call_notification(raw: &Raw<AnySyncTimelineEvent>) -> bool {
-    raw.get_field::<String>("type")
-        .ok()
-        .flatten()
-        .is_some_and(|event_type| is_notification_type(&event_type))
+/// Whether `event` can be read and tells of a call.
+pub(super) fn is_call_notification(event: &StoredEvent) -> bool {
+    !is_undecrypted(event)
+        && effective_raw(event)
+            .get_field::<String>("type")
+            .ok()
+            .flatten()
+            .is_some_and(|event_type| is_notification_type(&event_type))
 }
 
 /// `None` unless the user is invited to the room, whose events the server

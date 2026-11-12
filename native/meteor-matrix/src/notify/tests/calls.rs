@@ -214,6 +214,62 @@ async fn the_running_session_shows_a_call_only_while_it_rings() {
     assert_status(&answered, PushNotificationStatus::FilteredOut);
 }
 
+/// The app sits in the background with its sync behind: the push comes
+/// first, and what the session has stored knows nothing of the call yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_rings_in_a_running_session_whose_sync_is_behind() {
+    let app = App::start("notify-session-call-behind").await;
+    let account = app.login("alice").await;
+    app.sync_rooms(json!({ ROOM: room_with(Vec::new()) })).await;
+    let ring = bobs_ring(now());
+    {
+        let mut server = app.server.state();
+        let room = call_room(vec![bobs_membership()], vec![ring.clone()]);
+        server.push_room_responses.push_back(push_response(room));
+        server.rooms_api = Some(Box::new(move |line, _| {
+            line.contains("/event/").then(|| Route::ok(ring.clone()))
+        }));
+    }
+    let running = account.clone();
+
+    let data = fetch(
+        scope_of_app(&app, &account),
+        ROOM,
+        EVENT,
+        Resolving::default(),
+        &|_| Some(running.clone()),
+    )
+    .await;
+
+    assert_incoming_call(&data);
+    assert!(!account.dir().path().join(VIEW_DATABASE).exists());
+}
+
+/// Nothing the session stored tells of such a ring, which then is left to
+/// ring for as long as it says itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_the_session_has_not_synced_is_watched_until_it_rings_out() {
+    let app = App::start("notify-watch-session-behind").await;
+    let account = app.login("alice").await;
+    app.sync_rooms(json!({ ROOM: room_with(Vec::new()) })).await;
+    let ring = bobs_ring(now() - 90_000);
+    app.server.state().rooms_api = Some(Box::new(move |line, _| {
+        line.contains("/event/").then(|| Route::ok(ring.clone()))
+    }));
+    let running = account.clone();
+
+    let silence = watch_ring(
+        scope_of_app(&app, &account),
+        ROOM,
+        EVENT,
+        CancellationToken::new(),
+        &|_| Some(running.clone()),
+    )
+    .await;
+
+    assert_eq!(silence, Some(Silence::RangOut));
+}
+
 fn bob_left() -> Value {
     let mut event = state_event(CALL_MEMBER, &format!("_{BOB}_BOBDEV_m.call"), json!({}));
     event["sender"] = json!(BOB);
