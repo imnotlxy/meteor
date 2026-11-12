@@ -5132,6 +5132,6 @@
   "appLockSignOutRetry": "Try again",
   "appLockOpenApp": "Too many wrong PINs. Open Meteor to go on.",
   "appLockOpenAppToSignOut": "Signing out did not finish. Open Meteor to go on.",
-  "appLockAttemptNotCounted": "This attempt could not be saved, so the PIN was not checked. Try again.",
+  "appLockStorageNotWritable": "Can't write to device storage, so the PIN was not checked. Free up space and try again.",
   "appLockUnlockReason": "Unlock Meteor"
 }

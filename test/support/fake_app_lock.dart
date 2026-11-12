@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -92,29 +93,76 @@ class MemoryAppLockStore implements AppLockStore, AppLockTransaction {
   Future<void> delete() async => record = null;
 }
 
+String get _dart => [
+  Platform.environment['FLUTTER_ROOT']!,
+  'bin',
+  'cache',
+  'dart-sdk',
+  'bin',
+  Platform.isWindows ? 'dart.exe' : 'dart',
+].join(Platform.pathSeparator);
+
+List<String> _lockScript(String name, String dataDir) => [
+  ['test', 'support', name].join(Platform.pathSeparator),
+  '$dataDir${Platform.pathSeparator}${AppLockStore.lockFileName}',
+];
+
 /// Whether another process can take the lock an [AppLockStore.transaction]
 /// on [dataDir] holds, asked of a process that tries once and does not wait.
 Future<bool> canAnotherProcessLock(String dataDir) async {
-  final separator = Platform.pathSeparator;
   final result = await Process.run(
-    [
-      Platform.environment['FLUTTER_ROOT']!,
-      'bin',
-      'cache',
-      'dart-sdk',
-      'bin',
-      Platform.isWindows ? 'dart.exe' : 'dart',
-    ].join(separator),
-    [
-      ['test', 'support', 'try_file_lock.dart'].join(separator),
-      '$dataDir$separator${AppLockStore.lockFileName}',
-    ],
+    _dart,
+    _lockScript('try_file_lock.dart', dataDir),
   );
   return switch ((result.stdout as String).trim()) {
     'free' => true,
     'busy' => false,
     _ => throw StateError('try_file_lock: ${result.stdout}${result.stderr}'),
   };
+}
+
+/// Another process that holds the lock of [AppLockStore.transaction] on a
+/// data directory, as the share extension does while it counts a PIN.
+class OtherProcessLock {
+  OtherProcessLock._(this._process, this._lines);
+
+  final Process _process;
+  final StreamIterator<String> _lines;
+
+  static Future<OtherProcessLock> take(String dataDir) async {
+    final process = await Process.start(
+      _dart,
+      _lockScript('hold_file_lock.dart', dataDir),
+    );
+    final holder = OtherProcessLock._(
+      process,
+      StreamIterator(
+        process.stdout.transform(utf8.decoder).transform(const LineSplitter()),
+      ),
+    );
+    await holder._expect('held');
+    return holder;
+  }
+
+  /// Ends once the holder has answered, which is a wait that whoever waits
+  /// for the lock had every chance to give up in.
+  Future<void> stillHolds() async {
+    _process.stdin.writeln();
+    await _process.stdin.flush();
+    await _expect('still held');
+  }
+
+  Future<void> release() async {
+    await _process.stdin.close();
+    await _process.exitCode;
+    await _lines.cancel();
+  }
+
+  Future<void> _expect(String line) async {
+    if (!await _lines.moveNext() || _lines.current != line) {
+      throw StateError('hold_file_lock did not say "$line"');
+    }
+  }
 }
 
 AppLockController createAppLock(

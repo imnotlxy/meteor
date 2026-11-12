@@ -7237,8 +7237,8 @@ class AppLocalizationsEn extends AppLocalizations {
       'Signing out did not finish. Open Meteor to go on.';
 
   @override
-  String get appLockAttemptNotCounted =>
-      'This attempt could not be saved, so the PIN was not checked. Try again.';
+  String get appLockStorageNotWritable =>
+      'Can\'t write to device storage, so the PIN was not checked. Free up space and try again.';
 
   @override
   String get appLockUnlockReason => 'Unlock Meteor';

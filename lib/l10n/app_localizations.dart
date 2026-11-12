@@ -11575,11 +11575,11 @@ abstract class AppLocalizations {
   /// **'Signing out did not finish. Open Meteor to go on.'**
   String get appLockOpenAppToSignOut;
 
-  /// No description provided for @appLockAttemptNotCounted.
+  /// No description provided for @appLockStorageNotWritable.
   ///
   /// In en, this message translates to:
-  /// **'This attempt could not be saved, so the PIN was not checked. Try again.'**
-  String get appLockAttemptNotCounted;
+  /// **'Can\'t write to device storage, so the PIN was not checked. Free up space and try again.'**
+  String get appLockStorageNotWritable;
 
   /// No description provided for @appLockUnlockReason.
   ///

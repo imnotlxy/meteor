@@ -77,8 +77,9 @@ class AppLockStore {
   final File _lockFile;
 
   /// Runs [body] with the record as it is now, while no other transaction on
-  /// this data directory runs, in this process or another. Throws a
-  /// [FileSystemException] when the lock cannot be taken.
+  /// this data directory runs, in this process or another: it waits for
+  /// those, however long they take. Throws a [FileSystemException] only when
+  /// the lock file itself cannot be opened or locked.
   Future<T> transaction<T>(
     Future<T> Function(AppLockTransaction transaction) body,
   ) async {

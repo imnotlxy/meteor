@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/app_lock_gate.dart';
 import 'package:meteor/pages/app_lock/app_lock_screen.dart';
+import 'package:meteor/pages/app_lock/pin_pad.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 
 import '../../support/fake_app_lock.dart';
@@ -133,12 +134,29 @@ void main() {
     expect(find.text('Wrong PIN. 1 attempt left.'), findsOneWidget);
   });
 
-  testWidgets('an attempt that cannot be saved says so and opens nothing', (
+  testWidgets('a long notice wraps and leaves the keys their size', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpLockedApp(tester);
+    final keysBefore = tester.getRect(find.byType(PinPad));
+    store.failsToWrite = true;
+
+    await enter(tester, _pin);
+
+    expect(find.textContaining('device storage'), findsOneWidget);
+    expect(tester.getRect(find.byType(PinPad)).size, keysBefore.size);
+  });
+
+  testWidgets('storage that cannot be written to says so and opens nothing', (
     tester,
   ) async {
     const notice =
-        'This attempt could not be saved, so the PIN was not checked. '
-        'Try again.';
+        "Can't write to device storage, so the PIN was not checked. "
+        'Free up space and try again.';
     await pumpLockedApp(tester);
     store.failsToWrite = true;
 

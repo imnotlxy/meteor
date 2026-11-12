@@ -118,6 +118,21 @@ void main() {
       expect(after, isTrue);
     });
 
+    test('waits for another process to let go of the lock', () async {
+      final holder = await OtherProcessLock.take(dataDir);
+      addTearDown(holder.release);
+      var entered = false;
+      final running = store.transaction((_) async => entered = true);
+
+      await holder.stillHolds();
+      final enteredWhileHeld = entered;
+      await holder.release();
+      await running;
+
+      expect(enteredWhileHeld, isFalse);
+      expect(entered, isTrue);
+    });
+
     test('that fails lets the next one in', () async {
       await expectLater(
         store.transaction<void>((_) async => throw StateError('failed')),

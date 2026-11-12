@@ -273,6 +273,23 @@ void main() {
       expect(controller.isLocked, isFalse);
     });
 
+    test('is not one where another process holds the lock', () async {
+      final controller = await lockedWithPin();
+      final holder = await OtherProcessLock.take(dataDir);
+      addTearDown(holder.release);
+
+      final unlocking = controller.unlockWithPin(_pin);
+      await holder.stillHolds();
+      final lockedWhileHeld = controller.isLocked;
+      final failedWhileHeld = controller.countingFailed;
+      await holder.release();
+
+      expect(await unlocking, PinUnlockResult.unlocked);
+      expect(lockedWhileHeld, isTrue);
+      expect(failedWhileHeld, isFalse);
+      expect(controller.countingFailed, isFalse);
+    });
+
     test('is one where the lock cannot be taken either', () async {
       final controller = await lockedWithPin();
       final lockPath = '$dataDir/${AppLockStore.lockFileName}';
