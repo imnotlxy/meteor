@@ -46,7 +46,7 @@ use crate::rooms::{
     event_log::{effective_raw, is_undecrypted, walk_newest_first},
 };
 use crate::rtc::{RINGING_HORIZON, Silence, decrypt_sticky_with};
-use crate::runtime::probe_backoff;
+use crate::runtime::{Session, probe_backoff};
 use crate::send::draft_wording;
 use crate::timelines::decrypt_event;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
@@ -553,21 +553,39 @@ async fn look(
     Ok(looked)
 }
 
-/// What `event` shows as with its room as the server has it now, for a
-/// running session that has not synced the event yet: what such a session
-/// has stored is older than the push, and tells nothing of a call that
-/// started since. `event` is decrypted if the session could.
-pub(super) async fn present_from_server(
-    net: &Net,
+/// What ends work for a push in a running session before it is done: the
+/// platform calling it off, or the session ending.
+#[derive(Clone, Copy)]
+pub(super) struct CalledOff<'a> {
+    pub(super) cancel: &'a CancellationToken,
+    pub(super) ended: &'a CancellationToken,
+}
+
+impl CalledOff<'_> {
+    pub(super) async fn come(self) {
+        tokio::select! {
+            () = self.cancel.cancelled() => {}
+            () = self.ended.cancelled() => {}
+        }
+    }
+}
+
+/// One look at the room of `pushed` as the server has it now, for a running
+/// session that has not synced the event yet: what such a session has
+/// stored is older than the push, and tells nothing of a call that started
+/// since. The store the room is read into is gone again afterwards.
+async fn look_beside_session<T>(
+    session: &Session,
     dir: &AccountDir,
-    rooms: &RoomsModel,
     pushed: &Pushed,
-    event: &StoredEvent,
-    cancel: &CancellationToken,
-) -> Result<PushNotificationData, String> {
+    called_off: CalledOff<'_>,
+    read: impl AsyncFnOnce(&RoomView) -> Result<T, String>,
+) -> Result<T, Trouble> {
+    let (net, rooms) = (&session.net, &session.rooms);
     let turns = STANDALONE_TURNS.of(dir.path());
-    let Some(turn) = cancel.run_until_cancelled(turns.lock()).await else {
-        return Err(CALLED_OFF.to_owned());
+    let turn = tokio::select! {
+        turn = turns.lock() => turn,
+        () = called_off.come() => return Err(Trouble::Other(CALLED_OFF.to_owned())),
     };
     let view = RoomView::open(
         dir,
@@ -577,15 +595,49 @@ pub(super) async fn present_from_server(
     )
     .await?;
     let work = async {
+        pause::at("notify.look_beside_session").await;
         view.bring_in_room(net, &pushed.room_id, &pushed.event_id)
-            .await
-            .map_err(|error| error.to_string())?;
-        present_event(&view.rooms, pushed, event).await
+            .await?;
+        Ok(read(&view).await?)
     };
-    let presented = cancel.run_until_cancelled(work).await;
+    let looked = tokio::select! {
+        looked = work => Some(looked),
+        () = called_off.come() => None,
+    };
     view.remove().await;
     drop(turn);
-    presented.ok_or_else(|| CALLED_OFF.to_owned())?
+    looked.unwrap_or_else(|| Err(Trouble::Other(CALLED_OFF.to_owned())))
+}
+
+/// What `event` shows as with its room as the server has it now. `event` is
+/// decrypted if the session could.
+pub(super) async fn present_from_server(
+    session: &Session,
+    dir: &AccountDir,
+    pushed: &Pushed,
+    event: &StoredEvent,
+    called_off: CalledOff<'_>,
+) -> Result<PushNotificationData, Trouble> {
+    let present = async |view: &RoomView| present_event(&view.rooms, pushed, event).await;
+    look_beside_session(session, dir, pushed, called_off, present).await
+}
+
+/// Where the ring of the notification `clear` stands with its room as the
+/// server has it now.
+pub(super) async fn ring_status_at_server(
+    session: &Session,
+    dir: &AccountDir,
+    pushed: &Pushed,
+    clear: Raw<AnySyncTimelineEvent>,
+    called_off: CalledOff<'_>,
+) -> Result<RingStatus, Trouble> {
+    let Pushed { room_id, event_id } = pushed;
+    let status = async |view: &RoomView| {
+        ring_status_in(&view.store, room_id, &view.user_id, event_id, vec![clear])
+            .await
+            .map_err(|error| error.to_string())
+    };
+    look_beside_session(session, dir, pushed, called_off, status).await
 }
 
 async fn look_up(
@@ -1246,6 +1298,10 @@ pub(super) async fn sleep_until(at: Option<MilliSecondsSinceUnixEpoch>) {
     let Some(at) = at else {
         return std::future::pending().await;
     };
+    #[cfg(test)]
+    if crate::ops::test_clock::waited_until(at).await {
+        return;
+    }
     let now = u64::from(MilliSecondsSinceUnixEpoch::now().0);
     let wait = u64::from(at.0).saturating_sub(now);
     tokio::time::sleep(Duration::from_millis(wait)).await;

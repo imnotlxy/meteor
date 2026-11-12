@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::crypto::pause;
+use crate::ops::{answer_call, decline_call, test_clock};
 use meteor_dto::{CallIntentData, IncomingCallKindData};
+use meteor_net::testing::HeldAnswers;
 use ruma::MilliSecondsSinceUnixEpoch;
 
 const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
@@ -245,35 +247,236 @@ async fn a_call_rings_in_a_running_session_whose_sync_is_behind() {
     assert!(!account.dir().path().join(VIEW_DATABASE).exists());
 }
 
-/// Nothing the session stored tells of such a ring, which then is left to
-/// ring for as long as it says itself.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_ring_the_session_has_not_synced_is_watched_until_it_rings_out() {
-    let app = App::start("notify-watch-session-behind").await;
+/// Alice's running session with its sync behind the call Bob rings her
+/// with, which the push told of and the server shows to who looks at the
+/// room. The server no longer has the event to give after that.
+async fn rung_ahead_of_sync(test: &str, ring: &Value) -> (App, Arc<Account>) {
+    let app = App::start(test).await;
     let account = app.login("alice").await;
     app.sync_rooms(json!({ ROOM: room_with(Vec::new()) })).await;
-    let ring = bobs_ring(now() - 90_000);
-    app.server.state().rooms_api = Some(Box::new(move |line, _| {
-        line.contains("/event/").then(|| Route::ok(ring.clone()))
-    }));
+    {
+        let mut server = app.server.state();
+        let room = call_room(vec![bobs_membership()], vec![ring.clone()]);
+        server.push_room_responses.push_back(push_response(room));
+        let ring = ring.clone();
+        server.rooms_api = Some(Box::new(move |line, _| {
+            line.contains("/event/").then(|| Route::ok(ring.clone()))
+        }));
+    }
     let running = account.clone();
-
-    let silence = watch_ring(
+    let data = fetch(
         scope_of_app(&app, &account),
         ROOM,
         EVENT,
-        CancellationToken::new(),
+        Resolving::default(),
         &|_| Some(running.clone()),
     )
     .await;
+    assert_incoming_call(&data);
+    app.server.state().rooms_api = Some(Box::new(|line, _| {
+        line.contains("/event/").then(|| {
+            Route::with_status(
+                "500 Internal Server Error",
+                json!({ "errcode": "M_UNKNOWN", "error": "down" }),
+            )
+        })
+    }));
+    (app, account)
+}
 
-    assert_eq!(silence, Some(Silence::RangOut));
+fn watching(app: &App, account: &Arc<Account>) -> tokio::task::JoinHandle<Option<Silence>> {
+    let (scope, running) = (scope_of_app(app, account), account.clone());
+    tokio::spawn(async move {
+        watch_ring(scope, ROOM, EVENT, CancellationToken::new(), &|_| {
+            Some(running.clone())
+        })
+        .await
+    })
+}
+
+fn at(millis: u64) -> MilliSecondsSinceUnixEpoch {
+    MilliSecondsSinceUnixEpoch(ruma::UInt::new_saturating(millis))
+}
+
+/// Nothing the session stored tells of such a ring, which then is left to
+/// ring for as long as it says itself: known from the push, with a server
+/// that can't be asked again and a sync that never comes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_ahead_of_sync_is_watched_until_it_rings_out() {
+    let start = now();
+    let rings_out = at(start + 90_000);
+    let mut waits = test_clock::stop_at(at(start));
+    let (app, account) = rung_ahead_of_sync("notify-watch-session-behind", &bobs_ring(start)).await;
+
+    let watching = watching(&app, &account);
+
+    assert_eq!(waits.recv().await, Some(rings_out));
+    test_clock::move_to(at(start + 89_999));
+    let unrelated = message("$unrelated", BOB, "are you there?");
+    app.sync_rooms(json!({ ROOM: { "timeline": [unrelated] } }))
+        .await;
+    assert_eq!(waits.recv().await, Some(rings_out));
+    assert!(!watching.is_finished());
+    test_clock::move_to(rings_out);
+    assert_eq!(watching.await.ok().flatten(), Some(Silence::RangOut));
+}
+
+/// The user answers at once, with sync still behind: the server is asked,
+/// and a caller it shows in the call is not taken for one that hung up.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_ahead_of_sync_is_answered_while_the_server_shows_the_caller() {
+    let ring = bobs_ring(now());
+    let (app, account) = rung_ahead_of_sync("notify-answer-session-behind", &ring).await;
+    let room = call_room(vec![bobs_membership()], vec![ring]);
+    app.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let goes_on = answer_call(&account, ROOM, EVENT).await;
+
+    assert_eq!(goes_on.ok(), Some(true));
+    assert!(!account.dir().path().join(VIEW_DATABASE).exists());
+    let silence = watching(&app, &account).await.ok().flatten();
+    assert_eq!(silence, Some(Silence::Answered));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_ahead_of_sync_is_not_answered_once_the_server_shows_the_caller_gone() {
+    let ring = bobs_ring(now());
+    let (app, account) = rung_ahead_of_sync("notify-answer-session-behind-gone", &ring).await;
+    let room = call_room(vec![bob_left_after(&ring)], vec![ring]);
+    app.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let goes_on = answer_call(&account, ROOM, EVENT).await;
+
+    assert_eq!(goes_on.ok(), Some(false));
+}
+
+/// The notification is not among the stored events when the user declines
+/// it, and still is the one that was declined.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_ahead_of_sync_is_watched_until_it_is_declined_here() {
+    let (app, account) =
+        rung_ahead_of_sync("notify-decline-session-behind", &bobs_ring(now())).await;
+    let watching = watching(&app, &account);
+
+    let declined = decline_call(&account, ROOM, EVENT).await;
+
+    assert!(declined.is_ok(), "{:?}", declined.err());
+    assert_eq!(watching.await.ok().flatten(), Some(Silence::Declined));
+}
+
+/// A sync cut short brings how the call ended and not the notification.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_ahead_of_sync_is_watched_until_sync_tells_that_the_caller_left() {
+    let ring = bobs_ring(now());
+    let (app, account) = rung_ahead_of_sync("notify-left-session-behind", &ring).await;
+    let watching = watching(&app, &account);
+
+    let left = bob_left_after(&ring);
+    app.sync_rooms(json!({ ROOM: { "limited": true, "required_state": [left], "timeline": [] } }))
+        .await;
+
+    assert_eq!(watching.await.ok().flatten(), Some(Silence::CallerLeft));
+}
+
+/// Alice's running session with its sync behind, and a watch of a ring it
+/// kept nothing of, which `cancel` calls off.
+async fn asking_the_server(
+    test: &str,
+    event: Route,
+) -> (
+    App,
+    Arc<Account>,
+    CancellationToken,
+    tokio::task::JoinHandle<Option<Silence>>,
+) {
+    let app = App::start(test).await;
+    let account = app.login("alice").await;
+    app.sync_rooms(json!({ ROOM: room_with(Vec::new()) })).await;
+    let mut event = Some(event);
+    app.server.state().rooms_api = Some(Box::new(move |line, _| {
+        line.contains("/event/").then(|| event.take()).flatten()
+    }));
+    let cancel = CancellationToken::new();
+    let watching = tokio::spawn({
+        let (scope, running) = (scope_of_app(&app, &account), account.clone());
+        let cancel = cancel.clone();
+        async move { watch_ring(scope, ROOM, EVENT, cancel, &|_| Some(running.clone())).await }
+    });
+    (app, account, cancel, watching)
+}
+
+/// A watch that starts with nothing kept of the ring asks the server for
+/// the event, which the platform calling it off ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_asking_the_server_for_the_event_ends_when_called_off() {
+    let held = HeldAnswers::default();
+    let event = Route::ok(bobs_ring(now())).held_by(&held);
+    let (_app, _account, cancel, watching) =
+        asking_the_server("notify-watch-session-event-called-off", event).await;
+    held.until_arrived().await;
+
+    cancel.cancel();
+
+    assert_eq!(watching.await.ok().flatten(), None);
+}
+
+/// As does its look at the room, which leaves nothing behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_asking_the_server_for_the_room_ends_when_called_off() {
+    let looking = pause::arm("notify.look_beside_session");
+    let event = Route::ok(bobs_ring(now()));
+    let (_app, account, cancel, watching) =
+        asking_the_server("notify-watch-session-room-called-off", event).await;
+    looking.until_arrived().await;
+
+    cancel.cancel();
+
+    assert_eq!(watching.await.ok().flatten(), None);
+    assert!(!account.dir().path().join(VIEW_DATABASE).exists());
+}
+
+/// Such a watch goes on with a ring the server shows ringing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_asking_the_server_follows_a_ring_it_shows() {
+    let start = now();
+    let mut waits = test_clock::stop_at(at(start));
+    let app = App::start("notify-watch-session-asks").await;
+    let account = app.login("alice").await;
+    app.sync_rooms(json!({ ROOM: room_with(Vec::new()) })).await;
+    let ring = bobs_ring(start);
+    {
+        let mut server = app.server.state();
+        let room = call_room(vec![bobs_membership()], vec![ring.clone()]);
+        server.push_room_responses.push_back(push_response(room));
+        server.rooms_api = Some(Box::new(move |line, _| {
+            line.contains("/event/").then(|| Route::ok(ring.clone()))
+        }));
+    }
+
+    let watching = watching(&app, &account);
+
+    assert_eq!(waits.recv().await, Some(at(start + 90_000)));
+    test_clock::move_to(at(start + 90_000));
+    assert_eq!(watching.await.ok().flatten(), Some(Silence::RangOut));
 }
 
 fn bob_left() -> Value {
     let mut event = state_event(CALL_MEMBER, &format!("_{BOB}_BOBDEV_m.call"), json!({}));
     event["sender"] = json!(BOB);
     event["event_id"] = json!("$bob-left");
+    event
+}
+
+/// Bob hanging up the call he rang with `ring`.
+fn bob_left_after(ring: &Value) -> Value {
+    let mut event = bob_left();
+    event["origin_server_ts"] = ring["origin_server_ts"].clone();
     event
 }
 

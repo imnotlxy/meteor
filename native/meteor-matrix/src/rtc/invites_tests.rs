@@ -90,6 +90,7 @@ struct Room {
     callers_left: BTreeSet<OwnedEventId>,
     unreadable: BTreeSet<OwnedUserId>,
     own_activity: Vec<MilliSecondsSinceUnixEpoch>,
+    ahead_of_sync: BTreeSet<OwnedEventId>,
     room_notifiers: BTreeSet<OwnedUserId>,
     direct: bool,
     first_seen: BTreeMap<OwnedEventId, MilliSecondsSinceUnixEpoch>,
@@ -113,6 +114,7 @@ impl Room {
             callers_left: BTreeSet::new(),
             unreadable: BTreeSet::new(),
             own_activity: Vec::new(),
+            ahead_of_sync: BTreeSet::new(),
             room_notifiers: BTreeSet::from([owned_user_id!("@alice:localhost")]),
             direct: true,
             first_seen: BTreeMap::new(),
@@ -131,6 +133,7 @@ impl Room {
             callers_left: &self.callers_left,
             unreadable: &self.unreadable,
             own_activity: &self.own_activity,
+            ahead_of_sync: &self.ahead_of_sync,
             own_user_id: user,
             room_notifiers: &self.room_notifiers,
             direct: self.direct,
@@ -644,6 +647,37 @@ fn a_ring_that_stops_tells_why() {
         .notifications
         .push(notification("$again", ALICE, 1_500, ring_content(1_500)));
     assert_eq!(silenced(&rang_again, 2_000), Some(Silence::CallerLeft));
+}
+
+/// A push told of the ring while sync is behind: the members are as they
+/// were before the call, which is no sign of a caller that hung up.
+#[test]
+fn a_ring_ahead_of_sync_is_ended_only_by_what_is_known() {
+    let bob = user_id!("@bob:localhost");
+    let ring = owned_event_id!("$ring");
+    let silenced = |room: &Room| room.rung_for(bob, 2_000).silenced(&ring);
+    let mut ahead = Room::rung();
+    ahead.members = members(&[]);
+    ahead.ahead_of_sync.insert(ring.clone());
+
+    assert_eq!(silenced(&ahead), None);
+    assert_eq!(ahead.for_bob_at(2_000), None);
+
+    ahead.answered_here.insert(ring.clone());
+    assert_eq!(silenced(&ahead), Some(Silence::Answered));
+    ahead.declined.insert(ring.clone());
+    assert_eq!(silenced(&ahead), Some(Silence::Declined));
+
+    let mut caught_up = Room::rung();
+    caught_up.ahead_of_sync.insert(ring.clone());
+    assert_eq!(caught_up.for_bob_at(2_000), alices_ring(91_000));
+    let mut rang_again = Room::rung();
+    rang_again.members = members(&[]);
+    rang_again.ahead_of_sync.insert(ring.clone());
+    rang_again
+        .notifications
+        .push(notification("$again", ALICE, 1_500, ring_content(1_500)));
+    assert_eq!(silenced(&rang_again), Some(Silence::CallerLeft));
 }
 
 /// Alice's membership `event_id` of the join `member_id`, as Element Call

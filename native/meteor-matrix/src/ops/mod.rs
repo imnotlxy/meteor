@@ -34,6 +34,8 @@ mod rooms_settings;
 mod rooms_spaces;
 mod rooms_tags;
 mod support;
+#[cfg(test)]
+pub(crate) mod test_clock;
 
 pub(crate) use rooms_reads::read_up_to;
 
@@ -66,8 +68,8 @@ pub use calls::{
 };
 pub(crate) use calls::{follow_calls, follow_new_devices, now};
 pub(crate) use calls_ringing::{
-    RingStatus, decline_in, notification_ringing, ring_status, ring_status_in, ringing_kind,
-    ringing_worked_out,
+    RingStatus, decline_in, keep_pushed_ring, notification_ringing, pushed_ring, ring_status,
+    ring_status_in, ringing_kind, ringing_worked_out,
 };
 pub use calls_ringing::{answer_call, decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};

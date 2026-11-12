@@ -47,14 +47,15 @@ use crate::accounts::{
     layout::{self, AccountDir},
     legacy_layout,
 };
-use crate::ops::KeyedLocks;
+use crate::ops::{KeyedLocks, RingStatus};
+use crate::runtime::Session;
 use actions::lost;
 use inbox::ActionEntry;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
 use meteor_rules::unknown_msgtypes::{hidden_in_settings, read_receipts_sent_in_settings};
 use resolve::Pushed;
 use ruma::{EventId, RoomId};
-use standalone::AccountFiles;
+use standalone::{AccountFiles, CalledOff};
 use std::{
     fs::File,
     io,
@@ -191,13 +192,45 @@ pub async fn watch_ring(
         && let Some(session) = account.session()
     {
         drop(hold);
-        let ended = account.tasks().token();
-        return in_session::watch_ring(&session, ended, &pushed, &cancel).await;
+        let called_off = CalledOff {
+            cancel: &cancel,
+            ended: account.tasks().token(),
+        };
+        return in_session::watch_ring(&session, &dir, &pushed, called_off).await;
     }
     let stored = dir.session_store().parse().ok()?.ok()?;
     let files = AccountFiles { dir: &dir, stored };
     let hides_unknown = settings_of(Some(&scope.app_dir)).hide_unknown_events();
     standalone::watch_ring(files, hold, hides_unknown, &pushed, &cancel).await
+}
+
+/// Whether the call `event_id` of `room_id` rang with still rings as the
+/// server tells, for a ring the session's sync has not told of when the
+/// user answers it. A server that can't be asked leaves it ringing: the
+/// join that follows then says what is wrong, where taking the caller for
+/// gone would not.
+pub(crate) async fn rings_at_server(
+    account: &Account,
+    session: &Session,
+    room_id: &RoomId,
+    event_id: &EventId,
+) -> bool {
+    let pushed = Pushed {
+        room_id: room_id.to_owned(),
+        event_id: event_id.to_owned(),
+    };
+    let ended = account.tasks().token();
+    let called_off = CalledOff {
+        cancel: ended,
+        ended,
+    };
+    match in_session::ring_at_server(session, account.dir(), &pushed, called_off).await {
+        Ok(status) => matches!(status, RingStatus::Ringing { .. }),
+        Err(error) => {
+            eprintln!("meteor: asking the server of an answered call failed: {error}");
+            true
+        }
+    }
 }
 
 async fn resolve_standalone(

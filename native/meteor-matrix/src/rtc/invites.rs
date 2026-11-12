@@ -234,6 +234,11 @@ pub struct Rung<'a> {
     /// When the user's devices joined or left the call, as far as the room
     /// still tells: a notification sent before is one they answered.
     pub own_activity: &'a [MilliSecondsSinceUnixEpoch],
+    /// The notifications a push told of that sync has not caught up with:
+    /// neither they came in by it, nor anything their caller did in the
+    /// call since. Whether their caller is still in the call, the room
+    /// doesn't tell yet.
+    pub ahead_of_sync: &'a BTreeSet<OwnedEventId>,
     pub own_user_id: &'a UserId,
     /// The senders that may notify the whole room.
     pub room_notifiers: &'a BTreeSet<OwnedUserId>,
@@ -346,8 +351,10 @@ impl Rung<'_> {
             .collect()
     }
 
-    /// Why `event_id` stopped ringing. `None` while it rings, and for a
-    /// notification the room doesn't tell of.
+    /// Why `event_id` stopped ringing. `None` while it rings, for a
+    /// notification the room doesn't tell of, and for one ahead of sync
+    /// that nothing known here ended: its caller is not among the members
+    /// for sync being behind, as far as that tells.
     pub fn silenced(&self, event_id: &EventId) -> Option<Silence> {
         let event = self
             .notifications
@@ -363,7 +370,13 @@ impl Rung<'_> {
             || self.answered_since(event.origin_server_ts)
         {
             Silence::Answered
-        } else if !self.caller_still_calls(event) || !self.standing().contains(&event) {
+        } else if !self.standing().contains(&event) {
+            Silence::CallerLeft
+        } else if self.ahead_of_sync.contains(event_id)
+            && self.caller_still_calls_as(event).is_none()
+        {
+            return None;
+        } else if !self.caller_still_calls(event) {
             Silence::CallerLeft
         } else {
             Silence::RangOut

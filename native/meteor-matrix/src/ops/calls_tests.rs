@@ -2470,6 +2470,50 @@ async fn a_call_answered_here_does_not_ring_again_when_the_server_names_no_sfu()
     assert!(ringing_now(&account).await.is_empty());
 }
 
+/// The push rings ahead of a sync that is held up, as for an app in the
+/// background: answered at once, the call is joined, and not taken for one
+/// its caller left because sync has yet to tell of him.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_a_push_rang_ahead_of_sync_is_answered_and_joined() {
+    let (app, account, mut heard) =
+        in_room("calls-ring-answer-ahead", open_slot(), STATE_ONLY, 0).await;
+    let ring = bobs_notification("$ring", "ring");
+    let mut state = vec![member(ALICE, "join", None), member(BOB, "join", None)];
+    state.extend(open_slot());
+    state.push(bobs_membership());
+    let mut room = new_room(state, false);
+    room["timeline"] = json!([ring]);
+    {
+        let mut server = app.server.state();
+        for _ in 0..2 {
+            let looked_at = json!({ "rooms": { ROOM: room } });
+            server.push_room_responses.push_back(looked_at);
+        }
+    }
+    answering(&app, move |line, _| {
+        looked_up_event(line)
+            .is_some_and(|event_id| event_id == "$ring")
+            .then(|| Route::ok(ring.clone()))
+    });
+    let scope = crate::notify::NotificationScope {
+        app_dir: app.dir.to_path_buf(),
+        account_id: account.dir().id().map(str::to_owned),
+    };
+    let running = account.clone();
+    let resolving = crate::notify::Resolving::default();
+    let pushed =
+        crate::notify::fetch(scope, ROOM, "$ring", resolving, &|_| Some(running.clone())).await;
+    assert!(pushed.ringing.is_some(), "{:?}", pushed.error);
+
+    let goes_on = answer_call(&account, ROOM, "$ring").await;
+    let joined = join_call(&account, ROOM, CallIntentData::Audio).await;
+
+    assert_eq!(goes_on.ok(), Some(true));
+    assert!(joined.is_ok(), "{:?}", joined.err());
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+    assert!(ringing_now(&account).await.is_empty());
+}
+
 #[tokio::test]
 async fn a_call_answered_here_does_not_ring_again_when_hung_up_before_joining() {
     let mut state = open_slot();

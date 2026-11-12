@@ -448,6 +448,10 @@ fn own_device(session: &Session) -> Result<(ruma::OwnedUserId, String), HubError
 }
 
 pub(crate) fn now() -> MilliSecondsSinceUnixEpoch {
+    #[cfg(test)]
+    if let Some(now) = super::test_clock::now() {
+        return now;
+    }
     MilliSecondsSinceUnixEpoch::now()
 }
 

@@ -155,14 +155,14 @@ impl StoredCall {
             .collect()
     }
 
-    /// When `own_user_id`'s devices joined or left the call, as far as the
-    /// room still tells.
-    pub(crate) fn own_activity(
+    /// When `user_id`'s devices joined or left the call, as far as the room
+    /// still tells.
+    pub(crate) fn activity_of(
         &self,
         sticky: &StickyMap,
-        own_user_id: &UserId,
+        user_id: &UserId,
     ) -> Vec<MilliSecondsSinceUnixEpoch> {
-        own_activity(sticky, &self.memberships(), own_user_id)
+        own_activity(sticky, &self.memberships(), user_id)
     }
 
     /// Whether `user_id` may mention the whole room.

@@ -55,6 +55,11 @@ pub(crate) struct RingingCalls {
     /// Whether the caller of each notification was seen in the call, and
     /// out of it since, until the notification expires.
     callers: Mutex<BTreeMap<OwnedEventId, CallerSeen>>,
+    /// The notifications a push rang with before sync brought them, clear
+    /// and as the server told of them then, until they expire: sync may be
+    /// held up for as long as they ring, and what watches, answers or
+    /// declines them goes by these.
+    pushed: Mutex<BTreeMap<OwnedEventId, PushedRing>>,
     /// The memberships notifications rang for that the room didn't hold.
     pub(super) memberships: MembershipLookups,
     /// Counts the times the ringing was worked out, so that a watch on one
@@ -78,6 +83,12 @@ struct Seen {
 struct CallerSeen {
     expires_at: MilliSecondsSinceUnixEpoch,
     left: bool,
+}
+
+struct PushedRing {
+    room_id: OwnedRoomId,
+    raw: Raw<AnySyncTimelineEvent>,
+    expires_at: MilliSecondsSinceUnixEpoch,
 }
 
 impl RingingCalls {
@@ -107,6 +118,25 @@ impl RingingCalls {
         let mut answered = self.answered();
         answered.retain(|_, until| *until > now);
         answered.keys().cloned().collect()
+    }
+
+    fn pushed(&self) -> std::sync::MutexGuard<'_, BTreeMap<OwnedEventId, PushedRing>> {
+        self.pushed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The notifications of `room_id` kept from pushes that may still ring.
+    fn pushed_in(
+        &self,
+        room_id: &RoomId,
+        now: MilliSecondsSinceUnixEpoch,
+    ) -> Vec<Raw<AnySyncTimelineEvent>> {
+        let mut pushed = self.pushed();
+        pushed.retain(|_, ring| ring.expires_at > now);
+        pushed
+            .values()
+            .filter(|ring| ring.room_id == room_id)
+            .map(|ring| ring.raw.clone())
+            .collect()
     }
 
     /// What only this device knows of `invites` of `room_id`.
@@ -276,6 +306,9 @@ struct RoomInvites {
     joins: BTreeMap<OwnedEventId, Option<Join>>,
     unreadable: BTreeSet<OwnedUserId>,
     own_activity: Vec<MilliSecondsSinceUnixEpoch>,
+    /// The notifications of pushes that neither came in by sync nor had
+    /// their caller join or leave the call since, as far as sync told.
+    ahead_of_sync: BTreeSet<OwnedEventId>,
     room_notifiers: BTreeSet<OwnedUserId>,
     direct: bool,
     /// When the members or the sticky events may read differently.
@@ -291,14 +324,23 @@ struct Local {
     callers_left: BTreeSet<OwnedEventId>,
 }
 
+/// Events the store may not hold that count among a room's all the same.
+#[derive(Default)]
+struct Beside<'a> {
+    /// What the store may hold only encrypted, read as if stored.
+    arrived: &'a [Raw<AnySyncTimelineEvent>],
+    /// Notifications a push told of, which the sync filling the store may
+    /// not have caught up with.
+    pushed: &'a [Raw<AnySyncTimelineEvent>],
+}
+
 /// `None` for a room without notifications, or that the user isn't in.
-/// `arrived` are events that may not be stored yet, or only encrypted.
 fn read_room_invites(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
     own_user_id: &UserId,
     now: MilliSecondsSinceUnixEpoch,
-    arrived: &[Raw<AnySyncTimelineEvent>],
+    beside: Beside<'_>,
 ) -> Result<Option<RoomInvites>, StoreError> {
     let Some(room) = tx
         .room(room_id)?
@@ -321,8 +363,16 @@ fn read_room_invites(
     for entry in sticky.entries.values() {
         stored.add(&entry.raw, &push, own_user_id);
     }
-    for arrived in arrived {
+    for arrived in beside.arrived {
         stored.add(arrived, &push, own_user_id);
+    }
+    let synced: BTreeSet<OwnedEventId> = stored
+        .notifications
+        .iter()
+        .map(|notification| notification.event_id.clone())
+        .collect();
+    for pushed in beside.pushed {
+        stored.add(pushed, &push, own_user_id);
     }
     let StoredNotifications {
         notifications,
@@ -345,7 +395,17 @@ fn read_room_invites(
         }
     }
     let call = read_stored_call(tx, room_id, &sticky_senders(&sticky))?;
-    let own_activity = call.own_activity(&sticky, own_user_id);
+    let own_activity = call.activity_of(&sticky, own_user_id);
+    let ahead_of_sync = notifications
+        .iter()
+        .filter(|notification| !synced.contains(&notification.event_id))
+        .filter(|notification| {
+            let sent = notification.origin_server_ts;
+            let callers = call.activity_of(&sticky, &notification.sender);
+            !callers.iter().any(|at| *at >= sent)
+        })
+        .map(|notification| notification.event_id.clone())
+        .collect();
     let room_notifiers = notifications
         .iter()
         .map(|notification| &notification.sender)
@@ -366,6 +426,7 @@ fn read_room_invites(
         joins,
         unreadable: sticky.undecrypted_senders,
         own_activity,
+        ahead_of_sync,
         room_notifiers,
         direct,
         next_change,
@@ -388,6 +449,7 @@ impl RoomInvites {
             callers_left: &local.callers_left,
             unreadable: &self.unreadable,
             own_activity: &self.own_activity,
+            ahead_of_sync: &self.ahead_of_sync,
             own_user_id,
             room_notifiers: &self.room_notifiers,
             direct: self.direct,
@@ -438,8 +500,11 @@ fn ringing_of(
     let Some(notification) = NotificationEvent::parse(event) else {
         return Ok(None);
     };
-    let arrived = [event.clone()];
-    let invites = read_room_invites(tx, room_id, own_user_id, now, &arrived)?;
+    let beside = Beside {
+        arrived: std::slice::from_ref(event),
+        ..Beside::default()
+    };
+    let invites = read_room_invites(tx, room_id, own_user_id, now, beside)?;
     Ok(invites.and_then(|invites| {
         invites
             .rung(own_user_id, &Local::default(), now)
@@ -475,7 +540,13 @@ pub(crate) async fn ring_status_in(
     let now = now();
     let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
     let invites = store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, &arrived))
+        .read(move |tx| {
+            let beside = Beside {
+                arrived: &arrived,
+                ..Beside::default()
+            };
+            read_room_invites(tx, &room, &own, now, beside)
+        })
         .await?;
     Ok(invites.map_or(RingStatus::Unknown, |invites| {
         status_of(&invites, own_user_id, &Local::default(), event_id, now)
@@ -517,6 +588,39 @@ fn status_of(
         },
         None => RingStatus::Unknown,
     }
+}
+
+/// Keeps the notification `raw` of `room_id`, which a push told of and the
+/// server said rings, for as long as it says it rings.
+pub(crate) fn keep_pushed_ring(
+    session: &Session,
+    room_id: &RoomId,
+    raw: &Raw<AnySyncTimelineEvent>,
+) {
+    let Some(notification) = NotificationEvent::parse(raw) else {
+        return;
+    };
+    let Some(invite) = notification.invite else {
+        return;
+    };
+    let ring = PushedRing {
+        room_id: room_id.to_owned(),
+        raw: raw.clone(),
+        expires_at: invite.expires_at,
+    };
+    let ringing_calls = &session.calls.ringing;
+    ringing_calls.pushed().insert(notification.event_id, ring);
+}
+
+/// The notification kept of the push of `event_id`, with when it stops
+/// ringing by what it says itself.
+pub(crate) fn pushed_ring(
+    session: &Session,
+    event_id: &EventId,
+) -> Option<(Raw<AnySyncTimelineEvent>, MilliSecondsSinceUnixEpoch)> {
+    let pushed = session.calls.ringing.pushed();
+    let ring = pushed.get(event_id)?;
+    Some((ring.raw.clone(), ring.expires_at))
 }
 
 /// Changes each time the session works out which calls ring.
@@ -744,8 +848,8 @@ pub(crate) async fn answer_ringing(session: &Session, room_id: &RoomId) -> Resul
     Ok(())
 }
 
-/// The notifications of `room_id` with what this device declined and the
-/// memberships it looked up.
+/// The notifications of `room_id` with those its pushes told of, what this
+/// device declined and the memberships it looked up.
 async fn invites_in(
     session: &Session,
     room_id: &RoomId,
@@ -753,11 +857,18 @@ async fn invites_in(
     now: MilliSecondsSinceUnixEpoch,
 ) -> Result<Option<RoomInvites>, StoreError> {
     let (room, own) = (room_id.to_owned(), own_user_id.to_owned());
+    let ringing_calls = &session.calls.ringing;
+    let pushed = ringing_calls.pushed_in(room_id, now);
     let invites = session
         .store
-        .read(move |tx| read_room_invites(tx, &room, &own, now, &[]))
+        .read(move |tx| {
+            let beside = Beside {
+                pushed: &pushed,
+                ..Beside::default()
+            };
+            read_room_invites(tx, &room, &own, now, beside)
+        })
         .await?;
-    let ringing_calls = &session.calls.ringing;
     Ok(invites.map(|mut invites| {
         invites.declined.extend(ringing_calls.declined_now(now));
         for (event_id, join) in ringing_calls.memberships.gone(now) {
@@ -771,7 +882,8 @@ async fn invites_in(
 /// this device from the moment the user answered, whatever becomes of the
 /// join that follows once the microphone is settled. Returns whether it
 /// would still ring had it not been answered, which a caller that hung up
-/// in the meantime ends.
+/// in the meantime ends. A ring that sync has not told of is asked of the
+/// server: sync being behind is no sign of a caller that hung up.
 pub async fn answer_call(
     account: &Arc<Account>,
     room_id: &str,
@@ -786,36 +898,48 @@ pub async fn answer_call(
     let invites = invites_in(&session, &room, &own_user_id, now)
         .await
         .map_err(store_failure)?;
-    let ringing = match invites {
-        Some(invites) => {
-            let ringing_calls = &session.calls.ringing;
-            let mut local = ringing_calls.local(&session, &room, &invites, now);
-            local.answering = false;
-            local.answered.remove(&notification);
-            invites
-                .rung(&own_user_id, &local, now)
-                .active()
-                .into_iter()
-                .find(|ringing| ringing.event_id == notification)
+    let ringing_calls = &session.calls.ringing;
+    let status = invites.map_or(RingStatus::Unknown, |invites| {
+        let mut local = ringing_calls.local(&session, &room, &invites, now);
+        local.answering = false;
+        local.answered.remove(&notification);
+        let rung = invites.rung(&own_user_id, &local, now);
+        let ringing = rung
+            .active()
+            .into_iter()
+            .find(|r| r.event_id == notification);
+        match ringing {
+            Some(ringing) => RingStatus::Ringing {
+                next_change: ringing.expires_at,
+            },
+            None => rung
+                .silenced(&notification)
+                .map_or(RingStatus::Unknown, RingStatus::Silenced),
         }
-        None => None,
+    });
+    let (rings, until) = match status {
+        RingStatus::Ringing { next_change } => (true, Some(next_change)),
+        RingStatus::Silenced(_) => (false, None),
+        RingStatus::Unknown => {
+            let rings =
+                crate::notify::rings_at_server(account, &session, &room, &notification).await;
+            let kept = pushed_ring(&session, &notification);
+            (rings, kept.map(|(_, expires_at)| expires_at))
+        }
     };
-    let until = ringing.as_ref().map_or_else(
-        || {
-            let horizon = u64::try_from(RINGING_HORIZON.as_millis()).unwrap_or(u64::MAX);
-            MilliSecondsSinceUnixEpoch(UInt::new_saturating(
-                u64::from(now.0).saturating_add(horizon),
-            ))
-        },
-        |ringing| ringing.expires_at,
-    );
+    let until = until.unwrap_or_else(|| {
+        let horizon = u64::try_from(RINGING_HORIZON.as_millis()).unwrap_or(u64::MAX);
+        MilliSecondsSinceUnixEpoch(UInt::new_saturating(
+            u64::from(now.0).saturating_add(horizon),
+        ))
+    });
     session
         .calls
         .ringing
         .answered()
         .insert(notification.clone(), until);
     session.calls.rooms_changed(BTreeSet::from([room]));
-    Ok(ringing.is_some())
+    Ok(rings)
 }
 
 /// Declines the call `event_id` rang in the room with, on every device of
