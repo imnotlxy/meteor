@@ -172,6 +172,15 @@ async fn oauth_server_prompting(
     prompts: &'static [&'static str],
     special: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
 ) -> (String, Requests) {
+    oauth_server_naming(move || prompts, special).await
+}
+
+/// [`oauth_server_prompting`], asked for the prompts each time its metadata
+/// is read.
+async fn oauth_server_naming(
+    prompts: impl Fn() -> &'static [&'static str] + Send + Sync + 'static,
+    special: impl Fn(&str) -> Option<Route> + Send + Sync + 'static,
+) -> (String, Requests) {
     let base: Arc<OnceLock<String>> = Arc::default();
     let own_base = base.clone();
     let (url, requests) = scripted_server(move |line, _, _| {
@@ -194,6 +203,7 @@ async fn oauth_server_prompting(
                 "grant_types_supported": ["authorization_code", "refresh_token"],
                 "code_challenge_methods_supported": ["S256"],
             });
+            let prompts = prompts();
             if !prompts.is_empty() {
                 metadata["prompt_values_supported"] = json!(prompts);
             }
@@ -440,6 +450,45 @@ async fn no_account_is_created_where_the_server_does_not_say_it_registers() {
         assert!(!requests.has("/oauth2/registration"), "{prompts:?}");
         assert!(locked(&host.reports).is_empty());
     }
+}
+
+/// The login page may have asked before the server closed its registration.
+#[tokio::test]
+async fn a_registration_closed_since_the_server_was_asked_creates_no_account() -> HubResult<()> {
+    let (host, logins) = logins();
+    let closed = Arc::new(AtomicBool::new(false));
+    let is_closed = closed.clone();
+    let (homeserver, requests) = oauth_server_naming(
+        move || {
+            if is_closed.load(Ordering::SeqCst) {
+                &[]
+            } else {
+                &["create"]
+            }
+        },
+        |_| None,
+    )
+    .await;
+    assert!(
+        crate::probe_login_types(&homeserver)
+            .await?
+            .supports_registration
+    );
+    let read_before = requests.count("auth_metadata");
+
+    closed.store(true, Ordering::SeqCst);
+    let started = logins
+        .start_oauth(&homeserver, OAuthIntent::CreateAccount, None, page(), 0)
+        .await;
+
+    assert_eq!(
+        started.err().map(|error| error.code),
+        Some(ErrorCode::Unknown)
+    );
+    assert!(requests.count("auth_metadata") > read_before);
+    assert!(!requests.has("/oauth2/registration"));
+    assert!(locked(&host.reports).is_empty());
+    Ok(())
 }
 
 /// RFC 8252 §7.3: the port of a loopback redirect is no part of what a client

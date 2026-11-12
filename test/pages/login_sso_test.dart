@@ -464,6 +464,45 @@ void main() {
       expect(find.text('Create account'), findsOneWidget);
     }, variant: _desktop);
 
+    testWidgets('a registration that does not start leaves both ways open', (
+      tester,
+    ) async {
+      offerRegistration();
+      native.responses['oauth_login'] = (Map<String, Object?> args) =>
+          args['createAccount'] == true
+          ? const NativeCommandResult(
+              ok: false,
+              error: 'the server does not offer to create accounts',
+              errorCode: 'unknown',
+              json: null,
+              bytes: null,
+            )
+          : _loginUrl(nextAttempt++);
+      await showSsoSection(tester);
+
+      await startRegistration(tester);
+
+      expect(find.text('Login failed'), findsOneWidget);
+      expect(find.text('Waiting for browser…'), findsNothing);
+      expect(browser.opened, isEmpty);
+      expect(aborted(), isEmpty);
+      for (final label in ['Continue with Single Sign-On', 'Create account']) {
+        final button = tester.widget<ButtonStyleButton>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.bySubtype<ButtonStyleButton>(),
+          ),
+        );
+        expect(button.onPressed, isNotNull, reason: label);
+      }
+
+      await startLogin(tester);
+
+      expect(native.argsOf('oauth_login').last['createAccount'], isFalse);
+      expect(browser.opened, [_authUrl]);
+      expect(find.text('Login failed'), findsNothing);
+    }, variant: _desktop);
+
     testWidgets('an account signed in to again is not created', (tester) async {
       offerRegistration();
       await showSsoSection(
