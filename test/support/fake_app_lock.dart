@@ -165,11 +165,57 @@ class OtherProcessLock {
   }
 }
 
+/// An [AppLockStore] that tells when no transaction of its own runs any
+/// more. A controller goes on in the background with what a test does not
+/// wait for, such as reading the record anew when the app comes back, and
+/// the data directory may only be removed once that is over: a lock file
+/// opened again while the directory is removed keeps it from going.
+class SettlingAppLockStore extends AppLockStore {
+  SettlingAppLockStore(super.dataDir);
+
+  int _running = 0;
+  Completer<void>? _idle;
+
+  @override
+  Future<T> transaction<T>(
+    Future<T> Function(AppLockTransaction transaction) body,
+  ) async {
+    _running++;
+    try {
+      return await super.transaction(body);
+    } finally {
+      if (--_running == 0) {
+        _idle?.complete();
+        _idle = null;
+      }
+    }
+  }
+
+  /// Ends once no transaction runs, including those that what waited for
+  /// the last one begins right after it.
+  Future<void> settled() async {
+    do {
+      if (_running > 0) {
+        await (_idle ??= Completer<void>()).future;
+      }
+      // What waited for a transaction goes on in microtasks, which have all
+      // run before the next event.
+      await Future<void>(() {});
+    } while (_running > 0);
+  }
+}
+
+/// A controller on [dataDir], whose transactions are over before the test's
+/// data directory is removed.
 AppLockController createAppLock(
   String dataDir, {
   AppLockSystem? system,
   Duration? Function()? clock,
-}) => createAppLockOn(AppLockStore(dataDir), system: system, clock: clock);
+}) {
+  final store = SettlingAppLockStore(dataDir);
+  addTearDown(store.settled);
+  return createAppLockOn(store, system: system, clock: clock);
+}
 
 AppLockController createAppLockOn(
   AppLockStore store, {

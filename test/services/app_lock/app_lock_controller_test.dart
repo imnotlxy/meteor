@@ -785,8 +785,10 @@ void main() {
       'signs out when the share extension took the last wrong PIN',
       () async {
         final controller = await unlocked();
-        final signedOut = Completer<void>();
-        controller.attachSignOut(() async => signedOut.complete());
+        bool? lockedWhileSigningOut;
+        controller.attachSignOut(
+          () async => lockedWhileSigningOut = controller.isLocked,
+        );
         final extension = await restart();
         for (
           var attempt = 0;
@@ -795,11 +797,19 @@ void main() {
         ) {
           await extension.unlockWithPin(_wrongPin);
         }
+        final lockRemoved = Completer<void>();
+        controller.addListener(() {
+          if (!controller.isEnabled && !lockRemoved.isCompleted) {
+            lockRemoved.complete();
+          }
+        });
 
         leaveFor(controller, Duration.zero);
-        await signedOut.future;
+        await lockRemoved.future;
 
-        expect(controller.isLocked, isTrue);
+        expect(lockedWhileSigningOut, isTrue);
+        expect(controller.signOut, AppLockSignOut.none);
+        expect((await restart()).isEnabled, isFalse);
       },
     );
   });

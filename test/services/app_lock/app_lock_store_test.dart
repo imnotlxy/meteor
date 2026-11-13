@@ -154,6 +154,26 @@ void main() {
     });
   });
 
+  test('a test store settles after what its last one went on with', () async {
+    final settling = SettlingAppLockStore(dataDir);
+    final release = Completer<void>();
+    var followUpDone = false;
+    unawaited(
+      settling.transaction((_) => release.future).then((_) async {
+        // As the sign-out does, which waits for the accounts in between.
+        await null;
+        await settling.transaction((_) async {});
+        followUpDone = true;
+      }),
+    );
+
+    final settled = settling.settled();
+    release.complete();
+    await settled;
+
+    expect(followUpDone, isTrue);
+  });
+
   for (final (name, contents) in [
     ('not JSON', 'nonsense'),
     ('empty', ''),
