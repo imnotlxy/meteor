@@ -628,25 +628,22 @@ class MessageBubble extends StatelessWidget {
     };
 
     final mainContent = hasReplyPreview
-        ? Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _BubbleReplyPreview(
-                message: repliedToMessage,
-                details: replyDetails,
-                isMe: isMe,
-                chatFontScale: chatFontScale,
-                onTap: () {
-                  final replyToEventId = message.replyToEventId;
-                  if (replyToEventId != null) {
-                    actions.jumpToEvent(replyToEventId);
-                  }
-                },
-              ),
-              const SizedBox(height: 8),
-              messageContent,
-            ],
+        ? _ReplyQuoteOverBody(
+            gap: 8,
+            textDirection: Directionality.of(context),
+            quote: _BubbleReplyPreview(
+              message: repliedToMessage,
+              details: replyDetails,
+              isMe: isMe,
+              chatFontScale: chatFontScale,
+              onTap: () {
+                final replyToEventId = message.replyToEventId;
+                if (replyToEventId != null) {
+                  actions.jumpToEvent(replyToEventId);
+                }
+              },
+            ),
+            body: messageContent,
           )
         : messageContent;
     final footer = MessageBubbleFooter(
