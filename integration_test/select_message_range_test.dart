@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 
 import 'support/scenario.dart';
 
@@ -27,6 +28,11 @@ void main() {
     await app.tap(find.text('More'));
     await app.tap(find.text('Select'));
     await app.waitFor(find.text('1 selected'));
+    // The messages follow the bottom down while the composer makes way.
+    await app.waitUntil(
+      'the composer to make way for the selection',
+      () => find.byType(ComposeBar).evaluate().isEmpty,
+    );
 
     final cheese = app.rectOf(bubble('Cheese')).center;
     final eggs = app.rectOf(bubble('Eggs')).center;

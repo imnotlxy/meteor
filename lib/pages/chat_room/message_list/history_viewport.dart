@@ -297,8 +297,11 @@ class RenderHistoryViewport extends RenderBox
   _HistoryLayoutAnchor? _captureLayoutAnchor(double appliedCorrection) {
     final keptInPlace = _keptInPlace;
     _keptInPlace = null;
+    // Where the user left the list, before rows that changed their estimated
+    // heights moved the offset, as when the room narrows or widens.
     if (!_offset.hasPixels ||
-        (followsNewest && _offset.pixels <= _scrollMin + 0.5)) {
+        (followsNewest &&
+            _offset.pixels - appliedCorrection <= _scrollMin + 0.5)) {
       return null;
     }
     if (keptInPlace != null &&

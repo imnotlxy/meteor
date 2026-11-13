@@ -155,9 +155,11 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(ChatRoomPage), findsOneWidget);
+    // The pane is still sliding out over the room, which has its whole
+    // width back already.
     expect(rootTop(tester), moreOrLessEquals(before, epsilon: 1));
     await tester.pumpAndSettle();
+    expect(find.byType(ChatRoomPage), findsOneWidget);
     expect(rootTop(tester), moreOrLessEquals(before, epsilon: 1));
   });
 

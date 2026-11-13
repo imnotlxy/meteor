@@ -109,31 +109,34 @@ class PinnedMessagesBanner extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: message != null && imageSource != null
-                    ? _PinnedPicturePreview(
-                        roomId: roomId,
-                        message: message,
-                        imageSource: imageSource,
-                        extent: 32,
-                        gap: 10,
-                        fallbackText: pinnedMessages.previewTextOf(
-                          pinned,
-                          context.l10n,
-                        ),
-                        textBuilder: (text) => _PinnedBannerText(
+                child: _PinnedBannerTicker(
+                  selectedEventId: selectedEventId,
+                  child: message != null && imageSource != null
+                      ? _PinnedPicturePreview(
+                          roomId: roomId,
+                          message: message,
+                          imageSource: imageSource,
+                          extent: 32,
+                          gap: 10,
+                          fallbackText: pinnedMessages.previewTextOf(
+                            pinned,
+                            context.l10n,
+                          ),
+                          textBuilder: (text) => _PinnedBannerText(
+                            selection: selection,
+                            preview: text == null
+                                ? message.senderName
+                                : context.l10n.chatRoomSenderPreview(
+                                    message.senderName,
+                                    text,
+                                  ),
+                          ),
+                        )
+                      : _PinnedBannerText(
                           selection: selection,
-                          preview: text == null
-                              ? message.senderName
-                              : context.l10n.chatRoomSenderPreview(
-                                  message.senderName,
-                                  text,
-                                ),
+                          preview: _bannerPreview(context.l10n, pinned),
                         ),
-                      )
-                    : _PinnedBannerText(
-                        selection: selection,
-                        preview: _bannerPreview(context.l10n, pinned),
-                      ),
+                ),
               ),
               TextButton(
                 onPressed: onViewAll,
@@ -152,6 +155,60 @@ class PinnedMessagesBanner extends StatelessWidget {
     return message == null
         ? preview
         : l10n.chatRoomSenderPreview(message.senderName, preview);
+  }
+}
+
+/// Cross-fades the banner's text to that of another pin, which rises into
+/// place as the one before rises away, like the next line of a ticker.
+class _PinnedBannerTicker extends StatelessWidget {
+  /// How far a line rises as it comes or goes.
+  static const double _rise = 8;
+
+  final String? selectedEventId;
+  final Widget child;
+
+  const _PinnedBannerTicker({
+    required this.selectedEventId,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final currentKey = ValueKey(selectedEventId);
+    // Unmounting the switcher ends a roll already under way, which a zero
+    // duration would leave running.
+    if (Motion.of(context).isReduced) {
+      return ClipRect(
+        child: KeyedSubtree(key: currentKey, child: child),
+      );
+    }
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: Motion.of(context).short3,
+        switchInCurve: Motion.inPlace,
+        switchOutCurve: Motion.inPlace,
+        layoutBuilder: (current, previous) => Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [...previous, ?current],
+        ),
+        transitionBuilder: (child, animation) {
+          // A line that goes runs its animation backwards, from 1 to 0.
+          final rise = child.key == currentKey ? _rise : -_rise;
+          return FadeTransition(
+            opacity: animation,
+            child: AnimatedBuilder(
+              animation: animation,
+              builder: (context, child) => Transform.translate(
+                offset: Offset(0, rise * (1 - animation.value)),
+                child: child,
+              ),
+              child: child,
+            ),
+          );
+        },
+        child: KeyedSubtree(key: currentKey, child: child),
+      ),
+    );
   }
 }
 
@@ -212,23 +269,52 @@ class _PinnedBannerIndicator extends StatelessWidget {
     const gap = 2.0;
     final segmentHeight =
         (_height - gap * (segmentCount - 1)) / math.max(segmentCount, 1);
+    final step = segmentHeight + gap;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var segment = 0; segment < segmentCount; segment++)
-          Container(
-            width: 2,
-            height: segmentHeight,
-            margin: EdgeInsets.only(top: segment == 0 ? 0 : gap),
-            decoration: BoxDecoration(
-              color: segment == selectedSegment
-                  ? colorScheme.primary
-                  : colorScheme.outlineVariant,
-              borderRadius: BorderRadius.circular(1),
+    return SizedBox(
+      width: 2,
+      height: step * segmentCount - gap,
+      child: Stack(
+        children: [
+          for (var segment = 0; segment < segmentCount; segment++)
+            Positioned(
+              top: step * segment,
+              height: segmentHeight,
+              left: 0,
+              right: 0,
+              child: _segment(colorScheme.outlineVariant),
             ),
-          ),
-      ],
+          // The highlight slides over to the segment of the next pin; a
+          // plain Positioned ends a slide under way once motion is reduced.
+          if (Motion.of(context).isReduced)
+            Positioned(
+              key: const ValueKey('selected-pin-segment'),
+              top: step * selectedSegment,
+              height: segmentHeight,
+              left: 0,
+              right: 0,
+              child: _segment(colorScheme.primary),
+            )
+          else
+            AnimatedPositioned(
+              key: const ValueKey('selected-pin-segment'),
+              duration: Motion.of(context).short3,
+              curve: Motion.inPlace,
+              top: step * selectedSegment,
+              height: segmentHeight,
+              left: 0,
+              right: 0,
+              child: _segment(colorScheme.primary),
+            ),
+        ],
+      ),
     );
   }
+
+  Widget _segment(Color color) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(1),
+    ),
+  );
 }

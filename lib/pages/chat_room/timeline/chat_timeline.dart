@@ -235,7 +235,7 @@ class ChatTimeline extends ChangeNotifier {
     _attachTimeline();
     _jumps._initJumps(unreadMentionsCount);
     if (initialJumpEventId case final eventId?) {
-      _jumpToEvent(eventId);
+      _jumpToEvent(eventId, isOpening: true);
     }
   }
 
@@ -337,7 +337,8 @@ class ChatTimeline extends ChangeNotifier {
   void jumpToBottom() => _onJumpToBottomPressed();
   int get newMessageCount => _reading._newMessageCount;
   String? get unreadDividerMessageId => _reading._unreadDividerMessageId;
-  bool get hidesMessagesUntilPlaced => _reading._hidesMessagesUntilPlaced;
+  bool get hidesMessagesUntilPlaced =>
+      _reading._hidesMessagesUntilPlaced || _placingJump != null;
   bool handleListNotification(Notification notification) =>
       _reading._handleListNotification(notification);
   void noteRoomTimelineShown({required bool isShown}) =>
@@ -409,6 +410,32 @@ class ChatTimeline extends ChangeNotifier {
   int? _dissolveBaselineGeneration;
 
   _PendingJump? _pendingJump;
+
+  /// A jump the list is held back for until it is in place, as the room
+  /// opened at it or it came with messages that have nothing in common with
+  /// the ones shown before: the list has no position to show first then.
+  _PendingJump? _placingJump;
+
+  void _holdUntilPlaced(_PendingJump jump) {
+    if (!identical(_placingJump, jump)) {
+      _update(() => _placingJump = jump);
+    }
+  }
+
+  /// Shows the list again whatever jump it was held back for, as another
+  /// one takes over.
+  void _dropPlacing() {
+    if (_placingJump != null) {
+      _update(() => _placingJump = null);
+    }
+  }
+
+  /// Shows the list again unless it is held back for another jump by now.
+  void _releasePlacing(_PendingJump jump) {
+    if (identical(_placingJump, jump) && context.mounted) {
+      _update(() => _placingJump = null);
+    }
+  }
 
   bool _isLoading = true;
 
@@ -556,26 +583,37 @@ class ChatTimeline extends ChangeNotifier {
   /// viewport was. [onShown] follows once the message is
   /// there to see, never when it could not be loaded or another jump came
   /// first.
+  /// [isOpening] for the jump the room opens at, which places the list
+  /// there before it shows it, rather than scrolling it there.
   void _jumpToEvent(
     String eventId, {
     bool returnable = true,
+    bool isOpening = false,
     VoidCallback? onShown,
   }) {
     if (returnable) {
       _jumps._rememberReturnPoint();
     }
+    _dropPlacing();
     _reading._settleReadingStartByUser();
     _focusRequestGeneration++;
     // Even the oldest member, whose row is shown, shows only the run's line.
-    final unfoldingJump = _PendingJump.event(eventId);
+    final unfoldingJump = _PendingJump.event(eventId, animate: !isOpening);
     if (_unfoldRunHiding(unfoldingJump)) {
+      if (isOpening) {
+        _holdUntilPlaced(unfoldingJump);
+      }
       _pendingJump = unfoldingJump;
       _applyMessagesSnapshot(_timelineMessages);
       onShown?.call();
       return;
     }
     if (_hasMessageWithEventId(eventId)) {
-      _scrollToJump(_PendingJump.event(eventId));
+      final jump = _PendingJump.event(eventId, animate: !isOpening);
+      if (isOpening) {
+        _holdUntilPlaced(jump);
+      }
+      _scrollToJump(jump);
       onShown?.call();
       return;
     }
@@ -591,7 +629,18 @@ class ChatTimeline extends ChangeNotifier {
       onShown?.call();
       return;
     }
-    unawaited(_openFocusedTimeline(eventId, onShown: onShown));
+    // The room's newest messages are no place to show while the ones it
+    // opens at load.
+    final _PendingJump? openingJump;
+    if (isOpening) {
+      openingJump = _PendingJump.event(eventId, animate: false);
+      _holdUntilPlaced(openingJump);
+    } else {
+      openingJump = null;
+    }
+    unawaited(
+      _openFocusedTimeline(eventId, jump: openingJump, onShown: onShown),
+    );
   }
 
   /// Loads a focused timeline around [eventId] and shows [jump] there, or
@@ -612,6 +661,9 @@ class ChatTimeline extends ChangeNotifier {
       opening = await timeline.open();
     } on HubException {
       timeline.dispose();
+      if (jump != null) {
+        _releasePlacing(jump);
+      }
       if (context.mounted && generation == _focusRequestGeneration) {
         // A deliberate tap that did nothing needs an answer, but the cause
         // (offline, no access, deleted) is not actionable here.
@@ -625,6 +677,9 @@ class ChatTimeline extends ChangeNotifier {
     }
     if (!context.mounted || generation != _focusRequestGeneration) {
       timeline.dispose();
+      if (jump != null) {
+        _releasePlacing(jump);
+      }
       return;
     }
     final loaded = timeline.readMessages();
@@ -648,6 +703,9 @@ class ChatTimeline extends ChangeNotifier {
   }) {
     if (opening.threadRootEventId case final threadRootEventId?) {
       timeline.dispose();
+      if (jump != null) {
+        _releasePlacing(jump);
+      }
       _host.openThread(threadRootEventId, jumpToEventId: eventId);
       return;
     }
@@ -678,11 +736,18 @@ class ChatTimeline extends ChangeNotifier {
         _pendingJump = null;
         _reading._onReadingStartPlaced();
       }
+      // It waits for messages that may never come, and the list is not to
+      // stay held back meanwhile.
+      _releasePlacing(jump);
       return;
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!context.mounted || _pendingJump != jump) {
+      if (!context.mounted) {
+        return;
+      }
+      if (_pendingJump != jump) {
+        _releasePlacing(jump);
         return;
       }
 
@@ -705,23 +770,37 @@ class ChatTimeline extends ChangeNotifier {
         );
         return;
       }
-      if (jump.returnOffset case final pixelsAboveRow?
-          when list != null && messageId != null) {
+      if (list == null || messageId == null) {
+        _releasePlacing(jump);
+        return;
+      }
+      if (jump.returnOffset case final pixelsAboveRow?) {
         _pendingJump = null;
         unawaited(
-          list.restoreReadingPosition(
-            ReadingPosition(
-              messageId: messageId,
-              pixelsAboveRow: pixelsAboveRow,
-            ),
+          list
+              .restoreReadingPosition(
+                ReadingPosition(
+                  messageId: messageId,
+                  pixelsAboveRow: pixelsAboveRow,
+                ),
+              )
+              .whenComplete(() => _releasePlacing(jump)),
+        );
+        return;
+      }
+      if (identical(_placingJump, jump)) {
+        final placed = list.placeAtMessage(messageId);
+        if (placed != null) {
+          _pendingJump = null;
+        }
+        unawaited(
+          (placed ?? Future.value(false)).whenComplete(
+            () => _releasePlacing(jump),
           ),
         );
         return;
       }
-      final didScroll =
-          messageId != null &&
-          (list?.scrollToMessage(messageId, animate: jump.animate) ?? false);
-      if (didScroll) {
+      if (list.scrollToMessage(messageId, animate: jump.animate)) {
         _pendingJump = null;
       }
     });
@@ -823,6 +902,10 @@ class ChatTimeline extends ChangeNotifier {
     }
     _timelineGeneration++;
     _discardDissolves();
+    if (_pendingJump case final jump?
+        when jump.restoring == null && !jump.isUnreadStart) {
+      _holdUntilPlaced(jump);
+    }
     final messages = timeline.readMessages();
     if (messages != null) {
       _applyMessagesSnapshot(messages, jumpToBottom: jumpToBottom);
@@ -1050,6 +1133,11 @@ class ChatTimeline extends ChangeNotifier {
         _host.resolveDraftTargetFromTimeline();
       }
       _reading._updateNewMessageCount();
+      // Messages that came in place of the same ones still settle the jump
+      // the list is held back for, which may be one to nowhere.
+      if (_placingJump != null) {
+        _scrollToPendingJump();
+      }
       return;
     }
 
@@ -1447,6 +1535,7 @@ class ChatTimeline extends ChangeNotifier {
     _reading._settleReadingStartByUser();
     _focusRequestGeneration++;
     _pendingJump = null;
+    _dropPlacing();
     _messageListKey.currentState?.abandonReveal();
   }
 

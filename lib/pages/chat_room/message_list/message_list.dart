@@ -237,7 +237,21 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
     return true;
   }
 
-  Future<void> _revealMessage(
+  /// Like [scrollToMessage] without an animation, for a list that is not
+  /// shown until the message is in view. Completes once it is, with false
+  /// when something else moved the list meanwhile; null when the message is
+  /// not in the list (yet).
+  Future<bool>? placeAtMessage(String messageId) {
+    if (_messageIndexOf(messageId) < 0 ||
+        !widget.scrollController.hasClients ||
+        _geometry.itemCount <= 0) {
+      return null;
+    }
+    final generation = ++_revealGeneration;
+    return _revealMessage(messageId, generation, animate: false);
+  }
+
+  Future<bool> _revealMessage(
     String messageId,
     int generation, {
     required bool animate,
@@ -257,7 +271,7 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
       if (animate && attempt == 0 && !Motion.of(context).isReduced) {
         await _animateRevealScroll(target, generation);
         if (!mounted || generation != _revealGeneration) {
-          return;
+          return false;
         }
         // The user grabbed the list during the animation; leave it there.
         if (!controller.hasClients ||
@@ -269,10 +283,11 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
       }
       await SchedulerBinding.instance.endOfFrame;
       if (!mounted || generation != _revealGeneration) {
-        return;
+        return false;
       }
     }
     _jumpHighlight.flash(messageId);
+    return true;
   }
 
   /// Shows off the row of [messageId] where it is, without scrolling.

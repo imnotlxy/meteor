@@ -210,6 +210,117 @@ class _MotionRevealState extends State<MotionReveal>
   }
 }
 
+/// Closes over [child] while it fades out once [isShown] turns false, and
+/// opens to make room for it again while it fades in, over the same
+/// [duration] both ways. Unlike [MotionReveal], the child stays mounted while
+/// it is hidden, keeping its state, as a [Visibility] with `maintainState`
+/// would: hidden, it takes no room, has no focus and no running tickers.
+///
+/// It is shown or hidden as it is at first, and under reduced motion every
+/// change happens at once.
+class MotionCollapse extends StatefulWidget {
+  const MotionCollapse({
+    super.key,
+    required this.isShown,
+    required this.duration,
+    this.alignment = Alignment.bottomCenter,
+    required this.child,
+  });
+
+  final bool isShown;
+
+  /// A step of [Motion], so it is zero under reduced motion.
+  final Duration duration;
+
+  final Alignment alignment;
+  final Widget child;
+
+  @override
+  State<MotionCollapse> createState() => _MotionCollapseState();
+}
+
+class _MotionCollapseState extends State<MotionCollapse>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    value: widget.isShown ? 1 : 0,
+  )..addStatusListener(_onStatusChanged);
+  late final CurvedAnimation _extent = CurvedAnimation(
+    parent: _controller,
+    curve: Motion.inPlace,
+  );
+
+  /// Whether the child is hidden all the way, rather than only on its way
+  /// out.
+  late bool _isHidden = !widget.isShown;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced && _controller.isAnimating) {
+      _settle();
+    }
+  }
+
+  @override
+  void didUpdateWidget(MotionCollapse oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isShown == widget.isShown) {
+      return;
+    }
+    if (widget.duration == Duration.zero) {
+      _settle();
+    } else if (widget.isShown) {
+      _isHidden = false;
+      _controller.animateTo(1, duration: widget.duration);
+    } else {
+      _controller.animateBack(0, duration: widget.duration);
+    }
+  }
+
+  void _settle() {
+    _controller.value = widget.isShown ? 1 : 0;
+    _isHidden = !widget.isShown;
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status.isDismissed && !widget.isShown && !_isHidden) {
+      setState(() => _isHidden = true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _extent.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isLeaving = !widget.isShown;
+    return _RevealExtent(
+      extent: _extent,
+      alignment: widget.alignment,
+      child: FadeTransition(
+        opacity: _extent,
+        child: Visibility(
+          visible: !_isHidden,
+          maintainState: true,
+          // On its way out it is as gone as once hidden for all but the eye.
+          child: ExcludeFocus(
+            excluding: isLeaving,
+            child: ExcludeSemantics(
+              excluding: isLeaving,
+              child: IgnorePointer(ignoring: isLeaving, child: widget.child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _RevealExtent extends SingleChildRenderObjectWidget {
   const _RevealExtent({
     required this.extent,

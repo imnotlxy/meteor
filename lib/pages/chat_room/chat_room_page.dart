@@ -29,6 +29,7 @@ import 'package:meteor/pages/chat_room/room_left_banner.dart';
 import 'package:meteor/pages/chat_room/room_members.dart';
 import 'package:meteor/pages/chat_room/room_replaced_banner.dart';
 import 'package:meteor/pages/chat_room/room_status.dart';
+import 'package:meteor/pages/chat_room/thread_pane_slide.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/pages/chat_room/timeline/jump_buttons.dart';
 import 'package:meteor/pages/encryption_page.dart';
@@ -208,8 +209,14 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   String? _sidePaneThreadRootEventId;
   GlobalKey? _sidePaneThreadKey;
+
+  /// The key of a pane that is yet to be shown, which slides in when it is.
+  GlobalKey? _openingSidePaneThreadKey;
   String? _sidePaneThreadJumpEventId;
   bool _focusSidePaneThreadComposer = false;
+
+  /// A closed pane still sliding out over the room.
+  _ClosingThreadPane? _closingSidePaneThread;
   final GlobalKey _roomContentKey = GlobalKey();
 
   bool get _isThread => widget.threadRootEventId != null;
@@ -624,7 +631,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       setState(() {
         if (needsNewPane) {
           _sidePaneThreadRootEventId = rootEventId;
-          _sidePaneThreadKey = GlobalKey();
+          _sidePaneThreadKey = _openingSidePaneThreadKey = GlobalKey();
         }
         _sidePaneThreadJumpEventId = jumpToEventId;
         _focusSidePaneThreadComposer = focusComposer;
@@ -666,10 +673,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     // As when it opened, the rewrapping timeline keeps the root in place.
     _timeline.messageListKey.currentState?.keepEventInPlace(threadRootEventId);
     setState(() {
+      if (_sidePaneThreadKey case final key?) {
+        _closingSidePaneThread = (
+          key: key,
+          rootEventId: threadRootEventId,
+          jumpEventId: _sidePaneThreadJumpEventId,
+        );
+      }
       _sidePaneThreadRootEventId = null;
-      _sidePaneThreadKey = null;
+      _sidePaneThreadKey = _openingSidePaneThreadKey = null;
       _sidePaneThreadJumpEventId = null;
     });
+  }
+
+  void _forgetClosedSidePaneThread() {
+    setState(() => _closingSidePaneThread = null);
   }
 
   Future<void> _openThreadsList() async {
@@ -716,56 +734,129 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       ),
     );
     final threadRootEventId = _sidePaneThreadRootEventId;
-    if (threadRootEventId == null) {
+    final closingPane = _closingSidePaneThread;
+    if (threadRootEventId == null && closingPane == null) {
       _timeline.noteRoomTimelineShown(isShown: true);
       return roomContent;
     }
 
-    Widget buildThreadPane({required bool isBesideRoomTimeline}) =>
-        ChatRoomPage(
-          key: _sidePaneThreadKey,
-          roomId: widget.roomId,
-          roomName: _roomName,
-          threadRootEventId: threadRootEventId,
-          initialJumpEventId: _sidePaneThreadJumpEventId,
-          directUserId: widget.directUserId,
-          directPartner: widget.directPartner,
-          successor: _status.successor,
-          timelineFactory: widget.timelineFactory,
-          focusComposerOnOpen: _focusSidePaneThreadComposer,
-          backIcon: Icons.close,
-          onBack: _closeSidePaneThread,
-          isBesideRoomTimeline: isBesideRoomTimeline,
-        );
+    Widget buildThreadPane({
+      required GlobalKey? key,
+      required String rootEventId,
+      required String? jumpEventId,
+      required bool isBesideRoomTimeline,
+    }) => ChatRoomPage(
+      key: key,
+      roomId: widget.roomId,
+      roomName: _roomName,
+      threadRootEventId: rootEventId,
+      initialJumpEventId: jumpEventId,
+      directUserId: widget.directUserId,
+      directPartner: widget.directPartner,
+      successor: _status.successor,
+      timelineFactory: widget.timelineFactory,
+      focusComposerOnOpen: _focusSidePaneThreadComposer,
+      backIcon: Icons.close,
+      onBack: _closeSidePaneThread,
+      isBesideRoomTimeline: isBesideRoomTimeline,
+    );
+    final divider = VerticalDivider(
+      width: 1,
+      thickness: 1,
+      color: Theme.of(context).colorScheme.outlineVariant,
+    );
+    final isMotionReduced = Motion.of(context).isReduced;
     return LayoutBuilder(
       builder: (context, constraints) {
         // Shrinking the window below the side-pane width lets the thread take
         // over the whole room area until it is closed.
         final isThreadTakingOver =
             constraints.maxWidth < _threadSidePaneMinRoomWidth;
-        _timeline.noteRoomTimelineShown(isShown: !isThreadTakingOver);
+        _timeline.noteRoomTimelineShown(
+          isShown: threadRootEventId == null || !isThreadTakingOver,
+        );
+        final paneWidth =
+            (constraints.maxWidth * 0.4).clamp(360.0, 480.0).toDouble() +
+            divider.width!;
+        if (threadRootEventId == null) {
+          // Nothing is left to slide out where the pane covered the room, or
+          // when motion is reduced, even with the pane halfway out.
+          if (isThreadTakingOver || isMotionReduced) {
+            _closingSidePaneThread = null;
+            return roomContent;
+          }
+          final pane = closingPane!;
+          // The room has its whole width back at once, and the pane leaves
+          // over it.
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              roomContent,
+              PositionedDirectional(
+                top: 0,
+                bottom: 0,
+                end: 0,
+                width: paneWidth,
+                child: ThreadPaneSlide(
+                  key: ObjectKey(pane.key),
+                  isOpening: false,
+                  onClosed: _forgetClosedSidePaneThread,
+                  child: Row(
+                    children: [
+                      divider,
+                      Expanded(
+                        child: buildThreadPane(
+                          key: pane.key,
+                          rootEventId: pane.rootEventId,
+                          jumpEventId: pane.jumpEventId,
+                          isBesideRoomTimeline: true,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+        final paneKey = _sidePaneThreadKey;
+        final isOpening = identical(_openingSidePaneThreadKey, paneKey);
+        _openingSidePaneThreadKey = null;
+        Widget openPane({required bool isBesideRoomTimeline}) =>
+            buildThreadPane(
+              key: paneKey,
+              rootEventId: threadRootEventId,
+              jumpEventId: _sidePaneThreadJumpEventId,
+              isBesideRoomTimeline: isBesideRoomTimeline,
+            );
         if (isThreadTakingOver) {
           return Stack(
             children: [
               Offstage(child: roomContent),
-              buildThreadPane(isBesideRoomTimeline: false),
+              openPane(isBesideRoomTimeline: false),
             ],
           );
         }
-        final threadPaneWidth = (constraints.maxWidth * 0.4)
-            .clamp(360.0, 480.0)
-            .toDouble();
         return Row(
           children: [
             Expanded(child: roomContent),
-            VerticalDivider(
-              width: 1,
-              thickness: 1,
-              color: Theme.of(context).colorScheme.outlineVariant,
-            ),
             SizedBox(
-              width: threadPaneWidth,
-              child: buildThreadPane(isBesideRoomTimeline: true),
+              width: paneWidth,
+              // The ground the pane slides in over, where the room has
+              // already made way for it.
+              child: ColoredBox(
+                color: Theme.of(context).colorScheme.surface,
+                child: ThreadPaneSlide(
+                  key: ObjectKey(paneKey),
+                  isOpening: isOpening,
+                  child: Row(
+                    children: [
+                      divider,
+                      Expanded(child: openPane(isBesideRoomTimeline: true)),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ],
         );
@@ -1051,10 +1142,11 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     double chatFontScale,
   ) {
     // Kept mounted while hidden so a half-written draft, reply or voice
-    // recording survives a round trip through selection mode.
-    return Visibility(
-      visible: !isSelecting && !_status.isClosedToSending,
-      maintainState: true,
+    // recording survives a round trip through selection mode. It closes in
+    // step with the header turning into the selection's.
+    return MotionCollapse(
+      isShown: !isSelecting && !_status.isClosedToSending,
+      duration: Motion.of(context).short4,
       child: ComposeBar(
         textController: _composer.textController,
         focusNode: _composer.inputFocusNode,
@@ -1098,3 +1190,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 }
+
+/// A side pane that has been closed, kept while it slides out.
+typedef _ClosingThreadPane = ({
+  GlobalKey key,
+  String rootEventId,
+  String? jumpEventId,
+});

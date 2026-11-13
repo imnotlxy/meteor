@@ -12,6 +12,7 @@ import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
