@@ -7,6 +7,7 @@ use crate::crypto::test_server::{
 };
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
+use crate::runtime::{OPENING_THE_STATE_STORE, STATE_STORE_SETTLED};
 use crate::search::OPENING_THE_INDEX;
 use crate::send::{OutgoingMentions, OutgoingText, RoomMessages, SendTarget};
 use futures_util::future::BoxFuture;
@@ -691,6 +692,30 @@ async fn signing_in_again_to_an_account_removed_meanwhile_does_not_bring_it_back
     assert!(Arc::ptr_eq(&app.foreground(), &bob));
     assert_eq!(layout::account_dirs(&app.dir), [bob.dir().clone()]);
     assert_eq!(app.server.state().logouts, ["DEVICE3"]);
+}
+
+#[tokio::test]
+async fn removing_an_account_whose_start_is_opening_its_state_store_leaves_nothing_of_it() {
+    let app = App::start("remove-while-opening").await;
+    let alice = app.login("alice").await.dir().clone();
+    let native = alice.native().display().to_string();
+    let opening = pause::arm_of(OPENING_THE_STATE_STORE, native.clone());
+    let settled = pause::arm_of(STATE_STORE_SETTLED, native);
+    settled.release();
+    let bob = app.login("bob").await;
+    opening.until_arrived().await;
+    let marked = alice.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+
+    let issued = app.issued();
+    let id = alice.id().unwrap_or_default();
+    let removing = app.manager.remove_account(&issued, id);
+    let releasing = async { opening.release() };
+    let (removed, ()) = tokio::join!(removing, releasing);
+
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(settled.has_arrived());
+    assert_eq!(layout::account_dirs(&app.dir), [bob.dir().clone()]);
 }
 
 #[tokio::test]

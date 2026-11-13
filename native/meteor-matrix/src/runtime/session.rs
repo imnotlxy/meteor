@@ -25,6 +25,7 @@ use meteor_net::{
 use meteor_store::{Store, StoreError, is_database_damage, remove_database};
 use ruma::{OwnedRoomId, api::OutgoingRequest};
 use std::{path::Path, sync::Arc, time::Duration};
+use tokio::sync::oneshot;
 
 pub(crate) const STATE_DATABASE: &str = "meteor.sqlite3";
 
@@ -331,7 +332,7 @@ async fn open_rest(
     import_account(lease, account.dir(), &database, &user_id, &rules)
         .await
         .map_err(import_failure)?;
-    let store = Arc::new(open_state_store(&account.dir().native()).await?);
+    let store = Arc::new(open_state_store(lease, &account.dir().native()).await?);
     let rooms = RoomsModel::open(store.clone(), user_id, rules)
         .await
         .map_err(store_failure)?;
@@ -399,10 +400,39 @@ fn crypto_failure(error: CryptoError) -> Failure {
     }
 }
 
+pub(crate) const OPENING_THE_STATE_STORE: &str = "runtime.state_store.open";
+pub(crate) const STATE_STORE_SETTLED: &str = "runtime.state_store.settled";
+
+/// Under `lease`, as SQLite opens on a thread of its own that goes on when a
+/// start is called off: the account only ends, and its files are only free,
+/// once a store nobody took any more is closed again.
+async fn open_state_store(lease: &AccountLease, native_dir: &Path) -> Result<Store, HubError> {
+    let native_dir = native_dir.to_owned();
+    let (taken, opened) = oneshot::channel();
+    let open = async move {
+        crate::crypto::pause::at_of(OPENING_THE_STATE_STORE, || native_dir.display().to_string())
+            .await;
+        let store = open_or_rebuild_state_store(&native_dir).await;
+        if let Err(Ok(store)) = taken.send(store)
+            && let Err(error) = store.close().await
+        {
+            eprintln!("meteor: closing a state store nobody took failed: {error}");
+        }
+        crate::crypto::pause::at_of(STATE_STORE_SETTLED, || native_dir.display().to_string()).await;
+    };
+    lease
+        .run(open)
+        .await
+        .map_err(|_| HubError::new(ErrorCode::SessionEnded, "The app is shutting down"))?;
+    opened
+        .await
+        .map_err(|_| HubError::new(ErrorCode::SessionEnded, "The app is shutting down"))?
+}
+
 /// What a damaged state database held comes back with the next sync, except
 /// for drafts and unsent messages, which go with it as they went with the
 /// state store of the SDK.
-async fn open_state_store(native_dir: &Path) -> Result<Store, HubError> {
+async fn open_or_rebuild_state_store(native_dir: &Path) -> Result<Store, HubError> {
     std::fs::create_dir_all(native_dir)
         .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
     let path = native_dir.join(STATE_DATABASE);

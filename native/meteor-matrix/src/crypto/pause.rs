@@ -72,6 +72,12 @@ mod armed {
         pub(crate) fn release(&self) {
             self.released.add_permits(1);
         }
+
+        /// Whether something passed the point, which a pause released ahead
+        /// lets through without stopping.
+        pub(crate) fn has_arrived(&self) -> bool {
+            self.arrived.available_permits() > 0
+        }
     }
 
     pub(crate) fn arm(point: &'static str) -> Arc<Pause> {

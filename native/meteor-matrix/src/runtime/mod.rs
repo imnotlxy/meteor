@@ -14,6 +14,8 @@ mod room_list;
 mod rooms_sync;
 mod server;
 mod session;
+#[cfg(test)]
+pub(crate) use session::{OPENING_THE_STATE_STORE, STATE_STORE_SETTLED};
 mod status;
 mod supervision;
 #[cfg(test)]
