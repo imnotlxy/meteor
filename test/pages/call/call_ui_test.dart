@@ -1013,6 +1013,8 @@ void main() {
         status: const CallStatus(CallStage.inCall),
         media: talking(),
       );
+      // Banners close over a step before they are gone.
+      await tester.pump(Durations.short4);
       expect(find.text('Media is not encrypted'), findsNothing);
       expect(find.text('The other device is not verified'), findsNothing);
     });
@@ -1833,6 +1835,7 @@ void main() {
         routes: routes,
         currentRoute: 'e',
       );
+      await tester.pump(Durations.short4);
       expect(find.text('The call could not be played there.'), findsNothing);
 
       await pumpCallView(

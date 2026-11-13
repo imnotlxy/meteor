@@ -6,20 +6,23 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart'
-    show VideoTrack, VideoTrackRenderer, VideoViewFit;
+    show VideoTrack, VideoViewFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_media_controller.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 import 'call_media_select.dart';
 import 'call_peer.dart';
 import 'call_scope.dart';
 import 'call_status.dart';
+import 'call_video_view.dart';
 import 'call_widgets.dart';
 
 /// Where a page keeps room for the bar, e.g. above its navigation bar. Shows
-/// nothing while there is no call to come back to.
+/// nothing while there is no call to come back to, and opens and closes as
+/// the chat page's banners do.
 class CallMiniBarSlot extends StatelessWidget {
   const CallMiniBarSlot({
     super.key,
@@ -44,20 +47,21 @@ class CallMiniBarSlot extends StatelessWidget {
       listenable: center,
       builder: (context, _) {
         final active = center.active;
-        if (active == null || center.screenShown) {
-          return const SizedBox.shrink();
-        }
-        return SafeArea(
-          top: false,
-          bottom: bottomSafeArea,
-          child: Padding(
-            padding: padding,
-            child: CallMiniBar(
-              call: active,
-              center: center,
-              onOpen: scope.showCallScreen,
-            ),
-          ),
+        return MotionReveal(
+          child: active == null || center.screenShown
+              ? null
+              : SafeArea(
+                  top: false,
+                  bottom: bottomSafeArea,
+                  child: Padding(
+                    padding: padding,
+                    child: CallMiniBar(
+                      call: active,
+                      center: center,
+                      onOpen: scope.showCallScreen,
+                    ),
+                  ),
+                ),
         );
       },
     );
@@ -282,7 +286,7 @@ class _BarPicture extends StatelessWidget {
           child: SizedBox(
             width: 64,
             height: 44,
-            child: VideoTrackRenderer(video, fit: VideoViewFit.cover),
+            child: CallVideoView(track: video, fit: VideoViewFit.cover),
           ),
         );
       },

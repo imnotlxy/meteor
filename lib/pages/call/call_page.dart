@@ -21,6 +21,7 @@ import 'package:meteor/services/call/system_screen_picker.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 import 'call_media_select.dart';
 import 'call_peer.dart';
@@ -837,94 +838,116 @@ class _CallBanners extends StatelessWidget {
     final failure = status.failure;
     final peer = this.peer;
     final unknown = media.participants.where((p) => p.member == null).length;
-    final banners = <Widget>[
-      if (failure != null)
-        _CallBanner(
-          icon: Icons.error_outline,
-          title: _failureText(context, failure),
-          action: (l10n.callRetry, onRetry),
-        ),
-      if (!ended && microphoneDenied)
-        _CallBanner(
-          icon: Icons.mic_off,
-          title: l10n.callMicrophoneDenied,
-          action: (l10n.callAllowMicrophone, onAllowMicrophone),
-        )
-      else if (!ended && media.local.microphoneFailed)
-        _CallBanner(
-          icon: Icons.mic_off,
-          title: l10n.callMicrophoneFailed,
-          action: (l10n.callRetry, onRetryMicrophone),
-        ),
-      if (!ended && media.local.cameraFailed)
-        _CallBanner(
-          icon: Icons.videocam_off_outlined,
-          title: l10n.callCameraFailed,
-          action: (l10n.callRetry, onRetryCamera),
-        ),
-      if (!ended && media.local.screenShareDenied)
-        _CallBanner(
-          icon: Icons.stop_screen_share_outlined,
-          title: l10n.callScreenShareDenied,
-          action: onOpenScreenShareSettings == null
-              ? null
-              : (
-                  l10n.callOpenScreenRecordingSettings,
-                  onOpenScreenShareSettings,
-                ),
-        )
-      else if (!ended && media.local.screenShareFailed)
-        _CallBanner(
-          icon: Icons.stop_screen_share_outlined,
-          title: l10n.callScreenShareFailed,
-          action: onRetryScreenShare == null
-              ? null
-              : (l10n.callRetry, onRetryScreenShare),
-        ),
-      if (!ended && routeRefused)
-        _CallBanner(
-          icon: Icons.volume_off_outlined,
-          title: l10n.callRouteRefused,
-        ),
-      if (!ended && media.encrypted == false)
-        _CallBanner(
-          icon: Icons.no_encryption_outlined,
-          title: l10n.callMediaNotEncrypted,
-          details: l10n.callMediaNotEncryptedDetails,
-        ),
-      if (!ended && peer != null && peer.undecryptable)
-        _CallBanner(
-          icon: Icons.lock_outline,
-          title: l10n.callPeerUndecryptable(peerName),
-        ),
-      if (!ended && peer != null && peer.unverifiedDevice)
-        _CallBanner(
-          icon: Icons.gpp_maybe_outlined,
-          title: l10n.callPeerUnverified,
-          details: l10n.callPeerUnverifiedDetails,
-        ),
-      if (!ended && unknown > 0)
-        _CallBanner(
-          icon: Icons.help_outline,
-          title: l10n.callUnknownParticipants(unknown),
-          details: l10n.callUnknownParticipantsDetails,
-        ),
-    ];
-    if (banners.isEmpty) return const SizedBox.shrink();
+    // Each in a place of its own, which opens and closes as it comes and
+    // goes.
+    final banners = <String, Widget?>{
+      'failure': failure == null
+          ? null
+          : _CallBanner(
+              icon: Icons.error_outline,
+              title: _failureText(context, failure),
+              action: (l10n.callRetry, onRetry),
+            ),
+      'microphone': ended
+          ? null
+          : microphoneDenied
+          ? _CallBanner(
+              icon: Icons.mic_off,
+              title: l10n.callMicrophoneDenied,
+              action: (l10n.callAllowMicrophone, onAllowMicrophone),
+            )
+          : media.local.microphoneFailed
+          ? _CallBanner(
+              icon: Icons.mic_off,
+              title: l10n.callMicrophoneFailed,
+              action: (l10n.callRetry, onRetryMicrophone),
+            )
+          : null,
+      'camera': !ended && media.local.cameraFailed
+          ? _CallBanner(
+              icon: Icons.videocam_off_outlined,
+              title: l10n.callCameraFailed,
+              action: (l10n.callRetry, onRetryCamera),
+            )
+          : null,
+      'screen-share': ended
+          ? null
+          : media.local.screenShareDenied
+          ? _CallBanner(
+              icon: Icons.stop_screen_share_outlined,
+              title: l10n.callScreenShareDenied,
+              action: onOpenScreenShareSettings == null
+                  ? null
+                  : (
+                      l10n.callOpenScreenRecordingSettings,
+                      onOpenScreenShareSettings,
+                    ),
+            )
+          : media.local.screenShareFailed
+          ? _CallBanner(
+              icon: Icons.stop_screen_share_outlined,
+              title: l10n.callScreenShareFailed,
+              action: onRetryScreenShare == null
+                  ? null
+                  : (l10n.callRetry, onRetryScreenShare),
+            )
+          : null,
+      'route': !ended && routeRefused
+          ? _CallBanner(
+              icon: Icons.volume_off_outlined,
+              title: l10n.callRouteRefused,
+            )
+          : null,
+      'not-encrypted': !ended && media.encrypted == false
+          ? _CallBanner(
+              icon: Icons.no_encryption_outlined,
+              title: l10n.callMediaNotEncrypted,
+              details: l10n.callMediaNotEncryptedDetails,
+            )
+          : null,
+      'undecryptable': !ended && peer != null && peer.undecryptable
+          ? _CallBanner(
+              icon: Icons.lock_outline,
+              title: l10n.callPeerUndecryptable(peerName),
+            )
+          : null,
+      'unverified': !ended && peer != null && peer.unverifiedDevice
+          ? _CallBanner(
+              icon: Icons.gpp_maybe_outlined,
+              title: l10n.callPeerUnverified,
+              details: l10n.callPeerUnverifiedDetails,
+            )
+          : null,
+      'unknown': !ended && unknown > 0
+          ? _CallBanner(
+              icon: Icons.help_outline,
+              title: l10n.callUnknownParticipants(unknown),
+              details: l10n.callUnknownParticipantsDetails,
+            )
+          : null,
+    };
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final (index, banner) in banners.indexed) ...[
-                if (index > 0) const SizedBox(height: 8),
-                banner,
-              ],
+              for (final MapEntry(:key, value: banner) in banners.entries)
+                MotionReveal(
+                  key: ValueKey(key),
+                  child: banner == null
+                      ? null
+                      // Half the gap above and half below each, so that
+                      // banners keep their gaps as others come and go.
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: banner,
+                        ),
+                ),
             ],
           ),
         ),

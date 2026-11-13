@@ -44,11 +44,20 @@ class MotionReveal extends StatefulWidget {
     super.key,
     this.pace = RevealPace.banner,
     this.alignment = Alignment.topCenter,
+    this.onClosed,
     required this.child,
   });
 
   final RevealPace pace;
   final Alignment alignment;
+
+  /// Called once each time what left has closed over in its own time, after
+  /// its last frame. Nothing is called for a close that does not run its
+  /// course, which whoever caused it already knows of: what comes back
+  /// before it closed, what goes at once under reduced motion, also when
+  /// motion is reduced while it closes, and a reveal that goes away itself.
+  final VoidCallback? onClosed;
+
   final Widget? child;
 
   @override
@@ -139,7 +148,11 @@ class _MotionRevealState extends State<MotionReveal>
     if (status.isAnimating) {
       return;
     }
+    final closed = _isLeaving;
     setState(_settle);
+    if (closed) {
+      widget.onClosed?.call();
+    }
   }
 
   void _release() {
@@ -162,6 +175,7 @@ class _MotionRevealState extends State<MotionReveal>
       return const SizedBox.shrink();
     }
     final extent = _extent ?? kAlwaysCompleteAnimation;
+    final isLeaving = _isLeaving;
     return _RevealExtent(
       extent: extent,
       alignment: widget.alignment,
@@ -171,10 +185,10 @@ class _MotionRevealState extends State<MotionReveal>
         // to a state that is no more, so neither a pointer nor the keyboard
         // nor a screen reader reaches it, and the focus it held is given up.
         child: ExcludeFocus(
-          excluding: _isLeaving,
+          excluding: isLeaving,
           child: ExcludeSemantics(
-            excluding: _isLeaving,
-            child: IgnorePointer(ignoring: _isLeaving, child: shown),
+            excluding: isLeaving,
+            child: IgnorePointer(ignoring: isLeaving, child: shown),
           ),
         ),
       ),

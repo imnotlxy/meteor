@@ -22,6 +22,8 @@ import 'package:meteor/services/call/call_panel_alerts.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 import 'call_mini_bar.dart';
 import 'call_page.dart';
@@ -351,48 +353,27 @@ class _CallLayerState extends State<CallLayer> {
             },
             child: Stack(
               children: [
-                Column(
-                  children: [
-                    Expanded(
-                      child: showsBar
-                          ? MediaQuery.removePadding(
-                              context: context,
-                              removeBottom: true,
-                              child: child!,
-                            )
-                          : child!,
-                    ),
-                    if (showsBar)
-                      ColoredBox(
-                        color: Theme.of(context).colorScheme.surface,
-                        child: SafeArea(
-                          top: false,
-                          minimum: const EdgeInsets.only(top: 8),
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                            child: CallMiniBar(
-                              call: active,
-                              center: center,
-                              onOpen: _showCallScreen,
-                              tooltips: false,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                _CallBarDock(
+                  bar: showsBar
+                      ? CallMiniBar(
+                          call: active,
+                          center: center,
+                          onOpen: _showCallScreen,
+                          tooltips: false,
+                        )
+                      : null,
+                  child: child!,
                 ),
-                if (ringing != null)
-                  Positioned.fill(
-                    child: IncomingCallView(
-                      key: ValueKey(ringing.eventId),
-                      call: ringing,
-                      directory: center.directory,
-                      fullPage:
-                          MediaQuery.widthOf(context) < kMediumWidthBreakpoint,
-                      onAnswer: () => unawaited(_answer(ringing)),
-                      onDecline: () => center.decline(ringing),
-                    ),
+                Positioned.fill(
+                  child: IncomingCallPresence(
+                    call: ringing,
+                    directory: center.directory,
+                    fullPage:
+                        MediaQuery.widthOf(context) < kMediumWidthBreakpoint,
+                    onAnswer: (call) => unawaited(_answer(call)),
+                    onDecline: center.decline,
                   ),
+                ),
               ],
             ),
           );
@@ -410,5 +391,75 @@ class _CallLayerState extends State<CallLayer> {
     } on Exception {
       return;
     }
+  }
+}
+
+/// [child] with [bar] under it, which opens and closes over the bottom of
+/// [child] instead of pushing it up at once. While the bar is there, it
+/// keeps clear of the system's bottom insets in place of [child], also while
+/// it closes, so that what sits at the bottom of [child] moves only with the
+/// bar.
+class _CallBarDock extends StatefulWidget {
+  const _CallBarDock({required this.bar, required this.child});
+
+  /// `null` while there is no bar.
+  final Widget? bar;
+  final Widget child;
+
+  @override
+  State<_CallBarDock> createState() => _CallBarDockState();
+}
+
+class _CallBarDockState extends State<_CallBarDock> {
+  var _closing = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced) _closing = false;
+  }
+
+  @override
+  void didUpdateWidget(_CallBarDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.bar != null) {
+      _closing = false;
+    } else if (oldWidget.bar != null) {
+      _closing = !Motion.of(context).isReduced;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bar = widget.bar;
+    final docked = bar != null || _closing;
+    return Column(
+      children: [
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeBottom: docked,
+            child: widget.child,
+          ),
+        ),
+        // There while no bar is either, so that one that comes opens.
+        ColoredBox(
+          color: Theme.of(context).colorScheme.surface,
+          child: SafeArea(
+            top: false,
+            bottom: docked,
+            child: MotionReveal(
+              onClosed: () => setState(() => _closing = false),
+              child: bar == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                      child: bar,
+                    ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }

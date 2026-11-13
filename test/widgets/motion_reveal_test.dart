@@ -48,6 +48,18 @@ double _opacity(WidgetTester tester) => tester
     .opacity
     .value;
 
+bool _rests(WidgetTester tester) => identical(
+  tester
+      .widget<FadeTransition>(
+        find.descendant(
+          of: find.byType(MotionReveal),
+          matching: find.byType(FadeTransition),
+        ),
+      )
+      .opacity,
+  kAlwaysCompleteAnimation,
+);
+
 void main() {
   testWidgets('what is there from the start is simply shown', (tester) async {
     await tester.pumpWidget(_host(isShown: true));
@@ -237,6 +249,115 @@ void main() {
     expect(_height(tester), 40);
     expect(_opacity(tester), 1);
     expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('at rest, open or closed, it holds no animation', (tester) async {
+    await tester.pumpWidget(_host(isShown: false));
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pump(Durations.short2);
+    expect(_rests(tester), isFalse);
+    await tester.pump(Durations.medium1);
+    expect(_rests(tester), isTrue);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('tells once what left has closed over, and not before', (
+    tester,
+  ) async {
+    var closed = 0;
+    Widget host({required bool isShown, bool reducedMotion = false}) =>
+        MediaQuery(
+          data: MediaQueryData(disableAnimations: reducedMotion),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Column(
+              children: [
+                MotionReveal(
+                  onClosed: () => closed++,
+                  child: isShown ? const SizedBox(height: 40) : null,
+                ),
+              ],
+            ),
+          ),
+        );
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(Durations.short3);
+    expect(closed, 0);
+    await tester.pump(Durations.short3);
+    expect(closed, 1);
+
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pump(Durations.medium2);
+    expect(closed, 1);
+  });
+
+  testWidgets('does not tell of a close that did not run its course', (
+    tester,
+  ) async {
+    var closed = 0;
+    final reduced = ValueNotifier(false);
+    Widget host({required bool isShown, bool isThere = true}) =>
+        ValueListenableBuilder(
+          valueListenable: reduced,
+          builder: (context, reducedMotion, _) => MediaQuery(
+            data: MediaQueryData(disableAnimations: reducedMotion),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: Column(
+                children: [
+                  if (isThere)
+                    MotionReveal(
+                      onClosed: () => closed++,
+                      child: isShown ? const SizedBox(height: 40) : null,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    // Back before it closed.
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(Durations.short2);
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pump(Durations.medium2);
+    expect(closed, 0);
+
+    // Gone itself while it closed.
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(Durations.short2);
+    await tester.pumpWidget(host(isShown: false, isThere: false));
+    await tester.pump(Durations.medium2);
+    expect(closed, 0);
+
+    // Motion reduced while it closed.
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(Durations.short2);
+    reduced.value = true;
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate((w) => w is SizedBox && w.height == 40),
+      findsNothing,
+    );
+    await tester.pump(Durations.medium2);
+    expect(closed, 0);
+
+    // Motion reduced from the start.
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(Durations.medium2);
+    expect(closed, 0);
+
+    // And once it runs its course, it tells once.
+    reduced.value = false;
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(Durations.medium2);
+    await tester.pump(Durations.medium2);
+    expect(closed, 1);
   });
 
   group('what goes away while it holds the focus', () {

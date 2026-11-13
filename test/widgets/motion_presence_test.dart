@@ -324,4 +324,76 @@ void main() {
     expect(shift(), 0);
     expect(_rests(tester), isTrue);
   });
+
+  testWidgets('a transition of its own is told how far the child has come, '
+      'and the child is still out of reach while it leaves', (tester) async {
+    final told = <double>[];
+    var taps = 0;
+    Widget host({required bool isShown}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Center(
+        child: MotionPresence(
+          enter: _enter,
+          exit: _exit,
+          transitionBuilder: (shown, child) {
+            told.add(shown.value);
+            return Opacity(opacity: shown.value, child: child);
+          },
+          child: isShown
+              ? GestureDetector(
+                  key: _childKey,
+                  onTap: () => taps++,
+                  child: const SizedBox(width: 40, height: 20),
+                )
+              : null,
+        ),
+      ),
+    );
+    await tester.pumpWidget(host(isShown: true));
+    expect(told.single, 1);
+    expect(find.byType(ScaleTransition), findsNothing);
+
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pump(_exit ~/ 2);
+    await tester.tap(find.byKey(_childKey), warnIfMissed: false);
+    expect(taps, 0);
+    expect(find.byKey(_childKey), findsOneWidget);
+    await tester.pump(_exit);
+    expect(find.byKey(_childKey), findsNothing);
+  });
+
+  testWidgets('a transition of its own replaces the hidden scale and offset '
+      'instead of adding to them', (tester) async {
+    Widget host({required bool isShown}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: MotionPresence(
+          enter: _enter,
+          exit: _exit,
+          hiddenScale: 0.5,
+          hiddenOffset: const Offset(0, 8),
+          transitionBuilder: (shown, child) =>
+              FadeTransition(opacity: shown, child: child),
+          child: isShown
+              ? const SizedBox(key: _childKey, width: 40, height: 20)
+              : null,
+        ),
+      ),
+    );
+    await tester.pumpWidget(host(isShown: false));
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pump(_enter ~/ 4);
+
+    expect(
+      find.descendant(
+        of: find.byType(MotionPresence),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Transform || widget is ScaleTransition,
+        ),
+      ),
+      findsNothing,
+    );
+    expect(tester.getTopLeft(find.byKey(_childKey)), Offset.zero);
+  });
 }

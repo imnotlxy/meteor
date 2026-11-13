@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:livekit_client/livekit_client.dart' show MediaDevice;
+import 'package:livekit_client/livekit_client.dart'
+    show MediaDevice, VideoTrack;
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/call/call_alerts.dart';
@@ -85,6 +86,7 @@ CallMediaParticipant peerMedia({
   bool undecryptable = false,
   bool speaking = false,
   bool video = false,
+  VideoTrack? videoTrack,
   bool screenShare = false,
   bool screenShareMuted = false,
 }) => CallMediaParticipant(
@@ -93,12 +95,26 @@ CallMediaParticipant peerMedia({
   unverifiedDevice: unverified,
   audioPublished: audioPublished,
   audioMuted: audioMuted,
-  videoPublished: video,
+  videoPublished: video || videoTrack != null,
+  video: videoTrack,
   speaking: speaking,
   undecryptable: undecryptable,
   screenSharePublished: screenShare,
   screenShareMuted: screenShareMuted,
 );
+
+/// A camera for the widgets, which only hand it on to a renderer.
+class FakeVideoTrack implements VideoTrack {
+  FakeVideoTrack(this.label);
+
+  final String label;
+
+  @override
+  String toString() => 'FakeVideoTrack($label)';
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 /// Media on the SFU that no membership of the call claims.
 CallMediaParticipant unknownMedia(String identity, {bool video = false}) =>

@@ -19,6 +19,7 @@ class MotionPresence extends StatefulWidget {
     this.exitCurve = Motion.exit,
     this.hiddenScale = 0,
     this.hiddenOffset = Offset.zero,
+    this.transitionBuilder,
     required this.child,
   });
 
@@ -38,6 +39,14 @@ class MotionPresence extends StatefulWidget {
   /// How far, in logical pixels, the child is from its place while it is not
   /// there.
   final Offset hiddenOffset;
+
+  /// Shows [child] as far as [shown] has come, from 0 for not there to 1,
+  /// for a child that moves its parts in ways of their own. It is told
+  /// [kAlwaysCompleteAnimation] at rest, and replaces [hiddenScale] and
+  /// [hiddenOffset] rather than adding to them. Without it, the child grows
+  /// from [hiddenScale] and moves in from [hiddenOffset] while it fades in.
+  final Widget Function(Animation<double> shown, Widget child)?
+  transitionBuilder;
 
   final Widget? child;
 
@@ -153,6 +162,17 @@ class _MotionPresenceState extends State<MotionPresence>
     }
     final shown = _shown ?? kAlwaysCompleteAnimation;
     final isLeaving = _isLeaving;
+    final reachable = ExcludeFocus(
+      excluding: isLeaving,
+      child: ExcludeSemantics(
+        excluding: isLeaving,
+        child: IgnorePointer(ignoring: isLeaving, child: child),
+      ),
+    );
+    final transitionBuilder = widget.transitionBuilder;
+    if (transitionBuilder != null) {
+      return transitionBuilder(shown, reachable);
+    }
     return _ShiftTransition(
       shown: shown,
       hiddenOffset: widget.hiddenOffset,
@@ -160,16 +180,7 @@ class _MotionPresenceState extends State<MotionPresence>
         scale: _shown == null
             ? kAlwaysCompleteAnimation
             : shown.drive(Tween<double>(begin: widget.hiddenScale, end: 1)),
-        child: FadeTransition(
-          opacity: shown,
-          child: ExcludeFocus(
-            excluding: isLeaving,
-            child: ExcludeSemantics(
-              excluding: isLeaving,
-              child: IgnorePointer(ignoring: isLeaving, child: child),
-            ),
-          ),
-        ),
+        child: FadeTransition(opacity: shown, child: reachable),
       ),
     );
   }

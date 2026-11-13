@@ -5,7 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart'
-    show VideoTrack, VideoTrackRenderer, VideoViewFit;
+    show VideoTrack, VideoViewFit;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_member_profile.dart';
@@ -15,6 +15,7 @@ import 'package:meteor/widgets/avatar.dart';
 
 import 'call_media_select.dart';
 import 'call_stage_model.dart';
+import 'call_video_view.dart';
 
 /// The profiles of the call's members, each looked up once.
 typedef CallProfileOf = ValueListenable<RoomMemberProfile?> Function(
@@ -70,6 +71,17 @@ class CallTileView {
   final bool undecryptable;
 
   bool get unknown => !id.isSelf && userId == null;
+
+  /// As this, without [video].
+  CallTileView get withoutVideo => CallTileView(
+    id: id,
+    userId: userId,
+    hasMedia: hasMedia,
+    muted: muted,
+    speaking: speaking,
+    unverified: unverified,
+    undecryptable: undecryptable,
+  );
   bool get screenShare => id.isScreenShare;
 
   @override
@@ -175,6 +187,24 @@ class CallTile extends StatelessWidget {
   }
 }
 
+/// A tile whose device has left, as it last looked while it fades out, but
+/// without its video, which ended with it.
+class CallTileLeft extends StatelessWidget {
+  const CallTileLeft({super.key, required this.view, required this.profileOf});
+
+  final CallTileView view;
+  final CallProfileOf profileOf;
+
+  @override
+  Widget build(BuildContext context) => _TileProfile(
+    view: view.withoutVideo,
+    profileOf: profileOf,
+    pinned: false,
+    compact: false,
+    onTogglePin: null,
+  );
+}
+
 class _TileProfile extends StatelessWidget {
   const _TileProfile({
     required this.view,
@@ -265,7 +295,7 @@ class CallTileContent extends StatelessWidget {
                 : colorScheme.surfaceContainerHighest,
           ),
           if (video != null)
-            _TileVideo(
+            CallVideoView(
               track: video,
               // A screen is read, so all of it shows, where a face may be
               // cropped to fill the tile.
@@ -370,16 +400,6 @@ class _PinTarget extends StatelessWidget {
       ),
     );
   }
-}
-
-class _TileVideo extends StatelessWidget {
-  const _TileVideo({required this.track, required this.fit});
-
-  final VideoTrack track;
-  final VideoViewFit fit;
-
-  @override
-  Widget build(BuildContext context) => VideoTrackRenderer(track, fit: fit);
 }
 
 /// A shared screen with nothing to show yet, or that does not decrypt.
