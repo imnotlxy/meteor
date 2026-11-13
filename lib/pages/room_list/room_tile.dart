@@ -1045,12 +1045,14 @@ class _Trailing extends StatelessWidget {
                 color: colorScheme.onSurfaceVariant,
                 semanticLabel: label,
               ),
-            if ((room.isPinned || modeMarker != null) &&
-                RoomUnreadBadge.isShownFor(room))
-              const SizedBox(width: 4),
             SizedBox(
               height: 20,
-              child: Center(child: RoomUnreadBadge(room: room)),
+              child: Center(
+                child: RoomUnreadBadge(
+                  room: room,
+                  leadingGap: room.isPinned || modeMarker != null ? 4 : 0,
+                ),
+              ),
             ),
           ],
         ),

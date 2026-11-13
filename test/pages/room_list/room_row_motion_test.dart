@@ -840,6 +840,8 @@ void main() {
       await tester.enterText(find.byType(TextField), 'a');
       await tester.pump(const Duration(milliseconds: 250));
       expect(listed(tester), ['Apple', 'Banana', 'Avocado']);
+      // The way to search the messages grows in above the rows once.
+      await tester.pump(Durations.short4);
       final searching = tops(tester);
 
       await tester.enterText(find.byType(TextField), 'av');
@@ -849,6 +851,7 @@ void main() {
 
       await tester.enterText(find.byType(TextField), '');
       await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(Durations.short3);
       await expectJump(tester, after: ['Apple', 'Banana', 'Avocado']);
       expect(tops(tester), before);
     });

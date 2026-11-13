@@ -60,9 +60,12 @@ import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/widgets/motion_presence.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfers_button.dart';
+import 'package:meteor/widgets/veil_transition.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
@@ -92,6 +95,7 @@ class RoomListPage extends StatefulWidget {
 }
 
 class _RoomListPageState extends State<RoomListPage>
+    with SingleTickerProviderStateMixin
     implements MatrixLinkHandler {
   static const int _leftPaneFlex = 32;
   static const int _rightPaneFlex = 68;
@@ -251,7 +255,18 @@ class _RoomListPageState extends State<RoomListPage>
   final GlobalKey<NavigatorState> _detailNavigatorKey = GlobalKey();
   bool _detailPaneHandlesBack = false;
   bool _isLoading = true;
-  _RoomListSection _section = _RoomListSection.chats;
+  _RoomListSection _shownSection = _RoomListSection.chats;
+
+  /// Brings in the section switched to as Material's top level destinations
+  /// do, fading it through from the ground instead of sliding.
+  late final AnimationController _sectionFade = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  late final CurvedAnimation _sectionShown = CurvedAnimation(
+    parent: _sectionFade,
+    curve: Motion.enter,
+  );
   var _callsShown = false;
   NotificationCoordinator? _notificationCoordinator;
 
@@ -354,6 +369,26 @@ class _RoomListPageState extends State<RoomListPage>
     _notificationCoordinator = NotificationCoordinatorScope.of(context);
     _notificationCoordinator?.setActiveRoom(_selectedRoomId);
     _followBreakpoint(MediaQuery.widthOf(context) >= kTwoPaneBreakpoint);
+    if (Motion.of(context).isReduced) {
+      _sectionFade.value = 1;
+    }
+  }
+
+  _RoomListSection get _section => _shownSection;
+
+  set _section(_RoomListSection section) {
+    if (section == _shownSection) {
+      return;
+    }
+    _shownSection = section;
+    final duration = Motion.of(context).short4;
+    if (duration == Duration.zero) {
+      _sectionFade.value = 1;
+    } else {
+      _sectionFade
+        ..duration = duration
+        ..forward(from: 0);
+    }
   }
 
   /// Collapsing to a single pane keeps the selected room on screen instead
@@ -439,6 +474,8 @@ class _RoomListPageState extends State<RoomListPage>
 
   @override
   void dispose() {
+    _sectionShown.dispose();
+    _sectionFade.dispose();
     _rowMotionLifecycle.dispose();
     _callPlacement?.detach(_callScreenNavigator);
     _tagWrites.cancelAll();
@@ -726,46 +763,59 @@ class _RoomListPageState extends State<RoomListPage>
     final colorScheme = Theme.of(context).colorScheme;
     final l10n = context.l10n;
     final isChats = _section == _RoomListSection.chats;
+    final motion = Motion.of(context);
 
     return Scaffold(
       appBar: isChats
-          ? AppBar(
-              title: const SyncStatusTitle(),
-              backgroundColor: colorScheme.surface,
-              surfaceTintColor: Colors.transparent,
-              scrolledUnderElevation: 0,
-              actions: [
-                const TransfersButton(),
-                IconButton(
-                  tooltip: l10n.globalSearchTitle,
-                  icon: const Icon(Icons.manage_search),
-                  onPressed: () => unawaited(_openGlobalSearch('')),
-                ),
-                IconButton(
-                  tooltip: l10n.settingsTitle,
-                  icon: const Icon(Icons.settings),
-                  onPressed: _openSettings,
-                ),
-                AccountSwitcherButton(onManageAccount: _openSettings),
-                const SizedBox(width: 4),
-              ],
+          ? _fadingInWithSection(
+              AppBar(
+                title: const SyncStatusTitle(),
+                backgroundColor: colorScheme.surface,
+                surfaceTintColor: Colors.transparent,
+                scrolledUnderElevation: 0,
+                actions: [
+                  const TransfersButton(),
+                  IconButton(
+                    tooltip: l10n.globalSearchTitle,
+                    icon: const Icon(Icons.manage_search),
+                    onPressed: () => unawaited(_openGlobalSearch('')),
+                  ),
+                  IconButton(
+                    tooltip: l10n.settingsTitle,
+                    icon: const Icon(Icons.settings),
+                    onPressed: _openSettings,
+                  ),
+                  AccountSwitcherButton(onManageAccount: _openSettings),
+                  const SizedBox(width: 4),
+                ],
+              ),
             )
           : null,
-      body: Column(
-        children: [
-          // The spaces section has no app bar to sit under.
-          if (isChats) const VoicePlaybackBar(),
-          Expanded(child: _buildSinglePaneSections(hasRail: hasRail)),
-        ],
+      body: VeilTransition(
+        shown: _sectionShown,
+        color: colorScheme.surface,
+        child: Column(
+          children: [
+            // The spaces section has no app bar to sit under.
+            if (isChats) const VoicePlaybackBar(),
+            Expanded(child: _buildSinglePaneSections(hasRail: hasRail)),
+          ],
+        ),
       ),
-      floatingActionButton: isChats && !hasRail
-          ? FloatingActionButton.extended(
-              heroTag: null,
-              onPressed: _openNewChatSheet,
-              icon: const Icon(Icons.add),
-              label: Text(l10n.roomListNewChat),
-            )
-          : null,
+      floatingActionButton: hasRail
+          ? null
+          : MotionPresence(
+              enter: motion.short3,
+              exit: motion.short2,
+              child: isChats
+                  ? FloatingActionButton.extended(
+                      heroTag: null,
+                      onPressed: _openNewChatSheet,
+                      icon: const Icon(Icons.add),
+                      label: Text(l10n.roomListNewChat),
+                    )
+                  : null,
+            ),
       bottomNavigationBar: hasRail
           ? const CallMiniBarSlot(bottomSafeArea: true)
           : _withCallMiniBar(
@@ -802,6 +852,16 @@ class _RoomListPageState extends State<RoomListPage>
             ),
     );
   }
+
+  /// An app bar that comes with a section comes in with it.
+  PreferredSizeWidget _fadingInWithSection(AppBar appBar) => PreferredSize(
+    preferredSize: appBar.preferredSize,
+    child: VeilTransition(
+      shown: _sectionShown,
+      color: appBar.backgroundColor!,
+      child: appBar,
+    ),
+  );
 
   /// The bar of a minimized call floats above the navigation bar.
   Widget _withCallMiniBar(Widget navigationBar) => Column(
@@ -978,38 +1038,42 @@ class _RoomListPageState extends State<RoomListPage>
               child: Column(
                 children: [
                   Expanded(
-                    child: IndexedStack(
-                      index: _section.index,
-                      children: [
-                        Column(
-                          children: [
-                            // Lines the title up with the chat header inside the
-                            // inset detail pane.
-                            const SizedBox(height: 8),
-                            FocusTraversalGroup(
-                              child: _RoomListHeader(
-                                onSearchAllMessages: () =>
-                                    unawaited(_openGlobalSearch('')),
-                                onOpenSettings: _openSettings,
+                    child: VeilTransition(
+                      shown: _sectionShown,
+                      color: colorScheme.surfaceContainer,
+                      child: IndexedStack(
+                        index: _section.index,
+                        children: [
+                          Column(
+                            children: [
+                              // Lines the title up with the chat header inside the
+                              // inset detail pane.
+                              const SizedBox(height: 8),
+                              FocusTraversalGroup(
+                                child: _RoomListHeader(
+                                  onSearchAllMessages: () =>
+                                      unawaited(_openGlobalSearch('')),
+                                  onOpenSettings: _openSettings,
+                                ),
                               ),
-                            ),
-                            if (_selectedRoom == null)
-                              const VoicePlaybackBar(inset: true),
-                            RoomSearchBar(
-                              controller: _searchController,
-                              action: _buildNewChatButton(),
-                            ),
-                            FocusTraversalGroup(child: _buildFilterBar()),
-                            Expanded(
-                              child: FocusTraversalGroup(
-                                child: _buildRoomListBody(isTwoPane: true),
+                              if (_selectedRoom == null)
+                                const VoicePlaybackBar(inset: true),
+                              RoomSearchBar(
+                                controller: _searchController,
+                                action: _buildNewChatButton(),
                               ),
-                            ),
-                          ],
-                        ),
-                        _buildSpacesPane(isTwoPane: true, hasRail: true),
-                        _buildCallsPane(isTwoPane: true, hasRail: true),
-                      ],
+                              FocusTraversalGroup(child: _buildFilterBar()),
+                              Expanded(
+                                child: FocusTraversalGroup(
+                                  child: _buildRoomListBody(isTwoPane: true),
+                                ),
+                              ),
+                            ],
+                          ),
+                          _buildSpacesPane(isTwoPane: true, hasRail: true),
+                          _buildCallsPane(isTwoPane: true, hasRail: true),
+                        ],
+                      ),
                     ),
                   ),
                   const CallMiniBarSlot(
@@ -1127,14 +1191,18 @@ class _RoomListPageState extends State<RoomListPage>
       child: _buildRoomListContent(isTwoPane: isTwoPane),
     );
     final query = _searchQuery.trim();
-    if (query.isEmpty || _isLoading) {
-      return content;
-    }
     return Column(
       children: [
-        _SearchMessagesEntry(
-          query: query,
-          onTap: () => unawaited(_openGlobalSearch(query)),
+        // Grows in with the first letter typed rather than pushing the
+        // rooms down at once; later letters only change its text.
+        MotionReveal(
+          pace: RevealPace.strip,
+          child: query.isEmpty || _isLoading
+              ? null
+              : _SearchMessagesEntry(
+                  query: query,
+                  onTap: () => unawaited(_openGlobalSearch(query)),
+                ),
         ),
         Expanded(child: content),
       ],
