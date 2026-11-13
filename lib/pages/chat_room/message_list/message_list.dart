@@ -2046,6 +2046,7 @@ Widget messageListForTesting({
   required ValueChanged<String> onOpenThread,
   String? unreadDividerMessageId,
   List<String> typingUsers = const [],
+  double chatFontScale = 1,
 }) {
   return MessageList(
     unreadDividerMessageId: unreadDividerMessageId,
@@ -2067,7 +2068,7 @@ Widget messageListForTesting({
       roomId: '!room:localhost',
       threadRootEventId: null,
       focusedEventId: null,
-      chatFontScale: 1,
+      chatFontScale: chatFontScale,
       timelineGeneration: 0,
       interactionRevision: 0,
       selection: selection,

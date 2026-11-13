@@ -5,11 +5,10 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
-import 'package:meteor/pages/room_list/room_tile.dart'
-    show formatRoomListTimestamp;
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/content_width.dart';
+import 'package:meteor/widgets/relative_timestamp.dart';
 import 'package:meteor/widgets/inline_error.dart';
 
 /// Lists a room's pending requests to join for the members who may answer
@@ -175,7 +174,7 @@ class KnockRequestTile extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(left: 8),
                   child: Text(
-                    formatRoomListTimestamp(timestamp, _today(), l10n),
+                    formatRelativeTimestamp(timestamp, _today(), l10n),
                     style: textTheme.labelSmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                     ),

@@ -1,9 +1,7 @@
-import 'dart:async';
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -18,6 +16,7 @@ import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
+import 'package:meteor/widgets/relative_timestamp.dart';
 
 /// Shape shared by a room tile's selected background and its hover, focus
 /// and splash ink.
@@ -1060,12 +1059,7 @@ class _Trailing extends StatelessWidget {
   }
 }
 
-/// Compact, context-aware timestamp for the last message: clock time for
-/// today, "Yesterday", the weekday within the past week, `M/d` within the
-/// current year, and a full date beyond that.
-///
-/// Rebuilds when the calendar day changes so a tile left on screen across
-/// midnight does not keep showing a bare clock time for yesterday's message.
+/// The time of the last message, relative to today.
 class _TimeText extends StatelessWidget {
   final DateTime timestamp;
 
@@ -1073,59 +1067,10 @@ class _TimeText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<DateTime>(
-      valueListenable: _CurrentDay.instance,
-      builder: (context, today, _) => Text(
-        formatRoomListTimestamp(timestamp, today, context.l10n),
-        style: Theme.of(context).textTheme.labelSmall
-            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-      ),
+    return RelativeTimestamp(
+      timestamp: timestamp,
+      style: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
   }
-}
-
-/// Notifies listeners with the current calendar date whenever the day rolls
-/// over, so date-relative labels stay accurate without per-tile timers.
-class _CurrentDay extends ValueNotifier<DateTime> {
-  static final instance = _CurrentDay._();
-
-  Timer? _timer;
-
-  _CurrentDay._() : super(_startOfDay(DateTime.now())) {
-    _scheduleNextRollover();
-  }
-
-  void _scheduleNextRollover() {
-    final now = DateTime.now();
-    final nextMidnight = _startOfDay(now).add(const Duration(days: 1));
-    _timer?.cancel();
-    _timer = Timer(
-      nextMidnight.difference(now) + const Duration(seconds: 1),
-      () {
-        value = _startOfDay(DateTime.now());
-        _scheduleNextRollover();
-      },
-    );
-  }
-
-  static DateTime _startOfDay(DateTime time) =>
-      DateTime(time.year, time.month, time.day);
-}
-
-/// Formats [timestamp] relative to [today] (a date at local midnight).
-String formatRoomListTimestamp(
-  DateTime timestamp,
-  DateTime today,
-  AppLocalizations l10n,
-) {
-  final local = timestamp.toLocal();
-  final day = DateTime(local.year, local.month, local.day);
-  final daysAgo = today.difference(day).inDays;
-  final locale = l10n.localeName;
-
-  if (daysAgo <= 0) return DateFormat.Hm(locale).format(local);
-  if (daysAgo == 1) return l10n.yesterday;
-  if (daysAgo < 7) return DateFormat.E(locale).format(local);
-  if (local.year == today.year) return DateFormat.Md(locale).format(local);
-  return DateFormat.yMd(locale).format(local);
 }

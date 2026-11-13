@@ -44,6 +44,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/min_tap_target.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
+import 'package:meteor/widgets/relative_timestamp.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor_files/meteor_files.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
@@ -860,11 +861,11 @@ class MessageBubble extends StatelessWidget {
                     eventId != null)
                   Padding(
                     padding: const EdgeInsets.only(
-                      top: ThreadSummaryCard.topGap,
+                      top: ThreadSummaryPill.topGap,
                     ),
                     child: ConstrainedBox(
                       constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-                      child: ThreadSummaryCard(
+                      child: ThreadSummaryPill(
                         roomId: roomId,
                         rootEventId: eventId,
                         summary: threadSummary,

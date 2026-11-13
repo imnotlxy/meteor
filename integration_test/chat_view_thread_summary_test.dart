@@ -23,14 +23,13 @@ void main() {
     final app = await scenario.launchApp(signedInAs: me);
     await app.tap(find.text('Workshop'));
     await app.waitFor(_inChat('2 replies'));
-    await app.waitFor(_inChat('Or the long one'));
 
     await friend.sendText(room, 'Both fit in the bag', inThread: root);
     await app.waitFor(_inChat('3 replies'));
-    await app.waitFor(_inChat('Both fit in the bag'));
     await app.shot('thread-summary');
 
     await app.tap(_inChat('3 replies'));
     await app.waitFor(_inChat('The wide one'));
+    await app.waitFor(_inChat('Both fit in the bag'));
   });
 }

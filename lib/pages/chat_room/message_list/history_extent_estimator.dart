@@ -33,6 +33,7 @@ class _HistoryExtentEstimator {
   late TextStyle _historyStyle;
   late TextStyle _timestampStyle;
   late TextStyle _daySeparatorStyle;
+  late double _threadSummaryExtent;
   double contentWidth = 0;
   double maxBubbleWidth = 0;
   int layoutFingerprint = 0;
@@ -109,6 +110,21 @@ class _HistoryExtentEstimator {
       chatFontScale,
     );
 
+    final threadCountStyle =
+        ThreadSummaryPill.countStyleOf(textTheme, chatFontScale) ??
+        const TextStyle();
+    _threadSummaryExtent =
+        ThreadSummaryPill.topGap +
+        ThreadSummaryPill.extentFor(
+          chatFontScale: chatFontScale,
+          countLineHeight: _estimateTextHeight(
+            '0',
+            threadCountStyle,
+            maxWidth: double.infinity,
+            maxLines: 1,
+          ),
+        );
+
     final textUnitsInputs = (
       locale,
       textScaler,
@@ -134,6 +150,7 @@ class _HistoryExtentEstimator {
       _measuredStyle(_historyStyle),
       _textUnitsInputs!.$3,
       _measuredStyle(_daySeparatorStyle),
+      _threadSummaryExtent,
     );
   }
 
@@ -390,9 +407,7 @@ class _HistoryExtentEstimator {
     final avatarHeight = showAvatar ? 30.0 : 0.0;
     final reactionsHeight = _reactionChipsHeight(message);
     final readReceiptHeight = hasReadReceipts ? _readReceiptExtent : 0.0;
-    final threadSummaryHeight = hasThreadSummary
-        ? ThreadSummaryCard.topGap + ThreadSummaryCard.height
-        : 0.0;
+    final threadSummaryHeight = hasThreadSummary ? _threadSummaryExtent : 0.0;
     final contentHeight =
         senderHeight +
         bubbleHeight +
@@ -600,6 +615,33 @@ class _MessageTextUnits {
     required this.paragraphUnits,
     required this.footerWidth,
   });
+}
+
+/// Estimates how much taller the thread summary makes the row of [message].
+@visibleForTesting
+double estimateThreadSummaryExtentForTesting(
+  BuildContext context,
+  ChatMessage message, {
+  required double maxBubbleWidth,
+  double chatFontScale = 1,
+}) {
+  final estimator = _HistoryExtentEstimator()
+    ..updateContext(
+      context: context,
+      contentWidth: maxBubbleWidth,
+      maxBubbleWidth: maxBubbleWidth,
+      chatFontScale: chatFontScale,
+    );
+  double extent({required bool hasThreadSummary}) =>
+      estimator.messageBubbleExtent(
+        roomId: '!room:localhost',
+        message: message,
+        showSenderName: true,
+        showAvatar: true,
+        hasReadReceipts: false,
+        hasThreadSummary: hasThreadSummary,
+      );
+  return extent(hasThreadSummary: true) - extent(hasThreadSummary: false);
 }
 
 /// Estimates the height of the typing row for [typingUsers] in a history

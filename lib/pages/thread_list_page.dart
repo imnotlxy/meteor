@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_thread.dart';
-import 'package:meteor/pages/room_list/room_tile.dart';
+import 'package:meteor/widgets/relative_timestamp.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -248,7 +248,7 @@ class _ThreadListTile extends StatelessWidget {
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        formatRoomListTimestamp(
+                        formatRelativeTimestamp(
                           thread.latestActivity,
                           today,
                           context.l10n,
