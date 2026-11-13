@@ -10,6 +10,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
@@ -78,6 +79,7 @@ List<ChatMessage> _timelineMessages() => [
 Future<void> _openRoom(
   WidgetTester tester, {
   Map<String, Object?> responses = const {},
+  bool reducedMotion = false,
 }) async {
   MeteorNative.instanceForTesting = FakeNative(
     responses: {...chatRoomResponses, ...responses},
@@ -93,6 +95,11 @@ Future<void> _openRoom(
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducedMotion),
+          child: child!,
+        ),
         home: ChatRoomPage(
           roomId: _roomId,
           roomName: 'Room',
@@ -196,6 +203,72 @@ void main() {
       findsNothing,
     );
     expect(find.widgetWithText(FilledButton, 'Send'), findsOne);
+  });
+
+  group('the report beside the composer', () {
+    const damaged = 'The copied image is damaged or in an unsupported format';
+
+    double reportHeight(WidgetTester tester) => tester
+        .getSize(
+          find.ancestor(
+            of: find.text(damaged),
+            matching: find.byType(MotionReveal),
+          ),
+        )
+        .height;
+
+    /// Pastes the damaged image and lets the report come, without letting
+    /// time pass.
+    Future<void> pasteDamaged(WidgetTester tester) async {
+      await _pressPaste(tester);
+      for (
+        var frame = 0;
+        frame < 10 && find.text(damaged).evaluate().isEmpty;
+        frame++
+      ) {
+        await tester.pump();
+      }
+      expect(find.text(damaged), findsOne);
+    }
+
+    testWidgets('opens over a short step and folds away a step sooner', (
+      tester,
+    ) async {
+      clipboard([const ClipboardImageFailure(ClipboardImageError.undecodable)]);
+      await _openRoom(tester);
+
+      await pasteDamaged(tester);
+      expect(reportHeight(tester), 0);
+      await tester.pump(Durations.short4 ~/ 2);
+      final opening = reportHeight(tester);
+      expect(opening, greaterThan(0));
+      await tester.pump(Durations.short4);
+      final open = reportHeight(tester);
+      expect(open, greaterThan(opening));
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump();
+      await tester.pump(Durations.short3 ~/ 2);
+      expect(reportHeight(tester), inExclusiveRange(0, open));
+      expect(find.text(damaged).hitTestable(), findsNothing);
+      await tester.pump(Durations.short3);
+      expect(find.text(damaged), findsNothing);
+    });
+
+    testWidgets('comes and goes at once under reduced motion', (tester) async {
+      clipboard([const ClipboardImageFailure(ClipboardImageError.undecodable)]);
+      await _openRoom(tester, reducedMotion: true);
+
+      await pasteDamaged(tester);
+      expect(reportHeight(tester), greaterThan(0));
+      final open = reportHeight(tester);
+      await tester.pumpAndSettle();
+      expect(reportHeight(tester), open);
+
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pump();
+      expect(find.text(damaged), findsNothing);
+    });
   });
 
   testWidgets('a copied web link pastes as text', (tester) async {

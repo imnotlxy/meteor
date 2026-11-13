@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
+import '../support/animation_controller_watch.dart';
+
 const _bannerKey = Key('banner');
 
 Widget _host({
@@ -117,6 +119,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(_height(tester), 40);
     expect(find.byKey(_bannerKey), findsOneWidget);
+  });
+
+  testWidgets('holds an animation only while it opens or closes', (
+    tester,
+  ) async {
+    final controllers = AnimationControllerWatch();
+    addTearDown(controllers.dispose);
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pumpWidget(_host(isShown: false));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(controllers.undisposed, hasLength(1));
+    await tester.pumpAndSettle();
+    expect(controllers.undisposed, isEmpty);
+
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(controllers.undisposed, hasLength(1));
+    await tester.pumpAndSettle();
+    expect(controllers.undisposed, isEmpty);
+    expect(_opacity(tester), 1);
+    expect(_height(tester), 40);
   });
 
   testWidgets('a strip is a step faster than a banner', (tester) async {

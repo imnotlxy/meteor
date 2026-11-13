@@ -55,9 +55,11 @@ class MotionReveal extends StatefulWidget {
 }
 
 class _MotionRevealState extends State<MotionReveal>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final CurvedAnimation _extent;
+    with TickerProviderStateMixin {
+  /// Only there while it opens or closes: a reveal that rests holds no
+  /// controller and no ticker.
+  AnimationController? _controller;
+  CurvedAnimation? _extent;
 
   /// The child on screen, which stays while it leaves.
   Widget? _shown;
@@ -68,84 +70,87 @@ class _MotionRevealState extends State<MotionReveal>
   void initState() {
     super.initState();
     _shown = widget.child;
-    _controller = AnimationController(
-      vsync: this,
-      value: _shown == null ? 0 : 1,
-    )..addStatusListener(_onStatusChanged);
-    _extent = CurvedAnimation(
-      parent: _controller,
-      curve: widget.pace.enterCurve,
-      reverseCurve: widget.pace.exitCurve.flipped,
-    );
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (Motion.of(context).isReduced && _controller.isAnimating) {
-      _endTransition();
-    }
-  }
-
-  /// Puts the child where it was going, for when motion is reduced while it
-  /// is on its way.
-  void _endTransition() {
-    if (_isLeaving) {
-      _shown = null;
-      _controller.value = 0;
-    } else {
-      _controller.value = 1;
+    if (Motion.of(context).isReduced && _controller != null) {
+      _settle();
     }
   }
 
   @override
   void didUpdateWidget(MotionReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pace != widget.pace) {
-      _extent
-        ..curve = widget.pace.enterCurve
-        ..reverseCurve = widget.pace.exitCurve.flipped;
-    }
+    _extent
+      ?..curve = widget.pace.enterCurve
+      ..reverseCurve = widget.pace.exitCurve.flipped;
     final child = widget.child;
     if (child != null) {
       _shown = child;
       if (oldWidget.child == null) {
-        _open();
+        _animateTo(1, widget.pace._enter(Motion.of(context)));
       }
     } else if (oldWidget.child != null) {
-      _close();
+      _animateTo(0, widget.pace._exit(Motion.of(context)));
     }
   }
 
-  void _open() {
-    final enter = widget.pace._enter(Motion.of(context));
-    if (enter == Duration.zero) {
-      _controller.value = 1;
+  void _animateTo(double target, Duration duration) {
+    if (duration == Duration.zero) {
+      _settle();
+      return;
+    }
+    // Turning around halfway takes the rest of the way, not a new start.
+    final controller = _controller ?? _startFrom(1 - target);
+    if (target == 1) {
+      controller.animateTo(1, duration: duration);
     } else {
-      _controller.animateTo(1, duration: enter);
+      controller.animateBack(0, duration: duration);
     }
   }
 
-  void _close() {
-    final exit = widget.pace._exit(Motion.of(context));
-    if (exit == Duration.zero) {
+  AnimationController _startFrom(double value) {
+    final controller = AnimationController(
+      debugLabel: 'MotionReveal',
+      vsync: this,
+      value: value,
+    )..addStatusListener(_onStatusChanged);
+    _extent = CurvedAnimation(
+      parent: controller,
+      curve: widget.pace.enterCurve,
+      reverseCurve: widget.pace.exitCurve.flipped,
+    );
+    return _controller = controller;
+  }
+
+  /// Puts the child where it is going, for when there is no time to get
+  /// there.
+  void _settle() {
+    if (widget.child == null) {
       _shown = null;
-      _controller.value = 0;
-    } else {
-      _controller.animateBack(0, duration: exit);
     }
+    _release();
   }
 
   void _onStatusChanged(AnimationStatus status) {
-    if (status.isDismissed && _isLeaving) {
-      setState(() => _shown = null);
+    if (status.isAnimating) {
+      return;
     }
+    setState(_settle);
+  }
+
+  void _release() {
+    _extent?.dispose();
+    _controller?.dispose();
+    _extent = null;
+    _controller = null;
   }
 
   @override
   void dispose() {
-    _extent.dispose();
-    _controller.dispose();
+    _release();
     super.dispose();
   }
 
@@ -155,11 +160,12 @@ class _MotionRevealState extends State<MotionReveal>
     if (shown == null) {
       return const SizedBox.shrink();
     }
+    final extent = _extent ?? kAlwaysCompleteAnimation;
     return _RevealExtent(
-      extent: _extent,
+      extent: extent,
       alignment: widget.alignment,
       child: FadeTransition(
-        opacity: _extent,
+        opacity: extent,
         // What leaves is gone for everyone but the eye: its callbacks belong
         // to a state that is no more, so neither a pointer nor the keyboard
         // nor a screen reader reaches it, and the focus it held is given up.

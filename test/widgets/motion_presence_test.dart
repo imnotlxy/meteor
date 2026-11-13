@@ -273,4 +273,55 @@ void main() {
       const Size(40, 20),
     );
   });
+
+  testWidgets('what is given a hidden offset rises into place as it fades '
+      'in, and only paints there', (tester) async {
+    Widget host({required bool isShown}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: MotionPresence(
+          enter: _enter,
+          exit: _exit,
+          hiddenScale: 1,
+          hiddenOffset: const Offset(0, 8),
+          child: isShown
+              ? const SizedBox(key: _childKey, width: 40, height: 20)
+              : null,
+        ),
+      ),
+    );
+    // The outermost transform: the scale is inside it.
+    double shift() => tester
+        .widget<Transform>(
+          find
+              .ancestor(
+                of: find.byKey(_childKey),
+                matching: find.descendant(
+                  of: find.byType(MotionPresence),
+                  matching: find.byType(Transform),
+                ),
+              )
+              .last,
+        )
+        .transform
+        .getTranslation()
+        .y;
+    await tester.pumpWidget(host(isShown: false));
+
+    await tester.pumpWidget(host(isShown: true));
+    expect(shift(), 8);
+    expect(_opacity(tester), 0);
+    await tester.pump(_enter ~/ 4);
+    final opacity = _opacity(tester);
+    expect(opacity, inExclusiveRange(0.3, 1));
+    expect(shift(), closeTo(8 * (1 - opacity), 1e-9));
+    expect(shift(), greaterThan(1));
+    expect(_scale(tester), 1);
+    expect(tester.getTopLeft(find.byType(MotionPresence)), Offset.zero);
+
+    await tester.pump(_enter);
+    expect(shift(), 0);
+    expect(_rests(tester), isTrue);
+  });
 }

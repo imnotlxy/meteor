@@ -36,7 +36,9 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
+import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/motion_switcher.dart';
 
 part 'compose_voice_recording.dart';
 
@@ -114,6 +116,53 @@ class ComposeBar extends StatelessWidget {
     this.onResumePendingEdit,
   });
 
+  /// The suggestions for what is typed at the cursor, if there are any.
+  Widget? _suggestionList() {
+    if (commands.isShown) {
+      return _ComposerSuggestionList(
+        suggestions: commands.suggestions,
+        highlightedIndex: commands.highlightedIndex,
+        itemBuilder: (context, command, isHighlighted) =>
+            _CommandSuggestionItem(
+              command: command,
+              isHighlighted: isHighlighted,
+              onTap: () => onSelectCommand(command),
+            ),
+      );
+    }
+    if (emoji.isShown) {
+      return _ComposerSuggestionList(
+        suggestions: emoji.suggestions,
+        highlightedIndex: emoji.highlightedIndex,
+        itemBuilder: (context, suggestion, isHighlighted) =>
+            _EmojiSuggestionItem(
+              suggestion: suggestion,
+              isHighlighted: isHighlighted,
+              onTap: () => onSelectEmoji(suggestion),
+            ),
+      );
+    }
+    if (mentions.isShown) {
+      return _ComposerSuggestionList(
+        suggestions: mentions.suggestions,
+        highlightedIndex: mentions.highlightedIndex,
+        itemBuilder: (context, suggestion, isHighlighted) =>
+            switch (suggestion) {
+              RoomMentionSuggestion() => _RoomMentionSuggestionItem(
+                isHighlighted: isHighlighted,
+                onTap: () => onSelectMention(suggestion),
+              ),
+              MemberMentionSuggestion(:final member) => _MentionSuggestionItem(
+                member: member,
+                isHighlighted: isHighlighted,
+                onTap: () => onSelectMention(suggestion),
+              ),
+            },
+      );
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -127,58 +176,35 @@ class ComposeBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (commands.isShown) ...[
-                _ComposerSuggestionList(
-                  completion: commands,
-                  itemBuilder: (context, command, isHighlighted) =>
-                      _CommandSuggestionItem(
-                        command: command,
-                        isHighlighted: isHighlighted,
-                        onTap: () => onSelectCommand(command),
-                      ),
-                ),
-                const SizedBox(height: 8),
-              ] else if (emoji.isShown) ...[
-                _ComposerSuggestionList(
-                  completion: emoji,
-                  itemBuilder: (context, suggestion, isHighlighted) =>
-                      _EmojiSuggestionItem(
-                        suggestion: suggestion,
-                        isHighlighted: isHighlighted,
-                        onTap: () => onSelectEmoji(suggestion),
-                      ),
-                ),
-                const SizedBox(height: 8),
-              ] else if (mentions.isShown) ...[
-                _ComposerSuggestionList(
-                  completion: mentions,
-                  itemBuilder: (context, suggestion, isHighlighted) =>
-                      switch (suggestion) {
-                        RoomMentionSuggestion() => _RoomMentionSuggestionItem(
-                          isHighlighted: isHighlighted,
-                          onTap: () => onSelectMention(suggestion),
-                        ),
-                        MemberMentionSuggestion(:final member) =>
-                          _MentionSuggestionItem(
-                            member: member,
-                            isHighlighted: isHighlighted,
-                            onTap: () => onSelectMention(suggestion),
-                          ),
-                      },
-                ),
-                const SizedBox(height: 8),
-              ],
-              if (attachmentFailure case final failure?) ...[
-                _AttachmentFailureBanner(
-                  failure: failure,
-                  onDismiss: onDismissAttachmentFailure,
-                ),
-                const SizedBox(height: 8),
-              ],
-              if (sendFailure case final failure?) ...[
-                Semantics(liveRegion: true, child: InlineError(failure)),
-                const SizedBox(height: 8),
-              ],
+              _ComposerSuggestions(suggestions: _suggestionList()),
+              MotionReveal(
+                pace: RevealPace.strip,
+                alignment: Alignment.bottomCenter,
+                child: switch (attachmentFailure) {
+                  final failure? => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: _AttachmentFailureBanner(
+                      failure: failure,
+                      onDismiss: onDismissAttachmentFailure,
+                    ),
+                  ),
+                  null => null,
+                },
+              ),
+              MotionReveal(
+                pace: RevealPace.strip,
+                alignment: Alignment.bottomCenter,
+                child: switch (sendFailure) {
+                  final failure? => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: InlineError(failure),
+                    ),
+                  ),
+                  null => null,
+                },
+              ),
               if (onResumePendingEdit case final onResume?
                   when editingMessage == null) ...[
                 _PendingEditBanner(onPressed: onResume),
@@ -356,7 +382,7 @@ class _ComposeModePreviewStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
-      child: AnimatedSwitcher(
+      child: MotionSwitcher(
         duration: Motion.of(context).short2,
         child: _ComposeModePreview(
           key: ValueKey((mode, message.id)),
@@ -815,10 +841,10 @@ class _ComposeInputField extends StatelessWidget {
             Expanded(
               // The other children of the row come and go around it.
               key: const ValueKey('composerContent'),
-              child: AnimatedSwitcher(
+              child: MotionSwitcher(
                 duration: Motion.of(context).short4,
-                switchInCurve: Motion.enter,
-                switchOutCurve: Motion.exit,
+                enterCurve: Motion.enter,
+                exitCurve: Motion.exit,
                 child: voice.isRecording
                     ? _RecordingVoicePanel(
                         key: ValueKey(('recording', voice.contentSwap)),
@@ -1274,25 +1300,39 @@ class _ComposeActionButton extends StatelessWidget {
             voice.pending != null ||
             voice.isLocked ||
             isEditingAttachment;
-        if (canSend || isEditing) {
-          return _SendMessageButton(
-            canSend: canSend,
-            isEditing: isEditing,
-            onSend: onSend,
-          );
-        }
-
-        return _VoiceRecordButton(
-          isHolding: voice.stage == VoiceRecordingStage.holding,
-          slide: voice.slide,
-          onStart: voice.onStart,
-          onFinish: voice.onFinish,
-          onLock: voice.onLock,
+        final isHolding = voice.stage == VoiceRecordingStage.holding;
+        // A press that holds a recording keeps its button whatever the text
+        // does meanwhile.
+        final showsSend = !isHolding && (canSend || isEditing);
+        return MotionSwitcher(
+          duration: Motion.of(context).short3,
+          hiddenScale: _hiddenScale,
+          child: showsSend
+              ? _SendMessageButton(
+                  key: const ValueKey(_ComposeAction.send),
+                  canSend: canSend,
+                  isEditing: isEditing,
+                  onSend: onSend,
+                )
+              : _VoiceRecordButton(
+                  key: const ValueKey(_ComposeAction.record),
+                  isHolding: isHolding,
+                  slide: voice.slide,
+                  onStart: voice.onStart,
+                  onFinish: voice.onFinish,
+                  onLock: voice.onLock,
+                ),
         );
       },
     );
   }
+
+  /// How large the send and the record button are, relative to their size,
+  /// while one gives way to the other.
+  static const double _hiddenScale = 0.7;
 }
+
+enum _ComposeAction { send, record }
 
 class _SendMessageButton extends StatelessWidget {
   final bool canSend;
@@ -1300,6 +1340,7 @@ class _SendMessageButton extends StatelessWidget {
   final VoidCallback onSend;
 
   const _SendMessageButton({
+    super.key,
     required this.canSend,
     required this.isEditing,
     required this.onSend,
@@ -1309,23 +1350,28 @@ class _SendMessageButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
 
+    // Whether it can send shows in its fill, which fades between the two.
     return Padding(
       padding: const EdgeInsets.only(right: 2),
-      child: IconButton(
-        onPressed: canSend ? onSend : null,
-        icon: Icon(
-          isEditing ? Icons.check_rounded : Icons.arrow_upward_rounded,
-        ),
-        tooltip: isEditing
-            ? context.l10n.composeSaveEdit
-            : context.l10n.composeSendMessage,
-        style: IconButton.styleFrom(
-          backgroundColor: canSend ? colorScheme.primary : Colors.transparent,
-          foregroundColor: canSend
-              ? colorScheme.onPrimary
-              : colorScheme.onSurfaceVariant,
-          disabledForegroundColor: colorScheme.onSurfaceVariant,
-          minimumSize: const Size(40, 40),
+      child: MotionSwitcher(
+        duration: Motion.of(context).short3,
+        child: IconButton(
+          key: ValueKey((canSend, isEditing)),
+          onPressed: canSend ? onSend : null,
+          icon: Icon(
+            isEditing ? Icons.check_rounded : Icons.arrow_upward_rounded,
+          ),
+          tooltip: isEditing
+              ? context.l10n.composeSaveEdit
+              : context.l10n.composeSendMessage,
+          style: IconButton.styleFrom(
+            backgroundColor: canSend ? colorScheme.primary : Colors.transparent,
+            foregroundColor: canSend
+                ? colorScheme.onPrimary
+                : colorScheme.onSurfaceVariant,
+            disabledForegroundColor: colorScheme.onSurfaceVariant,
+            minimumSize: const Size(40, 40),
+          ),
         ),
       ),
     );
@@ -1334,18 +1380,62 @@ class _SendMessageButton extends StatelessWidget {
 
 enum _AttachmentAction { media, camera, takePhoto, recordVideo, file, poll }
 
+/// Where the suggestions for what is typed at the cursor appear: they rise
+/// into place as they fade in, and the room they take follows them in the
+/// shortest step as typing narrows them down, so that it keeps up with every
+/// key.
+class _ComposerSuggestions extends StatelessWidget {
+  /// How far below its place the list starts to rise.
+  static const double rise = 8;
+
+  final Widget? suggestions;
+
+  const _ComposerSuggestions({required this.suggestions});
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = Motion.of(context);
+    final suggestions = this.suggestions;
+    return MotionAnimatedSize(
+      duration: motion.short2,
+      alignment: Alignment.bottomCenter,
+      child: SizedBox(
+        width: double.infinity,
+        child: MotionPresence(
+          enter: motion.short3,
+          exit: motion.short2,
+          hiddenScale: 1,
+          hiddenOffset: const Offset(0, rise),
+          child: suggestions == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: suggestions,
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The suggestions of a [ComposerCompletion] for what is being typed at the
 /// cursor, such as the room members of an @mention, the emoji of a
 /// `:shortcode` or the slash commands. The highlighted one is what Enter or
 /// Tab picks; it is only marked while the keyboard is in use, so touch input
 /// looks as it always did.
+///
+/// It shows what the completion held when it was made rather than what the
+/// completion holds by now, so that a list on its way out keeps showing what
+/// it showed.
 class _ComposerSuggestionList<S> extends StatefulWidget {
-  final ComposerCompletion<Object, S> completion;
+  final List<S> suggestions;
+  final int highlightedIndex;
   final Widget Function(BuildContext context, S suggestion, bool isHighlighted)
   itemBuilder;
 
   const _ComposerSuggestionList({
-    required this.completion,
+    required this.suggestions,
+    required this.highlightedIndex,
     required this.itemBuilder,
   });
 
@@ -1358,23 +1448,17 @@ class _ComposerSuggestionListState<S>
     extends State<_ComposerSuggestionList<S>> {
   final GlobalKey _highlightedItemKey = GlobalKey();
 
-  /// The completion is changed in place, so the highlight it had at the
-  /// previous build is remembered here.
-  late int _shownHighlight;
-
   @override
   void initState() {
     super.initState();
-    _shownHighlight = widget.completion.highlightedIndex;
     FocusManager.instance.addHighlightModeListener(_onHighlightModeChanged);
   }
 
   @override
   void didUpdateWidget(_ComposerSuggestionList<S> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final previous = _shownHighlight;
-    final current = widget.completion.highlightedIndex;
-    _shownHighlight = current;
+    final previous = oldWidget.highlightedIndex;
+    final current = widget.highlightedIndex;
     if (current != previous) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _revealHighlightedItem(movedDown: current > previous),
@@ -1408,8 +1492,8 @@ class _ComposerSuggestionListState<S>
     final colorScheme = Theme.of(context).colorScheme;
     final showsHighlight =
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-    final suggestions = widget.completion.suggestions;
-    final highlightedIndex = widget.completion.highlightedIndex;
+    final suggestions = widget.suggestions;
+    final highlightedIndex = widget.highlightedIndex;
     return Semantics(
       container: true,
       liveRegion: true,

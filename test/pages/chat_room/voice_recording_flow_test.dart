@@ -355,6 +355,52 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('letting go while the locked recording swaps the record button '
+      'for the send button changes nothing', (tester) async {
+    final recorder = _FakeRecorder(tester);
+    await _openRoom(tester);
+
+    final finger = await tester.startGesture(tester.getCenter(_micButton));
+    await recorder.startRecorder();
+    await finger.moveBy(const Offset(0, -80));
+    await tester.pump();
+    await tester.pump(Durations.short3 ~/ 2);
+    expect(_sendButton, findsOneWidget);
+    expect(_micButton, findsOneWidget, reason: 'it is still on its way out');
+
+    await finger.up();
+    await _settleComposer(tester);
+
+    expect(recorder.calls, ['start']);
+    expect(_micButton, findsNothing);
+    expect(_sendButton, findsOneWidget);
+    expect(_cancelButton, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a press that holds a recording keeps its button whatever the '
+      'text does meanwhile, and ends on it', (tester) async {
+    final recorder = _FakeRecorder(tester);
+    await _openRoom(tester);
+    final text = tester.widget<TextField>(_composer).controller!;
+
+    final finger = await tester.startGesture(tester.getCenter(_micButton));
+    await recorder.startRecorder();
+    text.text = 'typed meanwhile';
+    await tester.pump();
+    await tester.pump(Durations.short3);
+    expect(_sendButton, findsNothing);
+    expect(find.text('Slide to cancel'), findsOneWidget);
+
+    await recorder.talk();
+    await finger.up();
+    await recorder.answerIsolates();
+
+    expect(recorder.calls, ['start', 'stop']);
+    expect(_clearButton, findsOneWidget);
+  });
+
   testWidgets('sliding left and letting go throws the recording away', (
     tester,
   ) async {

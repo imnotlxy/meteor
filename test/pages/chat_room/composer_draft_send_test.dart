@@ -11,6 +11,7 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
@@ -325,18 +326,62 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
     expect(failure, findsOneWidget);
 
+    /// Lets the failure fold away, which it does over a short step.
+    Future<void> foldAway() async {
+      await tester.pump(Durations.short3);
+      await tester.pump(const Duration(milliseconds: 1));
+    }
+
     await tester.enterText(_composer, 'first, corrected');
     await tester.pump();
+    await foldAway();
     expect(failure, findsNothing);
 
     await failToSend();
     expect(failure, findsOneWidget);
 
     await _submit(tester);
+    await foldAway();
     expect(failure, findsNothing);
     native.sendCalls.last.complete();
     await tester.pumpAndSettle();
     expect(failure, findsOneWidget);
+  });
+
+  testWidgets('the reason a message could not be queued opens over a short '
+      'step and folds away a step sooner, as the reply strip does', (
+    tester,
+  ) async {
+    final native = _FakeNative();
+    await _openRoom(tester, native);
+    final failure = find.textContaining('Failed to send message');
+    double reasonHeight() => tester
+        .getSize(
+          find.ancestor(of: failure, matching: find.byType(MotionReveal)),
+        )
+        .height;
+
+    await tester.enterText(_composer, 'first');
+    await tester.pump();
+    await _submit(tester);
+    native.sendCalls.last.complete();
+    for (var frame = 0; frame < 10 && failure.evaluate().isEmpty; frame++) {
+      await tester.pump();
+    }
+    expect(reasonHeight(), 0);
+    await tester.pump(Durations.short4 ~/ 2);
+    final opening = reasonHeight();
+    expect(opening, greaterThan(0));
+    await tester.pump(Durations.short4);
+    final open = reasonHeight();
+    expect(open, greaterThan(opening));
+
+    await tester.enterText(_composer, 'first, corrected');
+    await tester.pump();
+    await tester.pump(Durations.short3 ~/ 2);
+    expect(reasonHeight(), inExclusiveRange(0, open));
+    await tester.pump(Durations.short3);
+    expect(failure, findsNothing);
   });
 
   testWidgets('/me sends the rest as an emote, also as a reply', (

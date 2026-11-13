@@ -18,6 +18,7 @@ class MotionPresence extends StatefulWidget {
     this.enterCurve = Motion.enter,
     this.exitCurve = Motion.exit,
     this.hiddenScale = 0,
+    this.hiddenOffset = Offset.zero,
     required this.child,
   });
 
@@ -33,6 +34,10 @@ class MotionPresence extends StatefulWidget {
 
   /// How large the child is, relative to its size, while it is not there.
   final double hiddenScale;
+
+  /// How far, in logical pixels, the child is from its place while it is not
+  /// there.
+  final Offset hiddenOffset;
 
   final Widget? child;
 
@@ -98,8 +103,11 @@ class _MotionPresenceState extends State<MotionPresence>
   }
 
   AnimationController _startFrom(double value) {
-    final controller = AnimationController(vsync: this, value: value)
-      ..addStatusListener(_onStatusChanged);
+    final controller = AnimationController(
+      debugLabel: 'MotionPresence',
+      vsync: this,
+      value: value,
+    )..addStatusListener(_onStatusChanged);
     _shown = CurvedAnimation(
       parent: controller,
       curve: widget.enterCurve,
@@ -145,20 +153,43 @@ class _MotionPresenceState extends State<MotionPresence>
     }
     final shown = _shown ?? kAlwaysCompleteAnimation;
     final isLeaving = _isLeaving;
-    return ScaleTransition(
-      scale: _shown == null
-          ? kAlwaysCompleteAnimation
-          : shown.drive(Tween<double>(begin: widget.hiddenScale, end: 1)),
-      child: FadeTransition(
-        opacity: shown,
-        child: ExcludeFocus(
-          excluding: isLeaving,
-          child: ExcludeSemantics(
+    return _ShiftTransition(
+      shown: shown,
+      hiddenOffset: widget.hiddenOffset,
+      child: ScaleTransition(
+        scale: _shown == null
+            ? kAlwaysCompleteAnimation
+            : shown.drive(Tween<double>(begin: widget.hiddenScale, end: 1)),
+        child: FadeTransition(
+          opacity: shown,
+          child: ExcludeFocus(
             excluding: isLeaving,
-            child: IgnorePointer(ignoring: isLeaving, child: child),
+            child: ExcludeSemantics(
+              excluding: isLeaving,
+              child: IgnorePointer(ignoring: isLeaving, child: child),
+            ),
           ),
         ),
       ),
     );
+  }
+}
+
+/// Moves its child by [hiddenOffset] times what is left of [shown], in paint
+/// only.
+class _ShiftTransition extends AnimatedWidget {
+  const _ShiftTransition({
+    required Animation<double> shown,
+    required this.hiddenOffset,
+    required this.child,
+  }) : super(listenable: shown);
+
+  final Offset hiddenOffset;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final hidden = 1 - (listenable as Animation<double>).value;
+    return Transform.translate(offset: hiddenOffset * hidden, child: child);
   }
 }

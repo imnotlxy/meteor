@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/route_on_top.dart';
 import 'package:meteor_files/meteor_files.dart';
 
@@ -113,10 +115,24 @@ class _AttachmentDropRegionState extends State<AttachmentDropRegion> {
 
   @override
   Widget build(BuildContext context) {
+    final motion = Motion.of(context);
     return Stack(
       children: [
         widget.child,
-        if (_isHovered) const Positioned.fill(child: _DropHighlight()),
+        Positioned.fill(
+          // Only the opacity moves: a drag that slips out over an edge and
+          // back turns the fade around where it is, instead of blinking. A
+          // decelerating curve would put most of so short a fade into its
+          // first frame, where it reads as no fade at all.
+          child: MotionPresence(
+            enter: motion.short2,
+            exit: motion.short2,
+            enterCurve: Motion.inPlace,
+            exitCurve: Motion.inPlace,
+            hiddenScale: 1,
+            child: _isHovered ? const _DropHighlight() : null,
+          ),
+        ),
       ],
     );
   }

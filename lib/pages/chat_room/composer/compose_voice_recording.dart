@@ -326,6 +326,7 @@ class _VoiceRecordButton extends StatefulWidget {
   final VoidCallback onLock;
 
   const _VoiceRecordButton({
+    super.key,
     required this.isHolding,
     required this.slide,
     required this.onStart,

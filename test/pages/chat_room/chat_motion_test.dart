@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
+import '../../support/animation_controller_watch.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
@@ -178,41 +178,18 @@ Future<void> _scrollBack(WidgetTester tester) async {
   await tester.pump();
 }
 
-/// The animation controllers made while it watches, and which of them are
-/// still to be disposed.
-class _ControllerWatch {
-  _ControllerWatch() {
-    FlutterMemoryAllocations.instance.addListener(_onEvent);
-  }
-
-  final created = <Object>{};
-  final _disposed = <Object>{};
-
-  Iterable<Object> get undisposed =>
-      created.where((controller) => !_disposed.contains(controller));
-
-  void _onEvent(ObjectEvent event) {
-    if (event.object is! AnimationController) {
-      return;
-    }
-    switch (event) {
-      case ObjectCreated():
-        created.add(event.object);
-      case ObjectDisposed():
-        _disposed.add(event.object);
-    }
-  }
-
-  void dispose() => FlutterMemoryAllocations.instance.removeListener(_onEvent);
-}
-
 Finder _replyPreview(String id) => find.text('Replying to User $id');
 
+/// The strip right above the input; the failures of attachments and of
+/// sending open above it.
 double _previewStripHeight(WidgetTester tester) => tester
     .getSize(
-      find.byWidgetPredicate(
-        (widget) => widget is MotionReveal && widget.pace == RevealPace.strip,
-      ),
+      find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is MotionReveal && widget.pace == RevealPace.strip,
+          )
+          .last,
     )
     .height;
 
@@ -1064,7 +1041,7 @@ void main() {
           _message('first', reactions: const [_heart]),
         ],
       );
-      final controllers = _ControllerWatch();
+      final controllers = AnimationControllerWatch();
       addTearDown(controllers.dispose);
 
       await deliver(tester, timeline, [
