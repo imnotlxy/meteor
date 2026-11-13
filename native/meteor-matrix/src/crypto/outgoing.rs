@@ -7,6 +7,7 @@
 
 use super::{
     driver::{CryptoDriver, CryptoError, CryptoGuard},
+    key_queries::Asked,
     pause,
 };
 use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
@@ -530,39 +531,52 @@ pub(super) async fn query_keys(
     device_keys: BTreeMap<OwnedUserId, Vec<OwnedDeviceId>>,
     host: Option<&dyn OutgoingHost>,
 ) -> Result<get_keys::v3::Response, CryptoError> {
-    let response = ask_for_keys(net, device_keys, SendOptions::until_cancelled()).await?;
-    take_in_keys(driver, request_id, &response, host).await?;
-    Ok(response)
+    let options = SendOptions::until_cancelled();
+    let answer = ask_for_keys(driver, net, device_keys, options).await?;
+    take_in_keys(driver, request_id, &answer, host).await?;
+    Ok(answer.response)
+}
+
+/// What the server answered to a keys query, and when it was asked.
+pub(super) struct KeysAnswer {
+    asked: Asked,
+    pub(super) response: get_keys::v3::Response,
 }
 
 /// The network half of [`query_keys`], for which no lease may be held.
 pub(super) async fn ask_for_keys(
+    driver: &CryptoDriver,
     net: &Net,
     device_keys: BTreeMap<OwnedUserId, Vec<OwnedDeviceId>>,
     options: SendOptions,
-) -> Result<get_keys::v3::Response, NetError> {
+) -> Result<KeysAnswer, NetError> {
     let mut request = get_keys::v3::Request::new();
     request.device_keys = device_keys;
-    net.send_with(request, options).await
+    let ask = || driver.key_queries().ask();
+    let (response, asked) = net.send_stamped(request, options, ask).await?;
+    Ok(KeysAnswer { asked, response })
 }
 
-/// Gives the machine the answer to the key query it made as `request_id`.
+/// Gives the machine the answer to the key query it made as `request_id`,
+/// but for what an answer asked later told of already.
 pub(super) async fn take_in_keys(
     driver: &CryptoDriver,
     request_id: &TransactionId,
-    response: &get_keys::v3::Response,
+    answer: &KeysAnswer,
     host: Option<&dyn OutgoingHost>,
 ) -> Result<(), CryptoError> {
     let guard = driver.guard().await?;
     let changing = driver.identities_changing().await;
-    guard.mark_request_as_sent(request_id, response).await?;
+    let response = (driver.key_queries()).current(answer.asked, &answer.response);
+    guard.mark_request_as_sent(request_id, &*response).await?;
+    driver.key_queries().taken_in(answer.asked, &response);
     drop(changing);
 
     if response.device_keys.contains_key(guard.user_id()) {
         driver.update_own_verification().await;
     }
     if let Some(host) = host {
-        host.keys_queried(response);
+        host.keys_queried(&response);
     }
     Ok(())
 }

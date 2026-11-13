@@ -20,6 +20,7 @@ mod identity_reset;
 mod identity_warnings;
 mod kept_identities;
 mod key_downloads;
+mod key_queries;
 mod outgoing;
 mod parked;
 pub(crate) mod pause;

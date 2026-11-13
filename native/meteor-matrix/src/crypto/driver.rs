@@ -9,6 +9,7 @@ use super::{
     catch_up::CatchUp,
     early_dones::EarlyDones,
     handover::{self, HANDED_OVER, is_verification},
+    key_queries::KeyQueries,
     outgoing, pause,
     reader_store::{ReaderStore, Unsaved},
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
@@ -472,6 +473,7 @@ pub(super) struct Inner {
     pub(super) verification: watch::Sender<OwnVerification>,
     pub(super) own_trust: watch::Sender<Option<bool>>,
     pub(super) own_reads: Mutex<()>,
+    pub(super) key_queries: StdMutex<KeyQueries>,
     catch_up: CatchUp,
 }
 
@@ -628,6 +630,7 @@ impl CryptoStoreAccess {
                 verification: watch::Sender::new(OwnVerification::Unknown),
                 own_trust: watch::Sender::new(None),
                 own_reads: Mutex::default(),
+                key_queries: StdMutex::default(),
                 catch_up: CatchUp::new(),
             }),
         })
@@ -865,6 +868,12 @@ impl CryptoDriver {
 
     /// Waits for a room key's recipients to be picked, so that keys of other
     /// users go in before or after, never in between.
+    pub(super) fn key_queries(&self) -> std::sync::MutexGuard<'_, KeyQueries> {
+        (self.inner.key_queries)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(super) async fn identities_changing(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
         if let Ok(changing) = self.inner.identities.try_write() {
             return changing;
@@ -1129,17 +1138,18 @@ impl CryptoDriver {
             // One attempt: the sync that follows must not wait for it, and
             // the round after that one asks again.
             let asked =
-                outgoing::ask_for_keys(net, request.device_keys, SendOptions::default()).await;
-            let response = match asked {
-                Ok(response) => response,
+                outgoing::ask_for_keys(self, net, request.device_keys, SendOptions::default())
+                    .await;
+            let answer = match asked {
+                Ok(answer) => answer,
                 Err(error) => {
                     eprintln!("meteor: handed-over verification events keep waiting: {error}");
                     return Ok(None);
                 }
             };
-            outgoing::take_in_keys(self, &id, &response, None).await?;
+            outgoing::take_in_keys(self, &id, &answer, None).await?;
             asked_about.extend(to_ask);
-            silent_servers.extend(response.failures.keys().cloned());
+            silent_servers.extend(answer.response.failures.keys().cloned());
         }
     }
 

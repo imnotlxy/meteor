@@ -257,10 +257,14 @@ impl E2eeSync {
             machine.query_keys_for_users(strangers.iter().map(AsRef::as_ref));
         drop(machine);
         let asked = async {
-            let response =
-                outgoing::ask_for_keys(&self.net, request.device_keys, SendOptions::default())
-                    .await?;
-            outgoing::take_in_keys(&self.driver, &request_id, &response, None).await
+            let answer = outgoing::ask_for_keys(
+                &self.driver,
+                &self.net,
+                request.device_keys,
+                SendOptions::default(),
+            )
+            .await?;
+            outgoing::take_in_keys(&self.driver, &request_id, &answer, None).await
         };
         if let Err(error) = asked.await {
             eprintln!("meteor: asking for the devices of verification requests failed: {error}");

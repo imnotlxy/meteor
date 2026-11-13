@@ -798,7 +798,7 @@ impl ServerState {
         Route::ok(json!({ "one_time_key_counts": { "signed_curve25519": count } }))
     }
 
-    fn query_keys(&self, body: &Value) -> Route {
+    pub(crate) fn query_keys(&self, body: &Value) -> Route {
         let mut device_keys = Map::new();
         let mut master_keys = Map::new();
         let mut self_signing_keys = Map::new();

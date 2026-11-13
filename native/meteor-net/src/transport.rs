@@ -331,6 +331,34 @@ impl Net {
             .await
     }
 
+    /// [`Self::send_with`] that calls `stamp` right before each attempt goes
+    /// out, retries and recovered tokens included, and returns the answer
+    /// with the stamp of the attempt that got it: for whoever orders answers
+    /// by when the server was asked.
+    pub async fn send_stamped<R, S>(
+        &self,
+        request: R,
+        options: SendOptions,
+        stamp: impl Fn() -> S,
+    ) -> Result<(R::IncomingResponse, S), NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        let admission = Admission::Ordinary;
+        let stamp = &stamp;
+        self.with_recovery(options.retry, admission, None, |access_token| {
+            let request = request.clone();
+            async move {
+                let token = access_token.as_deref();
+                (self.send_once_stamped(request, options, token, stamp)).await
+            }
+        })
+        .await
+    }
+
     /// [`Self::send_with`], also for a session closed to requests.
     pub async fn send_last<R>(
         &self,
@@ -524,6 +552,25 @@ impl Net {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
+        let sent = self.send_once_stamped(request, options, access_token, || ());
+        Ok(sent.await?.0)
+    }
+
+    /// [`Self::send_once`], with `stamp` called as late as can be before the
+    /// request goes out.
+    async fn send_once_stamped<R, S>(
+        &self,
+        request: R,
+        options: SendOptions,
+        access_token: Option<&str>,
+        stamp: impl FnOnce() -> S,
+    ) -> Result<(R::IncomingResponse, S), NetError>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
         let versions = if R::PathBuilder::NEEDS_VERSIONS {
             Some(self.supported_versions().await?)
         } else {
@@ -539,10 +586,11 @@ impl Net {
             R::Authentication::input(token),
             R::PathBuilder::input(versions.as_deref()),
         )?;
+        let stamped = stamp();
         let response = self.execute(http_request, options.timeout).await?;
         let (parts, body) = response.into_parts();
         let throttled = Throttled::in_answer(parts.status, &parts.headers);
-        R::IncomingResponse::try_from_http_response(http::Response::from_parts(
+        let response = R::IncomingResponse::try_from_http_response(http::Response::from_parts(
             parts,
             body.as_slice(),
         ))
@@ -552,7 +600,8 @@ impl Net {
                 Some(throttled) => throttled.with_body(failure),
                 None => failure,
             }
-        })
+        })?;
+        Ok((response, stamped))
     }
 
     async fn execute(

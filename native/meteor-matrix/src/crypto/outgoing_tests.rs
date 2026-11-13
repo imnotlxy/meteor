@@ -1,14 +1,15 @@
 use super::{
     CryptoError, Holder, OwnVerification, Round,
     outgoing::{InFlight, Kind, MAX_CONCURRENT_REQUESTS},
-    test_server::{ALICE, BOB, TestDevice, TestServer},
+    test_server::{ALICE, BOB, TestDevice, TestServer, owned_device},
 };
 use crate::testing::scratch_dir;
 use matrix_sdk_crypto::{
     store::types::Changes,
+    types::requests::AnyOutgoingRequest,
     vodozemac::olm::{Account, OlmMessage, SessionConfig},
 };
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
 use ruma::{OwnedUserId, SecondsSinceUnixEpoch, TransactionId, UserId, room_id, uint, user_id};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
@@ -136,6 +137,143 @@ async fn the_loop_sends_when_woken() {
     query.until_arrived().await;
     query.release();
     running.abort();
+}
+
+/// The machine drops every device of a user that an answer leaves out, and
+/// an answer from before a device signed in can come in after one from after.
+#[tokio::test]
+async fn an_answer_that_comes_in_late_leaves_newer_devices_known() {
+    let server = TestServer::start().await;
+    let alice = TestDevice::new(&server, ALICE, "ALICE").await;
+    let _bob = signed_in_bob(&server, "BOB").await;
+    let before_the_login = HeldAnswers::default();
+    let answer = answer_about_bob(&server).held_by(&before_the_login);
+    server.state().failures.push(("/keys/query", answer));
+    let late = query_in_background(&alice, BOB);
+    before_the_login.until_arrived().await;
+
+    let _new_login = signed_in_bob(&server, "BOB2").await;
+    let queried = alice
+        .outgoing
+        .query_users([user_id!("@bob:localhost")].into_iter())
+        .await;
+    assert!(queried.is_ok(), "{queried:?}");
+    assert!(knows_device(&alice, "BOB2").await);
+    before_the_login.release();
+    let queried = late.await;
+
+    assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
+    assert!(knows_device(&alice, "BOB2").await);
+    assert!(knows_device(&alice, "BOB").await);
+}
+
+/// A query the server turned away is asked anew when sent again, so its
+/// answer is as new as the attempt that got it, not as the first.
+#[tokio::test]
+async fn an_answer_to_a_query_sent_again_is_as_new_as_the_attempt() {
+    let server = TestServer::start().await;
+    let alice = TestDevice::new(&server, ALICE, "ALICE").await;
+    let _bob = signed_in_bob(&server, "BOB").await;
+    let first_attempt = HeldAnswers::default();
+    let before_the_login = HeldAnswers::default();
+    let throttled = Route::with_status(
+        "429 Too Many Requests",
+        json!({ "errcode": "M_LIMIT_EXCEEDED", "error": "slow down" }),
+    )
+    .with_header("retry-after", "0");
+    let answer = answer_about_bob(&server);
+    server.state().failures.extend([
+        ("/keys/query", throttled.held_by(&first_attempt)),
+        ("/keys/query", answer.held_by(&before_the_login)),
+    ]);
+    let sent_again = query_in_background(&alice, BOB);
+    first_attempt.until_arrived().await;
+    let late = query_in_background(&alice, BOB);
+    before_the_login.until_arrived().await;
+
+    let _new_login = signed_in_bob(&server, "BOB2").await;
+    first_attempt.release();
+    let queried = sent_again.await;
+    assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
+    assert!(knows_device(&alice, "BOB2").await);
+    before_the_login.release();
+    let queried = late.await;
+
+    assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
+    assert!(knows_device(&alice, "BOB2").await);
+}
+
+/// The machine leaves a server an answer names as unreachable out of queries
+/// for a while, which an answer from before it was reached must not bring
+/// back.
+#[tokio::test]
+async fn a_server_unreachable_in_an_answer_that_comes_in_late_is_still_asked() {
+    let server = TestServer::start().await;
+    let alice = TestDevice::new(&server, ALICE, "ALICE").await;
+    let carol = user_id!("@carol:remote");
+    let unreachable = HeldAnswers::default();
+    let answer = Route::ok(json!({ "device_keys": {}, "failures": { "remote": {} } }));
+    server
+        .state()
+        .failures
+        .push(("/keys/query", answer.held_by(&unreachable)));
+    let late = query_in_background(&alice, carol.as_str());
+    unreachable.until_arrived().await;
+
+    let queried = alice.outgoing.query_users([carol].into_iter()).await;
+    assert!(queried.is_ok(), "{queried:?}");
+    unreachable.release();
+    let queried = late.await;
+    assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
+    let machine = alice.driver.machine();
+    let tracked = machine.update_tracked_users([carol]).await;
+    assert!(tracked.is_ok(), "{tracked:?}");
+    let requests = machine.outgoing_requests().await;
+
+    let requests = requests.unwrap_or_else(|error| panic!("no requests: {error}"));
+    let asks_about_carol = requests.iter().any(|request| {
+        matches!(
+            request.request(),
+            AnyOutgoingRequest::KeysQuery(query) if query.device_keys.contains_key(carol)
+        )
+    });
+    assert!(asks_about_carol);
+}
+
+async fn signed_in_bob(server: &TestServer, device: &str) -> TestDevice {
+    let bob = TestDevice::new(server, BOB, device).await;
+    let sent = bob.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    bob
+}
+
+/// What the server answers about Bob now.
+fn answer_about_bob(server: &TestServer) -> Route {
+    server
+        .state()
+        .query_keys(&json!({ "device_keys": { BOB: [] } }))
+}
+
+fn query_in_background(
+    alice: &TestDevice,
+    user: &str,
+) -> tokio::task::JoinHandle<Result<(), CryptoError>> {
+    let outgoing = alice.outgoing.clone();
+    let user = UserId::parse(user);
+    tokio::spawn(async move {
+        let user = user.map_err(|_| CryptoError::ShuttingDown)?;
+        outgoing.query_users([&*user].into_iter()).await
+    })
+}
+
+async fn knows_device(alice: &TestDevice, device: &str) -> bool {
+    let device = owned_device(device);
+    let known = alice
+        .driver
+        .machine()
+        .get_device(user_id!("@bob:localhost"), &device, None)
+        .await;
+    matches!(known, Ok(Some(_)))
 }
 
 #[tokio::test]
