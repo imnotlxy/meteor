@@ -13,6 +13,7 @@ use matrix_sdk_crypto::{
     types::requests::{OutgoingVerificationRequest, ToDeviceRequest},
 };
 use meteor_dto::{VerificationCancelCodeData, VerificationFlowData, VerificationFlowStateData};
+use meteor_net::testing::Route;
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedUserId,
     events::{
@@ -934,4 +935,108 @@ async fn a_done_ahead_of_its_mac_in_a_room_waits_for_it() {
         .get_device(&user(ALICE), "ALICE".into(), None)
         .await;
     assert!(matches!(device, Ok(Some(device)) if device.is_locally_trusted()));
+}
+
+const KEY_QUERY: &str = "/keys/query";
+
+fn key_queries(server: &TestServer) -> usize {
+    let state = server.state();
+    let requests = state.requests.iter();
+    requests
+        .filter(|(line, _)| line.contains(KEY_QUERY))
+        .count()
+}
+
+/// A third device of Alice signed in after the first one last fetched her
+/// devices, and asks the first one, which hears of the new device in the
+/// same answer that brings the request.
+async fn a_new_device_asks_first(server: &TestServer) -> (Peer, String) {
+    let third = Peer::new(server, ALICE, "THIRD").await;
+    third.0.queried(ALICE).await;
+    let flow_id = third
+        .requests_with(ALICE, "FIRST", vec![VerificationMethod::SasV1])
+        .await;
+    (third, flow_id)
+}
+
+#[tokio::test]
+async fn a_request_of_a_device_that_signed_in_since_the_last_fetch_goes_through() {
+    let (server, first, _second) = first_and_second().await;
+    let (third, flow_id) = a_new_device_asks_first(&server).await;
+
+    first.synced().await;
+
+    assert!(shown(&first, &flow_id).is_some());
+    let accepted = first
+        .security
+        .accept_verification(ALICE, &flow_id, false)
+        .await;
+    assert!(accepted.is_ok(), "{accepted:?}");
+    third.synced().await;
+    let started = first.security.start_sas_comparison(ALICE, &flow_id).await;
+    assert!(started.is_ok(), "{started:?}");
+    third.compares_with(&first, ALICE, &flow_id).await;
+    third.confirms(ALICE, &flow_id).await;
+    first.synced().await;
+    let confirmed = first.security.confirm_sas(ALICE, &flow_id).await;
+    assert!(confirmed.is_ok(), "{confirmed:?}");
+    flushed(&first).await;
+    third.synced().await;
+    first.synced().await;
+    let flow = until_ended(&first, &flow_id).await;
+    assert_eq!(flow.state, VerificationFlowStateData::Done);
+}
+
+#[tokio::test]
+async fn a_request_of_a_known_device_is_taken_in_without_asking_the_server() {
+    let (server, first, second) = first_and_second().await;
+    let flow_id = second
+        .requests_with(ALICE, "FIRST", vec![VerificationMethod::SasV1])
+        .await;
+    let asked = key_queries(&server);
+
+    first.synced().await;
+
+    assert!(shown(&first, &flow_id).is_some());
+    assert_eq!(key_queries(&server), asked);
+}
+
+/// The server answered, and knows no such device either: it signed out.
+#[tokio::test]
+async fn a_request_of_a_device_the_server_knows_nothing_of_is_passed_over() {
+    let (server, first, _second) = first_and_second().await;
+    let content = json!({
+        "from_device": "GONE",
+        "methods": ["m.sas.v1"],
+        "timestamp": MilliSecondsSinceUnixEpoch::now(),
+        "transaction_id": "of-a-device-that-is-gone",
+    });
+    server.state().deliver(
+        (ALICE, "FIRST"),
+        ALICE,
+        "m.key.verification.request",
+        content,
+    );
+    let asked = key_queries(&server);
+
+    first.synced().await;
+
+    assert_eq!(key_queries(&server), asked + 1);
+    assert!(first.security.flows().is_empty());
+}
+
+/// The round is not held up by a server that fails to tell of the device:
+/// the request is passed over, as the machine would without asking.
+#[tokio::test]
+async fn a_request_whose_device_the_server_fails_to_tell_of_lets_the_round_through() {
+    let (server, first, _second) = first_and_second().await;
+    let (_third, _flow_id) = a_new_device_asks_first(&server).await;
+    let failure = Route::with_status("502 Bad Gateway", json!({}));
+    server.state().failures.push((KEY_QUERY, failure));
+    let asked = key_queries(&server);
+
+    first.synced().await;
+
+    assert_eq!(key_queries(&server), asked + 1);
+    assert!(first.security.flows().is_empty());
 }

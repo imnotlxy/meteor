@@ -16,6 +16,7 @@
 
 use super::{
     driver::{CryptoDriver, CryptoError, CryptoGuard, CryptoStoreAccess, VerificationHold},
+    handover, outgoing,
     parked::{park_call_keys, take_parked_call_keys},
     pause,
 };
@@ -30,6 +31,7 @@ use meteor_sync::{
 };
 use ruma::api::{client::sync::sync_events::v5, error::RetryAfter};
 use std::{
+    collections::BTreeSet,
     future::Future,
     time::{Duration, Instant, SystemTime},
 };
@@ -198,6 +200,7 @@ impl E2eeSync {
             }
         };
         self.last_heard = Instant::now();
+        self.learn_devices_of_requests(&batch).await;
 
         let guard = match self.lease_to_save(&since).await {
             Ok(Some(guard)) => guard,
@@ -226,6 +229,42 @@ impl E2eeSync {
         }
         self.driver.wake_outgoing();
         Ok(Round::Applied(changes))
+    }
+
+    /// The machine takes a verification request in only from a device it has
+    /// the keys of, and passes over any other without a word. A device that
+    /// signed in a moment ago asks before this one fetched its keys: the
+    /// device list change that tells of it comes with the request, and is
+    /// fetched after the machine took the request in. So the server is asked
+    /// for the senders first, without the lease, as nothing is saved yet. A
+    /// device it can't tell of is passed over as before.
+    async fn learn_devices_of_requests(&self, batch: &SyncBatch) {
+        let senders = handover::senders_to_know(&batch.encryption.to_device_events);
+        if senders.is_empty() {
+            return;
+        }
+        let machine = self.driver.machine();
+        let mut strangers = BTreeSet::new();
+        for (user, device) in senders {
+            if matches!(machine.get_device(&user, &device, None).await, Ok(None)) {
+                strangers.insert(user);
+            }
+        }
+        if strangers.is_empty() {
+            return;
+        }
+        let (request_id, request) =
+            machine.query_keys_for_users(strangers.iter().map(AsRef::as_ref));
+        drop(machine);
+        let asked = async {
+            let response =
+                outgoing::ask_for_keys(&self.net, request.device_keys, SendOptions::default())
+                    .await?;
+            outgoing::take_in_keys(&self.driver, &request_id, &response, None).await
+        };
+        if let Err(error) = asked.await {
+            eprintln!("meteor: asking for the devices of verification requests failed: {error}");
+        }
     }
 
     /// The lease for saving an answer to a request that acknowledged `since`,
