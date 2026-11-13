@@ -29,10 +29,11 @@ use matrix_sdk_crypto::{
     vodozemac::Curve25519PublicKey,
 };
 use ruma::{
-    DeviceId, OwnedDeviceId, RoomId, TransactionId, UserId, events::secret::request::SecretName,
+    DeviceId, OwnedDeviceId, OwnedRoomId, RoomId, TransactionId, UserId,
+    events::secret::request::SecretName,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     fmt, fs,
@@ -97,8 +98,49 @@ fn inbound_session(value: &[u8], backed_up: bool) -> Result<InboundGroupSession>
     InboundGroupSession::from_pickle(pickle).map_err(|_| StoreError::Unpickle)
 }
 
+/// The key of a room key's row when its session ID is already the key of
+/// another room's row. The SDK's table has one row per session ID, but the
+/// room of a room key is not part of what its session key signs, so whoever
+/// got the key can send it on for another room. Each room keeps its own copy,
+/// as stores keyed by room and session ID do, and the plain key stays with
+/// the room that came first, where the SDK looks for it.
+///
+/// The key sorts right below the session ID and above every lower one, as no
+/// UTF-8 text has the byte 0xFF, so whoever pages through the rows by session
+/// ID, as the SDK does, is past all rows of a session once past its ID.
+/// Session IDs are base64, so their last byte is never 0.
+fn row_beside(session_id: &str, room_id: &str) -> Vec<u8> {
+    let mut key = session_id.as_bytes().to_vec();
+    if let Some(last) = key.last_mut() {
+        *last = last.saturating_sub(1);
+    }
+    key.push(u8::MAX);
+    key.extend_from_slice(room_id.as_bytes());
+    key
+}
+
+/// The room a pickled room key names, read without the rest of it.
+#[derive(Deserialize)]
+struct PickledRoom {
+    room_id: OwnedRoomId,
+}
+
+/// Whether a row's room is the one its room key names. The SDK's store kept
+/// the room of a session ID's first row when another room's key came for it,
+/// so such a row holds a key of one room filed under another: it is no room's
+/// key, and is neither read nor counted nor backed up.
+fn is_filed_under_its_room(room_id: &[u8], data: &[u8]) -> Result<bool> {
+    let pickled: PickledRoom = decode(data)?;
+    Ok(pickled.room_id.as_bytes() == room_id)
+}
+
 fn inbound_session_of(row: &Row<'_>) -> Result<InboundGroupSession> {
     inbound_session(&row.get::<_, Vec<u8>>(0)?, row.get(1)?)
+}
+
+fn key_and_session_of(row: &Row<'_>) -> Result<(Vec<u8>, InboundGroupSession)> {
+    let session = inbound_session(&row.get::<_, Vec<u8>>(1)?, row.get(2)?)?;
+    Ok((row.get(0)?, session))
 }
 
 pub(crate) fn set_kv(connection: &Connection, key: &str, value: &[u8]) -> Result<()> {
@@ -240,7 +282,8 @@ fn save_olm_and_rest(
          SET data = ?3,
              backed_up = CASE WHEN ?7 THEN ?4 ELSE backed_up AND ?4 END,
              sender_key = ?5,
-             sender_data_type = ?6",
+             sender_data_type = ?6
+         WHERE inbound_group_session.room_id = excluded.room_id",
     )?;
     let from_backup = prepared.from_backup.is_some();
     let from_replaced_backup = match &prepared.from_backup {
@@ -248,15 +291,23 @@ fn save_olm_and_rest(
         None => false,
     };
     for (room_id, session_id, pickle, sender_key) in &prepared.inbound_sessions {
-        set_inbound.execute(params![
-            session_id.as_bytes(),
-            room_id.as_bytes(),
-            encode(pickle)?,
-            pickle.backed_up && !from_replaced_backup,
-            sender_key.as_bytes(),
-            pickle.sender_data.to_type() as u8,
-            from_backup,
-        ])?;
+        let data = encode(pickle)?;
+        let backed_up = pickle.backed_up && !from_replaced_backup;
+        let sender_data_type = pickle.sender_data.to_type() as u8;
+        let mut set_row = |key: &[u8]| {
+            set_inbound.execute(params![
+                key,
+                room_id.as_bytes(),
+                data,
+                backed_up,
+                sender_key.as_bytes(),
+                sender_data_type,
+                from_backup,
+            ])
+        };
+        if set_row(session_id.as_bytes())? == 0 {
+            set_row(&row_beside(session_id, room_id))?;
+        }
     }
 
     let mut set_outbound = transaction.prepare_cached(
@@ -421,9 +472,9 @@ struct Stash {
     /// By ID, the last copy saved. Copies share the ratchet, which is pickled
     /// at the commit, so it reaches the file as it is by then.
     sessions: HashMap<String, Session>,
-    /// The room keys of what is held, by session ID, for reads: the machine
-    /// tells of them as soon as it saved them.
-    room_keys: HashMap<String, InboundGroupSession>,
+    /// The room keys of what is held, by room and session ID, for reads: the
+    /// machine tells of them as soon as it saved them.
+    room_keys: HashMap<(OwnedRoomId, String), InboundGroupSession>,
     changes: Vec<(Changes, Prepared)>,
     account: Option<matrix_sdk_crypto::olm::PickledAccount>,
     /// A write of the sync failed, so the machine took in more than the file
@@ -479,8 +530,11 @@ impl Stash {
         let carries_token = changes.next_batch_token.is_some();
         if carries_token {
             for room_key in &changes.inbound_group_sessions {
-                self.room_keys
-                    .insert(room_key.session_id().to_owned(), room_key.clone());
+                let key = (
+                    room_key.room_id().to_owned(),
+                    room_key.session_id().to_owned(),
+                );
+                self.room_keys.insert(key, room_key.clone());
             }
         }
         carries_token
@@ -1039,29 +1093,31 @@ impl CryptoStore for OlmStore {
         let held = self.stash().as_ref().and_then(|stash| {
             stash
                 .room_keys
-                .get(session_id)
-                .filter(|room_key| room_key.room_id() == room_id)
+                .get(&(room_id.to_owned(), session_id.to_owned()))
                 .cloned()
         });
         if held.is_some() {
             return Ok(held);
         }
+        let beside = row_beside(session_id, room_id.as_str());
+        let session_id = session_id.to_owned();
         let room_id = room_id.to_owned();
-        let session_id = owned_bytes(session_id);
         self.read(move |connection| {
-            let found: Option<(Vec<u8>, Vec<u8>, bool)> = connection
+            let found: Option<(Vec<u8>, bool)> = connection
                 .prepare_cached(
-                    "SELECT room_id, data, backed_up FROM inbound_group_session
-                     WHERE session_id = ?1",
+                    "SELECT data, backed_up FROM inbound_group_session
+                     WHERE session_id IN (?1, ?2) AND room_id = ?3",
                 )?
-                .query_row(session_id, |row| {
-                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                })
+                .query_row(
+                    params![session_id.as_bytes(), beside, room_id.as_bytes()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
                 .optional()?;
-            found
-                .filter(|(stored_room, ..)| stored_room == room_id.as_bytes())
-                .map(|(_, data, backed_up)| inbound_session(&data, backed_up))
-                .transpose()
+            let Some((data, backed_up)) = found else {
+                return Ok(None);
+            };
+            let stored = inbound_session(&data, backed_up)?;
+            Ok((stored.room_id() == room_id).then_some(stored))
         })
         .await
     }
@@ -1082,14 +1138,16 @@ impl CryptoStore for OlmStore {
         &self,
         room_id: &RoomId,
     ) -> Result<Vec<InboundGroupSession>> {
-        let room_id = owned_bytes(room_id.as_bytes());
+        let room_id = room_id.to_owned();
         self.read(move |connection| {
-            collect(
+            let mut sessions = collect(
                 connection,
                 "SELECT data, backed_up FROM inbound_group_session WHERE room_id = ?1",
-                room_id,
+                [room_id.as_bytes()],
                 inbound_session_of,
-            )
+            )?;
+            sessions.retain(|session| session.room_id() == room_id);
+            Ok(sessions)
         })
         .await
     }
@@ -1104,20 +1162,44 @@ impl CryptoStore for OlmStore {
         // The empty key sorts before all real ones.
         let after_session_id = after_session_id.unwrap_or_default();
         self.read(move |connection| {
-            collect(
+            let sender_key = sender_key.to_base64();
+            let sender_data_type = sender_data_type as u8;
+            let mut rows = collect(
                 connection,
-                "SELECT data, backed_up FROM inbound_group_session
+                "SELECT session_id, data, backed_up FROM inbound_group_session
                  WHERE sender_key = ?1 AND sender_data_type = ?2 AND session_id > ?3
                  ORDER BY session_id
                  LIMIT ?4",
                 params![
-                    sender_key.to_base64().as_bytes(),
-                    sender_data_type as u8,
+                    sender_key.as_bytes(),
+                    sender_data_type,
                     after_session_id.as_bytes(),
-                    limit,
+                    limit
                 ],
-                inbound_session_of,
-            )
+                key_and_session_of,
+            )?;
+            // The next batch starts after the session ID of the last row, so
+            // the rows of that session that sort between them come now.
+            if let Some((last_key, last)) = rows.last()
+                && last_key.as_slice() != last.session_id().as_bytes()
+            {
+                let rest = collect(
+                    connection,
+                    "SELECT session_id, data, backed_up FROM inbound_group_session
+                     WHERE sender_key = ?1 AND sender_data_type = ?2
+                       AND session_id > ?3 AND session_id <= ?4
+                     ORDER BY session_id",
+                    params![
+                        sender_key.as_bytes(),
+                        sender_data_type,
+                        last_key,
+                        last.session_id().as_bytes(),
+                    ],
+                    key_and_session_of,
+                )?;
+                rows.extend(rest);
+            }
+            Ok(rows.into_iter().map(|(_, session)| session).collect())
         })
         .await
     }
@@ -1127,15 +1209,21 @@ impl CryptoStore for OlmStore {
         _backup_version: Option<&str>,
     ) -> Result<RoomKeyCounts> {
         self.read(|connection| {
-            let total = connection
-                .prepare_cached("SELECT count(*) FROM inbound_group_session")?
-                .query_row((), |row| row.get(0))?;
-            let backed_up = connection
-                .prepare_cached(
-                    "SELECT count(*) FROM inbound_group_session WHERE backed_up = TRUE",
-                )?
-                .query_row((), |row| row.get(0))?;
-            Ok(RoomKeyCounts { total, backed_up })
+            let mut counts = RoomKeyCounts {
+                total: 0,
+                backed_up: 0,
+            };
+            let mut statement = connection
+                .prepare_cached("SELECT room_id, data, backed_up FROM inbound_group_session")?;
+            let mut rows = statement.query(())?;
+            while let Some(row) = rows.next()? {
+                let (room_id, data): (Vec<u8>, Vec<u8>) = (row.get(0)?, row.get(1)?);
+                if is_filed_under_its_room(&room_id, &data)? {
+                    counts.total += 1;
+                    counts.backed_up += usize::from(row.get::<_, bool>(2)?);
+                }
+            }
+            Ok(counts)
         })
         .await
     }
@@ -1146,12 +1234,20 @@ impl CryptoStore for OlmStore {
         limit: usize,
     ) -> Result<Vec<InboundGroupSession>> {
         self.read(move |connection| {
-            collect(
-                connection,
-                "SELECT data FROM inbound_group_session WHERE backed_up = FALSE LIMIT ?1",
-                [limit],
-                |row| inbound_session(&blob(row)?, false),
-            )
+            let mut statement = connection.prepare_cached(
+                "SELECT room_id, data FROM inbound_group_session WHERE backed_up = FALSE",
+            )?;
+            let mut rows = statement.query(())?;
+            let mut sessions = Vec::new();
+            while sessions.len() < limit
+                && let Some(row) = rows.next()?
+            {
+                let (room_id, data): (Vec<u8>, Vec<u8>) = (row.get(0)?, row.get(1)?);
+                if is_filed_under_its_room(&room_id, &data)? {
+                    sessions.push(inbound_session(&data, false)?);
+                }
+            }
+            Ok(sessions)
         })
         .await
     }
@@ -1162,19 +1258,26 @@ impl CryptoStore for OlmStore {
         session_ids: &[(&RoomId, &str)],
     ) -> Result<()> {
         let backup_version = backup_version.to_owned();
-        let session_ids: Vec<String> = session_ids
+        let rows: Vec<(String, Vec<u8>, String)> = session_ids
             .iter()
-            .map(|(_, session_id)| (*session_id).to_owned())
+            .map(|(room_id, session_id)| {
+                (
+                    (*session_id).to_owned(),
+                    row_beside(session_id, room_id.as_str()),
+                    room_id.to_string(),
+                )
+            })
             .collect();
         self.write(move |transaction| {
             if uses_another_backup(transaction, &backup_version)? {
                 return Ok(());
             }
             let mut mark = transaction.prepare_cached(
-                "UPDATE inbound_group_session SET backed_up = TRUE WHERE session_id = ?1",
+                "UPDATE inbound_group_session SET backed_up = TRUE
+                 WHERE session_id IN (?1, ?2) AND room_id = ?3",
             )?;
-            for session_id in &session_ids {
-                mark.execute([session_id.as_bytes()])?;
+            for (session_id, beside, room_id) in &rows {
+                mark.execute(params![session_id.as_bytes(), beside, room_id.as_bytes()])?;
             }
             Ok(())
         })
