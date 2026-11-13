@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// What the user chose in a room report that went through.
 class ReportRoomOutcome {
@@ -116,15 +117,18 @@ class _ReportRoomDialogState extends State<_ReportRoomDialog> {
             children: [
               Text(l10n.roomReportExplanation),
               const SizedBox(height: 16),
-              TextField(
-                controller: _reasonController,
-                enabled: !_isSending,
-                autofocus: true,
-                maxLength: 500,
-                maxLines: 4,
-                decoration: InputDecoration(
-                  labelText: l10n.messageReportReasonLabel,
-                  hintText: l10n.roomReportReasonHint,
+              FocusReturn(
+                busy: _isSending,
+                child: TextField(
+                  controller: _reasonController,
+                  enabled: !_isSending,
+                  autofocus: true,
+                  maxLength: 500,
+                  maxLines: 4,
+                  decoration: InputDecoration(
+                    labelText: l10n.messageReportReasonLabel,
+                    hintText: l10n.roomReportReasonHint,
+                  ),
                 ),
               ),
               if (widget.offerLeave)

@@ -17,6 +17,7 @@ import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -544,18 +545,21 @@ class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
     final l10n = context.l10n;
     return AlertDialog(
       title: Text(l10n.devicesConfirmPasswordTitle),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        obscureText: true,
-        maxLines: 1,
-        enabled: !_submitting,
-        decoration: InputDecoration(
-          labelText: l10n.devicesPasswordLabel,
-          errorText: _error,
-          errorMaxLines: 3,
+      content: FocusReturn(
+        busy: _submitting,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          obscureText: true,
+          maxLines: 1,
+          enabled: !_submitting,
+          decoration: InputDecoration(
+            labelText: l10n.devicesPasswordLabel,
+            errorText: _error,
+            errorMaxLines: 3,
+          ),
+          onSubmitted: (_) => _submit(),
         ),
-        onSubmitted: (_) => _submit(),
       ),
       actions: [
         TextButton(

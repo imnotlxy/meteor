@@ -8,6 +8,7 @@ import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Where the user's own request to join a room stands.
 enum OwnKnockStatus {
@@ -249,17 +250,20 @@ class _KnockDialogState extends State<_KnockDialog> {
             children: [
               Text(l10n.knockDialogDescription),
               const SizedBox(height: 16),
-              TextField(
-                key: const ValueKey('knock-reason'),
-                controller: _reasonController,
-                enabled: !_isSending,
-                autofocus: true,
-                maxLines: 4,
-                minLines: 1,
-                maxLength: 500,
-                decoration: InputDecoration(
-                  labelText: l10n.knockDialogReason,
-                  helperText: l10n.knockDialogReasonHelp,
+              FocusReturn(
+                busy: _isSending,
+                child: TextField(
+                  key: const ValueKey('knock-reason'),
+                  controller: _reasonController,
+                  enabled: !_isSending,
+                  autofocus: true,
+                  maxLines: 4,
+                  minLines: 1,
+                  maxLength: 500,
+                  decoration: InputDecoration(
+                    labelText: l10n.knockDialogReason,
+                    helperText: l10n.knockDialogReasonHelp,
+                  ),
                 ),
               ),
               if (error != null) ...[

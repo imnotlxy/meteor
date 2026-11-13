@@ -13,6 +13,7 @@ import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
 /// this device with a recovery key. Device-to-device verification lives in
@@ -682,14 +683,17 @@ class _RecoveryKeySection extends StatelessWidget {
                   l10n.encryptionRestoreSecretsWithRecoveryKeyDescription,
               }),
               const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                enabled: !isLoading,
-                decoration: InputDecoration(
-                  labelText: l10n.encryptionRecoveryKey,
+              FocusReturn(
+                busy: isLoading,
+                child: TextField(
+                  controller: controller,
+                  enabled: !isLoading,
+                  decoration: InputDecoration(
+                    labelText: l10n.encryptionRecoveryKey,
+                  ),
+                  obscureText: true,
+                  maxLines: 1,
                 ),
-                obscureText: true,
-                maxLines: 1,
               ),
               if (failure != null) ...[
                 const SizedBox(height: 12),

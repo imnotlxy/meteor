@@ -7,6 +7,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Account-level security actions: changing the password and permanently
 /// deactivating the account. Both are confirmed with the current password
@@ -234,19 +235,22 @@ class _PasswordField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return TextFormField(
-      controller: controller,
-      enabled: enabled,
-      obscureText: true,
-      maxLines: 1,
-      autocorrect: false,
-      enableSuggestions: false,
-      textInputAction: onSubmitted == null
-          ? TextInputAction.next
-          : TextInputAction.done,
-      decoration: InputDecoration(labelText: label),
-      validator: validator,
-      onFieldSubmitted: onSubmitted,
+    return FocusReturn(
+      busy: !enabled,
+      child: TextFormField(
+        controller: controller,
+        enabled: enabled,
+        obscureText: true,
+        maxLines: 1,
+        autocorrect: false,
+        enableSuggestions: false,
+        textInputAction: onSubmitted == null
+            ? TextInputAction.next
+            : TextInputAction.done,
+        decoration: InputDecoration(labelText: label),
+        validator: validator,
+        onFieldSubmitted: onSubmitted,
+      ),
     );
   }
 }
@@ -409,21 +413,31 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
               ),
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: _confirmationController,
-              enabled: !_isDeactivating,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(labelText: l10n.accountMatrixIdLabel),
+            FocusReturn(
+              busy: _isDeactivating,
+              child: TextField(
+                controller: _confirmationController,
+                enabled: !_isDeactivating,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: l10n.accountMatrixIdLabel,
+                ),
+              ),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _passwordController,
-              enabled: !_isDeactivating,
-              obscureText: true,
-              maxLines: 1,
-              decoration: InputDecoration(labelText: l10n.accountPasswordLabel),
-              onSubmitted: (_) => _deactivate(),
+            FocusReturn(
+              busy: _isDeactivating,
+              child: TextField(
+                controller: _passwordController,
+                enabled: !_isDeactivating,
+                obscureText: true,
+                maxLines: 1,
+                decoration: InputDecoration(
+                  labelText: l10n.accountPasswordLabel,
+                ),
+                onSubmitted: (_) => _deactivate(),
+              ),
             ),
             MotionReveal(
               pace: RevealPace.strip,

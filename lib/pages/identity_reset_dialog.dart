@@ -10,6 +10,7 @@ import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Opens [url] outside the app, telling whether a browser took it.
 typedef OpenApprovalUrl = Future<bool> Function(Uri url);
@@ -306,21 +307,24 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
           children: [
             Text(l10n.encryptionResetIdentityPasswordMessage),
             const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('identity-reset-password'),
-              controller: _passwordController,
-              enabled: !_isSubmittingPassword,
-              autofocus: true,
-              obscureText: true,
-              maxLines: 1,
-              decoration: InputDecoration(
-                labelText: l10n.encryptionResetIdentityPasswordLabel,
-                errorText: _passwordRejected
-                    ? l10n.encryptionResetIdentityWrongPassword
-                    : null,
+            FocusReturn(
+              busy: _isSubmittingPassword,
+              child: TextField(
+                key: const ValueKey('identity-reset-password'),
+                controller: _passwordController,
+                enabled: !_isSubmittingPassword,
+                autofocus: true,
+                obscureText: true,
+                maxLines: 1,
+                decoration: InputDecoration(
+                  labelText: l10n.encryptionResetIdentityPasswordLabel,
+                  errorText: _passwordRejected
+                      ? l10n.encryptionResetIdentityWrongPassword
+                      : null,
+                ),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => _submitPassword(),
               ),
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _submitPassword(),
             ),
           ],
         ),

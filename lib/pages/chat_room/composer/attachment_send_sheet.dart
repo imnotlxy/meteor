@@ -21,6 +21,7 @@ import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor_files/meteor_files.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Sends one attachment; [video] is what the preview read of a video, so it
 /// is not read twice. The preview deletes its still frame afterwards.
@@ -404,25 +405,28 @@ class _AttachmentSendSheetState extends State<AttachmentSendSheet> {
                 ),
               ),
               const SizedBox(height: 8),
-              TextField(
-                controller: _captionController,
-                focusNode: _captionFocusNode,
-                enabled: !_isSending,
-                autofocus: true,
-                minLines: 1,
-                maxLines: 4,
-                // A desktop caption can span lines like a message; the soft
-                // keyboard's action button keeps sending on phones.
-                keyboardType: isDesktop
-                    ? TextInputType.multiline
-                    : TextInputType.text,
-                textInputAction: isDesktop
-                    ? TextInputAction.newline
-                    : TextInputAction.send,
-                onSubmitted: (_) => _send(),
-                decoration: InputDecoration(
-                  hintText: l10n.attachmentCaptionHint,
-                  border: const OutlineInputBorder(),
+              FocusReturn(
+                busy: _isSending,
+                child: TextField(
+                  controller: _captionController,
+                  focusNode: _captionFocusNode,
+                  enabled: !_isSending,
+                  autofocus: true,
+                  minLines: 1,
+                  maxLines: 4,
+                  // A desktop caption can span lines like a message; the soft
+                  // keyboard's action button keeps sending on phones.
+                  keyboardType: isDesktop
+                      ? TextInputType.multiline
+                      : TextInputType.text,
+                  textInputAction: isDesktop
+                      ? TextInputAction.newline
+                      : TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  decoration: InputDecoration(
+                    hintText: l10n.attachmentCaptionHint,
+                    border: const OutlineInputBorder(),
+                  ),
                 ),
               ),
               if (widget.replyingToName case final replyingToName?) ...[

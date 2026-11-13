@@ -8,6 +8,7 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Removing, banning or unbanning a member: each needs a confirmation that
 /// names the member and what the action does to them.
@@ -177,17 +178,20 @@ class _MemberModerationDialogState extends State<MemberModerationDialog> {
               Text(description),
               if (_takesReason) ...[
                 const SizedBox(height: 16),
-                TextField(
-                  key: const ValueKey('member-moderation-reason'),
-                  controller: _reasonController,
-                  enabled: !_isSubmitting,
-                  maxLines: 3,
-                  minLines: 1,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => unawaited(_submit()),
-                  decoration: InputDecoration(
-                    labelText: l10n.membersReason,
-                    helperText: l10n.membersReasonHelp,
+                FocusReturn(
+                  busy: _isSubmitting,
+                  child: TextField(
+                    key: const ValueKey('member-moderation-reason'),
+                    controller: _reasonController,
+                    enabled: !_isSubmitting,
+                    maxLines: 3,
+                    minLines: 1,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => unawaited(_submit()),
+                    decoration: InputDecoration(
+                      labelText: l10n.membersReason,
+                      helperText: l10n.membersReasonHelp,
+                    ),
                   ),
                 ),
               ],
@@ -396,28 +400,31 @@ class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog> {
                 ),
               ),
               if (isCustom)
-                TextField(
-                  key: const ValueKey('member-role-custom-level'),
-                  controller: _customLevelController,
-                  enabled: !_isSubmitting,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    signed: true,
-                  ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(RegExp(r'^-?\d*')),
-                  ],
-                  onChanged: (_) => setState(() {}),
-                  decoration: InputDecoration(
-                    labelText: l10n.membersCustomLevel,
-                    helperText: maxLevel == null
-                        ? null
-                        : l10n.membersCustomLevelHelp(maxLevel),
-                    errorText: newLevel == null && customText.isNotEmpty
-                        ? maxLevel == null
-                              ? l10n.membersCustomLevelNotANumber
-                              : l10n.membersCustomLevelInvalid(maxLevel)
-                        : null,
+                FocusReturn(
+                  busy: _isSubmitting,
+                  child: TextField(
+                    key: const ValueKey('member-role-custom-level'),
+                    controller: _customLevelController,
+                    enabled: !_isSubmitting,
+                    autofocus: true,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      signed: true,
+                    ),
+                    inputFormatters: [
+                      FilteringTextInputFormatter.allow(RegExp(r'^-?\d*')),
+                    ],
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: l10n.membersCustomLevel,
+                      helperText: maxLevel == null
+                          ? null
+                          : l10n.membersCustomLevelHelp(maxLevel),
+                      errorText: newLevel == null && customText.isNotEmpty
+                          ? maxLevel == null
+                                ? l10n.membersCustomLevelNotANumber
+                                : l10n.membersCustomLevelInvalid(maxLevel)
+                          : null,
+                    ),
                   ),
                 ),
               if (newLevel != null && newLevel != _currentLevel) ...[

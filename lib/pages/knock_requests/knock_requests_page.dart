@@ -10,6 +10,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/relative_timestamp.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Lists a room's pending requests to join for the members who may answer
 /// them: who asks and why, with accepting (an invite), declining and
@@ -344,18 +345,21 @@ class _DeclineKnockRequestDialogState extends State<DeclineKnockRequestDialog> {
                     : l10n.knockRequestsDeclineDescription,
               ),
               const SizedBox(height: 16),
-              TextField(
-                key: const ValueKey('knock-decline-reason'),
-                controller: _reasonController,
-                enabled: !_isSubmitting,
-                autofocus: true,
-                maxLines: 3,
-                minLines: 1,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => unawaited(_submit()),
-                decoration: InputDecoration(
-                  labelText: l10n.membersReason,
-                  helperText: l10n.knockRequestsReasonHelp,
+              FocusReturn(
+                busy: _isSubmitting,
+                child: TextField(
+                  key: const ValueKey('knock-decline-reason'),
+                  controller: _reasonController,
+                  enabled: !_isSubmitting,
+                  autofocus: true,
+                  maxLines: 3,
+                  minLines: 1,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => unawaited(_submit()),
+                  decoration: InputDecoration(
+                    labelText: l10n.membersReason,
+                    helperText: l10n.knockRequestsReasonHelp,
+                  ),
                 ),
               ),
               if (error != null) ...[

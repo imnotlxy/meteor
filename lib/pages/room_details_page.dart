@@ -30,6 +30,7 @@ import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Hub page for a single room: shows room metadata, which users whose power
 /// level allows it can edit, per-room personal settings such as the user's
@@ -675,24 +676,27 @@ class _MyNicknameFieldState extends State<_MyNicknameField> {
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _controller,
-            enabled: !widget.isSaving,
-            textInputAction: TextInputAction.done,
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => _submit(),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: fallbackName ?? l10n.roomDetailsNicknameHint,
-              suffixIcon: _buildSuffix(),
-              errorText: saveError == null
-                  ? null
-                  : hubErrorMessage(
-                      l10n,
-                      l10n.roomDetailsNicknameSaveFailed,
-                      saveError,
-                    ),
-              errorMaxLines: 3,
+          FocusReturn(
+            busy: widget.isSaving,
+            child: TextField(
+              controller: _controller,
+              enabled: !widget.isSaving,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: fallbackName ?? l10n.roomDetailsNicknameHint,
+                suffixIcon: _buildSuffix(),
+                errorText: saveError == null
+                    ? null
+                    : hubErrorMessage(
+                        l10n,
+                        l10n.roomDetailsNicknameSaveFailed,
+                        saveError,
+                      ),
+                errorMaxLines: 3,
+              ),
             ),
           ),
           const SizedBox(height: 8),

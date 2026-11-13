@@ -11,6 +11,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Opens the room profile editor. Resolves to whether every change was saved;
 /// a cancelled or partly failed edit resolves to `false`.
@@ -238,37 +239,43 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
               if (!_permissions.canEditAvatar)
                 _AvatarHint(l10n.roomProfileAvatarNotAllowed),
               const SizedBox(height: 16),
-              TextField(
-                key: const ValueKey('room-profile-name'),
-                controller: _nameController,
-                enabled: _permissions.canEditName && !_isSaving,
-                textInputAction: TextInputAction.next,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: l10n.roomProfileName,
-                  // Without a name of its own the room already shows the
-                  // members' names, which is what an empty field keeps.
-                  hintText: widget.details.explicitName == null
-                      ? widget.details.name
-                      : null,
-                  helperText: _permissions.canEditName
-                      ? l10n.roomProfileNameHelp
-                      : l10n.roomProfileNameNotAllowed,
+              FocusReturn(
+                busy: _isSaving,
+                child: TextField(
+                  key: const ValueKey('room-profile-name'),
+                  controller: _nameController,
+                  enabled: _permissions.canEditName && !_isSaving,
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: l10n.roomProfileName,
+                    // Without a name of its own the room already shows the
+                    // members' names, which is what an empty field keeps.
+                    hintText: widget.details.explicitName == null
+                        ? widget.details.name
+                        : null,
+                    helperText: _permissions.canEditName
+                        ? l10n.roomProfileNameHelp
+                        : l10n.roomProfileNameNotAllowed,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
-                key: const ValueKey('room-profile-topic'),
-                controller: _topicController,
-                enabled: _permissions.canEditTopic && !_isSaving,
-                minLines: 2,
-                maxLines: 5,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: l10n.roomProfileTopic,
-                  helperText: _permissions.canEditTopic
-                      ? l10n.roomProfileTopicHelp
-                      : l10n.roomProfileTopicNotAllowed,
+              FocusReturn(
+                busy: _isSaving,
+                child: TextField(
+                  key: const ValueKey('room-profile-topic'),
+                  controller: _topicController,
+                  enabled: _permissions.canEditTopic && !_isSaving,
+                  minLines: 2,
+                  maxLines: 5,
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: l10n.roomProfileTopic,
+                    helperText: _permissions.canEditTopic
+                        ? l10n.roomProfileTopicHelp
+                        : l10n.roomProfileTopicNotAllowed,
+                  ),
                 ),
               ),
               MotionReveal(

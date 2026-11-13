@@ -12,6 +12,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/focus_return.dart';
 
 /// Lets the signed-in user update their Matrix profile name and avatar.
 class ProfileSettingsPage extends StatefulWidget {
@@ -109,23 +110,26 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                       : null,
                 ),
                 const SizedBox(height: 24),
-                TextField(
-                  controller: _displayNameController,
-                  enabled: !_isSaving,
-                  textInputAction: TextInputAction.done,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: InputDecoration(
-                    labelText: l10n.profileDisplayName,
-                    hintText: l10n.profileDisplayNameHint,
-                    prefixIcon: const Icon(Icons.badge_outlined),
-                    filled: true,
-                    fillColor: colorScheme.surfaceContainerHighest,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      borderSide: BorderSide.none,
+                FocusReturn(
+                  busy: _isSaving,
+                  child: TextField(
+                    controller: _displayNameController,
+                    enabled: !_isSaving,
+                    textInputAction: TextInputAction.done,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: l10n.profileDisplayName,
+                      hintText: l10n.profileDisplayNameHint,
+                      prefixIcon: const Icon(Icons.badge_outlined),
+                      filled: true,
+                      fillColor: colorScheme.surfaceContainerHighest,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(20),
+                        borderSide: BorderSide.none,
+                      ),
                     ),
+                    onSubmitted: (_) => _saveProfile(),
                   ),
-                  onSubmitted: (_) => _saveProfile(),
                 ),
                 const SizedBox(height: 12),
                 _ProfileTipCard(
