@@ -123,8 +123,13 @@ class _EmojiPickerMenu extends StatelessWidget {
 
 /// The reactions to a message, each as a chip, or nothing while there are
 /// none. A reaction that is added while the message is shown grows into
-/// place and one that is taken back shrinks away; those the message comes
-/// with are simply there.
+/// place, one that is taken back shrinks away and a count that changes
+/// rolls; the emoji of the user's own reaction hops as it is added and dips
+/// as it is taken back, however it was sent, as the chips only look at how
+/// their reactions change. Those the message comes with are simply there,
+/// and so is what several reactions changing at once lead to, what changes
+/// while the message is out of view, and what was playing when it was
+/// scrolled out of view.
 class _MessageReactionChips extends StatefulWidget {
   final String roomId;
   final List<ChatMessageReaction> reactions;
@@ -164,6 +169,10 @@ class _ShownReaction {
   AnimationController? transition;
   bool isLeaving = false;
 
+  /// Counts the user's own reaction changing, each time to play [pulse].
+  int pulseSerial = 0;
+  ReactionPulse pulse = ReactionPulse.added;
+
   Animation<double> get opacity => transition ?? kAlwaysCompleteAnimation;
 }
 
@@ -174,6 +183,17 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
   late List<_ShownReaction> _shown = [
     for (final reaction in widget.reactions) _ShownReaction(reaction),
   ];
+
+  /// Whether the chips show their last change happening.
+  bool _animatesChange = true;
+
+  late final _scrolledAway = ScrolledAwayWatch(
+    context,
+    () => setState(() {
+      _animatesChange = false;
+      _endTransitions();
+    }),
+  );
 
   @override
   void didChangeDependencies() {
@@ -190,6 +210,7 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
       _settle(shown);
     }
     _shown.removeWhere((shown) => shown.isLeaving);
+    _scrolledAway.stop();
   }
 
   @override
@@ -198,15 +219,33 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
     if (identical(oldWidget.reactions, widget.reactions)) {
       return;
     }
-    final motion = Motion.of(context);
     final previous = {for (final shown in _shown) shown.reaction.key: shown};
+    _animatesChange =
+        _changedReactions(previous, widget.reactions) <= 1 &&
+        isInScrollViewport(context);
+    if (!_animatesChange) {
+      _showInPlace(previous);
+      return;
+    }
+    final motion = Motion.of(context);
     final next = <_ShownReaction>[];
     for (final reaction in widget.reactions) {
       final shown = previous.remove(reaction.key);
       if (shown == null) {
-        next.add(_enter(_ShownReaction(reaction), motion));
+        final entering = _enter(_ShownReaction(reaction), motion);
+        if (reaction.isMe) {
+          _pulse(entering, ReactionPulse.added);
+        }
+        next.add(entering);
       } else {
+        final wasMine = shown.reaction.isMe && !shown.isLeaving;
         shown.reaction = reaction;
+        if (wasMine != reaction.isMe) {
+          _pulse(
+            shown,
+            reaction.isMe ? ReactionPulse.added : ReactionPulse.removed,
+          );
+        }
         next.add(shown.isLeaving ? _enter(shown, motion) : shown);
       }
     }
@@ -216,11 +255,67 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
       }
       // One that is leaving already goes on as it was: what else changes
       // meanwhile gives it no more time.
+      if (!shown.isLeaving && shown.reaction.isMe) {
+        _pulse(shown, ReactionPulse.removed);
+      }
       if (shown.isLeaving || _leave(shown, motion)) {
         next.insert(math.min(index, next.length), shown);
       }
     }
     _shown = next;
+  }
+
+  /// How many single reactions were added or taken back between what is
+  /// [shown] and [reactions]. One is somebody reacting; more arrive together
+  /// when a sync brings what happened meanwhile, which nobody watched happen.
+  static int _changedReactions(
+    Map<String, _ShownReaction> shown,
+    List<ChatMessageReaction> reactions,
+  ) {
+    var changed = 0;
+    final keys = <String>{};
+    for (final reaction in reactions) {
+      keys.add(reaction.key);
+      final before = shown[reaction.key];
+      if (before == null || before.isLeaving) {
+        changed += math.max(reaction.count, 1);
+        continue;
+      }
+      final difference = (reaction.count - before.reaction.count).abs();
+      changed += before.reaction.isMe == reaction.isMe
+          ? difference
+          : math.max(difference, 1);
+    }
+    for (final before in shown.values) {
+      if (!before.isLeaving && !keys.contains(before.reaction.key)) {
+        changed += math.max(before.reaction.count, 1);
+      }
+    }
+    return changed;
+  }
+
+  void _showInPlace(Map<String, _ShownReaction> previous) {
+    final next = <_ShownReaction>[];
+    for (final reaction in widget.reactions) {
+      final shown = previous.remove(reaction.key);
+      if (shown == null) {
+        next.add(_ShownReaction(reaction));
+        continue;
+      }
+      _settle(shown);
+      shown
+        ..isLeaving = false
+        ..reaction = reaction;
+      next.add(shown);
+    }
+    previous.values.forEach(_settle);
+    _shown = next;
+    _scrolledAway.stop();
+  }
+
+  void _pulse(_ShownReaction shown, ReactionPulse pulse) {
+    shown.pulse = pulse;
+    shown.pulseSerial++;
   }
 
   _ShownReaction _enter(_ShownReaction shown, Motion motion) {
@@ -230,6 +325,7 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
       return shown;
     }
     final transition = shown.transition ??= AnimationController(vsync: this);
+    _scrolledAway.watch();
     unawaited(
       transition
           .animateTo(1, duration: motion.short3, curve: Motion.enter)
@@ -238,7 +334,8 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
     return shown;
   }
 
-  /// Whether the chip stays on screen to leave.
+  /// Whether the chip stays on screen to leave. The user's own one leaves
+  /// as long as its emoji dips, so that the dip can be seen.
   bool _leave(_ShownReaction shown, Motion motion) {
     shown.isLeaving = true;
     if (motion.isReduced) {
@@ -249,9 +346,14 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
       vsync: this,
       value: 1,
     );
+    _scrolledAway.watch();
     unawaited(
       transition
-          .animateBack(0, duration: motion.short2, curve: Motion.exit)
+          .animateBack(
+            0,
+            duration: shown.reaction.isMe ? motion.short4 : motion.short2,
+            curve: Motion.exit,
+          )
           .whenComplete(() => _onTransitionEnded(shown, transition)),
     );
     return true;
@@ -277,6 +379,9 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
       if (shown.isLeaving) {
         _shown.remove(shown);
       }
+      if (_shown.every((shown) => shown.transition == null)) {
+        _scrolledAway.stop();
+      }
     });
   }
 
@@ -285,6 +390,7 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
     for (final shown in _shown) {
       shown.transition?.dispose();
     }
+    _scrolledAway.stop();
     super.dispose();
   }
 
@@ -307,7 +413,7 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
               opacity: shown.opacity,
               scale: _scale.animate(shown.opacity),
               isLeaving: shown.isLeaving,
-              child: _buildChip(context, shown.reaction, profiles),
+              child: _buildChip(context, shown, profiles),
             ),
         ],
       ),
@@ -316,14 +422,18 @@ class _MessageReactionChipsState extends State<_MessageReactionChips>
 
   Widget _buildChip(
     BuildContext context,
-    ChatMessageReaction reaction,
+    _ShownReaction shown,
     RoomMemberProfileStore? profiles,
   ) {
+    final reaction = shown.reaction;
     return _MessageReactionChip(
       reaction: reaction,
       sendersSummary: _reactionSendersSummary(context.l10n, reaction, profiles),
       chatFontScale: widget.chatFontScale,
       isPending: widget.isReactionPending(reaction.key),
+      animatesChange: _animatesChange,
+      pulseSerial: shown.pulseSerial,
+      pulse: shown.pulse,
       onReact: widget.onReact,
       onSummaryShown: () => _requestSummaryProfiles(reaction, profiles),
       onShowSenders: () => _showReactionSenders(
@@ -381,6 +491,12 @@ class _MessageReactionChip extends StatelessWidget {
   final String sendersSummary;
   final double chatFontScale;
   final bool isPending;
+
+  /// False while the chip shows where several changes at once led, which
+  /// is not for it to play.
+  final bool animatesChange;
+  final int pulseSerial;
+  final ReactionPulse pulse;
   final void Function(String key, {String? shortcode}) onReact;
   final VoidCallback onShowSenders;
 
@@ -393,6 +509,9 @@ class _MessageReactionChip extends StatelessWidget {
     required this.sendersSummary,
     required this.chatFontScale,
     required this.isPending,
+    required this.animatesChange,
+    required this.pulseSerial,
+    required this.pulse,
     required this.onReact,
     required this.onShowSenders,
     required this.onSummaryShown,
@@ -408,10 +527,6 @@ class _MessageReactionChip extends StatelessWidget {
     final foregroundColor = reaction.isMe
         ? colorScheme.onPrimaryContainer
         : colorScheme.onSurfaceVariant;
-    final keyStyle = scaledChatTextStyle(
-      const TextStyle(fontSize: 14),
-      chatFontScale,
-    );
     final label = reaction.label(l10n);
 
     return CallbackShortcuts(
@@ -447,15 +562,9 @@ class _MessageReactionChip extends StatelessWidget {
             child: AnimatedOpacity(
               duration: Motion.of(context).short3,
               opacity: isPending ? 0.62 : 1,
-              child: TweenAnimationBuilder<Color?>(
-                tween: ColorTween(end: backgroundColor),
-                duration: Motion.of(context).short3,
-                curve: Motion.inPlace,
-                builder: (context, color, child) => Material(
-                  color: color,
-                  borderRadius: BorderRadius.circular(999),
-                  child: child,
-                ),
+              child: _ReactionChipColor(
+                color: backgroundColor,
+                animates: animatesChange,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(999),
                   onTap: isPending
@@ -475,38 +584,26 @@ class _MessageReactionChip extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(
-                              maxWidth: _maxReactionKeyWidth,
+                          ReactionPulseTransition(
+                            serial: pulseSerial,
+                            pulse: pulse,
+                            animates: animatesChange,
+                            child: _ReactionKey(
+                              reaction: reaction,
+                              chatFontScale: chatFontScale,
                             ),
-                            child: reaction.isImage
-                                ? _ImageReactionKey(
-                                    reaction: reaction,
-                                    height:
-                                        _imageReactionHeight * chatFontScale,
-                                    fallbackStyle: keyStyle,
-                                  )
-                                : EmojiText(
-                                    reaction.key,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: keyStyle,
-                                  ),
                           ),
-                          if (reaction.count > 1) ...[
-                            const SizedBox(width: 4),
-                            Text(
-                              reaction.count.toString(),
-                              style: scaledChatTextStyleOrNull(
-                                Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: foregroundColor,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                chatFontScale,
+                          ReactionCount(
+                            count: reaction.count,
+                            animates: animatesChange,
+                            style: scaledChatTextStyleOrNull(
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                color: foregroundColor,
+                                fontWeight: FontWeight.w700,
                               ),
+                              chatFontScale,
                             ),
-                          ],
+                          ),
                         ],
                       ),
                     ),
@@ -517,6 +614,135 @@ class _MessageReactionChip extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The background of a chip, which changes colour over a short step when
+/// the user's own reaction changes. It ends at once under the same
+/// conditions as the pulse and the count, and is only a [Material] at rest.
+class _ReactionChipColor extends StatefulWidget {
+  final Color color;
+  final bool animates;
+  final Widget child;
+
+  const _ReactionChipColor({
+    required this.color,
+    required this.animates,
+    required this.child,
+  });
+
+  @override
+  State<_ReactionChipColor> createState() => _ReactionChipColorState();
+}
+
+class _ReactionChipColorState extends State<_ReactionChipColor>
+    with TickerProviderStateMixin {
+  /// Only there while the colour changes.
+  AnimationController? _change;
+  Color? _from;
+  late final _scrolledAway = ScrolledAwayWatch(context, () => setState(_stop));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced) {
+      _stop();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_ReactionChipColor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.animates) {
+      _stop();
+      return;
+    }
+    if (oldWidget.color == widget.color) {
+      return;
+    }
+    final shown = _shownColor(oldWidget.color);
+    _stop();
+    final duration = Motion.of(context).short3;
+    if (duration == Duration.zero) {
+      return;
+    }
+    _from = shown;
+    _change = AnimationController(vsync: this, duration: duration)
+      ..addListener(_onTick)
+      ..addStatusListener(_onStatus)
+      ..forward();
+    _scrolledAway.watch();
+  }
+
+  void _onTick() => setState(() {});
+
+  void _onStatus(AnimationStatus status) {
+    if (status.isCompleted) {
+      setState(_stop);
+    }
+  }
+
+  void _stop() {
+    _change?.dispose();
+    _change = null;
+    _from = null;
+    _scrolledAway.stop();
+  }
+
+  Color _shownColor(Color target) {
+    final change = _change;
+    if (change == null) {
+      return target;
+    }
+    return Color.lerp(_from, target, Motion.inPlace.transform(change.value))!;
+  }
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: _shownColor(widget.color),
+      borderRadius: BorderRadius.circular(999),
+      child: widget.child,
+    );
+  }
+}
+
+/// The emoji or image of a reaction, as its chip shows it.
+class _ReactionKey extends StatelessWidget {
+  final ChatMessageReaction reaction;
+  final double chatFontScale;
+
+  const _ReactionKey({required this.reaction, required this.chatFontScale});
+
+  @override
+  Widget build(BuildContext context) {
+    final keyStyle = scaledChatTextStyle(
+      const TextStyle(fontSize: 14),
+      chatFontScale,
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(
+        maxWidth: _MessageReactionChip._maxReactionKeyWidth,
+      ),
+      child: reaction.isImage
+          ? _ImageReactionKey(
+              reaction: reaction,
+              height: _MessageReactionChip._imageReactionHeight * chatFontScale,
+              fallbackStyle: keyStyle,
+            )
+          : EmojiText(
+              reaction.key,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: keyStyle,
+            ),
     );
   }
 }

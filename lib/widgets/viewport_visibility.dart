@@ -90,24 +90,10 @@ class _ViewportVisibilityBuilderState extends State<ViewportVisibilityBuilder> {
       return false;
     }
     final bounds = _globalBounds(box);
-    if (bounds.isEmpty) {
-      return false;
-    }
-    final screen = Offset.zero & _screenSize;
-    if (!bounds.overlaps(screen)) {
-      return false;
-    }
-    final viewport = _scrollable?.context.findRenderObject();
-    if (viewport is RenderBox && viewport.attached && viewport.hasSize) {
-      return bounds.overlaps(_globalBounds(viewport));
-    }
-    return true;
+    return !bounds.isEmpty &&
+        bounds.overlaps(Offset.zero & _screenSize) &&
+        isInScrollViewport(context);
   }
-
-  static Rect _globalBounds(RenderBox box) => MatrixUtils.transformRect(
-    box.getTransformTo(null),
-    Offset.zero & box.size,
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -117,5 +103,65 @@ class _ViewportVisibilityBuilderState extends State<ViewportVisibilityBuilder> {
       context,
       _isOnScreen && TickerMode.valuesOf(context).enabled,
     );
+  }
+}
+
+/// Whether any part of the widget of [context] lay inside the viewport of the
+/// nearest scrollable when it was last laid out. Outside a scrollable it only
+/// has to have been laid out.
+bool isInScrollViewport(BuildContext context) {
+  final box = context.findRenderObject();
+  if (box is! RenderBox || !box.attached || !box.hasSize) {
+    return false;
+  }
+  final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+  if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
+    return true;
+  }
+  return _globalBounds(box).overlaps(_globalBounds(viewport));
+}
+
+Rect _globalBounds(RenderBox box) =>
+    MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+
+/// Tells [onScrolledAway], while [watch]ing, once the widget of [context] has
+/// been scrolled out of the viewport of its scrollable, measured after the
+/// frame the scroll led to. For what plays only briefly, so that it listens
+/// only while it plays.
+class ScrolledAwayWatch {
+  ScrolledAwayWatch(this._context, this._onScrolledAway);
+
+  final BuildContext _context;
+  final VoidCallback _onScrolledAway;
+  ScrollPosition? _position;
+  bool _isCheckScheduled = false;
+
+  void watch() {
+    if (_position != null) {
+      return;
+    }
+    _position = Scrollable.maybeOf(_context)?.position
+      ?..addListener(_scheduleCheck);
+  }
+
+  void stop() {
+    _position?.removeListener(_scheduleCheck);
+    _position = null;
+  }
+
+  void _scheduleCheck() {
+    if (_isCheckScheduled) {
+      return;
+    }
+    _isCheckScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _isCheckScheduled = false;
+      if (_position != null &&
+          _context.mounted &&
+          !isInScrollViewport(_context)) {
+        stop();
+        _onScrolledAway();
+      }
+    }, debugLabel: 'ScrolledAwayWatch.check');
   }
 }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/chat_room/bubble/reaction_motion.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
@@ -36,6 +38,8 @@ ChatMessage _message(
 const _thumbsUp = ChatMessageReaction(key: '👍', count: 1);
 const _heart = ChatMessageReaction(key: '❤️', count: 2);
 const _myHeart = ChatMessageReaction(key: '❤️', count: 3, isMe: true);
+const _myThumbsUp = ChatMessageReaction(key: '👍', count: 1, isMe: true);
+const _party = ChatMessageReaction(key: '🎉', count: 1);
 
 final _first = _message('first');
 final _second = _message('second');
@@ -104,6 +108,103 @@ Color? _chipColor(WidgetTester tester, String key) => tester
       find.descendant(of: _chip(key), matching: find.byType(Material)).first,
     )
     .color;
+
+/// The transforms a pulse puts on the emoji of the chip while it plays; at
+/// rest there are none.
+Finder _emojiPulse(String key) => find.descendant(
+  of: find.descendant(
+    of: _chip(key),
+    matching: find.byType(ReactionPulseTransition),
+  ),
+  matching: find.byType(Transform),
+);
+
+double _emojiScale(WidgetTester tester, String key) =>
+    tester.widget<Transform>(_emojiPulse(key).last).transform.entry(0, 0);
+
+double _emojiLift(WidgetTester tester, String key) => tester
+    .widget<Transform>(_emojiPulse(key).first)
+    .transform
+    .getTranslation()
+    .y;
+
+Finder _chipCount(String key, int count) =>
+    find.descendant(of: _chip(key), matching: find.text('$count'));
+
+Finder _chipCountAnywhere(String key, int count) => find.descendant(
+  of: find.byKey(ValueKey<String>(key), skipOffstage: false),
+  matching: find.text('$count', skipOffstage: false),
+);
+
+Finder _emojiPulseAnywhere(String key) => find.descendant(
+  of: find.descendant(
+    of: find.byKey(ValueKey<String>(key), skipOffstage: false),
+    matching: find.byType(ReactionPulseTransition, skipOffstage: false),
+  ),
+  matching: find.byType(Transform, skipOffstage: false),
+);
+
+/// Whether the chip is mounted and inside the list, rather than only kept
+/// beyond its edge.
+bool _isChipOnScreen(WidgetTester tester, String key) {
+  final chip = find.byKey(ValueKey<String>(key), skipOffstage: false);
+  expect(chip, findsOneWidget);
+  return tester
+      .getRect(find.byType(MessageList))
+      .overlaps(tester.getRect(chip));
+}
+
+/// Moves the newest messages just below the list, where it still keeps them.
+Future<void> _scrollAway(WidgetTester tester) async {
+  final gesture = await tester.startGesture(
+    tester.getCenter(find.byType(MessageList)),
+  );
+  await gesture.moveBy(const Offset(0, 200));
+  await gesture.moveBy(const Offset(0, 200));
+  await tester.pump();
+  await tester.pump();
+  await gesture.up();
+  await tester.pump();
+}
+
+Future<void> _scrollBack(WidgetTester tester) async {
+  final gesture = await tester.startGesture(
+    tester.getCenter(find.byType(MessageList)),
+  );
+  await gesture.moveBy(const Offset(0, -200));
+  await gesture.moveBy(const Offset(0, -200));
+  await tester.pump();
+  await gesture.up();
+  await tester.pump();
+}
+
+/// The animation controllers made while it watches, and which of them are
+/// still to be disposed.
+class _ControllerWatch {
+  _ControllerWatch() {
+    FlutterMemoryAllocations.instance.addListener(_onEvent);
+  }
+
+  final created = <Object>{};
+  final _disposed = <Object>{};
+
+  Iterable<Object> get undisposed =>
+      created.where((controller) => !_disposed.contains(controller));
+
+  void _onEvent(ObjectEvent event) {
+    if (event.object is! AnimationController) {
+      return;
+    }
+    switch (event) {
+      case ObjectCreated():
+        created.add(event.object);
+      case ObjectDisposed():
+        _disposed.add(event.object);
+    }
+  }
+
+  void dispose() => FlutterMemoryAllocations.instance.removeListener(_onEvent);
+}
 
 Finder _replyPreview(String id) => find.text('Replying to User $id');
 
@@ -450,23 +551,26 @@ void main() {
         ],
       );
       await deliver(tester, timeline, [
-        _message('first', reactions: const [_heart]),
+        _message('first', reactions: const [_thumbsUp, _party]),
+      ]);
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_party]),
       ]);
       await tester.pump(const Duration(milliseconds: 30));
       expect(_chip('👍'), findsOneWidget);
-      expect(_chipScale(tester, '❤️').scale.value, lessThan(1));
+      expect(_chipScale(tester, '🎉').scale.value, lessThan(1));
 
       isMotionReduced.value = true;
       await tester.pump();
       expect(_chip('👍'), findsNothing);
-      expect(_chipScale(tester, '❤️').scale.value, 1);
-      expect(_chipOpacity(tester, '❤️'), 1);
+      expect(_chipScale(tester, '🎉').scale.value, 1);
+      expect(_chipOpacity(tester, '🎉'), 1);
 
       isMotionReduced.value = false;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 30));
       expect(_chip('👍'), findsNothing);
-      expect(_chipScale(tester, '❤️').scale.value, 1);
+      expect(_chipScale(tester, '🎉').scale.value, 1);
       expect(tester.binding.hasScheduledFrame, isFalse);
     });
 
@@ -475,12 +579,14 @@ void main() {
 
       await deliver(tester, timeline, [
         _first,
-        _message('second', reactions: const [_thumbsUp]),
+        _message('second', reactions: const [_thumbsUp, _myHeart]),
       ]);
       await tester.pump(const Duration(milliseconds: 30));
 
       expect(_chipScale(tester, '👍').scale.value, 1);
       expect(_chipOpacity(tester, '👍'), 1);
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
     });
 
     testWidgets('grows into place when it is added, the first one too', (
@@ -498,16 +604,16 @@ void main() {
       expect(_chipOpacity(tester, '👍'), inExclusiveRange(0, 1));
 
       await deliver(tester, timeline, [
-        _message('first', reactions: const [_thumbsUp, _heart]),
+        _message('first', reactions: const [_thumbsUp, _party]),
       ]);
       await tester.pump(const Duration(milliseconds: 30));
-      expect(_chipScale(tester, '❤️').scale.value, inExclusiveRange(0.8, 1));
+      expect(_chipScale(tester, '🎉').scale.value, inExclusiveRange(0.8, 1));
 
       await tester.pump(const Duration(milliseconds: 151));
       await tester.pump();
       expect(_chipScale(tester, '👍').scale.value, 1);
-      expect(_chipScale(tester, '❤️').scale.value, 1);
-      expect(_chipOpacity(tester, '❤️'), 1);
+      expect(_chipScale(tester, '🎉').scale.value, 1);
+      expect(_chipOpacity(tester, '🎉'), 1);
     });
 
     testWidgets('shrinks away when it is taken back, and no longer answers', (
@@ -564,7 +670,7 @@ void main() {
     });
 
     testWidgets('changes its colour over a short step when the user joins '
-        'it, and its count at once', (tester) async {
+        'it', (tester) async {
       final timeline = await openRoom(
         tester,
         messages: [
@@ -595,6 +701,467 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 76));
       expect(_chipColor(tester, '❤️'), colorScheme.primaryContainer);
+    });
+
+    testWidgets('hops its emoji and rolls its count up when the user joins '
+        'it', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+      expect(_emojiPulse('❤️'), findsNothing);
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(_emojiScale(tester, '❤️'), greaterThan(1.2));
+      expect(_emojiLift(tester, '❤️'), lessThan(-3));
+      expect(_chipCount('❤️', 2), findsOneWidget);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      expect(
+        tester.getTopLeft(_chipCount('❤️', 3)).dy,
+        greaterThan(tester.getTopLeft(_chipCount('❤️', 2)).dy),
+      );
+
+      await tester.pump(const Duration(milliseconds: 281));
+      await tester.pump();
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('hops its emoji as it grows into place when the user is '
+        'the first', (tester) async {
+      final timeline = await openRoom(tester, messages: [_first]);
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myThumbsUp]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(_emojiScale(tester, '👍'), greaterThan(1.2));
+
+      await tester.pump(const Duration(milliseconds: 281));
+      await tester.pump();
+      expect(_emojiPulse('👍'), findsNothing);
+      expect(_chipScale(tester, '👍').scale.value, 1);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('dips its emoji and rolls its count down when the user '
+        'takes it back', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_myHeart]),
+        ],
+      );
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_heart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_emojiScale(tester, '❤️'), lessThan(0.9));
+      expect(_emojiLift(tester, '❤️'), 0);
+      expect(
+        tester.getTopLeft(_chipCount('❤️', 2)).dy,
+        lessThan(tester.getTopLeft(_chipCount('❤️', 3)).dy),
+      );
+
+      await tester.pump(const Duration(milliseconds: 191));
+      await tester.pump();
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 3), findsNothing);
+      expect(_chipCount('❤️', 2), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('of somebody else rolls the count and leaves the emoji '
+        'still', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_myHeart]),
+        ],
+      );
+
+      await deliver(tester, timeline, [
+        _message(
+          'first',
+          reactions: const [
+            ChatMessageReaction(key: '❤️', count: 4, isMe: true),
+          ],
+        ),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      expect(_chipCount('❤️', 4), findsOneWidget);
+    });
+
+    testWidgets('is simply there, like all that changed, when several '
+        'change at once', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_thumbsUp, _heart]),
+        ],
+      );
+      final colorScheme = Theme.of(tester.element(_chip('❤️'))).colorScheme;
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart, _party]),
+      ]);
+      expect(_chip('👍'), findsNothing);
+      expect(_chipScale(tester, '🎉').scale.value, 1);
+      expect(_chipOpacity(tester, '🎉'), 1);
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      expect(_chipColor(tester, '❤️'), colorScheme.primaryContainer);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('is simply there when several people react with it at '
+        'once', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+
+      await deliver(tester, timeline, [
+        _message(
+          'first',
+          reactions: const [ChatMessageReaction(key: '❤️', count: 5)],
+        ),
+      ]);
+      expect(_chipCount('❤️', 2), findsNothing);
+      expect(_chipCount('❤️', 5), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      await deliver(tester, timeline, [
+        _message(
+          'first',
+          reactions: const [ChatMessageReaction(key: '❤️', count: 6)],
+        ),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_chipCount('❤️', 5), findsOneWidget);
+      expect(_chipCount('❤️', 6), findsOneWidget);
+    });
+
+    testWidgets('of the user changes at once under reduced motion', (
+      tester,
+    ) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart]),
+        ],
+        reducedMotion: true,
+      );
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart]),
+      ]);
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_heart]),
+      ]);
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 3), findsNothing);
+      expect(_chipCount('❤️', 2), findsOneWidget);
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('stops hopping at once when motion is reduced meanwhile', (
+      tester,
+    ) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(_emojiPulse('❤️'), findsWidgets);
+
+      isMotionReduced.value = true;
+      await tester.pump();
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+      // The colour is on its way since before and takes its step.
+      await tester.pump(const Duration(milliseconds: 31));
+      await tester.pump();
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('widens its chip over the roll when a count first shows', (
+      tester,
+    ) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_party]),
+        ],
+      );
+      final single = tester.getSize(_chip('🎉')).width;
+
+      await deliver(tester, timeline, [
+        _message(
+          'first',
+          reactions: const [ChatMessageReaction(key: '🎉', count: 2)],
+        ),
+      ]);
+      await tester.pump(const Duration(milliseconds: 80));
+      final rolling = tester.getSize(_chip('🎉')).width;
+      await tester.pump(const Duration(milliseconds: 300));
+      final counted = tester.getSize(_chip('🎉')).width;
+
+      expect(rolling, greaterThan(single));
+      expect(rolling, lessThan(counted));
+    });
+
+    testWidgets('stops all it plays when several change at once meanwhile', (
+      tester,
+    ) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart, _thumbsUp]),
+        ],
+      );
+      final colorScheme = Theme.of(tester.element(_chip('❤️'))).colorScheme;
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart, _thumbsUp]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_emojiPulse('❤️'), findsWidgets);
+      expect(_chipCount('❤️', 2), findsOneWidget);
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart, _party]),
+      ]);
+
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      expect(_chipColor(tester, '❤️'), colorScheme.primaryContainer);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('is simply there when it changes out of view', (tester) async {
+      final history = _history(40);
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          ...history,
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+      await _scrollAway(tester);
+      expect(_isChipOnScreen(tester, '❤️'), isFalse);
+
+      await deliver(tester, timeline, [
+        ...history,
+        _message('first', reactions: const [_myHeart]),
+      ]);
+
+      expect(_chipCountAnywhere('❤️', 2), findsNothing);
+      expect(_chipCountAnywhere('❤️', 3), findsOneWidget);
+      expect(_emojiPulseAnywhere('❤️'), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+      await _scrollBack(tester);
+      expect(_isChipOnScreen(tester, '❤️'), isTrue);
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+    });
+
+    testWidgets('ends what it plays at once when it is scrolled out of view, '
+        'and does not play it again on the way back', (tester) async {
+      final history = _history(40);
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          ...history,
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+      final colorScheme = Theme.of(tester.element(_chip('❤️'))).colorScheme;
+      await deliver(tester, timeline, [
+        ...history,
+        _message('first', reactions: const [_myHeart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(_emojiPulse('❤️'), findsWidgets);
+      expect(_chipCount('❤️', 2), findsOneWidget);
+
+      await _scrollAway(tester);
+      expect(_isChipOnScreen(tester, '❤️'), isFalse);
+      expect(_emojiPulseAnywhere('❤️'), findsNothing);
+      expect(_chipCountAnywhere('❤️', 2), findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+
+      await _scrollBack(tester);
+      expect(_isChipOnScreen(tester, '❤️'), isTrue);
+      expect(_emojiPulse('❤️'), findsNothing);
+      expect(_chipCount('❤️', 2), findsNothing);
+      expect(_chipCount('❤️', 3), findsOneWidget);
+      expect(_chipColor(tester, '❤️'), colorScheme.primaryContainer);
+    });
+
+    testWidgets('grows into place at once when it is scrolled out of view '
+        'on its way', (tester) async {
+      final history = _history(40);
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          ...history,
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+      await deliver(tester, timeline, [
+        ...history,
+        _message('first', reactions: const [_heart, _party]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(_chipOpacity(tester, '🎉'), lessThan(1));
+
+      await _scrollAway(tester);
+      expect(_isChipOnScreen(tester, '🎉'), isFalse);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      await _scrollBack(tester);
+      expect(_chipOpacity(tester, '🎉'), 1);
+      expect(_chipScale(tester, '🎉').scale.value, 1);
+    });
+
+    testWidgets('lets go of what played as soon as it is done, and plays '
+        'again', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart]),
+        ],
+      );
+      final controllers = _ControllerWatch();
+      addTearDown(controllers.dispose);
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(controllers.created, isNotEmpty);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controllers.undisposed, isEmpty);
+
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_heart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(_emojiScale(tester, '❤️'), lessThan(0.9));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controllers.undisposed, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dips its emoji as it leaves when the user takes back the '
+        'last one', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_myThumbsUp]),
+        ],
+      );
+
+      await deliver(tester, timeline, [_message('first')]);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(_emojiScale(tester, '👍'), lessThan(0.9));
+      expect(_emojiLift(tester, '👍'), 0);
+      expect(_chipOpacity(tester, '👍'), greaterThan(0));
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(_chip('👍'), findsOneWidget);
+      expect(_emojiScale(tester, '👍'), lessThan(1));
+
+      await tester.pump(const Duration(milliseconds: 130));
+      await tester.pump();
+      expect(_chip('👍'), findsNothing);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('dips instead of hopping on when the user takes it back '
+        'right away', (tester) async {
+      final timeline = await openRoom(tester, messages: [_message('first')]);
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myThumbsUp]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_emojiLift(tester, '👍'), lessThan(0));
+
+      await deliver(tester, timeline, [_message('first')]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_emojiLift(tester, '👍'), 0);
+      expect(_emojiScale(tester, '👍'), lessThan(0.9));
+    });
+
+    testWidgets('leaves at once when the user takes back the last one under '
+        'reduced motion', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_myThumbsUp]),
+        ],
+        reducedMotion: true,
+      );
+
+      await deliver(tester, timeline, [_message('first')]);
+
+      expect(_chip('👍'), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+    });
+
+    testWidgets('lets go of its tickers when the room closes while it '
+        'plays', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _message('first', reactions: const [_heart, _party]),
+        ],
+      );
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart, _party]),
+      ]);
+      await deliver(tester, timeline, [
+        _message('first', reactions: const [_myHeart]),
+      ]);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(_emojiPulse('❤️'), findsWidgets);
+      expect(_chipCount('❤️', 2), findsOneWidget);
+      expect(_chip('🎉'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+      expect(tester.binding.transientCallbackCount, 0);
     });
 
     testWidgets('comes and goes at once under reduced motion', (tester) async {

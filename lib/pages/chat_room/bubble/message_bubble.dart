@@ -53,7 +53,9 @@ import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/message_time.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/pages/chat_room/bubble/reaction_motion.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/widgets/viewport_visibility.dart';
 
 part 'message_bubble_footer.dart';
 part 'message_reactions.dart';
