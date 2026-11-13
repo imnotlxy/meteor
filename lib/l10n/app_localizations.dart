@@ -8779,6 +8779,24 @@ abstract class AppLocalizations {
   /// **'Long-press or right-click an emoji in the picker for other tones'**
   String get settingsEmojiSkinToneDescription;
 
+  /// Switch for reacting to a message with an emoji by tapping or clicking its bubble twice.
+  ///
+  /// In en, this message translates to:
+  /// **'Double-tap to react'**
+  String get settingsDoubleTapReaction;
+
+  /// No description provided for @settingsDoubleTapReactionDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Double-tap a message to react to it, and again to take the reaction back'**
+  String get settingsDoubleTapReactionDescription;
+
+  /// Setting that opens the emoji picker to choose the emoji a double tap reacts with; the current emoji is shown beside it.
+  ///
+  /// In en, this message translates to:
+  /// **'Double-tap reaction'**
+  String get settingsDoubleTapReactionEmoji;
+
   /// Picker tab of the account's recently used emoji; short.
   ///
   /// In en, this message translates to:

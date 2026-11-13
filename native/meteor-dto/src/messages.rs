@@ -228,6 +228,9 @@ pub struct ChatMessageData {
     /// Combines the power level for `m.room.pinned_events` with whether the
     /// event itself can be pinned (a remote, non-state, unredacted event).
     pub can_pin: bool,
+    /// Combines the power level for `m.reaction` with whether the event
+    /// itself takes reactions (a remote, non-state, unredacted event).
+    pub can_react: bool,
     pub is_edited: bool,
     /// The edit event the bubble shows; `None` while that edit is a local
     /// echo, so the edit history never labels an older version as current.
@@ -774,6 +777,7 @@ pub fn plain_chat_message(
         can_forward: false,
         is_pinned: false,
         can_pin: true,
+        can_react: false,
         is_edited: false,
         latest_edit_event_id: None,
         reactions: Vec::new(),

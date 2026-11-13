@@ -56,6 +56,7 @@ pub struct RoomMessagePermissions {
     pub can_redact_others: bool,
     pub can_send_room_message: bool,
     pub can_pin: bool,
+    pub can_react: bool,
 }
 
 impl RoomMessagePermissions {
@@ -67,6 +68,8 @@ impl RoomMessagePermissions {
                 .user_can_send_message(own_user_id, MessageLikeEventType::RoomMessage),
             can_pin: power_levels
                 .user_can_send_state(own_user_id, StateEventType::RoomPinnedEvents),
+            can_react: power_levels
+                .user_can_send_message(own_user_id, MessageLikeEventType::Reaction),
         }
     }
 
@@ -78,6 +81,7 @@ impl RoomMessagePermissions {
             can_redact_others: false,
             can_send_room_message: true,
             can_pin: false,
+            can_react: true,
         }
     }
 }
@@ -314,6 +318,7 @@ fn fill_permissions(data: &mut ChatMessageData, item: &ItemModel, ctx: &Projecti
     };
     data.can_delete = is_sent && is_content && may_redact;
     data.can_pin = is_sent && is_content && ctx.permissions.can_pin;
+    data.can_react = is_sent && is_content && ctx.permissions.can_react;
     data.is_pinned = data
         .event_id
         .as_ref()

@@ -4081,6 +4081,15 @@
     "description": "Setting of the skin tone the emoji picker applies to emoji that take one."
   },
   "settingsEmojiSkinToneDescription": "Long-press or right-click an emoji in the picker for other tones",
+  "settingsDoubleTapReaction": "Double-tap to react",
+  "@settingsDoubleTapReaction": {
+    "description": "Switch for reacting to a message with an emoji by tapping or clicking its bubble twice."
+  },
+  "settingsDoubleTapReactionDescription": "Double-tap a message to react to it, and again to take the reaction back",
+  "settingsDoubleTapReactionEmoji": "Double-tap reaction",
+  "@settingsDoubleTapReactionEmoji": {
+    "description": "Setting that opens the emoji picker to choose the emoji a double tap reacts with; the current emoji is shown beside it."
+  },
   "recentEmojiTab": "Recently used",
   "@recentEmojiTab": {"description": "Picker tab of the account's recently used emoji; short."},
   "settingsSendMessageShortcut": "Send messages",

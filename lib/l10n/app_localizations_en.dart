@@ -5522,6 +5522,16 @@ class AppLocalizationsEn extends AppLocalizations {
       'Long-press or right-click an emoji in the picker for other tones';
 
   @override
+  String get settingsDoubleTapReaction => 'Double-tap to react';
+
+  @override
+  String get settingsDoubleTapReactionDescription =>
+      'Double-tap a message to react to it, and again to take the reaction back';
+
+  @override
+  String get settingsDoubleTapReactionEmoji => 'Double-tap reaction';
+
+  @override
   String get recentEmojiTab => 'Recently used';
 
   @override

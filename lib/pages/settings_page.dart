@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/account_page.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/devices_page.dart';
+import 'package:meteor/pages/double_tap_reaction_setting.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/pages/ignored_users_page.dart';
 import 'package:meteor/pages/media_preview_settings_page.dart';
@@ -756,6 +757,7 @@ class _GeneralSettingsPage extends StatelessWidget {
                 onSelected: (tone) =>
                     _saveSetting(() => settings.setEmojiSkinTone(tone)),
               ),
+              DoubleTapReactionSetting(onSave: _saveSetting),
             ],
           ),
           SettingsGroup(

@@ -94,6 +94,7 @@ Map<String, Object?> _messageJson(String id) => {
   'canForward': false,
   'isPinned': false,
   'canPin': false,
+  'canReact': false,
   'isEdited': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],

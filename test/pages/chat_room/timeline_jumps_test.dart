@@ -91,6 +91,7 @@ Map<String, Object?> _searchHit(int index, {bool withEventId = true}) => {
   'canForward': false,
   'isPinned': false,
   'canPin': false,
+  'canReact': false,
   'isEdited': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],

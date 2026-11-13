@@ -150,6 +150,7 @@ ChatMessage _message(
   'canForward': false,
   'isPinned': false,
   'canPin': false,
+  'canReact': false,
   'isEdited': isEdited,
   'reactions': <Object>[],
   'readReceipts': <Object>[],

@@ -43,6 +43,7 @@ void main() {
       'canForward': false,
       'isPinned': false,
       'canPin': false,
+      'canReact': false,
       'isEdited': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],

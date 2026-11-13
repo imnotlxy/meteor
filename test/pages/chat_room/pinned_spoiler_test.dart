@@ -32,6 +32,7 @@ Map<String, Object?> _imageMessage({required bool isSpoiler}) => {
   'canForward': false,
   'isPinned': true,
   'canPin': false,
+  'canReact': false,
   'isEdited': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],

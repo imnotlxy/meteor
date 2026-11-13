@@ -299,6 +299,16 @@ class AppSettingsController extends ChangeNotifier {
     values: EmojiSkinTone.values,
     idOf: (tone) => tone.id,
   );
+  static final _doubleTapReactionEnabled = AppSetting<bool>.flag(
+    'doubleTapReactionEnabled',
+    defaultValue: true,
+  );
+
+  /// `null` for the thumbs up, which follows the skin tone setting.
+  static final _doubleTapReactionEmoji = AppSetting<String?>.flag(
+    'doubleTapReactionEmoji',
+    defaultValue: null,
+  );
   static final _shareOnlineStatus = AppSetting<bool>.flag(
     'shareOnlineStatus',
     defaultValue: true,
@@ -359,6 +369,8 @@ class AppSettingsController extends ChangeNotifier {
     _allowAppleSpeechServers,
     _voicePlaybackSpeed,
     _emojiSkinTone,
+    _doubleTapReactionEnabled,
+    _doubleTapReactionEmoji,
     _shareOnlineStatus,
     _sendReadReceipts,
     _sendTypingNotifications,
@@ -460,6 +472,16 @@ class AppSettingsController extends ChangeNotifier {
   bool get allowAppleSpeechServers => _get(_allowAppleSpeechServers);
   VoicePlaybackSpeed get voicePlaybackSpeed => _get(_voicePlaybackSpeed);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
+
+  bool get doubleTapReactionEnabled => _get(_doubleTapReactionEnabled);
+
+  /// What double-tapping a message reacts with, whether or not it is
+  /// enabled: the user's choice, or a thumbs up in their skin tone.
+  String get doubleTapReactionEmoji =>
+      _get(_doubleTapReactionEmoji) ?? _defaultDoubleTapReaction;
+
+  String get _defaultDoubleTapReaction =>
+      EmojiCatalog.entry('👍')?.withSkinTone(emojiSkinTone) ?? '👍';
   bool get shareOnlineStatus => _get(_shareOnlineStatus);
 
   /// Whether reading a room sends a public read receipt rather than a
@@ -646,6 +668,15 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setEmojiSkinTone(EmojiSkinTone emojiSkinTone) =>
       _set(_emojiSkinTone, emojiSkinTone);
+
+  Future<void> setDoubleTapReactionEnabled(bool enabled) =>
+      _set(_doubleTapReactionEnabled, enabled);
+
+  /// Picking the thumbs up again goes back to following the skin tone.
+  Future<void> setDoubleTapReactionEmoji(String emoji) => _set(
+    _doubleTapReactionEmoji,
+    emoji == _defaultDoubleTapReaction ? null : emoji,
+  );
 
   Future<void> setShareOnlineStatus(bool shareOnlineStatus) =>
       _set(_shareOnlineStatus, shareOnlineStatus);

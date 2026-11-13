@@ -68,6 +68,7 @@ Map<String, Object?> _found(String roomId, String eventId, String body) => {
     'canForward': false,
     'isPinned': false,
     'canPin': false,
+    'canReact': false,
     'isEdited': false,
     'reactions': <Object>[],
     'readReceipts': <Object>[],

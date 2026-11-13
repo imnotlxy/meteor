@@ -57,6 +57,7 @@ import 'package:meteor/pages/chat_room/bubble/reaction_motion.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
 
+part 'double_tap_reaction.dart';
 part 'message_bubble_footer.dart';
 part 'message_reactions.dart';
 part 'message_reaction_senders.dart';
@@ -775,31 +776,39 @@ class MessageBubble extends StatelessWidget {
                                         bubbleContext,
                                         details.globalPosition,
                                       ),
-                                  child: ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: maxBubbleWidth,
-                                    ),
-                                    child: Container(
-                                      padding: bubblePadding,
-                                      decoration: isBareSticker
-                                          ? null
-                                          : BoxDecoration(
-                                              color: bubbleColor,
-                                              borderRadius: _bubbleRadius(),
-                                            ),
-                                      clipBehavior: isBareSticker
-                                          ? Clip.none
-                                          : Clip.antiAlias,
-                                      // Inside the gesture detector, so menus the
-                                      // bubble opens keep the page's colours.
-                                      child: isHighlighted
-                                          ? Theme(
-                                              data: Theme.of(context).copyWith(
-                                                colorScheme: contentColorScheme,
+                                  child: _DoubleTapReaction(
+                                    canReactWith: _takesDoubleTapReaction,
+                                    onReact: (emoji, _) =>
+                                        _toggleReaction(emoji),
+                                    child: ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        maxWidth: maxBubbleWidth,
+                                      ),
+                                      child: Container(
+                                        padding: bubblePadding,
+                                        decoration: isBareSticker
+                                            ? null
+                                            : BoxDecoration(
+                                                color: bubbleColor,
+                                                borderRadius: _bubbleRadius(),
                                               ),
-                                              child: bubbleContent,
-                                            )
-                                          : bubbleContent,
+                                        clipBehavior: isBareSticker
+                                            ? Clip.none
+                                            : Clip.antiAlias,
+                                        // Inside the gesture detector, so menus
+                                        // the bubble opens keep the page's
+                                        // colours.
+                                        child: isHighlighted
+                                            ? Theme(
+                                                data: Theme.of(context)
+                                                    .copyWith(
+                                                      colorScheme:
+                                                          contentColorScheme,
+                                                    ),
+                                                child: bubbleContent,
+                                              )
+                                            : bubbleContent,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1162,12 +1171,28 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  void _toggleReaction(String key, {String? shortcode}) {
+  /// Whether tapping the bubble twice could toggle the emoji: not on a
+  /// message that is not on the server yet or has a change to resolve, which
+  /// a tap opens the choices for, nor on one that takes no reactions. Taking
+  /// the own reaction back needs no leave to react.
+  bool _takesDoubleTapReaction(String emoji) =>
+      !isReadOnly &&
+      message.eventId != null &&
+      !message.isSystem &&
+      message.unsentTransactionId == null &&
+      (message.canReact ||
+          message.reactions.any(
+            (reaction) => reaction.isMe && reaction.key == emoji,
+          ));
+
+  /// Answers whether the toggle was asked for.
+  bool _toggleReaction(String key, {String? shortcode}) {
     final eventId = message.eventId;
     if (eventId == null || message.isSystem || _isReactionPending(key)) {
-      return;
+      return false;
     }
     actions.toggleReaction(eventId, key.trim(), shortcode: shortcode);
+    return true;
   }
 
   bool _isReactionPending(String emoji) {

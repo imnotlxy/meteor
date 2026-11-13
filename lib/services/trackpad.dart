@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor/services/linux_window_frame.dart';
@@ -19,7 +17,7 @@ abstract final class Trackpad {
 
   /// A tap felt through a Force Touch trackpad; nothing on other hardware.
   static Future<void> playAlignmentHaptic() async {
-    if (kIsWeb || !Platform.isMacOS) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) {
       return;
     }
     try {

@@ -178,6 +178,7 @@ pub(super) fn history_messages(
             can_redact_others: false,
             can_send_room_message: false,
             can_pin: false,
+            can_react: false,
         },
         pinned_event_ids: &HashSet::new(),
         send_queue_paused: false,

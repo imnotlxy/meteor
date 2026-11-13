@@ -52,6 +52,54 @@ void main() {
 
     expect(settings.themeMode, ThemeMode.system);
   });
+  test('reacting by double tap is on with a thumbs up by default', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+
+    expect(settings.doubleTapReactionEnabled, isTrue);
+    expect(settings.doubleTapReactionEmoji, '👍');
+  });
+
+  test('the default double tap reaction follows the skin tone', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    await settings.setEmojiSkinTone(EmojiSkinTone.mediumLight);
+
+    expect(settings.doubleTapReactionEmoji, '👍🏼');
+  });
+
+  test('the double tap reaction is persisted and restored', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    await settings.setDoubleTapReactionEnabled(false);
+    await settings.setDoubleTapReactionEmoji('🎉');
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.doubleTapReactionEnabled, isFalse);
+    expect(restored.doubleTapReactionEmoji, '🎉');
+  });
+
+  test('a chosen double tap reaction keeps its own skin tone', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    await settings.setDoubleTapReactionEmoji('👋🏿');
+    await settings.setEmojiSkinTone(EmojiSkinTone.light);
+
+    expect(settings.doubleTapReactionEmoji, '👋🏿');
+  });
+
+  test('choosing the default double tap reaction follows the skin tone '
+      'again', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    await settings.setDoubleTapReactionEmoji('🎉');
+    await settings.setDoubleTapReactionEmoji('👍');
+    await settings.setEmojiSkinTone(EmojiSkinTone.dark);
+
+    expect(settings.doubleTapReactionEmoji, '👍🏿');
+  });
+
   test('the last login server is persisted without a rebuild', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();
@@ -674,6 +722,8 @@ void main() {
       'allowAppleSpeechServers': true,
       'voicePlaybackSpeed': VoicePlaybackSpeed.fast,
       'emojiSkinTone': EmojiSkinTone.dark,
+      'doubleTapReactionEnabled': false,
+      'doubleTapReactionEmoji': '🎉',
       'shareOnlineStatus': false,
       'sendReadReceipts': false,
       'sendTypingNotifications': false,

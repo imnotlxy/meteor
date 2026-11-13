@@ -235,6 +235,18 @@ class MeteorApp {
     await _tester.pump();
   }
 
+  /// Taps twice at [position] with a finger, with no frame and so no time
+  /// between the taps: how fast frames come must not decide whether the two
+  /// still count as a double tap.
+  Future<void> doubleTapAt(Offset position) async {
+    for (var tap = 0; tap < 2; tap++) {
+      final finger = TestPointer(++_lastFinger);
+      _send(finger.down(position));
+      _send(finger.up());
+    }
+    await _tester.pump();
+  }
+
   /// Puts a finger on [finder] and keeps it there until [release].
   Future<TestPointer> press(Finder finder) async {
     await waitFor(finder.hitTestable());

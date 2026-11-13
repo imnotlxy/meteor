@@ -18,6 +18,7 @@ Map<String, Object?> _messageJson(String eventId, String body) => {
   'canForward': false,
   'isPinned': true,
   'canPin': true,
+  'canReact': false,
   'isEdited': false,
   'reactions': <Object>[],
   'readReceipts': <Object>[],

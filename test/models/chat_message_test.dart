@@ -50,6 +50,7 @@ void main() {
       'canForward': false,
       'isPinned': false,
       'canPin': false,
+      'canReact': false,
       'isEdited': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
@@ -86,6 +87,7 @@ void main() {
       'canForward': true,
       'isPinned': false,
       'canPin': true,
+      'canReact': false,
       'isEdited': true,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
@@ -122,6 +124,7 @@ void main() {
       'canForward': false,
       'isPinned': false,
       'canPin': false,
+      'canReact': false,
       'isEdited': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
@@ -222,6 +225,7 @@ void main() {
       'canForward': false,
       'isPinned': false,
       'canPin': false,
+      'canReact': false,
       'isEdited': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
@@ -248,12 +252,37 @@ void main() {
       'canForward': false,
       'isPinned': false,
       'canPin': false,
+      'canReact': false,
       'isEdited': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
     });
 
     expect(message.isHighlighted, isTrue);
+  });
+
+  test('decodes whether the user may react to the message', () {
+    final message = ChatMessage.fromJson({
+      'id': 'reactable',
+      'content': {'kind': 'text'},
+      'senderId': '@bob:localhost',
+      'senderName': 'bob',
+      'body': 'hi',
+      'timestampMillis': 0,
+      'isMe': false,
+      'isHighlighted': false,
+      'canDelete': false,
+      'canEdit': false,
+      'canForward': false,
+      'isPinned': false,
+      'canPin': false,
+      'canReact': true,
+      'isEdited': false,
+      'reactions': <Object>[],
+      'readReceipts': <Object>[],
+    });
+
+    expect(message.canReact, isTrue);
   });
 
   test('decodes MSC4193 media spoiler fields', () {
@@ -275,6 +304,7 @@ void main() {
       'canForward': false,
       'isPinned': false,
       'canPin': false,
+      'canReact': false,
       'isEdited': false,
       'reactions': <Object>[],
       'readReceipts': <Object>[],
@@ -398,6 +428,7 @@ void main() {
         'canForward': false,
         'isPinned': false,
         'canPin': false,
+        'canReact': false,
         'isEdited': false,
         'reactions': <Object>[],
         'readReceipts': <Object>[],

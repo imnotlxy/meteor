@@ -5522,6 +5522,16 @@ class AppLocalizationsZh extends AppLocalizations {
       'Long-press or right-click an emoji in the picker for other tones';
 
   @override
+  String get settingsDoubleTapReaction => 'Double-tap to react';
+
+  @override
+  String get settingsDoubleTapReactionDescription =>
+      'Double-tap a message to react to it, and again to take the reaction back';
+
+  @override
+  String get settingsDoubleTapReactionEmoji => 'Double-tap reaction';
+
+  @override
   String get recentEmojiTab => 'Recently used';
 
   @override
@@ -12605,6 +12615,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsEmojiSkinToneDescription => '在选择器中长按或右键单击 emoji 可选择其他肤色';
+
+  @override
+  String get settingsDoubleTapReaction => '双击回应';
+
+  @override
+  String get settingsDoubleTapReactionDescription => '双击消息即可回应，再次双击撤回';
+
+  @override
+  String get settingsDoubleTapReactionEmoji => '双击回应的 emoji';
 
   @override
   String get recentEmojiTab => '最近使用';

@@ -8,8 +8,8 @@ use crate::{
         search_result_to_chat_message, thread_event_preview,
     },
     testing::{
-        ALICE, BOB, ME, NoProfiles, Room, edit, encrypted, event, item_id, message,
-        projection_context, redaction, stored, stored_as, text, user,
+        ALICE, BOB, ME, MODERATOR, NoProfiles, Room, edit, encrypted, event, item_id, message,
+        power_levels_of, projection_context, redaction, stored, stored_as, text, user,
     },
 };
 use meteor_dto::{
@@ -679,6 +679,7 @@ fn state_events_read_as_system_messages_with_a_preview() {
     assert_eq!(shown.content_kind, None);
     assert!(!shown.can_delete);
     assert!(!shown.can_pin);
+    assert!(!shown.can_react);
 }
 
 #[test]
@@ -720,6 +721,19 @@ fn projected_with(
 }
 
 #[test]
+fn reacting_takes_the_power_level_of_reactions() {
+    let levels = power_levels_of(json!({
+        "events": { "m.reaction": 50 },
+        "users": { MODERATOR: 50 },
+    }));
+
+    assert!(RoomMessagePermissions::from_power_levels(&levels, user(MODERATOR)).can_react);
+    let member = RoomMessagePermissions::from_power_levels(&levels, user(ME));
+    assert!(!member.can_react);
+    assert!(member.can_send_room_message);
+}
+
+#[test]
 fn permissions_decide_by_whose_message_it_is() {
     let room = Room::with(&[text("$own", ME, 1, "hi"), text("$other", ALICE, 2, "hi")]);
     let none = HashSet::new();
@@ -728,11 +742,13 @@ fn permissions_decide_by_whose_message_it_is() {
         can_redact_others: true,
         can_send_room_message: false,
         can_pin: true,
+        can_react: false,
     };
     let own = projected_with(&room, &item_id("$own"), moderator, &none);
     assert!(!own.can_delete);
     assert!(!own.can_edit);
     assert!(own.can_pin);
+    assert!(!own.can_react);
     let other = projected_with(&room, &item_id("$other"), moderator, &none);
     assert!(other.can_delete);
     assert!(!other.can_edit);
@@ -743,6 +759,7 @@ fn permissions_decide_by_whose_message_it_is() {
     assert!(own.can_edit);
     assert!(own.can_forward);
     assert!(!own.can_pin);
+    assert!(own.can_react);
     assert!(!projected_with(&room, &item_id("$other"), member, &none).can_edit);
 }
 

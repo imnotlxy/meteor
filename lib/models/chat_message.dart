@@ -706,6 +706,9 @@ class ChatMessage {
 
   /// The user may change the pins and this event can be pinned.
   final bool canPin;
+
+  /// The user may send reactions and this event takes them.
+  final bool canReact;
   final bool isEdited;
 
   /// The edit the bubble shows; null while [isEdited] if that edit is still
@@ -916,6 +919,7 @@ class ChatMessage {
     this.canForward = false,
     this.isPinned = false,
     this.canPin = false,
+    this.canReact = false,
     this.isEdited = false,
     this.latestEditEventId,
     this.reactions = const [],
@@ -952,6 +956,7 @@ class ChatMessage {
       canForward: json.boolean('canForward'),
       isPinned: json.boolean('isPinned'),
       canPin: json.boolean('canPin'),
+      canReact: json.boolean('canReact'),
       isEdited: json.boolean('isEdited'),
       latestEditEventId: json.stringOrNull('latestEditEventId'),
       reactions: json.list('reactions', ChatMessageReaction.fromJson),
