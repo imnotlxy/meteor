@@ -6,12 +6,19 @@ import 'package:meteor/theme/motion.dart';
 /// A centered spinner that only fades in once the wait has lasted long enough
 /// to be worth showing, so a quick load does not flash one.
 class DelayedProgressIndicator extends StatefulWidget {
-  const DelayedProgressIndicator({this.semanticsLabel, super.key});
+  const DelayedProgressIndicator({this.semanticsLabel, super.key})
+    : _isLinear = false;
+
+  /// A thin bar instead, across the top of content that stays while it
+  /// loads again; see [ReloadingContent].
+  const DelayedProgressIndicator.linear({this.semanticsLabel, super.key})
+    : _isLinear = true;
 
   /// Not an animation, so it also holds under reduced motion.
   static const Duration delay = Durations.medium2;
 
   final String? semanticsLabel;
+  final bool _isLinear;
 
   @override
   State<DelayedProgressIndicator> createState() =>
@@ -48,18 +55,49 @@ class _DelayedProgressIndicatorState extends State<DelayedProgressIndicator>
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: FadeTransition(
-        opacity: _fade,
-        // The spinner keeps its place from the start, but must not ask for
-        // frames while nothing of it shows.
-        child: TickerMode(
-          enabled: _isDue,
-          child: CircularProgressIndicator(
-            semanticsLabel: widget.semanticsLabel,
-          ),
-        ),
+    final indicator = FadeTransition(
+      opacity: _fade,
+      // The indicator keeps its place from the start, but must not ask for
+      // frames while nothing of it shows.
+      child: TickerMode(
+        enabled: _isDue,
+        child: widget._isLinear
+            ? LinearProgressIndicator(
+                minHeight: 2,
+                semanticsLabel: widget.semanticsLabel,
+              )
+            : CircularProgressIndicator(semanticsLabel: widget.semanticsLabel),
       ),
+    );
+    return widget._isLinear ? indicator : Center(child: indicator);
+  }
+}
+
+/// What the last load showed, such as the results of a search, kept in place
+/// while the next load runs, with a thin bar across its top once the wait is
+/// worth showing. Emptying the page and filling it again would make it flash
+/// each time, for example with every word typed into a search.
+///
+/// [child] must be what the last load showed, as it was: shown under the
+/// next one's question, it must not look like its answer.
+class ReloadingContent extends StatelessWidget {
+  const ReloadingContent({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        child,
+        const PositionedDirectional(
+          top: 0,
+          start: 0,
+          end: 0,
+          child: DelayedProgressIndicator.linear(),
+        ),
+      ],
     );
   }
 }

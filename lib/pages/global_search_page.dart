@@ -86,6 +86,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   );
 
   List<GlobalMessageSearchResult> _results = const [];
+
+  /// The query [_results] answer, which the query field may have left.
+  String _resultsQuery = '';
+
+  /// The results of the search before, shown with the query they answer
+  /// until the search that replaces them has an answer of its own.
+  ({List<GlobalMessageSearchResult> results, String query})? _earlier;
   int? _highlightedIndex;
   Timer? _debounce;
   late String _query = widget.initialQuery.trim();
@@ -186,6 +193,13 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _loadMoreBackoff.reset();
     final hasQuery = _query.isNotEmpty;
     setState(() {
+      _earlier = !hasQuery
+          ? null
+          : _results.isNotEmpty
+          ? (results: _results, query: _resultsQuery)
+          : _isSearching
+          ? _earlier
+          : null;
       _error = null;
       _serverSearchUnavailable = false;
       _results = const [];
@@ -288,6 +302,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         AppSettingsScope.of(context).useServerMessageSearch;
     final requestId = _nextRequestId++;
     _activeRequestId = requestId;
+    final query = _query;
     await _cancellation;
     if (!mounted || requestId != _activeRequestId) {
       return;
@@ -297,7 +312,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     HubException? error;
     try {
       page = await widget.searchMessages(
-        query: _query,
+        query: query,
         filter: _filter,
         limit: _pageSize,
         useServerSearch: useServerSearch,
@@ -315,6 +330,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       _activeRequestId = null;
       _isSearching = false;
       _isLoadingMore = false;
+      _earlier = null;
 
       if (page == null) {
         _loadMoreBackoff.recordFailure();
@@ -339,6 +355,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       _skippedEncryptedRooms = page.skippedEncryptedRooms;
       if (cursor == null) {
         _results = page.results;
+        _resultsQuery = query;
       } else if (page.restarted) {
         _results = page.results;
         _highlightedIndex = null;
@@ -467,7 +484,12 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       return StatusView(icon: Icons.search, message: l10n.globalSearchHint);
     }
     if (_isSearching && _results.isEmpty) {
-      return const DelayedProgressIndicator();
+      return switch (_earlier) {
+        final earlier? => ReloadingContent(
+          child: _buildResults(earlier.results, earlier.query, footer: null),
+        ),
+        null => const DelayedProgressIndicator(),
+      };
     }
 
     final searchOnDevice = TextButton.icon(
@@ -494,25 +516,38 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       );
     }
 
+    return _buildResults(
+      _results,
+      _query,
+      footer: _Footer(
+        error: error,
+        isLoadingMore: _isLoadingMore,
+        hasMore: _cursor != null,
+        onSearchFurther: _searchFurther,
+        onSearchOnDevice: _serverSearchUnavailable ? _searchOnDevice : null,
+      ),
+    );
+  }
+
+  /// [results] with the words of the [query] they answer marked.
+  Widget _buildResults(
+    List<GlobalMessageSearchResult> results,
+    String query, {
+    required Widget? footer,
+  }) {
     final chatFontScale = AppSettingsScope.of(context).chatFontScale;
     return ListView.separated(
       controller: _scrollController,
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: _results.length + 1,
+      itemCount: results.length + (footer == null ? 0 : 1),
       separatorBuilder: (context, index) =>
           const Divider(height: 1, indent: 72),
       itemBuilder: (context, index) {
-        if (index == _results.length) {
-          return _Footer(
-            error: error,
-            isLoadingMore: _isLoadingMore,
-            hasMore: _cursor != null,
-            onSearchFurther: _searchFurther,
-            onSearchOnDevice: _serverSearchUnavailable ? _searchOnDevice : null,
-          );
+        if (index == results.length) {
+          return footer!;
         }
 
-        final result = _results[index];
+        final result = results[index];
         final isHighlighted = index == _highlightedIndex;
         return MessageSearchResultTile(
           key: isHighlighted ? _highlightReveal.itemKey : null,
@@ -522,7 +557,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
               widget.roomOf(result.roomId) ??
               (name: result.roomId, avatarUrl: null, isSpace: false),
           message: result.message,
-          query: _query,
+          query: query,
           chatFontScale: chatFontScale,
           onTap: () => _openResult(result),
           onShowOnlySender: _showsOnlySender(result.message.senderId)

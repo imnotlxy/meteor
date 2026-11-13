@@ -5,6 +5,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// A poll the user filled in and confirmed in [showCreatePollDialog] or
 /// [showEditPollDialog].
@@ -269,14 +270,18 @@ class _CreatePollDialogState extends State<CreatePollDialog> {
                   setState(() => _hideResultsUntilClosed = value);
                 },
               ),
-              if (saveError != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: InlineError(saveError),
-                  ),
-                ),
+              MotionReveal(
+                pace: RevealPace.strip,
+                child: saveError == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Semantics(
+                          liveRegion: true,
+                          child: InlineError(saveError),
+                        ),
+                      ),
+              ),
             ],
           ),
         ),

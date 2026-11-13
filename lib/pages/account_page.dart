@@ -6,6 +6,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// Account-level security actions: changing the password and permanently
 /// deactivating the account. Both are confirmed with the current password
@@ -424,10 +425,18 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
               decoration: InputDecoration(labelText: l10n.accountPasswordLabel),
               onSubmitted: (_) => _deactivate(),
             ),
-            if (errorMessage != null) ...[
-              const SizedBox(height: 12),
-              Text(errorMessage, style: TextStyle(color: colorScheme.error)),
-            ],
+            MotionReveal(
+              pace: RevealPace.strip,
+              child: errorMessage == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        errorMessage,
+                        style: TextStyle(color: colorScheme.error),
+                      ),
+                    ),
+            ),
           ],
         ),
       ),

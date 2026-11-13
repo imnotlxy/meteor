@@ -325,4 +325,69 @@ void main() {
       semantics.dispose();
     });
   });
+
+  testWidgets('rests without an animation of its own once it is open or '
+      'closed', (tester) async {
+    bool rests() =>
+        find
+            .byType(FadeTransition)
+            .evaluate()
+            .every(
+              (element) => identical(
+                (element.widget as FadeTransition).opacity,
+                kAlwaysCompleteAnimation,
+              ),
+            ) &&
+        !tester.binding.hasScheduledFrame;
+
+    await tester.pumpWidget(_host(isShown: true));
+    expect(rests(), isTrue);
+
+    await tester.pumpWidget(_host(isShown: false));
+    expect(rests(), isFalse);
+    await tester.pumpAndSettle();
+    expect(find.byKey(_bannerKey), findsNothing);
+    expect(rests(), isTrue);
+
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pumpAndSettle();
+    expect(_height(tester), 40);
+    expect(rests(), isTrue);
+  });
+
+  testWidgets('what follows keeps the focus while it opens', (tester) async {
+    final focusNode = FocusNode();
+    addTearDown(focusNode.dispose);
+    Widget host({required bool isShown}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          MotionReveal(
+            pace: RevealPace.strip,
+            child: isShown ? const SizedBox(height: 40) : null,
+          ),
+          Focus(
+            focusNode: focusNode,
+            child: const SizedBox(width: 100, height: 40),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(host(isShown: false));
+    focusNode.requestFocus();
+    await tester.pump();
+    final top = tester.getTopLeft(find.byType(Focus).last).dy;
+
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(focusNode.hasFocus, isTrue);
+    expect(
+      tester.getTopLeft(find.byType(Focus).last).dy,
+      inExclusiveRange(top, top + 40),
+    );
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isTrue);
+    expect(tester.getTopLeft(find.byType(Focus).last).dy, top + 40);
+  });
 }

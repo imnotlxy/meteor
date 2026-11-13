@@ -493,6 +493,146 @@ void main() {
     expect(_hit(r'$stale'), findsNothing);
   });
 
+  group('a new query while results show', () {
+    /// The word marked in the snippet of [id].
+    List<String> markedIn(WidgetTester tester, String id) {
+      final snippet = tester.widget<RichText>(_hit(id)).text as TextSpan;
+      return [
+        for (final span in snippet.children!.cast<TextSpan>())
+          if (span.style?.backgroundColor != null) span.text!,
+      ];
+    }
+
+    double barOpacity(WidgetTester tester) => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: find.byType(LinearProgressIndicator),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+
+    testWidgets('keeps them, marked for the query they answer, under a bar '
+        'that waits before it shows, until its own arrive', (tester) async {
+      final comet = Completer<Object>();
+      final search = await _open(tester, [
+        _page([_found(r'$one')]),
+        comet,
+      ]);
+
+      await tester.enterText(find.byType(TextField), 'comet');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(search.requests.last.query, 'comet');
+      expect(_hit(r'$one'), findsOneWidget);
+      expect(markedIn(tester, r'$one'), ['meteor']);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(barOpacity(tester), 0);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(barOpacity(tester), greaterThan(0));
+      expect(_hit(r'$one'), findsOneWidget);
+
+      comet.complete(
+        _page([
+          GlobalMessageSearchResult(
+            roomId: '!tea:test',
+            message: ChatMessage(
+              id: r'$c1',
+              senderId: '@bob:test',
+              senderName: 'Bob',
+              body: r'a comet $c1',
+              timestamp: DateTime(2026, 1, 1),
+            ),
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(_hit(r'$one'), findsNothing);
+      expect(markedIn(tester, r'$c1'), ['comet']);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('keeps them while the query is typed on, and drops what a '
+        'query typed over answers late', (tester) async {
+      final come = Completer<Object>();
+      final comet = Completer<Object>();
+      final search = await _open(tester, [
+        _page([_found(r'$one')]),
+        come,
+        comet,
+      ]);
+
+      await tester.enterText(find.byType(TextField), 'come');
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'comet');
+      await tester.pump();
+      expect(_hit(r'$one'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(search.requests.map((request) => request.query), [
+        'meteor',
+        'come',
+        'comet',
+      ]);
+      expect(_hit(r'$one'), findsOneWidget);
+
+      come.complete(_page([_found(r'$late')]));
+      await tester.pump();
+      expect(_hit(r'$late'), findsNothing);
+      expect(_hit(r'$one'), findsOneWidget);
+
+      comet.complete(_page([_found(r'$two')]));
+      await tester.pumpAndSettle();
+      expect(_hit(r'$one'), findsNothing);
+      expect(_hit(r'$two'), findsOneWidget);
+    });
+
+    testWidgets('says when it finds nothing', (tester) async {
+      await _open(tester, [
+        _page([_found(r'$one')]),
+        _page(const []),
+      ]);
+
+      await tester.enterText(find.byType(TextField), 'comet');
+      await tester.pumpAndSettle();
+      expect(_hit(r'$one'), findsNothing);
+      expect(find.text('No messages found'), findsOneWidget);
+    });
+
+    testWidgets('says when it fails', (tester) async {
+      await _open(tester, [
+        _page([_found(r'$one')]),
+        _offline,
+      ]);
+
+      await tester.enterText(find.byType(TextField), 'comet');
+      await tester.pumpAndSettle();
+      expect(_hit(r'$one'), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+    });
+
+    testWidgets('an emptied query drops them', (tester) async {
+      await _open(tester, [
+        _page([_found(r'$one')]),
+      ]);
+
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      expect(_hit(r'$one'), findsNothing);
+      expect(
+        find.text('Type a keyword to search the messages of all your rooms'),
+        findsOneWidget,
+      );
+    });
+  });
+
   testWidgets('closing the page stops the search in flight', (tester) async {
     final search = await _open(tester, [
       Completer<Object>(),

@@ -2,13 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/theme/motion.dart';
 
 import 'anchored_overlay_layout.dart';
 import 'menu_row.dart';
 
-/// Shows a popup menu through `showGeneralDialog` with a fade-only transition
-/// instead of the default top-down menu expansion.
+/// Shows a popup menu that fades in and grows from the corner at [position],
+/// the way [showAnchoredMenu] shows menus, instead of the default top-down
+/// menu expansion.
 ///
 /// With [opensAbove] the menu ends at the top of [position] instead of
 /// starting there, for buttons at the bottom of the screen whatever the
@@ -29,14 +29,12 @@ Future<T?> showPopDialogMenu<T>({
   Clip clipBehavior = Clip.antiAlias,
 }) {
   final menuAnchor = anchor == null ? null : MenuAnchorTracker.maybeOf(anchor);
-  return showGeneralDialog<T>(
+  return showAnchoredMenu<T>(
     context: context,
-    barrierDismissible: true,
-    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.transparent,
-    transitionDuration: Motion.of(context).short4,
-    pageBuilder: (context, animation, secondaryAnimation) {
-      return _PopDialogMenuRoute<T>(
+    builder: (context, motion) => FadeTransition(
+      opacity: motion.opacity,
+      child: _PopDialogMenuRoute<T>(
+        growth: motion.scale,
         position: position,
         items: items,
         opensAbove: opensAbove,
@@ -45,16 +43,8 @@ Future<T?> showPopDialogMenu<T>({
         padding: padding,
         shape: shape,
         clipBehavior: clipBehavior,
-      );
-    },
-    transitionBuilder: (context, animation, secondaryAnimation, child) {
-      final curvedAnimation = CurvedAnimation(
-        parent: animation,
-        curve: Motion.enter,
-        reverseCurve: Motion.exit,
-      );
-      return FadeTransition(opacity: curvedAnimation, child: child);
-    },
+      ),
+    ),
   );
 }
 
@@ -106,6 +96,7 @@ class _PopDialogMenuItemState<T>
 class _PopDialogMenuRoute<T> extends StatelessWidget {
   static const _edgePadding = 8.0;
 
+  final Animation<double> growth;
   final RelativeRect position;
   final List<PopupMenuEntry<T>> items;
   final bool opensAbove;
@@ -116,6 +107,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
   final Clip clipBehavior;
 
   const _PopDialogMenuRoute({
+    required this.growth,
     required this.position,
     required this.items,
     required this.opensAbove,
@@ -145,6 +137,7 @@ class _PopDialogMenuRoute<T> extends StatelessWidget {
         opensAbove: opensAbove,
         screenPadding: screenPadding,
         anchor: anchor,
+        growth: growth,
       ),
       children: [
         RepaintBoundary(
@@ -206,7 +199,15 @@ class _PopDialogMenuLayoutDelegate extends AnchoredOverlayDelegate {
     required this.opensAbove,
     required this.screenPadding,
     super.anchor,
+    super.growth,
   });
+
+  /// The corner of [position] the menu starts from, wherever it moved.
+  @override
+  Offset growthOrigin(int index, Size size, Rect child) {
+    final shift = anchor?.shift ?? Offset.zero;
+    return Offset(position.left, position.top) + shift;
+  }
 
   @override
   BoxConstraints constraintsForChild(

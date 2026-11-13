@@ -34,7 +34,8 @@ enum RevealPace {
 /// Makes room for [child] and fades it in when it appears, and closes over
 /// it while it fades out once [child] is null, instead of pushing what is
 /// next to it away at once. A child that is there from the start is simply
-/// shown, and under reduced motion every change happens at once.
+/// shown, and under reduced motion every change happens at once. It holds an
+/// animation only while it opens or closes.
 ///
 /// It takes the width its child takes; [alignment] says which edge of the
 /// child stays where it is while the height changes.

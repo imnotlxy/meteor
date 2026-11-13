@@ -6,6 +6,7 @@ import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 enum SpaceInfoAction { leave }
 
@@ -319,14 +320,18 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
                         )
                       else if (childRooms != null)
                         Text(l10n.spaceLeaveNoRoomsMessage),
-                      if (error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Text(
-                            error,
-                            style: TextStyle(color: colorScheme.error),
-                          ),
-                        ),
+                      MotionReveal(
+                        pace: RevealPace.strip,
+                        child: error == null
+                            ? null
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Text(
+                                  error,
+                                  style: TextStyle(color: colorScheme.error),
+                                ),
+                              ),
+                      ),
                     ],
                   ),
                 ),

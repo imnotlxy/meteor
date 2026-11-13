@@ -8,6 +8,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 const _dialogWidth = 420.0;
 
@@ -156,10 +157,15 @@ class _AddRoomAddressDialogState extends State<AddRoomAddressDialog> {
                     : null,
               ),
             ),
-            if (error != null) ...[
-              const SizedBox(height: 12),
-              InlineError(error),
-            ],
+            MotionReveal(
+              pace: RevealPace.strip,
+              child: error == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: InlineError(error),
+                    ),
+            ),
           ],
         ),
       ),

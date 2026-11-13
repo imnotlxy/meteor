@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// Asks before upgrading [roomId] as [offer] describes, spelling out what an
 /// upgrade does to the room and its members, and upgrades it once confirmed.
@@ -90,13 +91,21 @@ class _RoomUpgradeDialogState extends State<RoomUpgradeDialog> {
               ),
               const SizedBox(height: 12),
               Text(l10n.roomUpgradeDescription),
-              if (failure != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: InlineError(
-                    hubErrorMessage(l10n, l10n.roomUpgradeFailed, failure),
-                  ),
-                ),
+              MotionReveal(
+                pace: RevealPace.strip,
+                child: failure == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: InlineError(
+                          hubErrorMessage(
+                            l10n,
+                            l10n.roomUpgradeFailed,
+                            failure,
+                          ),
+                        ),
+                      ),
+              ),
             ],
           ),
         ),

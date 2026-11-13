@@ -48,34 +48,29 @@ Future<T?> showAnchoredContextMenu<T>({
   double anchorRadius = 18,
 }) {
   final foldMore = moreActions.length > 1;
-  return showGeneralDialog<T>(
+  return showAnchoredMenu<T>(
     context: context,
-    barrierDismissible: true,
-    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: Colors.transparent,
-    transitionDuration: Motion.of(context).short3,
-    pageBuilder: (context, animation, secondaryAnimation) {
-      return AnchoredContextMenu<T>(
-        animation: animation,
-        anchorRect: anchorRect,
-        anchor: anchor,
-        alignEnd: alignEnd,
-        anchorRadius: anchorRadius,
-        reactionBar: reactionBar,
-        actions: foldMore ? actions : [...actions, ...moreActions],
-        moreActions: foldMore ? moreActions : const [],
-        moreLabel: moreLabel,
-      );
-    },
+    builder: (context, motion) => AnchoredContextMenu<T>(
+      motion: motion,
+      anchorRect: anchorRect,
+      anchor: anchor,
+      alignEnd: alignEnd,
+      anchorRadius: anchorRadius,
+      reactionBar: reactionBar,
+      actions: foldMore ? actions : [...actions, ...moreActions],
+      moreActions: foldMore ? moreActions : const [],
+      moreLabel: moreLabel,
+    ),
   );
 }
 
 /// The route body of [showAnchoredContextMenu]: the scrim, the reaction pill
-/// and the action menu, positioned by [AnchoredContextMenuLayout].
+/// and the action menu, positioned by [AnchoredContextMenuLayout]. The pill
+/// and the menu grow from the side that faces the anchor.
 class AnchoredContextMenu<T> extends StatelessWidget {
   static const edgePadding = 8.0;
 
-  final Animation<double> animation;
+  final MenuMotion motion;
   final Rect anchorRect;
   final MenuAnchorTracker? anchor;
   final bool alignEnd;
@@ -87,7 +82,7 @@ class AnchoredContextMenu<T> extends StatelessWidget {
 
   const AnchoredContextMenu({
     super.key,
-    required this.animation,
+    required this.motion,
     required this.anchorRect,
     this.anchor,
     required this.alignEnd,
@@ -108,12 +103,6 @@ class AnchoredContextMenu<T> extends StatelessWidget {
       safeArea.right + edgePadding,
       math.max(safeArea.bottom, viewInsets.bottom) + edgePadding,
     );
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Motion.enter,
-      reverseCurve: Motion.exit,
-    );
-    final scale = Tween<double>(begin: 0.92, end: 1).animate(curved);
     final bar = reactionBar;
 
     return AnchoredOverlayLayout(
@@ -124,29 +113,24 @@ class AnchoredContextMenu<T> extends StatelessWidget {
         hasReactionBar: bar != null,
         scrim: _Scrim(
           color: ScrimColors.of(context).dim,
-          opacity: curved,
+          opacity: motion.opacity,
           radius: Radius.circular(anchorRadius),
         ),
         anchor: anchor,
+        growth: motion.scale,
       ),
       children: [
         if (bar != null)
           FadeTransition(
-            opacity: curved,
-            child: ScaleTransition(
-              scale: scale,
-              child: _ReactionPill(child: bar),
-            ),
+            opacity: motion.opacity,
+            child: _ReactionPill(child: bar),
           ),
         FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: scale,
-            child: _ActionMenu<T>(
-              actions: actions,
-              moreActions: moreActions,
-              moreLabel: moreLabel,
-            ),
+          opacity: motion.opacity,
+          child: _ActionMenu<T>(
+            actions: actions,
+            moreActions: moreActions,
+            moreLabel: moreLabel,
           ),
         ),
       ],
@@ -253,9 +237,21 @@ class _AnchoredContextMenuDelegate extends AnchoredOverlayDelegate {
     required this.hasReactionBar,
     required this.scrim,
     super.anchor,
+    super.growth,
   }) : super(repaint: scrim.opacity);
 
   Rect get _currentAnchorRect => anchor?.rect ?? anchorRect;
+
+  /// The point of the anchor nearest to the part, so that a part below the
+  /// anchor grows from its top edge and one above it from its bottom edge.
+  @override
+  Offset growthOrigin(int index, Size size, Rect child) {
+    final anchor = _currentAnchorRect;
+    return Offset(
+      child.center.dx.clamp(anchor.left, anchor.right),
+      child.center.dy.clamp(anchor.top, anchor.bottom),
+    );
+  }
 
   @override
   BoxConstraints constraintsForChild(

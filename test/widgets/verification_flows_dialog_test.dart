@@ -40,10 +40,13 @@ final _qrCode = VerificationQrCode(
 );
 
 /// A waiting dialog shows a spinner, which `pumpAndSettle` would wait out
-/// forever.
+/// forever. A change of steps the first second brought then ends, and the
+/// last frame drops the step that faded out.
 Future<void> settleDialog(WidgetTester tester) async {
   await tester.pump();
   await tester.pump(const Duration(seconds: 1));
+  await tester.pump(const Duration(seconds: 1));
+  await tester.pump();
 }
 
 void main() {
@@ -182,6 +185,124 @@ void main() {
     flows.value = const [];
     await tester.pumpAndSettle();
     expect(find.byType(VerificationFlowsDialog), findsNothing);
+  });
+
+  group('a change of steps', () {
+    const emojis = [
+      VerificationEmoji(symbol: '🐶', description: 'Dog'),
+      VerificationEmoji(symbol: '🐱', description: 'Cat'),
+    ];
+
+    double opacityOf(WidgetTester tester, String text) => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: find.text(text),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+
+    testWidgets('fades the comparison out before the wait fades in, and its '
+        'buttons take no presses meanwhile', (tester) async {
+      flows.value = [
+        _flow(VerificationFlowState.readyToCompare, emojis: emojis),
+      ];
+      await openDialog(tester);
+      final match = tester.getCenter(find.text('They Match'));
+      final noMatch = tester.getCenter(find.text("They Don't Match"));
+
+      flows.value = [_flow(VerificationFlowState.confirmed, emojis: emojis)];
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(opacityOf(tester, 'They Match'), inExclusiveRange(0.05, 0.95));
+      expect(opacityOf(tester, 'Waiting for the other device to confirm.'), 0);
+      await tester.tapAt(match);
+      await tester.tapAt(noMatch);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tapAt(match);
+      expect(
+        opacityOf(tester, 'Waiting for the other device to confirm.'),
+        inExclusiveRange(0.05, 0.95),
+      );
+
+      await settleDialog(tester);
+      expect(native.commands, isEmpty);
+      expect(find.text('They Match'), findsNothing);
+    });
+
+    testWidgets('grows the mark of a verification that succeeds once it '
+        'shows', (tester) async {
+      flows.value = [_flow(VerificationFlowState.confirmed, emojis: emojis)];
+      await openDialog(tester);
+
+      flows.value = [_flow(VerificationFlowState.done)];
+      await tester.pump();
+      double scale() => tester
+          .widget<ScaleTransition>(
+            find.ancestor(
+              of: find.byIcon(Icons.verified),
+              matching: find.byType(ScaleTransition),
+            ),
+          )
+          .scale
+          .value;
+      await tester.pump(const Duration(milliseconds: 90));
+      expect(scale(), 0.6);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(scale(), inExclusiveRange(0.6, 1));
+      expect(opacityOf(tester, 'Verification complete'), greaterThan(0.1));
+      await tester.pump(const Duration(milliseconds: 151));
+      expect(scale(), 1);
+    });
+
+    testWidgets('a dialog that opens on success shows its mark at once', (
+      tester,
+    ) async {
+      flows.value = [_flow(VerificationFlowState.done)];
+      await openDialog(tester);
+      expect(
+        tester
+            .widget<ScaleTransition>(
+              find.ancestor(
+                of: find.byIcon(Icons.verified),
+                matching: find.byType(ScaleTransition),
+              ),
+            )
+            .scale,
+        kAlwaysCompleteAnimation,
+      );
+    });
+
+    testWidgets('happens at once under reduced motion', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      flows.value = [
+        _flow(VerificationFlowState.readyToCompare, emojis: emojis),
+      ];
+      await openDialog(tester);
+
+      flows.value = [_flow(VerificationFlowState.done)];
+      await tester.pump();
+      expect(find.text('They Match'), findsNothing);
+      expect(opacityOf(tester, 'Verification complete'), 1);
+      expect(
+        tester
+            .widget<ScaleTransition>(
+              find.ancestor(
+                of: find.byIcon(Icons.verified),
+                matching: find.byType(ScaleTransition),
+              ),
+            )
+            .scale,
+        kAlwaysCompleteAnimation,
+      );
+    });
   });
 
   testWidgets('a cancellation shows its reason in place', (tester) async {

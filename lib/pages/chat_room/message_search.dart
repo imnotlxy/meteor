@@ -111,6 +111,13 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   );
 
   List<ChatMessage> _results = const [];
+
+  /// The query [_results] answer, which the query field may have left.
+  String _resultsQuery = '';
+
+  /// The results of the search before, shown with the query they answer
+  /// until the search that replaces them has an answer of its own.
+  _EarlierResults? _earlier;
   int? _highlightedIndex;
   Timer? _debounce;
   String _query = '';
@@ -232,6 +239,13 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     _loadMoreBackoff.reset();
     final hasCriteria = _hasCriteria;
     setState(() {
+      _earlier = !hasCriteria
+          ? null
+          : _results.isNotEmpty
+          ? (results: _results, query: _resultsQuery)
+          : _isSearching
+          ? _earlier
+          : null;
       _error = null;
       _serverSearchUnavailable = false;
       _results = const [];
@@ -374,6 +388,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
 
     final requestId = _nextRequestId++;
     _activeRequestId = requestId;
+    final query = _query;
     if (serverNextBatch != null) {
       _usedServerCursors.add(serverNextBatch);
     }
@@ -382,7 +397,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     try {
       page = await widget.searchMessages(
         roomId: widget.roomId,
-        query: _query,
+        query: query,
         filter: _filter,
         anchorMessageId: anchorMessageId,
         limit: _pageSize,
@@ -404,6 +419,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       _activeRequestId = null;
       _isSearching = false;
       _isLoadingMore = false;
+      _earlier = null;
 
       if (page == null) {
         _loadMoreBackoff.recordFailure();
@@ -440,6 +456,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       // page of a local search, which replaces the server's results.
       if (anchorMessageId == null && !continuesCursorSearch) {
         _results = page.messages;
+        _resultsQuery = query;
         _highlightedIndex = null;
         if (serverNextBatch != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -606,6 +623,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
               hasCriteria: _hasCriteria,
               query: _query,
               results: _results,
+              earlier: _earlier,
               error: _error,
               isSearching: _isSearching,
               isLoadingMore: _isLoadingMore,
@@ -667,11 +685,14 @@ class _SearchBar extends StatelessWidget {
   }
 }
 
+typedef _EarlierResults = ({List<ChatMessage> results, String query});
+
 class _SearchBody extends StatelessWidget {
   final String roomId;
   final bool hasCriteria;
   final String query;
   final List<ChatMessage> results;
+  final _EarlierResults? earlier;
   final String? error;
   final bool isSearching;
   final bool isLoadingMore;
@@ -696,6 +717,7 @@ class _SearchBody extends StatelessWidget {
     required this.hasCriteria,
     required this.query,
     required this.results,
+    required this.earlier,
     required this.error,
     required this.isSearching,
     required this.isLoadingMore,
@@ -726,7 +748,12 @@ class _SearchBody extends StatelessWidget {
     }
 
     if (isSearching && results.isEmpty) {
-      return const DelayedProgressIndicator();
+      return switch (earlier) {
+        final earlier? => ReloadingContent(
+          child: _buildResults(earlier.results, earlier.query, footer: null),
+        ),
+        null => const DelayedProgressIndicator(),
+      };
     }
 
     final onSearchInstead = serverSearchUnavailable ? onSearchOnDevice : null;
@@ -752,25 +779,38 @@ class _SearchBody extends StatelessWidget {
       );
     }
 
+    return _buildResults(
+      results,
+      query,
+      footer: _SearchFooter(
+        error: error,
+        isLoadingMore: isLoadingMore,
+        reachedStart: reachedStart,
+        hasMoreOnServer: hasMoreOnServer,
+        onSearchFurther: onSearchFurther,
+        onSearchOnDevice: onSearchInstead,
+        onSearchOlderHistory: searchedIndex && indexMissesHistory
+            ? onSearchOnDevice
+            : null,
+      ),
+    );
+  }
+
+  /// [results] with the words of the [query] they answer marked.
+  Widget _buildResults(
+    List<ChatMessage> results,
+    String query, {
+    required Widget? footer,
+  }) {
     return ListView.separated(
       controller: scrollController,
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: results.length + 1,
+      itemCount: results.length + (footer == null ? 0 : 1),
       separatorBuilder: (context, index) =>
           const Divider(height: 1, indent: 72),
       itemBuilder: (context, index) {
         if (index == results.length) {
-          return _SearchFooter(
-            error: error,
-            isLoadingMore: isLoadingMore,
-            reachedStart: reachedStart,
-            hasMoreOnServer: hasMoreOnServer,
-            onSearchFurther: onSearchFurther,
-            onSearchOnDevice: onSearchInstead,
-            onSearchOlderHistory: searchedIndex && indexMissesHistory
-                ? onSearchOnDevice
-                : null,
-          );
+          return footer!;
         }
 
         final message = results[index];

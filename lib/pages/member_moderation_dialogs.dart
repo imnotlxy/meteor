@@ -7,6 +7,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// Removing, banning or unbanning a member: each needs a confirmation that
 /// names the member and what the action does to them.
@@ -190,7 +191,10 @@ class _MemberModerationDialogState extends State<MemberModerationDialog> {
                   ),
                 ),
               ],
-              if (error != null) _DialogError(error),
+              MotionReveal(
+                pace: RevealPace.strip,
+                child: error == null ? null : _DialogError(error),
+              ),
             ],
           ),
         ),
@@ -437,7 +441,10 @@ class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog> {
                     l10n.membersPromoteToOwnLevelWarning(member.displayName),
                   ),
               ],
-              if (error != null) _DialogError(error),
+              MotionReveal(
+                pace: RevealPace.strip,
+                child: error == null ? null : _DialogError(error),
+              ),
             ],
           ),
         ),

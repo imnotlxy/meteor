@@ -26,6 +26,7 @@ void main() {
     expect(find.text('Scan their code'), findsNothing);
     final shownCode = find.byType(VerificationQrCodeView);
     Future<List<int>> read() async {
+      await app.settle();
       final shown = await app.pixelsOf(shownCode);
       return decodeQrFrame(grayFromRgba(shown.rgba, shown.width, shown.height));
     }

@@ -8,6 +8,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 import 'call_scope.dart';
 import 'call_status.dart';
@@ -179,15 +180,24 @@ class _OpenCallSlotDialogState extends State<_OpenCallSlotDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(l10n.callOpenSlotBody),
-          if (_failed) ...[
-            const SizedBox(height: 12),
-            Text(
-              hubErrorCodeMessage(l10n, l10n.callOpenSlotFailed, _error),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.error,
-              ),
-            ),
-          ],
+          MotionReveal(
+            pace: RevealPace.strip,
+            child: _failed
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      hubErrorCodeMessage(
+                        l10n,
+                        l10n.callOpenSlotFailed,
+                        _error,
+                      ),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.error,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
         ],
       ),
       actions: [

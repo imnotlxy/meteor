@@ -8,6 +8,7 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Opens [url] outside the app, telling whether a browser took it.
@@ -357,10 +358,17 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
               const SizedBox(height: 16),
               _ApprovalSite(page),
             ],
-            if (_browserFailed) ...[
-              const SizedBox(height: 16),
-              InlineError(l10n.encryptionResetIdentityOpenBrowserFailed),
-            ],
+            MotionReveal(
+              pace: RevealPace.strip,
+              child: _browserFailed
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: InlineError(
+                        l10n.encryptionResetIdentityOpenBrowserFailed,
+                      ),
+                    )
+                  : null,
+            ),
           ],
         ),
         actions: [

@@ -10,6 +10,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// Opens the room profile editor. Resolves to whether every change was saved;
 /// a cancelled or partly failed edit resolves to `false`.
@@ -270,11 +271,15 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
                       : l10n.roomProfileTopicNotAllowed,
                 ),
               ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: InlineError(error),
-                ),
+              MotionReveal(
+                pace: RevealPace.strip,
+                child: error == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: InlineError(error),
+                      ),
+              ),
             ],
           ),
         ),

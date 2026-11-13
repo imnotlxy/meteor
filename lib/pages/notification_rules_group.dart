@@ -13,6 +13,7 @@ import 'package:meteor/models/notification_defaults.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 /// Shows the rules as the hub last told them, which follows changes made on
 /// other devices while the page is open. Failures show inline.
@@ -383,14 +384,21 @@ class _DefaultNotificationModeDialogState
               ],
             ),
           ),
-          if (_error case final error?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Text(
-                error,
-                style: textTheme.bodyMedium?.copyWith(color: colorScheme.error),
+          MotionReveal(
+            pace: RevealPace.strip,
+            child: switch (_error) {
+              final error? => Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                child: Text(
+                  error,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                ),
               ),
-            ),
+              null => null,
+            },
+          ),
         ],
       ),
       actions: [

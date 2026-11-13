@@ -8,6 +8,7 @@ import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/member_moderation_dialogs.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 const _roomId = '!room:localhost';
 const _bobId = '@bob:localhost';
@@ -379,6 +380,49 @@ void main() {
       expect(native.moderationCommands, hasLength(2));
       expect(native.moderationCommands.last['reason'], 'off topic');
       expect(_dialog, findsNothing);
+    });
+
+    testWidgets('a failure makes room for its message instead of pushing '
+        'the buttons down at once', (tester) async {
+      native.moderationResults.add(Future.value(_forbidden));
+      await tester.pumpWidget(_app());
+      await tester.pumpAndSettle();
+      await _openActions(tester, _bobId);
+      await _choose(tester, 'Remove from room');
+      await tester.tap(_inDialog(find.text('Remove')));
+      final failure = find.text(
+        'Could not remove Bob: your role in this room does not allow it '
+        'any more.',
+      );
+      while (failure.evaluate().isEmpty) {
+        await tester.pump();
+      }
+      final reveal = find.ancestor(
+        of: failure,
+        matching: find.byType(MotionReveal),
+      );
+      final buttonTop = tester.getTopLeft(_inDialog(find.text('Retry'))).dy;
+
+      await tester.pump(const Duration(milliseconds: 100));
+      final halfway = tester.getSize(reveal).height;
+      final fullHeight = tester
+          .getSize(
+            find.ancestor(of: failure, matching: find.byType(Padding)).first,
+          )
+          .height;
+      expect(halfway, inExclusiveRange(0, fullHeight));
+      final buttonHalfway = tester.getTopLeft(_inDialog(find.text('Retry'))).dy;
+
+      await tester.pumpAndSettle();
+      expect(tester.getSize(reveal).height, fullHeight);
+      final buttonEnd = tester.getTopLeft(_inDialog(find.text('Retry'))).dy;
+      // The dialog grows around its center, so its buttons go down by half of
+      // what it grows, and halfway they are in between.
+      expect(buttonEnd, isNot(buttonTop));
+      expect(
+        (buttonHalfway - buttonTop).abs(),
+        inExclusiveRange(0, (buttonEnd - buttonTop).abs()),
+      );
     });
 
     testWidgets('closes without an error once the session ended', (

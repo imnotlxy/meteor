@@ -9,6 +9,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 
 typedef RoomNotificationModeSaver = Future<void> Function(
   String roomId,
@@ -176,14 +177,21 @@ class _RoomNotificationModeDialogState
               ],
             ),
           ),
-          if (_error case final error?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Text(
-                error,
-                style: textTheme.bodyMedium?.copyWith(color: colorScheme.error),
+          MotionReveal(
+            pace: RevealPace.strip,
+            child: switch (_error) {
+              final error? => Padding(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+                child: Text(
+                  error,
+                  style: textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.error,
+                  ),
+                ),
               ),
-            ),
+              null => null,
+            },
+          ),
           if (globalHint != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),

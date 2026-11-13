@@ -8,8 +8,11 @@ import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
+import 'package:meteor/widgets/step_transition.dart';
 
 /// The app-wide verification dialog. It lists every flow the hub tracks,
 /// whoever started it: requests to answer or withdraw, the QR code for the
@@ -151,6 +154,11 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     return turnedAway == null;
   }
 
+  /// Which step of [flow] the dialog shows: what changes within one, like
+  /// the busy state of a button or an error, does not make it another.
+  Object _stepOf(VerificationFlow flow) =>
+      (flow.state, _scanning.contains(_keyOf(flow)), flow.emojis.isEmpty);
+
   @override
   Widget build(BuildContext context) {
     final flows = widget.flows.value;
@@ -161,7 +169,7 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     return PopScope(
       canPop: false,
       child: AlertDialog(
-        title: Text(switch (flows) {
+        title: _StepTitle(switch (flows) {
           [final flow] when _scanning.contains(_keyOf(flow)) =>
             l10n.verificationQrTitle,
           [final flow] => _title(l10n, flow),
@@ -176,30 +184,34 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
               children: [
                 for (final (index, flow) in flows.indexed) ...[
                   if (index > 0) const Divider(height: 24),
-                  _VerificationFlowEntry(
-                    flow: flow,
-                    isBusy: _busyKeys.contains(_keyOf(flow)),
-                    error: _errors[_keyOf(flow)],
-                    isScanning: _scanning.contains(_keyOf(flow)),
-                    turnedAway: _turnedAway[_keyOf(flow)],
-                    onAccept: () => unawaited(_run(flow, _accept)),
-                    onScan: () => _setScanning(flow, true),
-                    onStopScanning: () => _setScanning(flow, false),
-                    onScanned: (code) => _scanned(flow, code),
-                    onStart: () =>
-                        unawaited(_run(flow, Hub.startSasComparison)),
-                    onCancel: () =>
-                        unawaited(_run(flow, Hub.cancelSasVerification)),
-                    onConfirm: () =>
-                        unawaited(_run(flow, Hub.confirmSasVerification)),
-                    onMismatch: () =>
-                        unawaited(_run(flow, Hub.mismatchSasVerification)),
-                    onConfirmScan: () =>
-                        unawaited(_run(flow, Hub.confirmQrVerification)),
-                    onDenyScan: () =>
-                        unawaited(_run(flow, Hub.denyQrVerification)),
-                    onDismiss: () =>
-                        unawaited(_run(flow, Hub.dismissSasVerification)),
+                  StepTransition(
+                    key: ValueKey(_keyOf(flow)),
+                    step: _stepOf(flow),
+                    child: _VerificationFlowEntry(
+                      flow: flow,
+                      isBusy: _busyKeys.contains(_keyOf(flow)),
+                      error: _errors[_keyOf(flow)],
+                      isScanning: _scanning.contains(_keyOf(flow)),
+                      turnedAway: _turnedAway[_keyOf(flow)],
+                      onAccept: () => unawaited(_run(flow, _accept)),
+                      onScan: () => _setScanning(flow, true),
+                      onStopScanning: () => _setScanning(flow, false),
+                      onScanned: (code) => _scanned(flow, code),
+                      onStart: () =>
+                          unawaited(_run(flow, Hub.startSasComparison)),
+                      onCancel: () =>
+                          unawaited(_run(flow, Hub.cancelSasVerification)),
+                      onConfirm: () =>
+                          unawaited(_run(flow, Hub.confirmSasVerification)),
+                      onMismatch: () =>
+                          unawaited(_run(flow, Hub.mismatchSasVerification)),
+                      onConfirmScan: () =>
+                          unawaited(_run(flow, Hub.confirmQrVerification)),
+                      onDenyScan: () =>
+                          unawaited(_run(flow, Hub.denyQrVerification)),
+                      onDismiss: () =>
+                          unawaited(_run(flow, Hub.dismissSasVerification)),
+                    ),
                   ),
                 ],
               ],
@@ -321,6 +333,10 @@ class _VerificationFlowEntry extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (flow.state == VerificationFlowState.done) ...[
+          const Center(child: _DoneMark()),
+          const SizedBox(height: 12),
+        ],
         if (flow.state != VerificationFlowState.requested) ...[
           _FlowParty(flow: flow),
           const SizedBox(height: 8),
@@ -360,10 +376,18 @@ class _VerificationFlowEntry extends StatelessWidget {
             ],
           ),
         ],
-        if (error != null) ...[
-          const SizedBox(height: 8),
-          Text(error, style: TextStyle(color: colorScheme.error)),
-        ],
+        MotionReveal(
+          pace: RevealPace.strip,
+          child: error == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    error,
+                    style: TextStyle(color: colorScheme.error),
+                  ),
+                ),
+        ),
         const SizedBox(height: 8),
         OverflowBar(
           alignment: MainAxisAlignment.end,
@@ -473,6 +497,104 @@ class _VerificationFlowEntry extends StatelessWidget {
         _PrimaryButton(isBusy: isBusy, onPressed: onDismiss, label: l10n.ok),
       ],
     };
+  }
+}
+
+/// The title of the dialog, which changes along with the steps.
+class _StepTitle extends StatelessWidget {
+  final String title;
+
+  const _StepTitle(this.title);
+
+  @override
+  Widget build(BuildContext context) =>
+      StepTransition(step: title, child: Text(title));
+}
+
+/// Marks a verification that succeeded. It grows in when the flow gets
+/// there while the dialog is open.
+class _DoneMark extends StatefulWidget {
+  const _DoneMark();
+
+  static const double hiddenScale = 0.6;
+
+  @override
+  State<_DoneMark> createState() => _DoneMarkState();
+}
+
+class _DoneMarkState extends State<_DoneMark>
+    with SingleTickerProviderStateMixin {
+  /// Only there while it grows.
+  AnimationController? _growth;
+  CurvedAnimation? _scale;
+
+  /// Whether it was there before its first build, which decides whether it
+  /// grows at all.
+  bool _started = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final duration = Motion.of(context).short4;
+    if (_started) {
+      if (duration == Duration.zero) {
+        _release();
+      }
+      return;
+    }
+    _started = true;
+    if (duration == Duration.zero || !StepTransition.isArriving(context)) {
+      return;
+    }
+    // It grows once its step shows, not while that step is out of sight.
+    final wait = StepTransition.fadeOutOf(Motion.of(context));
+    final total = wait + duration;
+    final growth = AnimationController(vsync: this, duration: total)
+      ..addStatusListener(_onStatusChanged);
+    _growth = growth;
+    _scale = CurvedAnimation(
+      parent: growth,
+      curve: Interval(
+        wait.inMicroseconds / total.inMicroseconds,
+        1,
+        curve: Motion.enter,
+      ),
+    );
+    growth.forward();
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status.isCompleted) {
+      setState(_release);
+    }
+  }
+
+  void _release() {
+    _scale?.dispose();
+    _growth?.dispose();
+    _scale = null;
+    _growth = null;
+  }
+
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = _scale;
+    return ScaleTransition(
+      scale: scale == null
+          ? kAlwaysCompleteAnimation
+          : scale.drive(Tween(begin: _DoneMark.hiddenScale, end: 1)),
+      child: Icon(
+        Icons.verified,
+        size: 48,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    );
   }
 }
 
