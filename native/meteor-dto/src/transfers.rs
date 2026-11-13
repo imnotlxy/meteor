@@ -106,6 +106,7 @@ impl From<ErrorCode> for TransferFailure {
             ErrorCode::Forbidden | ErrorCode::IncorrectPassword => Self::Forbidden,
             ErrorCode::NotFound => Self::NotFound,
             ErrorCode::TooLarge => Self::TooLarge,
+            ErrorCode::StorageFull => Self::StorageFull,
             ErrorCode::Server => Self::Server,
             ErrorCode::SessionEnded => Self::SignedOut,
             ErrorCode::Unsupported => Self::Unsupported,
@@ -148,7 +149,8 @@ impl From<TransferFailure> for ErrorCode {
             TransferFailure::Server | TransferFailure::Decryption => Self::Server,
             TransferFailure::Unsupported => Self::Unsupported,
             TransferFailure::Invalid | TransferFailure::FileChanged => Self::Invalid,
-            TransferFailure::StorageFull | TransferFailure::Unknown => Self::Unknown,
+            TransferFailure::StorageFull => Self::StorageFull,
+            TransferFailure::Unknown => Self::Unknown,
         }
     }
 }

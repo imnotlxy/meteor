@@ -210,19 +210,26 @@ impl Media {
 
     /// Brings the media at `source` to where `places` says, as
     /// [`fetch::fetch`] does. What is yet to reach the server comes from the
-    /// outbox.
+    /// outbox, which asks `room` for all of it at once.
     async fn fetch_file(
         &self,
         source: &MediaSource,
         declared_size: Option<u64>,
         places: &fetch::FetchPlaces<'_>,
         report: impl FnMut(transfers::Step) -> Result<(), fetch::DownloadError>,
+        room: &mut impl fetch::Room,
     ) -> Result<(), fetch::DownloadError> {
         let Some(local) = self.inner.outbox.local_file(fetch::uri_of(source)) else {
             let (net, tasks) = (&self.inner.net, &self.inner.tasks);
-            return fetch::fetch(net, tasks, source, declared_size, places, report).await;
+            return fetch::fetch(net, tasks, source, declared_size, places, report, room).await;
         };
         let local = local.map_err(transfers::TransferError::from)?;
+        let unreadable = |error: std::io::Error| {
+            let message = format!("Could not read the attachment: {error}");
+            transfers::TransferError::new(fetch::local_failure(&error), message)
+        };
+        let size = tokio::fs::metadata(&local).await.map_err(unreadable)?.len();
+        room.before_writing(size, Some(size)).await?;
         let finished = places.finished.to_owned();
         let copied = self
             .inner
@@ -230,10 +237,7 @@ impl Media {
             .run_blocking(move || fetch::copy_whole(&local, &finished))
             .await
             .ok_or(fetch::DownloadError::Stopped)?;
-        copied.map_err(|error| {
-            let message = format!("Could not read the attachment: {error}");
-            transfers::TransferError::new(fetch::local_failure(&error), message)
-        })?;
+        copied.map_err(unreadable)?;
         Ok(())
     }
 

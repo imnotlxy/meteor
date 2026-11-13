@@ -5,7 +5,7 @@
 
 use super::{
     Media,
-    disk_cache::{DiskCache, digest_name, touch},
+    disk_cache::{Cover, DiskCache, Reserved, Wanted, digest_name, touch},
     fetch::{self, DownloadError, FetchPlaces, uri_of},
     transfers::Step,
 };
@@ -23,16 +23,35 @@ pub(super) const MAX_CACHE_BYTES: u64 = 1024 * 1024 * 1024;
 /// Progress reaches Dart this often at most, which is plenty for a ring.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Downloads nobody asked for share their line with what the user is
+/// waiting for, so only this many run at once.
+const MAX_UNASKED_DOWNLOADS: usize = 2;
+/// A body that does not say its length reserves this much more whenever it
+/// outgrows what it has, and not for every chunk of it.
+const UNSIZED_STEP: u64 = 1024 * 1024;
+
 type Pending = Shared<BoxFuture<'static, Result<PathBuf, HubError>>>;
 
 /// Downloads in flight, by file and size limit: a file asked for twice is
 /// fetched once, and never cut short for a request without a limit by one
 /// with it. Requests with different limits take turns, as they share the
 /// partial file.
-#[derive(Default)]
 pub(super) struct PendingFiles {
     running: Mutex<std::collections::HashMap<(PathBuf, Option<u64>), Pending>>,
     turns: Mutex<std::collections::HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    /// Taken by the requests with a size limit, which are the ones that
+    /// download without being asked to.
+    unasked: tokio::sync::Semaphore,
+}
+
+impl Default for PendingFiles {
+    fn default() -> Self {
+        Self {
+            running: Mutex::default(),
+            turns: Mutex::default(),
+            unasked: tokio::sync::Semaphore::new(MAX_UNASKED_DOWNLOADS),
+        }
+    }
 }
 
 impl PendingFiles {
@@ -67,6 +86,30 @@ fn too_large() -> HubError {
     )
 }
 
+fn no_room() -> HubError {
+    HubError::new(
+        ErrorCode::TooLarge,
+        "The media cache has no room for the file",
+    )
+}
+
+/// What a download of `size` bytes holds on disk at most before it lands: an
+/// encrypted one what it fetched and the decrypted copy of that.
+fn peak_of(source: &MediaSource, size: u64) -> u64 {
+    match source {
+        MediaSource::Plain(_) => size,
+        MediaSource::Encrypted(_) => size.saturating_mul(2),
+    }
+}
+
+/// A full disk is told apart from the rest by the kind of the error.
+fn local_error(context: &str, error: &std::io::Error) -> HubError {
+    HubError::new(
+        fetch::local_failure(error).into(),
+        format!("{context}: {error}"),
+    )
+}
+
 fn session_ended() -> HubError {
     HubError::new(ErrorCode::SessionEnded, "The account has ended")
 }
@@ -75,7 +118,10 @@ impl Media {
     /// Returns a playable copy of the message's media, fetching it first
     /// unless it is cached, leased until [`Self::release_media_file`]. A
     /// download that turns out larger than the limit, whatever the sender
-    /// declared, stops with [`ErrorCode::TooLarge`].
+    /// declared, stops with [`ErrorCode::TooLarge`], and so does one with a
+    /// limit that the downloads under way leave no room for in the cache.
+    /// Without a limit it is what the user waits for, which copies go for
+    /// and which only a full disk stops.
     pub async fn media_file(&self, request: FileRequest) -> Result<MediaFileLease, HubError> {
         let cache = &self.inner.files;
         let name = cache_name(
@@ -182,20 +228,33 @@ impl Media {
     ) -> Result<PathBuf, HubError> {
         let cache = self.inner.files.clone();
         let path = cache.path_of(&name);
+        // Before the turn: a request for the same file that the user waits
+        // for must not stand behind this one in the line.
+        let _slot = match request.size_limit {
+            Some(_) => self.inner.pending_files.unasked.acquire().await.ok(),
+            None => None,
+        };
         let turn = self.inner.pending_files.turn(&path);
         let _turn = turn.lock().await;
         if path.is_file() {
             return Ok(path);
         }
+        let declared_peak = peak_of(&request.source, request.declared_size.unwrap_or(0));
+        let wanted = match request.size_limit {
+            Some(_) => Wanted::ByNobody,
+            None => Wanted::ByTheUser,
+        };
+        let reserved = cache
+            .reserve(&name, declared_peak, wanted)
+            .ok_or_else(no_room)?;
         let prepared = cache.clone();
-        self.blocking(move || prepared.prepare())
-            .await?
-            .map_err(|error| {
-                HubError::new(
-                    ErrorCode::Unknown,
-                    format!("Could not prepare the media cache: {error}"),
-                )
-            })?;
+        self.blocking(move || {
+            prepared.prepare()?;
+            prepared.make_room();
+            Ok::<_, std::io::Error>(())
+        })
+        .await?
+        .map_err(|error| local_error("Could not prepare the media cache", &error))?;
         let partial = cache.partial_path_of(&name);
         let fetched = cache.fetched_path_of(&name);
         let places = FetchPlaces {
@@ -206,49 +265,116 @@ impl Media {
         let mut last_report = None::<Instant>;
         let emitter = self.inner.emitter.clone();
         let source_json = request.source_json;
+        let report = |step| {
+            let Step::Progress {
+                transferred, total, ..
+            } = step
+            else {
+                return Ok(());
+            };
+            if transferred > max_bytes || total.is_some_and(|total| total > max_bytes) {
+                too_much = true;
+                return Err(DownloadError::Stopped);
+            }
+            if last_report.is_none_or(|at: Instant| at.elapsed() >= PROGRESS_INTERVAL) {
+                last_report = Some(Instant::now());
+                emitter.emit_progress(MediaFileProgress {
+                    source: source_json.clone(),
+                    transferred,
+                    total,
+                });
+            }
+            Ok(())
+        };
+        let mut room = CacheRoom {
+            media: self,
+            reserved,
+            source: &request.source,
+            max_bytes,
+            stopped: None,
+        };
         let fetched = self
-            .fetch_file(&request.source, request.declared_size, &places, |step| {
-                let Step::Progress {
-                    transferred, total, ..
-                } = step
-                else {
-                    return Ok(());
-                };
-                if transferred > max_bytes || total.is_some_and(|total| total > max_bytes) {
-                    too_much = true;
-                    return Err(DownloadError::Stopped);
-                }
-                if last_report.is_none_or(|at: Instant| at.elapsed() >= PROGRESS_INTERVAL) {
-                    last_report = Some(Instant::now());
-                    emitter.emit_progress(MediaFileProgress {
-                        source: source_json.clone(),
-                        transferred,
-                        total,
-                    });
-                }
-                Ok(())
-            })
+            .fetch_file(
+                &request.source,
+                request.declared_size,
+                &places,
+                report,
+                &mut room,
+            )
             .await;
         if too_much {
             return Err(too_large());
+        }
+        let CacheRoom {
+            reserved, stopped, ..
+        } = room;
+        if let Some(stopped) = stopped {
+            return Err(stopped);
         }
         fetched.map_err(hub_error)?;
         let finished = path.clone();
         let source = request.source;
         let landed = self
-            .blocking(move || land(&cache, &name, &source, &finished))
+            .blocking(move || land(&cache, &name, &source, &finished, reserved))
             .await?;
         landed?;
         Ok(path)
     }
 }
 
-/// Puts the fetched file under its final name, decrypted if it has to be.
+/// What a download into the cache holds of the budget, which it raises
+/// before every write: copies go before the write that needs their room, and
+/// one nobody asked for stops before it writes what does not fit.
+struct CacheRoom<'a> {
+    media: &'a Media,
+    reserved: Reserved,
+    source: &'a MediaSource,
+    max_bytes: u64,
+    stopped: Option<HubError>,
+}
+
+impl CacheRoom<'_> {
+    fn stop(&mut self, why: HubError) -> Result<(), DownloadError> {
+        self.stopped = Some(why);
+        Err(DownloadError::Stopped)
+    }
+}
+
+impl fetch::Room for CacheRoom<'_> {
+    async fn before_writing(
+        &mut self,
+        length: u64,
+        total: Option<u64>,
+    ) -> Result<(), DownloadError> {
+        if length > self.max_bytes {
+            return self.stop(too_large());
+        }
+        let size = match total {
+            Some(total) => total.max(length),
+            None => length.next_multiple_of(UNSIZED_STEP).min(self.max_bytes),
+        };
+        match self.reserved.cover(peak_of(self.source, size)) {
+            Cover::Held => Ok(()),
+            Cover::Raised => {
+                let cache = self.media.inner.files.clone();
+                self.media
+                    .blocking(move || cache.make_room())
+                    .await
+                    .map_err(|_| DownloadError::Stopped)
+            }
+            Cover::Refused => self.stop(no_room()),
+        }
+    }
+}
+
+/// Puts the fetched file under its final name, decrypted if it has to be,
+/// which is when it stops being what the download `reserved`.
 fn land(
     cache: &Arc<DiskCache>,
     name: &str,
     source: &MediaSource,
     path: &Path,
+    reserved: Reserved,
 ) -> Result<(), HubError> {
     let fetched = cache.fetched_path_of(name);
     let plain = match source {
@@ -266,13 +392,10 @@ fn land(
         }
     };
     let size = std::fs::metadata(&plain).map_or(0, |metadata| metadata.len());
-    std::fs::rename(&plain, path).map_err(|error| {
-        HubError::new(
-            ErrorCode::Unknown,
-            format!("Could not store the media: {error}"),
-        )
-    })?;
+    std::fs::rename(&plain, path)
+        .map_err(|error| local_error("Could not store the media", &error))?;
     let _ = std::fs::remove_file(&fetched);
+    drop(reserved);
     cache.grew_by(size);
     Ok(())
 }

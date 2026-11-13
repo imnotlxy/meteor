@@ -216,9 +216,14 @@ impl Media {
             partial: &partial,
             finished: &fetched,
         };
-        self.fetch_file(&request.source, request.declared_size, &places, |step| {
-            self.report(id, attempt, step)
-        })
+        // A save goes to where the user chose, not into the cache.
+        self.fetch_file(
+            &request.source,
+            request.declared_size,
+            &places,
+            |step| self.report(id, attempt, step),
+            &mut fetch::Unbounded,
+        )
         .await?;
 
         let plain = match &request.source {

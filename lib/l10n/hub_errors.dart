@@ -19,6 +19,7 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.sessionEnded => l10n.errorSessionEnded,
     HubErrorCode.notFound => l10n.errorNotFound,
     HubErrorCode.tooLarge => l10n.errorTooLarge,
+    HubErrorCode.storageFull => l10n.transferFailureStorageFull,
     HubErrorCode.unsupported => l10n.errorUnsupported,
     HubErrorCode.server => l10n.errorServer,
     HubErrorCode.invalid => l10n.errorInvalid,

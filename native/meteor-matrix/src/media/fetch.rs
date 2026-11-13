@@ -224,7 +224,7 @@ pub(super) fn local_failure(error: &std::io::Error) -> TransferFailure {
 /// Downloads the media at `source` to `path` as the server stores it, still
 /// encrypted if it is, carrying on from what `path` already holds. What it got
 /// stays there when it fails, for the next attempt. `report` hears of the
-/// progress and can stop it.
+/// progress and can stop it, and `room` is asked before every write.
 pub(super) async fn fetch(
     net: &Net,
     tasks: &AccountTasks,
@@ -232,12 +232,23 @@ pub(super) async fn fetch(
     declared_size: Option<u64>,
     places: &FetchPlaces<'_>,
     report: impl FnMut(Step) -> Result<(), DownloadError>,
+    room: &mut impl Room,
 ) -> Result<(), DownloadError> {
     let url = media_url(net, uri_of(source), Copy::File).await?;
     let partial = places.partial.to_owned();
     let (working, held) = blocking(tasks, move || WorkingFile::taking_over(&partial)).await?;
     let working = Arc::new(working);
-    let received = receive(net, tasks, &url, declared_size, &working, held, report).await;
+    let received = receive(
+        net,
+        tasks,
+        &url,
+        declared_size,
+        &working,
+        held,
+        report,
+        room,
+    )
+    .await;
     if matches!(received, Err(DownloadError::Stopped)) {
         return received;
     }
@@ -269,6 +280,7 @@ async fn blocking<T: Send + 'static>(
     tasks.run_blocking(work).await.ok_or(DownloadError::Stopped)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn receive(
     net: &Net,
     tasks: &AccountTasks,
@@ -277,6 +289,7 @@ async fn receive(
     working: &Arc<WorkingFile>,
     held: u64,
     mut report: impl FnMut(Step) -> Result<(), DownloadError>,
+    room: &mut impl Room,
 ) -> Result<(), DownloadError> {
     report(progress(held, None))?;
     let Body {
@@ -296,18 +309,15 @@ async fn receive(
             .await?
             .map_err(|error| store_error(&error))?,
     );
-    let mut transferred = offset;
-    write_chunks(
+    // A declared size can be wrong; past it, the size is unknown.
+    let known = |length: u64| expected.filter(|total| length <= *total);
+    let transferred = write_chunks(
         &mut file,
         std::pin::pin!(chunks_of(&mut response)),
-        |written| {
-            transferred += written as u64;
-            // A declared size can be wrong; past it, the size is unknown.
-            report(progress(
-                transferred,
-                expected.filter(|total| transferred <= *total),
-            ))
-        },
+        offset,
+        expected,
+        room,
+        |length| report(progress(length, known(length))),
     )
     .await?;
     if total.is_some_and(|total| total != transferred) {
@@ -331,30 +341,78 @@ fn chunks_of(response: &mut Response) -> impl Stream<Item = Result<bytes::Bytes,
     })
 }
 
-/// Writes `chunks` until they end or fail. The writes of a `tokio::fs::File`
-/// land in the background, even after it is dropped, so they all have to be
-/// in however this ends: the next attempt goes on from the length of the file,
-/// and a write landing after that misplaces what follows.
+/// Where a fetch writes, which may have to make room for what it writes
+/// first.
+pub(super) trait Room: Send {
+    /// Before the file grows to `length` bytes, of `total` if that is known.
+    fn before_writing(
+        &mut self,
+        length: u64,
+        total: Option<u64>,
+    ) -> impl Future<Output = Result<(), DownloadError>> + Send;
+}
+
+/// For a file outside of any budget.
+pub(super) struct Unbounded;
+
+impl Room for Unbounded {
+    async fn before_writing(&mut self, _: u64, _: Option<u64>) -> Result<(), DownloadError> {
+        Ok(())
+    }
+}
+
+/// Writes `chunks` to a file `start` bytes long until they end or fail, and
+/// says how long the file got. `room` hears of every chunk before it is
+/// written, `written` of the length the file got to after. The
+/// writes of a `tokio::fs::File` land in the background, even after it is
+/// dropped, so they all have to be in however this ends: the next attempt
+/// goes on from the length of the file, and a write landing after that
+/// misplaces what follows.
 async fn write_chunks(
     file: &mut (impl AsyncWrite + Unpin),
     mut chunks: impl Stream<Item = Result<bytes::Bytes, TransferError>> + Unpin,
-    mut written: impl FnMut(usize) -> Result<(), DownloadError>,
-) -> Result<(), DownloadError> {
+    start: u64,
+    expected: Option<u64>,
+    room: &mut impl Room,
+    mut written: impl FnMut(u64) -> Result<(), DownloadError>,
+) -> Result<u64, DownloadError> {
+    let mut length = start;
     let mut outcome = Ok(());
     while let Some(chunk) = chunks.next().await {
-        outcome = match chunk {
-            Ok(chunk) => match file.write_all(&chunk).await {
-                Ok(()) => written(chunk.len()),
-                Err(error) => Err(store_error(&error).into()),
-            },
+        let added = match chunk {
+            Ok(chunk) => write_chunk(file, &chunk, length, expected, room).await,
             Err(error) => Err(error.into()),
         };
+        outcome = added.and_then(|added| {
+            length += added;
+            written(length)
+        });
         if outcome.is_err() {
             break;
         }
     }
     let landed = file.flush().await.map_err(|error| store_error(&error));
-    outcome.and(landed.map_err(DownloadError::from))
+    outcome.and(landed.map_err(DownloadError::from))?;
+    Ok(length)
+}
+
+async fn write_chunk(
+    file: &mut (impl AsyncWrite + Unpin),
+    chunk: &[u8],
+    length: u64,
+    expected: Option<u64>,
+    room: &mut impl Room,
+) -> Result<u64, DownloadError> {
+    let added = chunk.len() as u64;
+    let after = length + added;
+    room.before_writing(after, expected.filter(|total| after <= *total))
+        .await?;
+    #[cfg(test)]
+    crate::crypto::pause::at(WRITING_THE_DOWNLOAD).await;
+    file.write_all(chunk)
+        .await
+        .map_err(|error| store_error(&error))?;
+    Ok(added)
 }
 
 static WORKING_FILES: AtomicU64 = AtomicU64::new(0);
@@ -363,6 +421,8 @@ static WORKING_FILES: AtomicU64 = AtomicU64::new(0);
 pub(super) const OPENING_THE_DOWNLOAD: &str = "media.download.open";
 #[cfg(test)]
 pub(super) const OPENED_THE_DOWNLOAD: &str = "media.download.opened";
+#[cfg(test)]
+pub(super) const WRITING_THE_DOWNLOAD: &str = "media.download.writing";
 
 /// Copies `local` to `finished` the way a download gets there.
 pub(super) fn copy_whole(local: &Path, finished: &Path) -> std::io::Result<()> {

@@ -1,4 +1,4 @@
-use super::{DownloadError, write_chunks};
+use super::{DownloadError, Unbounded, write_chunks};
 use crate::media::transfers::TransferError;
 use futures_util::stream;
 use meteor_dto::TransferFailure;
@@ -46,7 +46,7 @@ async fn all_writes_are_in_when_the_connection_breaks_off() {
         Err(TransferError::new(TransferFailure::Network, "cut")),
     ]);
 
-    let outcome = write_chunks(&mut file, chunks, |_| Ok(())).await;
+    let outcome = write_chunks(&mut file, chunks, 0, None, &mut Unbounded, |_| Ok(())).await;
 
     assert!(matches!(outcome, Err(DownloadError::Failed(_))));
     assert_eq!(file.landed, b"got");
@@ -57,7 +57,10 @@ async fn all_writes_are_in_when_the_download_is_stopped() {
     let mut file = BackgroundWrites::default();
     let chunks = stream::iter([Ok(bytes::Bytes::from_static(b"got"))]);
 
-    let outcome = write_chunks(&mut file, chunks, |_| Err(DownloadError::Stopped)).await;
+    let outcome = write_chunks(&mut file, chunks, 0, None, &mut Unbounded, |_| {
+        Err(DownloadError::Stopped)
+    })
+    .await;
 
     assert!(matches!(outcome, Err(DownloadError::Stopped)));
     assert_eq!(file.landed, b"got");

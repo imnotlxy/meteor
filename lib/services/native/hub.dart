@@ -2714,6 +2714,7 @@ enum HubErrorCode {
   sessionEnded,
   notFound,
   tooLarge,
+  storageFull,
   unsupported,
   server,
   invalid,

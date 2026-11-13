@@ -308,6 +308,7 @@ class MediaByteCache {
     HubErrorCode.timeout ||
     HubErrorCode.rateLimited ||
     HubErrorCode.server ||
+    HubErrorCode.storageFull ||
     HubErrorCode.unknown => true,
     HubErrorCode.forbidden ||
     HubErrorCode.incorrectPassword ||

@@ -22,6 +22,8 @@ pub enum ErrorCode {
     NotFound,
     /// The upload exceeds the homeserver's size limit.
     TooLarge,
+    /// The disk has no room left for what was to be written.
+    StorageFull,
     /// The homeserver lacks a feature Meteor needs (e.g. sliding sync).
     Unsupported,
     /// The homeserver failed (5xx) or answered with something unreadable.
@@ -77,7 +79,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 29] = [
+    pub(crate) const ALL: [Self; 30] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -85,6 +87,7 @@ impl ErrorCode {
         Self::SessionEnded,
         Self::NotFound,
         Self::TooLarge,
+        Self::StorageFull,
         Self::Unsupported,
         Self::Server,
         Self::Invalid,
@@ -168,6 +171,7 @@ mod tests {
                 "sessionEnded",
                 "notFound",
                 "tooLarge",
+                "storageFull",
                 "unsupported",
                 "server",
                 "invalid",

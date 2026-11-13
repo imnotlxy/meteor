@@ -9,11 +9,23 @@ class MessageAudioRepository {
   static const Duration retryDelay = Duration(seconds: 10);
   static const Duration pendingTimeout = Duration(seconds: 70);
   static const Duration preloadDurationLimit = Duration(minutes: 1);
+
+  /// The most a preload fetches, whatever duration and size the sender
+  /// declared: a minute at 256 kbit/s, well above what voice messages use.
+  static const int preloadSizeLimit = 2 * 1024 * 1024;
   static final MessageAudioRepository instance = MessageAudioRepository._();
 
   final Map<String, String> _paths = <String, String>{};
   final Map<String, DateTime> _pendingAtByKey = <String, DateTime>{};
   final Map<String, DateTime> _failedAtByKey = <String, DateTime>{};
+
+  /// Preloaded once each: a file that turned out too large would otherwise
+  /// be fetched up to the limit again whenever it scrolls into view.
+  final Set<String> _preloadedKeys = <String>{};
+
+  /// The pending requests nobody asked for, which one that was asked for
+  /// does not wait behind.
+  final Set<String> _preloadingKeys = <String>{};
   final KeyedListeners _listeners = KeyedListeners();
 
   MessageAudioRepository._();
@@ -22,6 +34,8 @@ class MessageAudioRepository {
     _paths.clear();
     _pendingAtByKey.clear();
     _failedAtByKey.clear();
+    _preloadedKeys.clear();
+    _preloadingKeys.clear();
   }
 
   String buildKey(String roomId, String audioSource) {
@@ -93,19 +107,33 @@ class MessageAudioRepository {
   void preload({required String roomId, required ChatMessage message}) {
     final audioSource = message.audio?.source;
     final duration = message.audio?.duration;
+    final size = message.audio?.size;
     if (audioSource == null ||
         duration == null ||
-        duration > preloadDurationLimit) {
+        duration > preloadDurationLimit ||
+        (size != null && size > preloadSizeLimit)) {
+      return;
+    }
+    if (!_preloadedKeys.add(buildKey(roomId, audioSource))) {
       return;
     }
 
-    request(roomId: roomId, message: message);
+    _fetch(roomId: roomId, message: message, maxBytes: preloadSizeLimit);
   }
 
   Future<void> request({
     required String roomId,
     required ChatMessage message,
+  }) => _fetch(roomId: roomId, message: message);
+
+  /// With [maxBytes] it is a preload, whose failure is nothing to show: the
+  /// file is fetched again, without a limit, once it is asked for.
+  Future<void> _fetch({
+    required String roomId,
+    required ChatMessage message,
+    int? maxBytes,
   }) async {
+    final isPreload = maxBytes != null;
     final audioSource = message.audio?.source;
     if (audioSource == null) {
       return;
@@ -117,7 +145,10 @@ class MessageAudioRepository {
 
     final now = DateTime.now();
     final pendingAt = _pendingAtByKey[key];
-    if (pendingAt != null && now.difference(pendingAt) < pendingTimeout) {
+    final isOvertakingPreload = !isPreload && _preloadingKeys.contains(key);
+    if (pendingAt != null &&
+        now.difference(pendingAt) < pendingTimeout &&
+        !isOvertakingPreload) {
       return;
     }
     if (pendingAt != null) {
@@ -131,6 +162,11 @@ class MessageAudioRepository {
 
     _failedAtByKey.remove(key);
     _pendingAtByKey[key] = now;
+    if (isPreload) {
+      _preloadingKeys.add(key);
+    } else {
+      _preloadingKeys.remove(key);
+    }
     _schedulePendingTimeout(key, now);
     _listeners.notify(key);
     final session = AccountSession.current;
@@ -143,6 +179,7 @@ class MessageAudioRepository {
         fileName: message.audio?.fileName,
         mimeType: message.audio?.mimeType,
         declaredSize: message.audio?.size,
+        maxBytes: maxBytes,
       );
       // Only fetches the copy: playing it takes a lease of its own.
       lease.release();
@@ -156,11 +193,12 @@ class MessageAudioRepository {
       return;
     }
     _pendingAtByKey.remove(key);
+    _preloadingKeys.remove(key);
 
     if (path != null) {
       _paths[key] = path;
       _failedAtByKey.remove(key);
-    } else {
+    } else if (!isPreload) {
       _failedAtByKey[key] = DateTime.now();
     }
 
@@ -174,7 +212,9 @@ class MessageAudioRepository {
       }
 
       _pendingAtByKey.remove(key);
-      _failedAtByKey[key] = DateTime.now();
+      if (!_preloadingKeys.remove(key)) {
+        _failedAtByKey[key] = DateTime.now();
+      }
       _listeners.notify(key);
     });
   }
