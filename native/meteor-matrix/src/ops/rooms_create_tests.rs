@@ -1,6 +1,7 @@
 use super::super::direct::DirectChatLocks;
 use super::{NewRoom, alias_localpart, create_direct_chat, create_room};
 use crate::accounts::Account;
+use crate::crypto::pause;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
 use meteor_dto::{ErrorCode, JoinRuleData, NewRoomAccessData};
@@ -429,6 +430,29 @@ async fn what_sync_brought_first_stays() {
         app.heard.named("own_membership_changed").len(),
         heard_before
     );
+}
+
+/// Sync stores the room ahead of the command, but has yet to list it when
+/// the command finds it stored.
+#[tokio::test]
+async fn a_room_sync_stored_but_did_not_list_yet_is_listed_when_the_command_returns() {
+    let (app, account) = signed_in("create-sync-unlisted").await;
+    let room = "!raced:localhost";
+    answer(&app, "/createRoom", Route::ok(json!({ "room_id": room })));
+    let stored = pause::arm("rooms.sync.stored");
+    let create_meanwhile = async {
+        stored.until_arrived().await;
+        let created = create_room(&account, new_group("Raced")).await;
+        assert!(created.is_ok(), "{created:?}");
+        assert_eq!(listed(&account, room)["name"], "From sync");
+        stored.release();
+    };
+
+    let name = state_event("m.room.name", "", json!({ "name": "From sync" }));
+    let entry = new_room(vec![member(ALICE, "join", None), name], false);
+    tokio::join!(app.sync_rooms(json!({ room: entry })), create_meanwhile);
+
+    assert_eq!(listed(&account, room)["name"], "From sync");
 }
 
 #[tokio::test]

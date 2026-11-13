@@ -37,7 +37,9 @@ impl RoomsModel {
     /// Lists the room until sync brings it, and tells whether it was missing.
     /// Sync can win this race, and what it brought stays. Until then the row
     /// has to say that the room is encrypted: whatever is sent in the meantime
-    /// reads it from here.
+    /// reads it from here. Either way the room is listed on return, as sync
+    /// may have stored it without having listed it yet, and the user is
+    /// taken to it from the list.
     pub async fn add_created(&self, created: CreatedRoom) -> Result<bool, StoreError> {
         let room_id = created.room_id.clone();
         let added = self
@@ -60,9 +62,7 @@ impl RoomsModel {
                 Ok(true)
             })
             .await?;
-        if added {
-            self.publish(vec![room_id]).await?;
-        }
+        self.publish(vec![room_id]).await?;
         Ok(added)
     }
 

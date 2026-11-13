@@ -231,6 +231,10 @@ class _RoomListPageState extends State<RoomListPage>
 
   IncomingShares get _shares => widget.shares ?? IncomingShares.instance;
   RoomSummary? _roomToOpenAfterRouteClose;
+
+  /// A room just created or joined, to open once the room list has it unless
+  /// the user picked another room in the meantime.
+  ({String roomId, String? selectedWhenAsked})? _roomToOpenOnceListed;
   String? _activeRoomRouteId;
   GlobalKey? _activeRoomRouteKey;
   Route<void>? _activeRoomRoute;
@@ -303,6 +307,7 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     setState(() => _takeServerRooms(serverRooms));
+    _openRoomOnceListed();
     _handlePendingOpenRoomAfterFrame();
   }
 
@@ -2270,7 +2275,7 @@ class _RoomListPageState extends State<RoomListPage>
             setState(() => _section = _RoomListSection.spaces);
             _spacesPaneKey.currentState?.showSpace(space);
           case final String roomId:
-            await _openJoinedRoom(roomId);
+            _openJoinedRoom(roomId);
         }
       case _NewChatAction.newDirectChat:
         await _openRoomCreationPage(builder: (context) => NewDirectChatPage());
@@ -2287,19 +2292,34 @@ class _RoomListPageState extends State<RoomListPage>
     if (!mounted || roomId == null) {
       return;
     }
-    await _openJoinedRoom(roomId);
+    _openJoinedRoom(roomId);
   }
 
-  /// Opens a room the user has just created or joined, which the room list
-  /// may not have heard of yet.
-  Future<void> _openJoinedRoom(String roomId) async {
+  /// Opens a room the user has just created or joined as soon as the room
+  /// list has it, which may be only with a later update of the list.
+  void _openJoinedRoom(String roomId) {
+    _roomToOpenOnceListed = (
+      roomId: roomId,
+      selectedWhenAsked: _selectedRoomId,
+    );
     _refreshRoomList();
-    final room = _findRoom(roomId);
+  }
+
+  void _openRoomOnceListed() {
+    final pending = _roomToOpenOnceListed;
+    if (pending == null) {
+      return;
+    }
+    if (_selectedRoomId != pending.selectedWhenAsked) {
+      _roomToOpenOnceListed = null;
+      return;
+    }
+    final room = _findRoom(pending.roomId);
     if (room == null) {
       return;
     }
-
-    await _switchToRoom(room);
+    _roomToOpenOnceListed = null;
+    unawaited(_switchToRoom(room));
   }
 
   RoomSummary? _findRoom(String roomId) {
