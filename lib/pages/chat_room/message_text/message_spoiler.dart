@@ -149,6 +149,10 @@ class _SpoilerMaskPainter extends CustomPainter {
 
 /// Covers MSC4193 spoiler media with a heavy blur and a "Spoiler" chip until
 /// tapped; while hidden it swallows taps so the gallery cannot be opened.
+///
+/// Revealing fades the cover away over the media. The blur is not animated,
+/// which would filter the media anew on every frame: the cover as it was
+/// shown is taken as a picture, and that picture fades out over the media.
 class MediaSpoilerCover extends StatefulWidget {
   final String messageId;
   final bool isSpoiler;
@@ -167,7 +171,14 @@ class MediaSpoilerCover extends StatefulWidget {
   State<MediaSpoilerCover> createState() => _MediaSpoilerCoverState();
 }
 
-class _MediaSpoilerCoverState extends State<MediaSpoilerCover> {
+class _MediaSpoilerCoverState extends State<MediaSpoilerCover>
+    with TickerProviderStateMixin {
+  final GlobalKey _coverKey = GlobalKey();
+
+  /// The cover as it was last shown, fading out while it is revealed.
+  ui.Image? _coverPicture;
+  AnimationController? _fade;
+
   @override
   void initState() {
     super.initState();
@@ -175,8 +186,17 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced) {
+      _release();
+    }
+  }
+
+  @override
   void dispose() {
     SpoilerReveals.instance.removeListener(_handleRevealsChanged);
+    _release();
     super.dispose();
   }
 
@@ -193,60 +213,78 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_isHidden) {
+    if (!widget.isSpoiler) {
       return widget.child;
     }
-    final colorScheme = Theme.of(context).colorScheme;
+    final isHidden = _isHidden;
     final reason = widget.reason?.trim() ?? '';
+    final coverPicture = _coverPicture;
+    final fade = _fade;
+    // The media keeps its place in the tree whether it is hidden or not, so
+    // revealing it does not load it again.
     return Semantics(
-      button: true,
-      label: _spoilerSemanticsLabel(context.l10n, reason, isImage: true),
-      excludeSemantics: true,
-      onTap: _reveal,
+      button: isHidden ? true : null,
+      label: isHidden
+          ? _spoilerSemanticsLabel(context.l10n, reason, isImage: true)
+          : null,
+      excludeSemantics: isHidden,
+      onTap: isHidden ? _reveal : null,
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
+        cursor: isHidden ? SystemMouseCursors.click : MouseCursor.defer,
         child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _reveal,
+          behavior: isHidden
+              ? HitTestBehavior.opaque
+              : HitTestBehavior.deferToChild,
+          onTap: isHidden ? _reveal : null,
           child: Stack(
             alignment: Alignment.center,
             children: [
-              ClipRect(
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: 36,
-                    sigmaY: 36,
-                    tileMode: TileMode.decal,
-                  ),
-                  child: IgnorePointer(child: widget.child),
+              RepaintBoundary(
+                key: _coverKey,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    ClipRect(
+                      clipBehavior: isHidden ? Clip.hardEdge : Clip.none,
+                      child: ImageFiltered(
+                        enabled: isHidden,
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: 36,
+                          sigmaY: 36,
+                          tileMode: TileMode.decal,
+                        ),
+                        child: IgnorePointer(
+                          ignoring: isHidden,
+                          child: widget.child,
+                        ),
+                      ),
+                    ),
+                    if (isHidden) ...[
+                      Positioned.fill(
+                        child: ColoredBox(color: ScrimColors.of(context).dim),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: _SpoilerChip(reason: reason),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              Positioned.fill(
-                child: ColoredBox(color: ScrimColors.of(context).dim),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Chip(
-                  avatar: Icon(
-                    Icons.visibility_off_outlined,
-                    size: 18,
-                    color: colorScheme.onSecondaryContainer,
+              if (coverPicture != null && fade != null)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: FadeTransition(
+                      opacity: fade.drive(
+                        Tween<double>(
+                          begin: 1,
+                          end: 0,
+                        ).chain(CurveTween(curve: Motion.inPlace)),
+                      ),
+                      child: RawImage(image: coverPicture, fit: BoxFit.fill),
+                    ),
                   ),
-                  label: Text(
-                    reason.isEmpty
-                        ? context.l10n.spoilerLabel
-                        : context.l10n.spoilerLabelWithReason(reason),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  labelStyle: TextStyle(
-                    color: colorScheme.onSecondaryContainer,
-                  ),
-                  backgroundColor: colorScheme.secondaryContainer,
-                  side: BorderSide.none,
-                  visualDensity: VisualDensity.compact,
                 ),
-              ),
             ],
           ),
         ),
@@ -255,7 +293,82 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover> {
   }
 
   void _reveal() {
+    _fadeOutCover();
     SpoilerReveals.instance.reveal(_mediaSpoilerKey(widget.messageId));
+  }
+
+  void _fadeOutCover() {
+    final duration = Motion.of(context).short4;
+    final picture = duration == Duration.zero ? null : _takeCoverPicture();
+    if (picture == null) {
+      return;
+    }
+    _release();
+    _coverPicture = picture;
+    _fade = AnimationController(vsync: this, duration: duration)
+      ..addStatusListener((status) {
+        if (status.isCompleted) {
+          setState(_release);
+        }
+      })
+      ..forward();
+  }
+
+  /// The cover as it is on screen, or null when it has not been painted.
+  ui.Image? _takeCoverPicture() {
+    final boundary = _coverKey.currentContext?.findRenderObject();
+    if (boundary is! RenderRepaintBoundary || !boundary.hasSize) {
+      return null;
+    }
+    // A cover the user taps has been painted; a debug build checks that its
+    // picture is current, which a cover that just changed beneath may not be.
+    var isPaintedAsShown = true;
+    assert(() {
+      isPaintedAsShown = !boundary.debugNeedsPaint;
+      return true;
+    }());
+    if (!isPaintedAsShown) {
+      return null;
+    }
+    return boundary.toImageSync(
+      pixelRatio: MediaQuery.devicePixelRatioOf(context),
+    );
+  }
+
+  void _release() {
+    _fade?.dispose();
+    _fade = null;
+    _coverPicture?.dispose();
+    _coverPicture = null;
+  }
+}
+
+class _SpoilerChip extends StatelessWidget {
+  final String reason;
+
+  const _SpoilerChip({required this.reason});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Chip(
+      avatar: Icon(
+        Icons.visibility_off_outlined,
+        size: 18,
+        color: colorScheme.onSecondaryContainer,
+      ),
+      label: Text(
+        reason.isEmpty
+            ? context.l10n.spoilerLabel
+            : context.l10n.spoilerLabelWithReason(reason),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      labelStyle: TextStyle(color: colorScheme.onSecondaryContainer),
+      backgroundColor: colorScheme.secondaryContainer,
+      side: BorderSide.none,
+      visualDensity: VisualDensity.compact,
+    );
   }
 }
 

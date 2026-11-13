@@ -837,10 +837,101 @@ void main() {
       await tester.tap(find.byType(SizedBox).last, warnIfMissed: false);
       await tester.pump();
       expect(opened, 0);
-      expect(find.byType(ImageFiltered), findsNothing);
+      expect(
+        tester.widget<ImageFiltered>(find.byType(ImageFiltered)).enabled,
+        isFalse,
+      );
 
       await tester.tap(find.byType(SizedBox).last);
       expect(opened, 1);
+    });
+
+    Future<void> pumpSpoilerMedia(
+      WidgetTester tester, {
+      required String messageId,
+      bool reducedMotion = false,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: reducedMotion),
+            child: Scaffold(
+              body: Center(
+                child: mediaSpoilerCoverForTesting(
+                  messageId: messageId,
+                  isSpoiler: true,
+                  child: const _MediaStandIn(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Finder coverPicture() => find.byType(RawImage);
+
+    double coverPictureOpacity(WidgetTester tester) => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: coverPicture(),
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+
+    testWidgets('revealed spoiler media fades its cover away over a short '
+        'step, with the blur taken as it was and the media kept', (
+      tester,
+    ) async {
+      await pumpSpoilerMedia(tester, messageId: 'fading-media');
+      final media = tester.state(find.byType(_MediaStandIn));
+      expect(coverPicture(), findsNothing);
+
+      await tester.tap(find.byType(Chip));
+      await tester.pump();
+      expect(
+        tester.widget<ImageFiltered>(find.byType(ImageFiltered)).enabled,
+        isFalse,
+      );
+      expect(find.byType(Chip), findsNothing);
+      expect(coverPicture(), findsOneWidget);
+      expect(coverPictureOpacity(tester), 1);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(coverPictureOpacity(tester), inExclusiveRange(0, 1));
+      expect(tester.state(find.byType(_MediaStandIn)), same(media));
+
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(coverPicture(), findsNothing);
+      expect(tester.state(find.byType(_MediaStandIn)), same(media));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('revealed spoiler media shows at once under reduced motion', (
+      tester,
+    ) async {
+      await pumpSpoilerMedia(
+        tester,
+        messageId: 'reduced-media',
+        reducedMotion: true,
+      );
+
+      await tester.tap(find.byType(Chip));
+      await tester.pump();
+
+      expect(find.byType(Chip), findsNothing);
+      expect(coverPicture(), findsNothing);
+      expect(
+        tester.widget<ImageFiltered>(find.byType(ImageFiltered)).enabled,
+        isFalse,
+      );
     });
 
     testWidgets('non-spoiler media is shown as is', (tester) async {
@@ -858,6 +949,20 @@ void main() {
       expect(find.byType(Chip), findsNothing);
     });
   });
+}
+
+/// Media that keeps a state of its own, to tell it apart from media built
+/// anew.
+class _MediaStandIn extends StatefulWidget {
+  const _MediaStandIn();
+
+  @override
+  State<_MediaStandIn> createState() => _MediaStandInState();
+}
+
+class _MediaStandInState extends State<_MediaStandIn> {
+  @override
+  Widget build(BuildContext context) => const SizedBox(width: 200, height: 120);
 }
 
 class _RecordingLinkHandler implements MatrixLinkHandler {

@@ -31,6 +31,7 @@ import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/inline_code_background.dart';
 import 'package:meteor/widgets/line_selection_highlight.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 part 'message_document.dart';
@@ -1796,16 +1797,32 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
         ),
       ),
     );
-    if (!_expanded) {
-      return toggle;
-    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         toggle,
-        const SizedBox(height: _MessageDocument.blockSpacing / 2),
-        widget.body,
+        MotionReveal(
+          // Other details in its place, as after an edit, are not these
+          // closing.
+          key: ValueKey(widget.details.identity),
+          pace: RevealPace.inline,
+          // Every frame of the change keeps the summary the user activated
+          // where it is, as the change at once did; telling the history the
+          // row resizes instead would hold some other row still and move the
+          // summary away under the pointer.
+          onResize: () => HistoryViewportItem.keepInPlace(context),
+          child: _expanded
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: _MessageDocument.blockSpacing / 2),
+                    widget.body,
+                  ],
+                )
+              : null,
+        ),
       ],
     );
   }

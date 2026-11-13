@@ -51,7 +51,11 @@ void main() {
     await dataDir.delete(recursive: true);
   });
 
-  Future<void> openRoom(WidgetTester tester, List<ChatMessage> messages) async {
+  Future<void> openRoom(
+    WidgetTester tester,
+    List<ChatMessage> messages, {
+    bool reducedMotion = false,
+  }) async {
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -64,11 +68,20 @@ void main() {
         child: MaterialApp(
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(disableAnimations: reducedMotion),
+              child: ChatRoomPage(
+                roomId: _roomId,
+                roomName: 'Room',
+                timelineFactory: (
+                  roomId, {
+                  threadRootEventId,
+                  focusedEventId,
+                }) => timeline,
+              ),
+            ),
           ),
         ),
       ),
@@ -106,6 +119,7 @@ void main() {
   ) async {
     await openRoom(tester, [_details('target')]);
     await tester.tap(richText('Release notes'));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
     await rightClick(
@@ -141,6 +155,7 @@ void main() {
         .dy;
 
     await tester.tap(richText('Release notes'));
+    await tester.pump();
     await tester.pump(const Duration(seconds: 1));
 
     expect(tester.getTopLeft(richText('Release notes')).dy, summaryTop);
@@ -158,5 +173,107 @@ void main() {
           .dy,
       greaterThan(newerTop),
     );
+  }, variant: _desktop);
+
+  /// Opens a room with details between older and newer messages, scrolled
+  /// so the summary is in the upper part of the list, and returns where the
+  /// summary is.
+  Future<double> openAtDetails(
+    WidgetTester tester, {
+    bool reducedMotion = false,
+  }) async {
+    await openRoom(tester, [
+      for (var index = 0; index < 30; index++) _message('older$index'),
+      _details('target'),
+      for (var index = 0; index < 30; index++) _message('newer$index'),
+    ], reducedMotion: reducedMotion);
+    final viewportHeight = tester.view.physicalSize.height;
+    bool summaryInUpperPart() =>
+        richText('Release notes').evaluate().isNotEmpty &&
+        tester.getTopLeft(richText('Release notes')).dy > 80;
+    for (var drags = 0; drags < 60 && !summaryInUpperPart(); drags++) {
+      await tester.dragFrom(
+        Offset(600, viewportHeight / 2),
+        const Offset(0, 60),
+      );
+      await tester.pump(const Duration(seconds: 1));
+    }
+    return tester.getTopLeft(richText('Release notes')).dy;
+  }
+
+  double newerTop(WidgetTester tester) => tester
+      .getTopLeft(find.textContaining('Message newer0', findRichText: true))
+      .dy;
+
+  /// How opaque the body of the details is.
+  double bodyOpacity(WidgetTester tester) => tester
+      .widget<FadeTransition>(
+        find
+            .ancestor(
+              of: find.textContaining('Hidden line one', findRichText: true),
+              matching: find.byType(FadeTransition),
+            )
+            .first,
+      )
+      .opacity
+      .value;
+
+  testWidgets('details open over a short step, fading in, with the summary '
+      'held where it is on every frame', (tester) async {
+    final summaryTop = await openAtDetails(tester);
+    final newerBefore = newerTop(tester);
+
+    await tester.tap(richText('Release notes'));
+    await tester.pump();
+    var newerLast = newerTop(tester);
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.getTopLeft(richText('Release notes')).dy, summaryTop);
+      expect(bodyOpacity(tester), inExclusiveRange(0, 1));
+      expect(newerTop(tester), greaterThan(newerLast));
+      newerLast = newerTop(tester);
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(bodyOpacity(tester), 1);
+    expect(tester.getTopLeft(richText('Release notes')).dy, summaryTop);
+    final newerOpen = newerTop(tester);
+    expect(newerOpen, greaterThan(newerBefore));
+
+    await tester.tap(richText('Release notes'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(tester.getTopLeft(richText('Release notes')).dy, summaryTop);
+    expect(bodyOpacity(tester), inExclusiveRange(0, 1));
+    expect(newerTop(tester), inExclusiveRange(newerBefore, newerOpen));
+    await tester.pump(const Duration(milliseconds: 75));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(
+      find.textContaining('Hidden line one', findRichText: true),
+      findsNothing,
+    );
+    expect(tester.getTopLeft(richText('Release notes')).dy, summaryTop);
+    expect(newerTop(tester), newerBefore);
+  }, variant: _desktop);
+
+  testWidgets('details open and close at once under reduced motion', (
+    tester,
+  ) async {
+    final summaryTop = await openAtDetails(tester, reducedMotion: true);
+    final newerBefore = newerTop(tester);
+
+    await tester.tap(richText('Release notes'));
+    await tester.pump();
+    expect(bodyOpacity(tester), 1);
+    expect(tester.getTopLeft(richText('Release notes')).dy, summaryTop);
+    expect(newerTop(tester), greaterThan(newerBefore));
+
+    await tester.tap(richText('Release notes'));
+    await tester.pump();
+    expect(
+      find.textContaining('Hidden line one', findRichText: true),
+      findsNothing,
+    );
+    expect(newerTop(tester), newerBefore);
   }, variant: _desktop);
 }

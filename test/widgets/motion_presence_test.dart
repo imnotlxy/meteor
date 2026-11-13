@@ -11,6 +11,7 @@ Widget _host({
   required bool isShown,
   bool reducedMotion = false,
   String label = 'a',
+  bool appears = false,
   VoidCallback? onTap,
 }) => MediaQuery(
   data: MediaQueryData(disableAnimations: reducedMotion),
@@ -24,6 +25,7 @@ Widget _host({
             enter: isReduced ? Duration.zero : _enter,
             exit: isReduced ? Duration.zero : _exit,
             hiddenScale: 0.6,
+            appears: appears,
             child: isShown
                 ? GestureDetector(
                     key: _childKey,
@@ -91,6 +93,37 @@ bool _rests(WidgetTester tester) =>
 void main() {
   testWidgets('what is there from the start is simply shown', (tester) async {
     await tester.pumpWidget(_host(isShown: true));
+
+    expect(_opacity(tester), 1);
+    expect(_scale(tester), 1);
+    expect(_rests(tester), isTrue);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('what is made to appear grows and fades in from the start', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(isShown: true, appears: true));
+    expect(_opacity(tester), 0);
+    expect(_scale(tester), 0.6);
+
+    await tester.pump(_enter ~/ 2);
+    expect(_opacity(tester), inExclusiveRange(0.5, 1));
+    expect(_scale(tester), inExclusiveRange(0.6, 1));
+
+    await tester.pump(_enter ~/ 2);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(_opacity(tester), 1);
+    expect(_rests(tester), isTrue);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
+  testWidgets('what is made to appear under reduced motion is simply shown', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(isShown: true, appears: true, reducedMotion: true),
+    );
 
     expect(_opacity(tester), 1);
     expect(_scale(tester), 1);
@@ -395,5 +428,50 @@ void main() {
       findsNothing,
     );
     expect(tester.getTopLeft(find.byKey(_childKey)), Offset.zero);
+  });
+
+  testWidgets('what is made to appear comes in through a transition of its '
+      'own and from a hidden offset', (tester) async {
+    final told = <double>[];
+    Widget host({required bool viaTransition}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: MotionPresence(
+          key: ValueKey(viaTransition),
+          enter: _enter,
+          exit: _exit,
+          hiddenScale: 1,
+          hiddenOffset: const Offset(0, 8),
+          appears: true,
+          transitionBuilder: viaTransition
+              ? (shown, child) {
+                  told.add(shown.value);
+                  return FadeTransition(opacity: shown, child: child);
+                }
+              : null,
+          child: const SizedBox(key: _childKey, width: 40, height: 20),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(host(viaTransition: true));
+    expect(told.single, 0);
+    await tester.pump(_enter ~/ 2);
+    expect(_opacity(tester), inExclusiveRange(0, 1));
+    await tester.pump(_enter ~/ 2);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(told.last, 1);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await tester.pumpWidget(host(viaTransition: false));
+    expect(tester.getTopLeft(find.byKey(_childKey)).dy, 8);
+    expect(_opacity(tester), 0);
+    await tester.pump(_enter ~/ 2);
+    expect(tester.getTopLeft(find.byKey(_childKey)).dy, inExclusiveRange(0, 8));
+    await tester.pump(_enter ~/ 2);
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(tester.getTopLeft(find.byKey(_childKey)).dy, 0);
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 }

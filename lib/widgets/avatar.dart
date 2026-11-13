@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/user_presence.dart';
 
 /// Displays a Matrix room or user avatar with a themed initial fallback.
@@ -56,6 +58,12 @@ class _AvatarState extends State<Avatar> {
   Timer? _deferredAvatarRetryTimer;
   KeyedSubscription? _avatarKeySubscription;
   _AvatarImageData? _avatarImage;
+
+  /// Whether the image arrived while the initial was on screen, so that it
+  /// comes in over the initial rather than in place of it at once. An image
+  /// at hand when the avatar is built, as when a list is opened again, is
+  /// simply shown.
+  bool _fadesIn = false;
   String? _activeAvatarKey;
   String _fallbackInitial = '?';
 
@@ -99,6 +107,7 @@ class _AvatarState extends State<Avatar> {
       fallbackInitial: _fallbackInitial,
       radius: widget.radius,
       image: _avatarImage,
+      fadesIn: _fadesIn,
       isSpace: widget.isSpace,
     );
 
@@ -211,6 +220,11 @@ class _AvatarState extends State<Avatar> {
   }) {
     if (_avatarImage == image) {
       return;
+    }
+    if (image == null) {
+      _fadesIn = false;
+    } else if (_avatarImage == null) {
+      _fadesIn = scheduleBuild && mounted;
     }
     if (!scheduleBuild || !mounted) {
       _avatarImage = image;
@@ -337,6 +351,7 @@ class _AvatarCircle extends StatelessWidget {
   final String fallbackInitial;
   final double radius;
   final _AvatarImageData? image;
+  final bool fadesIn;
   final bool isSpace;
 
   const _AvatarCircle({
@@ -344,6 +359,7 @@ class _AvatarCircle extends StatelessWidget {
     required this.fallbackInitial,
     required this.radius,
     required this.image,
+    required this.fadesIn,
     required this.isSpace,
   });
 
@@ -373,13 +389,12 @@ class _AvatarCircle extends StatelessWidget {
     }
 
     return _clip(
-      Image(
+      _AvatarImage(
         image: imageProvider,
-        width: radius * 2,
-        height: radius * 2,
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-        errorBuilder: (context, error, stackTrace) => _buildFallback(),
+        diameter: radius * 2,
+        coverRadius: isSpace ? radius * (1 + math.sqrt2) / 2 : radius,
+        fadesIn: fadesIn,
+        fallback: _buildFallback(),
       ),
     );
   }
@@ -402,6 +417,197 @@ class _AvatarCircle extends StatelessWidget {
       isSpace: isSpace,
     );
   }
+}
+
+/// The picture of an avatar, which comes in over [fallback] when it
+/// [fadesIn]: the initial stays until the picture is decoded, and then the
+/// picture spreads over it from the middle, settling from a little closer
+/// up. A picture decoded already when it is built shows at once.
+class _AvatarImage extends StatelessWidget {
+  final ImageProvider image;
+  final double diameter;
+
+  /// How far from the middle the picture has to spread to cover the shape
+  /// of the avatar.
+  final double coverRadius;
+  final bool fadesIn;
+  final Widget fallback;
+
+  const _AvatarImage({
+    required this.image,
+    required this.diameter,
+    required this.coverRadius,
+    required this.fadesIn,
+    required this.fallback,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Image(
+      image: image,
+      width: diameter,
+      height: diameter,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      frameBuilder: fadesIn ? _revealOnceShown : null,
+      errorBuilder: (context, error, stackTrace) => fallback,
+    );
+  }
+
+  Widget _revealOnceShown(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) => _AvatarReveal(
+    isDecoded: frame != null || wasSynchronouslyLoaded,
+    coverRadius: coverRadius,
+    fallback: fallback,
+    child: child,
+  );
+}
+
+/// Shows [fallback] until [isDecoded], and then lets [child] spread over it
+/// in a growing circle. It holds an animation only while the picture
+/// spreads.
+class _AvatarReveal extends StatefulWidget {
+  /// How large the picture is, relative to its size, as it starts to spread.
+  static const double startScale = 1.3;
+
+  final bool isDecoded;
+  final double coverRadius;
+  final Widget fallback;
+  final Widget child;
+
+  const _AvatarReveal({
+    required this.isDecoded,
+    required this.coverRadius,
+    required this.fallback,
+    required this.child,
+  });
+
+  @override
+  State<_AvatarReveal> createState() => _AvatarRevealState();
+}
+
+class _AvatarRevealState extends State<_AvatarReveal>
+    with SingleTickerProviderStateMixin {
+  /// Set once the picture has been shown. A larger copy that replaces it
+  /// later keeps showing the one before until it is decoded, so the initial
+  /// does not come back for it.
+  late bool _isRevealed = widget.isDecoded;
+  AnimationController? _controller;
+  CurvedAnimation? _spread;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (Motion.of(context).isReduced) {
+      _release();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_AvatarReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_isRevealed || !widget.isDecoded) {
+      return;
+    }
+    _isRevealed = true;
+    final duration = Motion.of(context).medium2;
+    if (duration == Duration.zero) {
+      return;
+    }
+    final controller = AnimationController(vsync: this, duration: duration)
+      ..addStatusListener(_onStatusChanged);
+    _spread = CurvedAnimation(parent: controller, curve: Motion.inPlace);
+    _controller = controller..forward();
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status.isCompleted) {
+      setState(_release);
+    }
+  }
+
+  void _release() {
+    _spread?.dispose();
+    _controller?.dispose();
+    _spread = null;
+    _controller = null;
+  }
+
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spread = _spread;
+    if (spread == null) {
+      return Stack(
+        alignment: Alignment.center,
+        children: [if (!_isRevealed) widget.fallback, widget.child],
+      );
+    }
+    // The initial gives way where the picture spreads, so a picture with
+    // transparent parts never shows it through.
+    return AnimatedBuilder(
+      animation: spread,
+      builder: (context, child) {
+        final radius = widget.coverRadius * spread.value;
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            ClipPath(
+              clipper: _CircleClipper(radius, isOutside: true),
+              child: widget.fallback,
+            ),
+            ClipPath(
+              clipper: _CircleClipper(radius),
+              child: Transform.scale(
+                scale:
+                    _AvatarReveal.startScale +
+                    (1 - _AvatarReveal.startScale) * spread.value,
+                child: child,
+              ),
+            ),
+          ],
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// A circle of [radius] around the middle, or all but that circle when it
+/// [isOutside].
+class _CircleClipper extends CustomClipper<Path> {
+  final double radius;
+  final bool isOutside;
+
+  const _CircleClipper(this.radius, {this.isOutside = false});
+
+  @override
+  Path getClip(Size size) {
+    final circle = Path()
+      ..addOval(
+        Rect.fromCircle(center: size.center(Offset.zero), radius: radius),
+      );
+    if (!isOutside) {
+      return circle;
+    }
+    return Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addPath(circle, Offset.zero);
+  }
+
+  @override
+  bool shouldReclip(_CircleClipper oldClipper) =>
+      oldClipper.radius != radius || oldClipper.isOutside != isOutside;
 }
 
 /// Neutral stand-in while the real name and avatar are still unknown, so no

@@ -10,6 +10,8 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
 import '../../support/animation_controller_watch.dart';
@@ -192,6 +194,81 @@ double _previewStripHeight(WidgetTester tester) => tester
           .last,
     )
     .height;
+
+ChatMessage _own(String id, {List<String> readBy = const []}) => ChatMessage(
+  id: id,
+  eventId: '\$$id',
+  senderId: '@me:localhost',
+  senderName: 'Me',
+  body: 'Body of $id',
+  isMe: true,
+  readReceipts: [for (final user in readBy) ChatReadReceipt(userId: user)],
+  timestamp: DateTime(2026, 1, 1, 10),
+);
+
+/// The receipt avatar of [userId] under the message [id].
+Finder _receipt(String id, String userId) => find.descendant(
+  of: _row(id),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is Avatar && widget.radius == 8 && widget.name == userId,
+  ),
+);
+
+/// The presence around [receipt]: the closest is that of its reader, the
+/// outermost that of the receipts of the message as a whole.
+MotionPresence _presence(
+  WidgetTester tester,
+  Finder receipt, {
+  required bool ofAll,
+}) {
+  final presences = tester.widgetList<MotionPresence>(
+    find.ancestor(of: receipt, matching: find.byType(MotionPresence)),
+  );
+  return ofAll ? presences.last : presences.first;
+}
+
+/// The [T] of the receipt transition around [receipt]: of its reader's own
+/// presence, or with [ofAll] that of the receipts of the message as a whole.
+List<T> _receiptParts<T extends Widget>(
+  WidgetTester tester,
+  Finder receipt, {
+  required bool ofAll,
+}) {
+  final presence = _presence(tester, receipt, ofAll: ofAll);
+  return tester
+      .widgetList<T>(
+        find.descendant(of: find.byWidget(presence), matching: find.byType(T)),
+      )
+      .toList();
+}
+
+double _receiptOpacity(
+  WidgetTester tester,
+  Finder receipt, {
+  bool ofAll = true,
+}) => _receiptParts<Opacity>(tester, receipt, ofAll: ofAll).first.opacity;
+
+/// How large the receipt is drawn, relative to its size.
+double _receiptScale(
+  WidgetTester tester,
+  Finder receipt, {
+  bool ofAll = true,
+}) => _receiptParts<Transform>(
+  tester,
+  receipt,
+  ofAll: ofAll,
+)[1].transform.storage[0];
+
+/// How far down from its place the receipt is drawn.
+double _receiptShift(
+  WidgetTester tester,
+  Finder receipt, {
+  bool ofAll = true,
+}) => _receiptParts<Transform>(
+  tester,
+  receipt,
+  ofAll: ofAll,
+).first.transform.getTranslation().y;
 
 void main() {
   setUp(() {
@@ -1311,6 +1388,265 @@ void main() {
       await tester.pump();
       expect(_replyPreview('second'), findsNothing);
       expect(_previewStripHeight(tester), 0);
+    });
+  });
+
+  group('a read receipt', () {
+    Map<String, Object?> member(String userId) => {
+      'userId': userId,
+      'displayName': userId,
+      'avatarUrl': null,
+      'membership': 'joined',
+      'role': 'user',
+      'isCurrentUser': false,
+      'powerLevel': 0,
+      'canKick': false,
+      'canBan': false,
+      'canUnban': false,
+      'canChangePowerLevel': false,
+      'verification': 'unknown',
+    };
+
+    setUp(() {
+      MeteorNative.instanceForTesting = FakeNative(
+        responses: {
+          ...chatRoomResponses,
+          'room_members': {
+            'members': [member('@ann:localhost'), member('@bob:localhost')],
+            'canChangePowerLevels': false,
+            'maxGrantablePowerLevel': 0,
+            'defaultPowerLevel': 0,
+            'canNotifyRoom': false,
+          },
+        },
+      );
+    });
+
+    testWidgets('is simply there when the room opens', (tester) async {
+      await openRoom(
+        tester,
+        messages: [
+          _own('one', readBy: ['@ann:localhost']),
+        ],
+      );
+      final receipt = _receipt('one', '@ann:localhost');
+
+      expect(receipt, findsOneWidget);
+      expect(_receiptOpacity(tester, receipt), 1);
+      expect(_receiptOpacity(tester, receipt, ofAll: false), 1);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('leaves where the reader was and comes in where they read up '
+        'to, each in its row', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _own('one', readBy: ['@ann:localhost']),
+          _own('two'),
+        ],
+      );
+      final watch = AnimationControllerWatch();
+      addTearDown(watch.dispose);
+
+      await deliver(tester, timeline, [
+        _own('one'),
+        _own('two', readBy: ['@ann:localhost']),
+      ]);
+      final leaving = _receipt('one', '@ann:localhost');
+      final coming = _receipt('two', '@ann:localhost');
+      expect(leaving, findsOneWidget);
+      expect(_receiptOpacity(tester, coming), 0);
+      expect(_receiptScale(tester, coming), closeTo(0.3, 0.001));
+      expect(_receiptShift(tester, coming), closeTo(-10, 0.001));
+      expect(_receiptOpacity(tester, leaving), 1);
+
+      await tester.pump(const Duration(milliseconds: 60));
+      // Both move while they can be seen: the one that comes drops into
+      // place from above, the one that leaves sinks on towards the next.
+      expect(_receiptOpacity(tester, leaving), 1);
+      expect(_receiptScale(tester, leaving), inExclusiveRange(0.3, 0.9));
+      expect(_receiptShift(tester, leaving), inExclusiveRange(1, 10));
+      expect(_receiptOpacity(tester, coming), greaterThan(0.5));
+      expect(_receiptScale(tester, coming), inExclusiveRange(0.3, 1));
+      expect(_receiptShift(tester, coming), inExclusiveRange(-10, 0));
+      // Not one flying from the one row to the other.
+      expect(
+        tester.getCenter(coming).dy,
+        greaterThan(tester.getCenter(leaving).dy),
+      );
+
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(_receiptOpacity(tester, leaving), inExclusiveRange(0, 1));
+      await tester.pump(const Duration(milliseconds: 41));
+      await tester.pump();
+      expect(leaving, findsNothing);
+      expect(_receiptScale(tester, coming), lessThan(1));
+
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(_receiptOpacity(tester, coming), 1);
+      expect(_receiptScale(tester, coming), 1);
+      expect(_receiptShift(tester, coming), 0);
+      expect(watch.created, isNotEmpty);
+      expect(watch.undisposed, isEmpty);
+    });
+
+    testWidgets('of a reader joining others comes in while the others slide '
+        'aside', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _own('one', readBy: ['@ann:localhost']),
+          _own('two', readBy: ['@bob:localhost']),
+        ],
+      );
+      final bob = _receipt('two', '@bob:localhost');
+      // Where it is in the row of avatars, which grows from its end.
+      double bobStart() =>
+          tester.getTopLeft(bob).dx -
+          tester
+              .getTopLeft(
+                find.ancestor(of: bob, matching: find.byType(Stack)).first,
+              )
+              .dx;
+      final bobBefore = bobStart();
+
+      await deliver(tester, timeline, [
+        _own('one'),
+        _own('two', readBy: ['@ann:localhost', '@bob:localhost']),
+      ]);
+      final ann = _receipt('two', '@ann:localhost');
+      expect(_receiptOpacity(tester, bob), 1);
+      expect(_receiptOpacity(tester, ann, ofAll: false), 0);
+
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(
+        _receiptOpacity(tester, ann, ofAll: false),
+        inExclusiveRange(0, 1),
+      );
+      expect(
+        _receiptScale(tester, ann, ofAll: false),
+        inExclusiveRange(0.3, 1),
+      );
+      final bobHalfway = bobStart();
+      expect(bobHalfway, isNot(bobBefore));
+
+      await tester.pump(const Duration(milliseconds: 270));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(_receiptOpacity(tester, ann, ofAll: false), 1);
+      final bobAfter = bobStart();
+      expect(bobHalfway, inExclusiveRange(bobBefore, bobAfter));
+    });
+
+    testWidgets('of one of several readers who reads on shrinks and fades out '
+        'where it was, out of reach', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _own('one', readBy: ['@ann:localhost', '@bob:localhost']),
+          _own('two'),
+        ],
+      );
+      final watch = AnimationControllerWatch();
+      addTearDown(watch.dispose);
+      final leaving = _receipt('one', '@ann:localhost');
+      // Where it is in the row of avatars, which moves as the row shrinks.
+      Offset place() =>
+          tester.getCenter(leaving) -
+          tester.getTopLeft(
+            find
+                .ancestor(
+                  of: find
+                      .ancestor(
+                        of: leaving,
+                        matching: find.byType(PositionedDirectional),
+                      )
+                      .first,
+                  matching: find.byType(Stack),
+                )
+                .first,
+          );
+      final placeBefore = place();
+      double nearestOpacity() => tester
+          .widget<Opacity>(
+            find.ancestor(of: leaving, matching: find.byType(Opacity)).first,
+          )
+          .opacity;
+
+      await deliver(tester, timeline, [
+        _own('one', readBy: ['@bob:localhost']),
+        _own('two', readBy: ['@ann:localhost']),
+      ]);
+      expect(leaving, findsOneWidget);
+      expect(nearestOpacity(), 1);
+      expect(_receiptOpacity(tester, _receipt('one', '@bob:localhost')), 1);
+
+      await tester.pump(const Duration(milliseconds: 60));
+      // It sinks on where it was, while it can still be seen.
+      expect(nearestOpacity(), 1);
+      expect(place().dx, placeBefore.dx);
+      expect(place().dy, greaterThan(placeBefore.dy + 1));
+      expect(
+        tester
+            .widget<IgnorePointer>(
+              find
+                  .ancestor(of: leaving, matching: find.byType(IgnorePointer))
+                  .first,
+            )
+            .ignoring,
+        isTrue,
+      );
+
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(nearestOpacity(), inExclusiveRange(0, 1));
+      await tester.pump(const Duration(milliseconds: 41));
+      await tester.pump();
+      expect(leaving, findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(watch.created, isNotEmpty);
+      expect(watch.undisposed, isEmpty);
+    });
+
+    testWidgets('of one of several readers leaves at once under reduced '
+        'motion', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _own('one', readBy: ['@ann:localhost', '@bob:localhost']),
+          _own('two'),
+        ],
+        reducedMotion: true,
+      );
+
+      await deliver(tester, timeline, [
+        _own('one', readBy: ['@bob:localhost']),
+        _own('two', readBy: ['@ann:localhost']),
+      ]);
+
+      expect(_receipt('one', '@ann:localhost'), findsNothing);
+      expect(_receipt('one', '@bob:localhost'), findsOneWidget);
+    });
+
+    testWidgets('moves at once under reduced motion', (tester) async {
+      final timeline = await openRoom(
+        tester,
+        messages: [
+          _own('one', readBy: ['@ann:localhost']),
+          _own('two'),
+        ],
+        reducedMotion: true,
+      );
+
+      await deliver(tester, timeline, [
+        _own('one'),
+        _own('two', readBy: ['@ann:localhost']),
+      ]);
+
+      expect(_receipt('one', '@ann:localhost'), findsNothing);
+      final coming = _receipt('two', '@ann:localhost');
+      expect(_receiptOpacity(tester, coming), 1);
+      expect(_receiptScale(tester, coming), 1);
     });
   });
 }

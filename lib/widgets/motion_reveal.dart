@@ -13,7 +13,10 @@ enum RevealPace {
 
   /// For a line of text within a form, like what went wrong with the last
   /// try.
-  notice(enterCurve: Motion.inPlace, exitCurve: Motion.inPlace);
+  notice(enterCurve: Motion.inPlace, exitCurve: Motion.inPlace),
+
+  /// For what opens inside a message, like the body of a `<details>`.
+  inline(enterCurve: Motion.inPlace, exitCurve: Motion.inPlace);
 
   const RevealPace({required this.enterCurve, required this.exitCurve});
 
@@ -22,12 +25,12 @@ enum RevealPace {
 
   Duration _enter(Motion motion) => switch (this) {
     banner => motion.medium1,
-    strip || notice => motion.short4,
+    strip || notice || inline => motion.short4,
   };
 
   Duration _exit(Motion motion) => switch (this) {
     banner => motion.short4,
-    strip || notice => motion.short3,
+    strip || notice || inline => motion.short3,
   };
 }
 
@@ -45,6 +48,7 @@ class MotionReveal extends StatefulWidget {
     this.pace = RevealPace.banner,
     this.alignment = Alignment.topCenter,
     this.onClosed,
+    this.onResize,
     required this.child,
   });
 
@@ -58,6 +62,10 @@ class MotionReveal extends StatefulWidget {
   /// motion is reduced while it closes, and a reveal that goes away itself.
   final VoidCallback? onClosed;
 
+  /// Called on every frame its height changes, before that frame is laid
+  /// out, for whoever has to keep something in place around it.
+  final VoidCallback? onResize;
+
   final Widget? child;
 
   @override
@@ -66,8 +74,9 @@ class MotionReveal extends StatefulWidget {
 
 class _MotionRevealState extends State<MotionReveal>
     with TickerProviderStateMixin {
-  /// Only there while it opens or closes: a reveal that rests holds no
-  /// controller and no ticker.
+  /// Only there while it opens or closes, so that one at rest, like the
+  /// body of a `<details>` in each of many messages, holds no controller and
+  /// no ticker.
   AnimationController? _controller;
   CurvedAnimation? _extent;
 
@@ -122,11 +131,14 @@ class _MotionRevealState extends State<MotionReveal>
   }
 
   AnimationController _startFrom(double value) {
-    final controller = AnimationController(
-      debugLabel: 'MotionReveal',
-      vsync: this,
-      value: value,
-    )..addStatusListener(_onStatusChanged);
+    final controller =
+        AnimationController(
+            debugLabel: 'MotionReveal',
+            vsync: this,
+            value: value,
+          )
+          ..addListener(_onTick)
+          ..addStatusListener(_onStatusChanged);
     _extent = CurvedAnimation(
       parent: controller,
       curve: widget.pace.enterCurve,
@@ -143,6 +155,8 @@ class _MotionRevealState extends State<MotionReveal>
     }
     _release();
   }
+
+  void _onTick() => widget.onResize?.call();
 
   void _onStatusChanged(AnimationStatus status) {
     if (status.isAnimating) {

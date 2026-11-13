@@ -42,6 +42,8 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/min_tap_target.dart';
+import 'package:meteor/widgets/motion_presence.dart';
+import 'package:meteor/widgets/motion_switcher.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/relative_timestamp.dart';
@@ -871,15 +873,26 @@ class MessageBubble extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (readReceipts.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: _ReadReceiptIndicator(
-                      roomId: roomId,
-                      readers: readReceipts,
-                      onTap: () => _showReadReceipts(context),
-                    ),
-                  ),
+                // Readers move on from one message to the next: their
+                // receipts leave the one and come in at the other, each
+                // where it is, as both may not be on screen.
+                MotionPresence(
+                  enter: Motion.of(context).medium2,
+                  exit: Motion.of(context).medium1,
+                  enterCurve: Motion.inPlace,
+                  exitCurve: Motion.inPlace,
+                  transitionBuilder: _ReceiptTransition.new,
+                  child: readReceipts.isEmpty
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: _ReadReceiptIndicator(
+                            roomId: roomId,
+                            readers: readReceipts,
+                            onTap: () => _showReadReceipts(context),
+                          ),
+                        ),
+                ),
               ],
             ),
           ),

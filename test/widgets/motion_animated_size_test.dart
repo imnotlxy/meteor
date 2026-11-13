@@ -46,6 +46,25 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
+  testWidgets('ends at once when motion is reduced while it grows', (
+    tester,
+  ) async {
+    final controllers = AnimationControllerWatch();
+    addTearDown(controllers.dispose);
+    await tester.pumpWidget(_host(10, reducedMotion: false));
+    await tester.pumpWidget(_host(50, reducedMotion: false));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_height(tester), inExclusiveRange(10, 50));
+
+    await tester.pumpWidget(_host(50, reducedMotion: true));
+
+    expect(tester.takeException(), isNull);
+    expect(_height(tester), 50);
+    expect(controllers.undisposed, isEmpty);
+    await tester.pump();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   testWidgets('holds an animation only while its size changes', (tester) async {
     final controllers = AnimationControllerWatch();
     addTearDown(controllers.dispose);

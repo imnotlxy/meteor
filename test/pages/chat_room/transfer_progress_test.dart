@@ -140,6 +140,9 @@ void main() {
 
     expect(find.text('Saved'), findsOneWidget);
     expect(find.byType(LinearProgressIndicator), findsNothing);
+    // The cancel button gives way to the saved mark over a short step.
+    await tester.pump(Durations.short4);
+    await tester.pump(const Duration(milliseconds: 1));
     expect(find.byTooltip('Cancel'), findsNothing);
   });
 

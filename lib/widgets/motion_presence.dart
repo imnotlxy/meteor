@@ -4,8 +4,8 @@ import 'package:meteor/theme/motion.dart';
 /// Lets a small element such as a badge or a floating button grow and fade
 /// in when it appears, and shrink and fade out once [child] is null, instead
 /// of popping in and out. A child that is there from the start is simply
-/// shown, a new child in place of one that shows takes its place at once,
-/// and under reduced motion every change happens at once.
+/// shown unless it [appears], a new child in place of one that shows takes
+/// its place at once, and under reduced motion every change happens at once.
 ///
 /// While it leaves, the last child stays on screen but out of reach of
 /// pointers, the keyboard and assistive technology, and takes its place in
@@ -20,6 +20,7 @@ class MotionPresence extends StatefulWidget {
     this.hiddenScale = 0,
     this.hiddenOffset = Offset.zero,
     this.transitionBuilder,
+    this.appears = false,
     required this.child,
   });
 
@@ -48,6 +49,11 @@ class MotionPresence extends StatefulWidget {
   final Widget Function(Animation<double> shown, Widget child)?
   transitionBuilder;
 
+  /// Whether a child there from the start comes in like one that appears
+  /// later, for a presence made for something new rather than for something
+  /// that was already there. Only read when it is first built.
+  final bool appears;
+
   final Widget? child;
 
   @override
@@ -70,6 +76,9 @@ class _MotionPresenceState extends State<MotionPresence>
   void initState() {
     super.initState();
     _child = widget.child;
+    if (widget.appears && _child != null) {
+      _animateTo(1, widget.enter);
+    }
   }
 
   @override

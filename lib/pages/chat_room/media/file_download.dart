@@ -6,6 +6,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/file_downloads.dart';
+import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/motion_switcher.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 
 String? fileDownloadStatusLabel(AppLocalizations l10n, FileDownload download) {
@@ -45,37 +47,69 @@ class FileDownloadAction extends StatelessWidget {
     if (download == null) {
       return const SizedBox.shrink();
     }
+    final (kind, action) = _action(context, download);
+    return MotionSwitcher(
+      duration: Motion.of(context).short4,
+      hiddenScale: 0,
+      child: KeyedSubtree(key: ValueKey(kind), child: action),
+    );
+  }
+
+  (_ActionKind, Widget) _action(BuildContext context, FileDownload download) {
     if (download.transfer case final transfer?
         when transfer.canCancel || transfer.canRetry) {
-      return TransferActionButton(
-        transfer: transfer,
-        color: color,
-        onCancel: () => unawaited(download.cancel()),
-        onRetry: () => unawaited(download.retry()),
+      return (
+        transfer.canRetry && !transfer.isActive
+            ? _ActionKind.retry
+            : _ActionKind.cancel,
+        TransferActionButton(
+          transfer: transfer,
+          color: color,
+          onCancel: () => unawaited(download.cancel()),
+          onRetry: () => unawaited(download.retry()),
+        ),
       );
     }
-    final Widget indicator = switch (download.stage) {
-      _ when download.isBusy => SizedBox.square(
-        dimension: 20,
-        child: CircularProgressIndicator(strokeWidth: 2, color: color),
+    final (kind, indicator) = switch (download.stage) {
+      _ when download.isBusy => (
+        _ActionKind.busy,
+        SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(strokeWidth: 2, color: color),
+        ),
       ),
-      _ when download.isSaved => Icon(Icons.check_circle_outline, color: color),
+      _ when download.isSaved => (
+        _ActionKind.saved,
+        Icon(Icons.check_circle_outline, color: color),
+      ),
       FileDownloadStage.locationFailed ||
       FileDownloadStage.startFailed ||
-      FileDownloadStage.exportFailed => Icon(Icons.error_outline, color: color),
-      _ => Icon(Icons.download_outlined, color: color),
+      FileDownloadStage.exportFailed => (
+        _ActionKind.failed,
+        Icon(Icons.error_outline, color: color),
+      ),
+      _ => (_ActionKind.start, Icon(Icons.download_outlined, color: color)),
     };
     final onStart = this.onStart;
     if (onStart == null) {
-      return Padding(padding: const EdgeInsets.all(8), child: indicator);
+      return (
+        kind,
+        Padding(padding: const EdgeInsets.all(8), child: indicator),
+      );
     }
-    return IconButton(
-      tooltip: context.l10n.messageFileDownload(download.fileName),
-      onPressed: download.isBusy ? null : onStart,
-      icon: indicator,
+    return (
+      kind,
+      IconButton(
+        tooltip: context.l10n.messageFileDownload(download.fileName),
+        onPressed: download.isBusy ? null : onStart,
+        icon: indicator,
+      ),
     );
   }
 }
+
+/// What the action shows, which changes with a swap rather than in place.
+enum _ActionKind { start, busy, cancel, retry, saved, failed }
 
 /// The download action of an audio or video message, which saves the file
 /// the way file messages do, whether or not it can be played.

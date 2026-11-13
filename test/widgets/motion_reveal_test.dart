@@ -12,6 +12,7 @@ Widget _host({
   bool reducedMotion = false,
   RevealPace pace = RevealPace.banner,
   VoidCallback? onTap,
+  VoidCallback? onResize,
 }) => MediaQuery(
   data: MediaQueryData(disableAnimations: reducedMotion),
   child: Directionality(
@@ -20,6 +21,7 @@ Widget _host({
       children: [
         MotionReveal(
           pace: pace,
+          onResize: onResize,
           child: isShown
               ? GestureDetector(
                   key: _bannerKey,
@@ -48,6 +50,8 @@ double _opacity(WidgetTester tester) => tester
     .opacity
     .value;
 
+/// Whether it rests: with no animation of its own, so that many of them at
+/// rest hold no controllers and no tickers.
 bool _rests(WidgetTester tester) => identical(
   tester
       .widget<FadeTransition>(
@@ -61,6 +65,55 @@ bool _rests(WidgetTester tester) => identical(
 );
 
 void main() {
+  testWidgets('holds no animation at rest, shown from the start or after it '
+      'opened', (tester) async {
+    await tester.pumpWidget(_host(isShown: true));
+    expect(_rests(tester), isTrue);
+
+    await tester.pumpWidget(_host(isShown: false));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_bannerKey), findsNothing);
+    await tester.pumpWidget(_host(isShown: true));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(_rests(tester), isFalse);
+    await tester.pumpAndSettle();
+    expect(_rests(tester), isTrue);
+  });
+
+  testWidgets('inline content opens over a short step and closes a step '
+      'sooner, and tells of every frame its height changes', (tester) async {
+    var resizes = 0;
+    await tester.pumpWidget(
+      _host(isShown: false, pace: RevealPace.inline, onResize: () => resizes++),
+    );
+    await tester.pumpWidget(
+      _host(isShown: true, pace: RevealPace.inline, onResize: () => resizes++),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_height(tester), inExclusiveRange(0, 40));
+    expect(resizes, greaterThan(0));
+    final resizesHalfway = resizes;
+    await tester.pump(const Duration(milliseconds: 99));
+    expect(_height(tester), lessThan(40));
+    expect(resizes, greaterThan(resizesHalfway));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(_height(tester), 40);
+    await tester.pump(const Duration(milliseconds: 1));
+    final resizesAtRest = resizes;
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(resizes, resizesAtRest);
+
+    await tester.pumpWidget(
+      _host(isShown: false, pace: RevealPace.inline, onResize: () => resizes++),
+    );
+    await tester.pump(const Duration(milliseconds: 149));
+    expect(_height(tester), greaterThan(0));
+    await tester.pump(const Duration(milliseconds: 2));
+    await tester.pump();
+    expect(_height(tester), 0);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  });
+
   testWidgets('what is there from the start is simply shown', (tester) async {
     await tester.pumpWidget(_host(isShown: true));
 
@@ -290,6 +343,41 @@ void main() {
     await tester.pumpWidget(host(isShown: true));
     await tester.pump(Durations.medium2);
     expect(closed, 1);
+  });
+
+  testWidgets('inline content that closes tells of every frame it shrinks '
+      'and then once that it has closed', (tester) async {
+    final heights = <double>[];
+    var closed = 0;
+    Widget host({required bool isShown}) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: Column(
+        children: [
+          MotionReveal(
+            pace: RevealPace.inline,
+            onResize: () => heights.add(closed.toDouble()),
+            onClosed: () => closed++,
+            child: isShown ? const SizedBox(height: 40) : null,
+          ),
+        ],
+      ),
+    );
+    await tester.pumpWidget(host(isShown: true));
+    await tester.pumpWidget(host(isShown: false));
+    for (var frame = 0; frame < 5; frame++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    expect(heights.length, greaterThanOrEqualTo(5));
+    expect(closed, 0);
+
+    await tester.pump(Durations.short3);
+    expect(closed, 1);
+    // Every resize came before the close was told of.
+    expect(heights, everyElement(0));
+    final told = heights.length;
+    await tester.pump(Durations.short3);
+    expect(heights, hasLength(told));
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('does not tell of a close that did not run its course', (
