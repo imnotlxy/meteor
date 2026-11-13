@@ -21,6 +21,8 @@
 /* End PBXAggregateTarget section */
 
 /* Begin PBXBuildFile section */
+		7980A55D0C3E4B1A9F2D6E12 /* PushAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7980A55D0C3E4B1A9F2D6E11 /* PushAccount.swift */; };
+		7980A55D0C3E4B1A9F2D6E13 /* PushAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7980A55D0C3E4B1A9F2D6E11 /* PushAccount.swift */; };
 		04C7A5C012F1A651D303D275 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F41591DCF54AE4A59D452358 /* GoogleService-Info.plist */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
@@ -104,6 +106,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		7980A55D0C3E4B1A9F2D6E11 /* PushAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushAccount.swift; sourceTree = "<group>"; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
@@ -276,6 +279,7 @@
 		BA71AAD3F076807E87A5CEA1 /* SharedNotificationService */ = {
 			isa = PBXGroup;
 			children = (
+				7980A55D0C3E4B1A9F2D6E11 /* PushAccount.swift */,
 				FC94B6415914791E67004D25 /* ResolvedNotification.swift */,
 			);
 			name = SharedNotificationService;
@@ -567,6 +571,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5E7A11C02F0A000100C0A1E1 /* CallAlerting.swift in Sources */,
+				7980A55D0C3E4B1A9F2D6E12 /* PushAccount.swift in Sources */,
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				B85709CECD801569A6221A64 /* BackupExclusion.swift in Sources */,
@@ -579,6 +584,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				5D829C26EE9FB4EEAD12EBA1 /* ResolvedNotification.swift in Sources */,
+				7980A55D0C3E4B1A9F2D6E13 /* PushAccount.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

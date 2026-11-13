@@ -31,7 +31,7 @@ class NotificationService: UNNotificationServiceExtension {
       return
     }
     content.threadIdentifier = roomId
-    let accountId = MeteorHub.accountId(in: request.content.userInfo)
+    let accountId = PushAccount.id(in: request.content.userInfo)
 
     let work = MeteorHub.Work()
     self.work = work

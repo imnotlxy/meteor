@@ -433,6 +433,7 @@ class _MainAppState extends State<MainApp> {
   /// `session_restored` or `login_completed` announces like a launch.
   void _handleAccountSwitching() {
     MatrixLinkRouter.instance.sessionEnded();
+    _notificationTaps.accountSwitching();
     _showRootScreen(AppAuthState.checking);
     if (mounted) {
       setState(() => _isSwitchingAccount = true);
@@ -510,7 +511,11 @@ class _MainAppState extends State<MainApp> {
     final authenticated = state == AppAuthState.authenticated;
     _notificationCoordinator.setAuthenticated(authenticated);
     _pushManager.setAuthenticated(authenticated);
-    _notificationTaps.setAuthenticated(authenticated);
+    if (state == AppAuthState.checking || authenticated) {
+      _notificationTaps.setAuthenticated(authenticated);
+    } else {
+      _notificationTaps.sessionEnded();
+    }
     if (state == AppAuthState.authenticated) {
       unawaited(_refreshVerificationStatus());
     } else {

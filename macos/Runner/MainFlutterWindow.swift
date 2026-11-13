@@ -129,7 +129,8 @@ class MainFlutterWindow: NSWindow {
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
         result(nil)
       case "removeDeliveredNotifications":
-        guard let roomId = (call.arguments as? [String: Any])?["roomId"] as? String else {
+        let arguments = call.arguments as? [String: Any]
+        guard let roomId = arguments?["roomId"] as? String else {
           result(FlutterError(
             code: "invalid_arguments",
             message: "Expected a room id",
@@ -137,7 +138,11 @@ class MainFlutterWindow: NSWindow {
           ))
           return
         }
-        Self.removeDeliveredNotifications(roomId: roomId, result: result)
+        Self.removeDeliveredNotifications(
+          roomId: roomId,
+          accountId: arguments?["accountId"] as? String,
+          result: result
+        )
       case "removeDeliveredEventNotifications":
         guard let eventId = (call.arguments as? [String: Any])?["eventId"] as? String else {
           result(FlutterError(
@@ -171,16 +176,24 @@ class MainFlutterWindow: NSWindow {
   /// Remote pushes are presented by the system, not by
   /// `flutter_local_notifications`, so they are matched by the room they
   /// carry rather than by a local notification id.
-  private static func removeDeliveredNotifications(roomId: String, result: @escaping FlutterResult) {
+  private static func removeDeliveredNotifications(
+    roomId: String,
+    accountId: String?,
+    result: @escaping FlutterResult
+  ) {
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
-      let identifiers = notifications
-        .filter { notification in
-          let content = notification.request.content
-          return content.threadIdentifier == roomId
-            || content.userInfo["room_id"] as? String == roomId
-        }
-        .map { $0.request.identifier }
+      let identifiers = RoomPushes.identifiers(
+        in: notifications.map {
+          DeliveredPush(
+            identifier: $0.request.identifier,
+            threadIdentifier: $0.request.content.threadIdentifier,
+            userInfo: $0.request.content.userInfo
+          )
+        },
+        roomId: roomId,
+        accountId: accountId
+      )
       if !identifiers.isEmpty {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
       }

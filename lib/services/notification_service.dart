@@ -8,18 +8,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/windows_call_notifications.dart';
+
+typedef _DeliveredPushRemover = Future<void> Function(
+  String roomId, {
+  required String? accountId,
+});
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
 /// [LinuxNotifications], for Meteor.
@@ -46,7 +51,10 @@ class NotificationService {
     _ActionRunner? runAction,
     bool? isMacOS,
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
+    _DeliveredPushRemover? removeDeliveredPushes,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _removeDeliveredPushes =
+           removeDeliveredPushes ?? DarwinPlatform.removeDeliveredNotifications,
        _avatars = avatars ?? NotificationAvatarLoader.instance,
        _raiseWindow = raiseWindow ?? _raiseWindowsWindow,
        _isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
@@ -75,6 +83,8 @@ class NotificationService {
     runAction,
     bool? isMacOS,
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
+    Future<void> Function(String roomId, {required String? accountId})?
+    removeDeliveredPushes,
   }) : this._(
          plugin: plugin,
          avatars: avatars,
@@ -86,6 +96,7 @@ class NotificationService {
          runAction: runAction,
          isMacOS: isMacOS,
          windowsCalls: windowsCalls,
+         removeDeliveredPushes: removeDeliveredPushes,
        );
 
   static final NotificationService instance = NotificationService._(
@@ -140,6 +151,9 @@ class NotificationService {
   WindowsCallNotifications? get windowsCallNotifications => _windowsCalls;
   final Future<void> Function() _raiseWindow;
   final bool _isAndroid;
+
+  /// Takes away the pushes the system shows on Apple platforms.
+  final _DeliveredPushRemover _removeDeliveredPushes;
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
   final String? Function() _runningAccountId;
   final _ActionRunner _runAction;
@@ -975,6 +989,7 @@ class NotificationService {
 
   Future<void> _cancelTarget(NotificationTarget target) => _cancelIds(
     target.roomId,
+    target.accountId,
     [notificationIdFor(target.accountId, target.roomId)],
   );
 
@@ -989,6 +1004,7 @@ class NotificationService {
   /// the reply it carries is still on its way.
   Future<void> cancelRoom(String roomId) => _cancelIds(
     roomId,
+    _runningAccountId(),
     _idsOfRunningAccount(roomId),
     unless: _isReplyUnderway,
   );
@@ -997,6 +1013,7 @@ class NotificationService {
   /// away a reply the user just sent, which is what read the room.
   Future<void> cancelReadRoom(String roomId) => _cancelIds(
     roomId,
+    _runningAccountId(),
     _idsOfRunningAccount(roomId),
     unless: _staysThoughRead,
   );
@@ -1005,6 +1022,7 @@ class NotificationService {
   /// started while the calls before this one ran.
   Future<void> _cancelIds(
     String roomId,
+    String? accountId,
     Iterable<int> ids, {
     bool Function(int id)? unless,
   }) async {
@@ -1029,7 +1047,7 @@ class NotificationService {
       () => Future.wait([
         for (final id in cancelled)
           if (cancels(id)) _plugin.cancel(id: id),
-        DarwinPlatform.removeDeliveredNotifications(roomId),
+        _removeDeliveredPushes(roomId, accountId: accountId),
       ]),
     );
   }
@@ -1123,7 +1141,10 @@ class NotificationService {
     return key.hashCode & 0x7fffffff;
   }
 
-  static String? _accountRunningNow() => AccountsStore.instance.active?.id;
+  /// Changes with the events, so it is the account whose room state is being
+  /// handled, unlike the list of accounts, which refreshes after a switch.
+  static String? _accountRunningNow() =>
+      MeteorNative.foregroundAccountIdIfRunning;
 
   static Future<NotificationActionOutcome> _runActionInHub(
     NotificationTarget target,

@@ -94,4 +94,73 @@ void main() {
       findsOneWidget,
     );
   });
+  group('a tap while the account switcher changes accounts', () {
+    const roomId = '!next:localhost';
+    late FakeNative native;
+    late String running;
+    late NotificationTapRouter taps;
+
+    Future<void> launch(WidgetTester tester) async {
+      tester.view
+        ..physicalSize = const Size(1400, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      native = FakeNative(
+        rooms: [_room(roomId, 'Next')],
+        responses: {
+          ...chatRoomResponses,
+          'space_list': <Object>[],
+          'account_info': {'matrixId': '@me:localhost', 'displayName': 'Me'},
+          'account_management': {'isExternal': false},
+          'user_presences': <Object>[],
+        },
+        failUnanswered: true,
+      );
+      MeteorNative.instanceForTesting = native;
+      running = 'first';
+      taps = NotificationTapRouter(runningAccountId: () async => running);
+      await tester.pumpWidget(
+        MainApp(
+          dataDir: '/unused',
+          settings: createTestSettings(),
+          initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+          notificationTaps: taps,
+        ),
+      );
+      native.emit('session_restored', true);
+      await tester.pumpAndSettle();
+    }
+
+    Finder openRoom() => find.byWidgetPredicate(
+      (widget) => widget is ChatRoomPage && widget.roomId == roomId,
+    );
+
+    testWidgets('opens in the next account once it runs', (tester) async {
+      await launch(tester);
+
+      native.emit('account_switching', {'signedOut': false});
+      await tester.pump();
+      taps.open(const NotificationTarget(accountId: 'second', roomId: roomId));
+      running = 'second';
+      native.emit('session_restored', true);
+      await tester.pumpAndSettle();
+
+      expect(openRoom(), findsOneWidget);
+    });
+
+    testWidgets('is dropped when no account could be restored', (tester) async {
+      await launch(tester);
+
+      native.emit('account_switching', {'signedOut': false});
+      await tester.pump();
+      taps.open(const NotificationTarget(accountId: 'second', roomId: roomId));
+      native.emit('session_restored', false);
+      await tester.pumpAndSettle();
+      running = 'second';
+      native.emit('login_completed', {'success': true});
+      await tester.pumpAndSettle();
+
+      expect(openRoom(), findsNothing);
+    });
+  });
 }

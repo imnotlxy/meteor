@@ -51,6 +51,11 @@ class MeteorNative {
     _instance = instance;
   }
 
+  /// [foregroundAccountId] where this isolate runs the app, `null` where it
+  /// does not, as in the push handler's.
+  static String? get foregroundAccountIdIfRunning =>
+      _instance?.foregroundAccountId;
+
   static MeteorNative get instance {
     final instance = _instance;
     if (instance == null) {

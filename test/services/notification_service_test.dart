@@ -8,8 +8,11 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/account_summary.dart';
+import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
@@ -17,6 +20,7 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/windows_call_notifications.dart';
 
+import '../support/fake_native.dart';
 import '../support/fake_notification_server.dart';
 import '../support/room_notifications.dart';
 
@@ -163,6 +167,13 @@ AndroidNotificationDetails _android(_FakePlugin plugin) =>
 MessagingStyleInformation _style(_FakePlugin plugin) =>
     _android(plugin).styleInformation! as MessagingStyleInformation;
 
+const _accountA = AccountSummary(
+  id: 'a',
+  userId: '@a:localhost',
+  homeserverUrl: 'http://localhost',
+  isActive: true,
+);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -304,6 +315,68 @@ void main() {
     await shown;
 
     expect(plugin.shownBodies, ['other room']);
+  });
+
+  group('the pushes the system shows', () {
+    late List<(String, String?)> removed;
+    late NotificationService apple;
+
+    setUp(() async {
+      removed = [];
+      apple = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: avatars,
+        runningAccountId: () => 'mine',
+        runAction: (_, _) async => NotificationActionOutcome.done,
+        removeDeliveredPushes: (roomId, {required accountId}) async =>
+            removed.add((roomId, accountId)),
+      );
+      await apple.init();
+    });
+
+    test('of a room read go only for the running account', () async {
+      await apple.cancelRoom('!a:localhost');
+      await apple.cancelReadRoom('!b:localhost');
+
+      expect(removed, [('!a:localhost', 'mine'), ('!b:localhost', 'mine')]);
+    });
+
+    for (final (name, listed) in [
+      ('still lists the account switched from', const [_accountA]),
+      ('lists no account yet', const <AccountSummary>[]),
+    ]) {
+      test('of a room read go for the account in front while the account '
+          'list $name', () async {
+        final native = FakeNative();
+        MeteorNative.instanceForTesting = native;
+        AccountsStore.instance.accountsForTesting = listed;
+        addTearDown(() {
+          AccountsStore.instance.accountsForTesting = const [];
+          MeteorNative.instanceForTesting = null;
+        });
+        final apple = NotificationService.forTesting(
+          plugin: plugin,
+          avatars: avatars,
+          removeDeliveredPushes: (roomId, {required accountId}) async =>
+              removed.add((roomId, accountId)),
+        );
+        await apple.init();
+        native.emit('foreground_account', 'b');
+
+        await apple.cancelReadRoom('!a:localhost');
+        await apple.cancelRoom('!c:localhost');
+
+        expect(removed, [('!a:localhost', 'b'), ('!c:localhost', 'b')]);
+      });
+    }
+
+    test('of a room marked read go for the account of the target', () async {
+      await apple.performAction(
+        const NotificationTarget(accountId: 'other', roomId: '!a:localhost'),
+      );
+
+      expect(removed, [('!a:localhost', 'other')]);
+    });
   });
 
   group('a cancel while the plugin is still showing', () {

@@ -3,6 +3,7 @@ import 'package:firebase_core_platform_interface/test.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_fcm/meteor_fcm.dart';
+import 'package:meteor_push/meteor_push.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -41,13 +42,16 @@ void main() {
 
   /// What the plugin sends when the user taps a notification while the app
   /// runs in the background.
-  Future<void> openFromNotification(String roomId) async {
+  Future<void> openFromNotification(
+    String roomId, {
+    Map<String, Object?> extra = const {},
+  }) async {
     await binding.defaultBinaryMessenger.handlePlatformMessage(
       messagingChannel.name,
       const StandardMethodCodec().encodeMethodCall(
         MethodCall('Messaging#onMessageOpenedApp', {
           'messageId': 'opened',
-          'data': {'room_id': roomId, 'event_id': r'$event'},
+          'data': {'room_id': roomId, 'event_id': r'$event', ...extra},
         }),
       ),
       (_) {},
@@ -65,9 +69,44 @@ void main() {
       final provider = FcmPushProvider();
       addTearDown(provider.stop);
 
-      expect(await provider.takeLaunchRoomId(), '!launch:localhost');
+      expect((await provider.takeLaunchPush())?.roomId, '!launch:localhost');
     },
   );
+
+  test('the launch push keeps the account its pusher names', () async {
+    initialMessage = {
+      'messageId': 'launch',
+      'data': {
+        'room_id': '!launch:localhost',
+        'event_id': r'$event',
+        'devices': '[{"data":{"default_payload":{"meteor_account":"other"}}}]',
+      },
+    };
+    final provider = FcmPushProvider();
+    addTearDown(provider.stop);
+
+    final push = await provider.takeLaunchPush();
+
+    expect(push?.accountId, 'other');
+    expect(push?.eventId, r'$event');
+  });
+
+  test('a push tapped while running keeps its account', () async {
+    final provider = FcmPushProvider();
+    addTearDown(provider.stop);
+    final opened = <PushMessage>[];
+    provider.openedPushes.listen(opened.add);
+    await provider.start();
+
+    await openFromNotification(
+      '!tapped:localhost',
+      extra: {'meteor_account': 'other'},
+    );
+
+    expect(opened.map((push) => (push.accountId, push.roomId)), [
+      ('other', '!tapped:localhost'),
+    ]);
+  });
 
   test(
     'a launch tap delivered after the initial message was read is still opened',
@@ -75,9 +114,9 @@ void main() {
       final provider = FcmPushProvider();
       addTearDown(provider.stop);
       final opened = <String>[];
-      provider.openedRoomIds.listen(opened.add);
+      provider.openedPushes.listen((push) => opened.add(push.roomId));
 
-      expect(await provider.takeLaunchRoomId(), isNull);
+      expect(await provider.takeLaunchPush(), isNull);
       await openFromNotification('!late:localhost');
 
       expect(opened, ['!late:localhost']);
@@ -87,8 +126,8 @@ void main() {
   test('taps without a room are ignored', () async {
     final provider = FcmPushProvider();
     addTearDown(provider.stop);
-    final opened = <String>[];
-    provider.openedRoomIds.listen(opened.add);
+    final opened = <PushMessage>[];
+    provider.openedPushes.listen(opened.add);
     await provider.start();
 
     await binding.defaultBinaryMessenger.handlePlatformMessage(

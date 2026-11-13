@@ -55,17 +55,23 @@ abstract final class DarwinPlatform {
     }
   }
 
-  /// Removes delivered remote (push) notifications for [roomId]. Pushes are
-  /// presented by the system rather than `flutter_local_notifications`, so
-  /// they are matched by the `threadIdentifier` / `room_id` the gateway and
-  /// notification service extension attach.
-  static Future<void> removeDeliveredNotifications(String roomId) async {
+  /// Removes delivered remote (push) notifications for [roomId] of
+  /// [accountId]. Pushes are presented by the system rather than
+  /// `flutter_local_notifications`, so they are matched by the
+  /// `threadIdentifier` / `room_id` the gateway and notification service
+  /// extension attach, and by the account their pusher names. Without
+  /// [accountId] those of every account go.
+  static Future<void> removeDeliveredNotifications(
+    String roomId, {
+    required String? accountId,
+  }) async {
     if (!isSupported) {
       return;
     }
     try {
       await _channel.invokeMethod<void>('removeDeliveredNotifications', {
         'roomId': roomId,
+        'accountId': ?accountId,
       });
     } on PlatformException {
       // Stale notifications are cosmetic; never surface failures.

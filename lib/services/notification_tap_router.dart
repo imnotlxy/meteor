@@ -12,7 +12,9 @@ import 'package:meteor/services/notification_target.dart';
 /// account it does not belong to.
 ///
 /// A notification of another signed-in account first switches to that
-/// account, and opens once it is running.
+/// account, and opens once it is running. While accounts switch, whoever
+/// started it, only the latest tap is kept, and it is routed by its own
+/// account once the switch is over. One switch runs at a time.
 class NotificationTapRouter {
   NotificationTapRouter({
     Future<String?> Function()? runningAccountId,
@@ -30,12 +32,25 @@ class NotificationTapRouter {
   bool _launchSessionCurrent = true;
   NotificationTarget? _held;
 
-  /// Waits for the account it was switched to, past the session ending.
+  /// What a switch this router asked for was meant to open. Kept past the
+  /// session ending, as switching ends the session it leaves.
   NotificationTarget? _awaitingSwitch;
+  bool _switchCallRunning = false;
+
+  /// Between `account_switching` and the next account's session, however the
+  /// switch was started.
+  bool _sessionSwitching = false;
+
+  /// The latest tap that came while accounts switched.
+  NotificationTarget? _tappedDuringSwitch;
+
+  bool get _switching => _awaitingSwitch != null || _sessionSwitching;
 
   void open(NotificationTarget target) {
-    if (_authenticated) {
-      _openInItsAccount(target);
+    if (_switching) {
+      _tappedDuringSwitch = target;
+    } else if (_authenticated) {
+      _route(target);
     } else if (_launchSessionCurrent) {
       _held = target;
     }
@@ -50,6 +65,21 @@ class NotificationTapRouter {
     }
   }
 
+  /// The running account is ending for another one to start, which
+  /// [setAuthenticated] tells of once it runs.
+  void accountSwitching() {
+    _sessionSwitching = true;
+  }
+
+  /// No account runs any longer, and none is on its way: the sign-out or the
+  /// failed restore ends whatever switch was going on, with its taps.
+  void sessionEnded() {
+    _sessionSwitching = false;
+    _awaitingSwitch = null;
+    _tappedDuringSwitch = null;
+    setAuthenticated(false);
+  }
+
   void setAuthenticated(bool authenticated) {
     _authenticated = authenticated;
     if (!authenticated) {
@@ -57,46 +87,73 @@ class NotificationTapRouter {
       _held = null;
       return;
     }
-    final switched = _awaitingSwitch;
+    _sessionSwitching = false;
+    if (_switchCallRunning) {
+      // The switch's own outcome settles it.
+      return;
+    }
+    _settleSwitch();
+  }
+
+  /// Routes what was tapped last during the switch, or else what the switch
+  /// was for. Neither switches back to the account the switch just failed to
+  /// bring in front.
+  void _settleSwitch() {
+    final switchedFor = _awaitingSwitch;
+    final target = _tappedDuringSwitch ?? switchedFor;
     _awaitingSwitch = null;
-    if (switched != null) {
-      _openIfRunning(switched);
+    _tappedDuringSwitch = null;
+    if (target != null) {
+      _route(target, notSwitchingTo: switchedFor?.accountId);
       return;
     }
     final held = _held;
     _held = null;
     if (held != null) {
-      _openInItsAccount(held);
+      _route(held);
     }
   }
 
-  Future<void> _openInItsAccount(NotificationTarget target) async {
+  Future<void> _route(
+    NotificationTarget target, {
+    String? notSwitchingTo,
+  }) async {
     final accountId = target.accountId;
     final runningId = accountId == null ? null : await _runningAccountId();
+    if (_switching) {
+      _tappedDuringSwitch ??= target;
+      return;
+    }
     if (!_authenticated) {
       return;
     }
     if (accountId == null || runningId == null || runningId == accountId) {
       onOpen?.call(target);
-      return;
+    } else if (accountId != notSwitchingTo) {
+      await _switchTo(target, accountId);
     }
+  }
+
+  Future<void> _switchTo(NotificationTarget target, String accountId) async {
     _awaitingSwitch = target;
+    _switchCallRunning = true;
+    var refused = false;
     try {
       await _switchToAccount(accountId);
     } on HubException {
       // Its session could not start, and the running account carries on.
-      if (identical(_awaitingSwitch, target)) {
-        _awaitingSwitch = null;
-      }
+      refused = true;
     }
-  }
-
-  /// A switch that failed brings the previous account back, in which the
-  /// target must not open, nor switch again.
-  Future<void> _openIfRunning(NotificationTarget target) async {
-    final runningId = await _runningAccountId();
-    if (_authenticated && runningId == target.accountId) {
-      onOpen?.call(target);
+    _switchCallRunning = false;
+    final runningId = refused ? null : await _runningAccountId();
+    if (!identical(_awaitingSwitch, target) ||
+        _sessionSwitching ||
+        !_authenticated) {
+      // The session ended, or the next one settles the switch once it runs.
+      return;
+    }
+    if (refused || runningId == accountId) {
+      _settleSwitch();
     }
   }
 }

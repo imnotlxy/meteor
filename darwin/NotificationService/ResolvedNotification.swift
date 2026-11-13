@@ -198,7 +198,6 @@ enum MeteorHub {
 
   private static let appGroupIdentifier = "group.cc.lxy.meteor"
   private static let dataDirectoryName = "meteor"
-  private static let accountKey = "meteor_account"
 
   private static let libraryPath = "@rpath/hub.framework/hub"
   #if os(macOS)
@@ -274,27 +273,6 @@ enum MeteorHub {
       .containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)?
       .appendingPathComponent(dataDirectoryName)
       .path
-  }
-
-  /// The account a push names: at the top level when the gateway merged the
-  /// pusher's `default_payload` into it (Sygnal), otherwise in the pusher data
-  /// it passes on as JSON in `devices` (hedwig). Mirrors
-  /// `PushMessage.fromData` in Dart.
-  static func accountId(in userInfo: [AnyHashable: Any]) -> String? {
-    if let account = userInfo[accountKey] as? String, !account.isEmpty {
-      return account
-    }
-    guard
-      let devices = (userInfo["devices"] as? String)?.data(using: .utf8),
-      let decoded = try? JSONSerialization.jsonObject(with: devices) as? [[String: Any]],
-      let data = decoded.first?["data"] as? [String: Any],
-      let payload = data["default_payload"] as? [String: Any],
-      let account = payload[accountKey] as? String,
-      !account.isEmpty
-    else {
-      return nil
-    }
-    return account
   }
 
   static func fetchNotification(

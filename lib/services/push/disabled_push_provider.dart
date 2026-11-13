@@ -7,7 +7,7 @@ class DisabledPushProvider implements PushProvider {
   Future<void> start() async {}
 
   @override
-  Future<String?> takeLaunchRoomId() async => null;
+  Future<PushMessage?> takeLaunchPush() async => null;
 
   @override
   Future<PushEndpoint?> currentEndpoint() async => null;
@@ -16,7 +16,7 @@ class DisabledPushProvider implements PushProvider {
   Stream<PushEndpoint> get endpointChanges => const Stream.empty();
 
   @override
-  Stream<String> get openedRoomIds => const Stream.empty();
+  Stream<PushMessage> get openedPushes => const Stream.empty();
 
   @override
   Future<void> invalidateEndpoint() async {}

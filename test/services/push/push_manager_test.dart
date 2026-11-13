@@ -5,9 +5,11 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
 import 'package:meteor/services/notification_tap_router.dart';
+import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
@@ -15,18 +17,22 @@ import 'package:meteor/services/push/push_registration_store.dart';
 /// Hands out the launch notification once, the way
 /// `FirebaseMessaging.getInitialMessage` does on a cold start.
 class _LaunchedFromPushProvider implements PushProvider {
-  _LaunchedFromPushProvider(this._launchRoomId);
+  _LaunchedFromPushProvider(String? launchRoomId, {String? accountId})
+    : _launchPush = launchRoomId == null
+          ? null
+          : _push(launchRoomId, accountId: accountId);
 
-  String? _launchRoomId;
+  PushMessage? _launchPush;
+  final StreamController<PushMessage> opened = StreamController.broadcast();
 
   @override
   Future<void> start() async {}
 
   @override
-  Future<String?> takeLaunchRoomId() async {
-    final roomId = _launchRoomId;
-    _launchRoomId = null;
-    return roomId;
+  Future<PushMessage?> takeLaunchPush() async {
+    final push = _launchPush;
+    _launchPush = null;
+    return push;
   }
 
   @override
@@ -36,7 +42,7 @@ class _LaunchedFromPushProvider implements PushProvider {
   Stream<PushEndpoint> get endpointChanges => const Stream.empty();
 
   @override
-  Stream<String> get openedRoomIds => const Stream.empty();
+  Stream<PushMessage> get openedPushes => opened.stream;
 
   @override
   Future<void> invalidateEndpoint() async {}
@@ -55,18 +61,18 @@ class _RegisteredProvider extends _LaunchedFromPushProvider {
   Future<PushEndpoint?> currentEndpoint() async => endpoint;
 }
 
-/// Hands out the launch notification only once [launchRoomId] completes,
+/// Hands out the launch notification only once [launchPush] completes,
 /// like `getInitialMessage` waiting on a slow Firebase initialization.
 class _SlowLaunchProvider extends _LaunchedFromPushProvider {
   _SlowLaunchProvider() : super(null);
 
-  final Completer<void> launchRoomIdRequested = Completer<void>();
-  final Completer<String?> launchRoomId = Completer<String?>();
+  final Completer<void> launchPushRequested = Completer<void>();
+  final Completer<PushMessage?> launchPush = Completer<PushMessage?>();
 
   @override
-  Future<String?> takeLaunchRoomId() {
-    launchRoomIdRequested.complete();
-    return launchRoomId.future;
+  Future<PushMessage?> takeLaunchPush() {
+    launchPushRequested.complete();
+    return launchPush.future;
   }
 }
 
@@ -127,6 +133,9 @@ class _SlowStore extends PushRegistrationStore {
     return stored;
   }
 }
+
+PushMessage _push(String roomId, {String? accountId}) =>
+    PushMessage(roomId: roomId, eventId: r'$event', accountId: accountId);
 
 PushEndpoint _endpoint(String pushkey) => PushEndpoint(
   pushkey: pushkey,
@@ -231,10 +240,10 @@ void main() {
       addTearDown(manager.dispose);
 
       unawaited(manager.start());
-      await provider.launchRoomIdRequested.future;
+      await provider.launchPushRequested.future;
       setAuthenticated(manager, false);
       setAuthenticated(manager, true);
-      provider.launchRoomId.complete('!launch:localhost');
+      provider.launchPush.complete(_push('!launch:localhost'));
       await pumpEventQueue();
 
       expect(openedRoomIds, isEmpty);
@@ -305,5 +314,133 @@ void main() {
       'set_pusher new-token',
       'delete_pusher old-token',
     ]);
+  });
+
+  group('with several accounts', () {
+    late String runningId;
+    late List<String> switches;
+    late List<NotificationTarget> opened;
+    late Future<void> Function(String) onSwitch;
+
+    /// Drives the router like `MainApp` does, against accounts 'mine' (in
+    /// front) and 'other'.
+    PushManager managerFor(_LaunchedFromPushProvider provider) {
+      runningId = 'mine';
+      switches = [];
+      opened = [];
+      onSwitch = (accountId) async {
+        if (accountId != 'mine' && accountId != 'other') {
+          throw HubException('not signed in');
+        }
+      };
+      taps = NotificationTapRouter(
+        runningAccountId: () async => runningId,
+        switchToAccount: (accountId) {
+          switches.add(accountId);
+          return onSwitch(accountId);
+        },
+      )..onOpen = opened.add;
+      final manager = PushManager.forTesting(
+        settings: settings,
+        taps: taps,
+        dataDir: dataDir.path,
+        createProvider: (kind) => switch (kind) {
+          PushProviderKind.fcm => provider,
+          PushProviderKind.disabled => DisabledPushProvider(),
+        },
+      );
+      addTearDown(manager.dispose);
+      return manager;
+    }
+
+    Future<void> bringToFront(PushManager manager, String accountId) async {
+      runningId = accountId;
+      setAuthenticated(manager, false);
+      setAuthenticated(manager, true);
+      await pumpEventQueue();
+    }
+
+    test('the launch push of the account in front opens there', () async {
+      final manager = managerFor(
+        _LaunchedFromPushProvider('!launch:localhost', accountId: 'mine'),
+      );
+
+      await manager.start();
+      setAuthenticated(manager, true);
+      await pumpEventQueue();
+
+      expect(switches, isEmpty);
+      expect(opened, [
+        const NotificationTarget(
+          accountId: 'mine',
+          roomId: '!launch:localhost',
+          eventId: r'$event',
+        ),
+      ]);
+    });
+
+    test(
+      'the launch push of another account switches to it and opens there',
+      () async {
+        final manager = managerFor(
+          _LaunchedFromPushProvider('!launch:localhost', accountId: 'other'),
+        );
+
+        await manager.start();
+        setAuthenticated(manager, true);
+        await pumpEventQueue();
+
+        expect(switches, ['other']);
+        expect(opened, isEmpty);
+
+        await bringToFront(manager, 'other');
+
+        expect(opened.map((target) => (target.accountId, target.roomId)), [
+          ('other', '!launch:localhost'),
+        ]);
+      },
+    );
+
+    test(
+      'a push tapped while running switches to its account and opens there',
+      () async {
+        final provider = _LaunchedFromPushProvider(null);
+        final manager = managerFor(provider);
+        await manager.start();
+        setAuthenticated(manager, true);
+        await pumpEventQueue();
+
+        provider.opened.add(_push('!tapped:localhost', accountId: 'other'));
+        await pumpEventQueue();
+
+        expect(switches, ['other']);
+        expect(opened, isEmpty);
+
+        await bringToFront(manager, 'other');
+
+        expect(opened, [
+          const NotificationTarget(
+            accountId: 'other',
+            roomId: '!tapped:localhost',
+            eventId: r'$event',
+          ),
+        ]);
+      },
+    );
+
+    test('the push of an account no longer signed in is dropped', () async {
+      final provider = _LaunchedFromPushProvider(null);
+      final manager = managerFor(provider);
+      await manager.start();
+      setAuthenticated(manager, true);
+      await pumpEventQueue();
+
+      provider.opened.add(_push('!tapped:localhost', accountId: 'gone'));
+      await pumpEventQueue();
+      await bringToFront(manager, 'mine');
+
+      expect(switches, ['gone']);
+      expect(opened, isEmpty);
+    });
   });
 }

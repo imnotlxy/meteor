@@ -25,7 +25,8 @@ class FcmPushProvider implements PushProvider {
 
   final StreamController<PushEndpoint> _endpointChanges =
       StreamController.broadcast();
-  final StreamController<String> _openedRoomIds = StreamController.broadcast();
+  final StreamController<PushMessage> _openedPushes =
+      StreamController.broadcast();
   StreamSubscription<String>? _tokenSubscription;
   StreamSubscription<RemoteMessage>? _openedSubscription;
   bool _started = false;
@@ -104,7 +105,7 @@ class FcmPushProvider implements PushProvider {
   }
 
   @override
-  Future<String?> takeLaunchRoomId() async {
+  Future<PushMessage?> takeLaunchPush() async {
     final generation = _generation;
     await ensureFirebaseInitialized();
     // Once the initial message has been read, Apple platforms deliver a launch
@@ -115,7 +116,7 @@ class FcmPushProvider implements PushProvider {
     final initialMessage = await FirebaseMessaging.instance.getInitialMessage();
     return initialMessage == null
         ? null
-        : PushMessage.fromData(initialMessage.data)?.roomId;
+        : PushMessage.fromData(initialMessage.data);
   }
 
   @override
@@ -147,7 +148,7 @@ class FcmPushProvider implements PushProvider {
   Stream<PushEndpoint> get endpointChanges => _endpointChanges.stream;
 
   @override
-  Stream<String> get openedRoomIds => _openedRoomIds.stream;
+  Stream<PushMessage> get openedPushes => _openedPushes.stream;
 
   @override
   Future<void> invalidateEndpoint() async {
@@ -187,7 +188,7 @@ class FcmPushProvider implements PushProvider {
   void _handleOpenedMessage(RemoteMessage message) {
     final push = PushMessage.fromData(message.data);
     if (push != null) {
-      _openedRoomIds.add(push.roomId);
+      _openedPushes.add(push);
     }
   }
 

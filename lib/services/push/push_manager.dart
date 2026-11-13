@@ -71,7 +71,7 @@ class PushManager {
   int _session = 0;
   Future<void> _queue = Future.value();
   StreamSubscription<PushEndpoint>? _endpointSubscription;
-  StreamSubscription<String>? _openedSubscription;
+  StreamSubscription<PushMessage>? _openedSubscription;
   Timer? _retryTimer;
   int _retryAttempt = 0;
 
@@ -202,9 +202,9 @@ class PushManager {
       return;
     }
     _launchTapTaken = true;
-    final roomId = await _provider.takeLaunchRoomId();
-    if (roomId != null) {
-      _taps.openLaunchTap(NotificationTarget(roomId: roomId));
+    final push = await _provider.takeLaunchPush();
+    if (push != null) {
+      _taps.openLaunchTap(_targetOf(push));
     }
   }
 
@@ -241,10 +241,18 @@ class PushManager {
     _endpointSubscription ??= _provider.endpointChanges.listen((endpoint) {
       _enqueue(() => _register(endpoint));
     });
-    _openedSubscription ??= _provider.openedRoomIds.listen(
-      (roomId) => _taps.open(NotificationTarget(roomId: roomId)),
+    _openedSubscription ??= _provider.openedPushes.listen(
+      (push) => _taps.open(_targetOf(push)),
     );
   }
+
+  /// A push names the account its pusher was registered for, so that the tap
+  /// opens the room there rather than in whichever account is in front.
+  static NotificationTarget _targetOf(PushMessage push) => NotificationTarget(
+    roomId: push.roomId,
+    accountId: push.accountId,
+    eventId: push.eventId,
+  );
 
   Future<void> _register(PushEndpoint endpoint) async {
     if (!_authenticated || _disposed) {

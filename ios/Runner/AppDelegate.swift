@@ -75,7 +75,8 @@ import UserNotifications
           result(nil)
         }
       case "removeDeliveredNotifications":
-        guard let roomId = (call.arguments as? [String: Any])?["roomId"] as? String else {
+        let arguments = call.arguments as? [String: Any]
+        guard let roomId = arguments?["roomId"] as? String else {
           result(FlutterError(
             code: "invalid_arguments",
             message: "Expected a room id",
@@ -83,7 +84,11 @@ import UserNotifications
           ))
           return
         }
-        Self.removeDeliveredNotifications(roomId: roomId, result: result)
+        Self.removeDeliveredNotifications(
+          roomId: roomId,
+          accountId: arguments?["accountId"] as? String,
+          result: result
+        )
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -93,16 +98,24 @@ import UserNotifications
   /// Remote pushes are grouped by the notification service extension via
   /// `threadIdentifier`; the raw gateway payload carries `room_id` as a
   /// fallback when the extension did not run.
-  private static func removeDeliveredNotifications(roomId: String, result: @escaping FlutterResult) {
+  private static func removeDeliveredNotifications(
+    roomId: String,
+    accountId: String?,
+    result: @escaping FlutterResult
+  ) {
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { notifications in
-      let identifiers = notifications
-        .filter { notification in
-          let content = notification.request.content
-          return content.threadIdentifier == roomId
-            || content.userInfo["room_id"] as? String == roomId
-        }
-        .map { $0.request.identifier }
+      let identifiers = RoomPushes.identifiers(
+        in: notifications.map {
+          DeliveredPush(
+            identifier: $0.request.identifier,
+            threadIdentifier: $0.request.content.threadIdentifier,
+            userInfo: $0.request.content.userInfo
+          )
+        },
+        roomId: roomId,
+        accountId: accountId
+      )
       if !identifiers.isEmpty {
         center.removeDeliveredNotifications(withIdentifiers: identifiers)
       }

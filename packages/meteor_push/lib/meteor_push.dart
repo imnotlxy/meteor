@@ -124,11 +124,11 @@ abstract class PushProvider {
   /// notification taps. Idempotent.
   Future<void> start();
 
-  /// The room of the notification that cold-launched the app, if any.
+  /// The push of the notification that cold-launched the app, if any.
   /// Readable without [start], so the tap can be settled against the session
-  /// being restored before any pusher exists. Also starts [openedRoomIds],
+  /// being restored before any pusher exists. Also starts [openedPushes],
   /// which may carry the launch tap instead.
-  Future<String?> takeLaunchRoomId();
+  Future<PushMessage?> takeLaunchPush();
 
   /// The endpoint to register, or `null` while the transport has none yet
   /// (e.g. APNs token not issued).
@@ -138,10 +138,11 @@ abstract class PushProvider {
   /// re-registers and removes the previous pusher.
   Stream<PushEndpoint> get endpointChanges;
 
-  /// Room ids from notifications the user tapped while the app was not in the
-  /// foreground and the tap was delivered by the platform push SDK rather
-  /// than by our local notification plugin.
-  Stream<String> get openedRoomIds;
+  /// The pushes of notifications the user tapped while the app was not in
+  /// the foreground and the tap was delivered by the platform push SDK rather
+  /// than by our local notification plugin. Each names the account it is for,
+  /// which need not be the one running.
+  Stream<PushMessage> get openedPushes;
 
   /// Makes the current endpoint unusable (token deletion) so a stale pusher
   /// cannot keep delivering after logout or after switching providers.

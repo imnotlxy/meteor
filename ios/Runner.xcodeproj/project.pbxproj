@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		7980A55D0C3E4B1A9F2D6E02 /* PushAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7980A55D0C3E4B1A9F2D6E01 /* PushAccount.swift */; };
+		7980A55D0C3E4B1A9F2D6E03 /* PushAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7980A55D0C3E4B1A9F2D6E01 /* PushAccount.swift */; };
 		13632EC78895910C9F86702A /* ResolvedNotification.swift in Sources */ = {isa = PBXBuildFile; fileRef = B25B0A54329C69D9EB59264E /* ResolvedNotification.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		27A500BDDF7C3D48CD02F342 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = 66439278990A7BC577136F32 /* GoogleService-Info.plist */; };
@@ -78,6 +80,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		7980A55D0C3E4B1A9F2D6E01 /* PushAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PushAccount.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
@@ -236,6 +239,7 @@
 		ABD2FA7623734D4A2DA46271 /* SharedNotificationService */ = {
 			isa = PBXGroup;
 			children = (
+				7980A55D0C3E4B1A9F2D6E01 /* PushAccount.swift */,
 				B25B0A54329C69D9EB59264E /* ResolvedNotification.swift */,
 			);
 			name = SharedNotificationService;
@@ -491,6 +495,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				13632EC78895910C9F86702A /* ResolvedNotification.swift in Sources */,
+				7980A55D0C3E4B1A9F2D6E03 /* PushAccount.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -500,6 +505,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				12257F1F05DBD7DE1B985D95 /* BackupExclusion.swift in Sources */,
+				7980A55D0C3E4B1A9F2D6E02 /* PushAccount.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
