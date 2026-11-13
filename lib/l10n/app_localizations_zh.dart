@@ -7315,6 +7315,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get appLockUnlockReason => 'Unlock Meteor';
+
+  @override
+  String deletedMessagesRun(int count) {
+    return '$count deleted messages';
+  }
+
+  @override
+  String deletedMessagesRunBy(int count, String name) {
+    return '$name deleted $count messages';
+  }
+
+  @override
+  String deletedMessagesRunByYou(int count) {
+    return 'You deleted $count messages';
+  }
 }
 
 /// The translations for Chinese, using the Han script (`zh_Hans`).
@@ -14276,4 +14291,19 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get appLockUnlockReason => '解锁 Meteor';
+
+  @override
+  String deletedMessagesRun(int count) {
+    return '已删除 $count 条消息';
+  }
+
+  @override
+  String deletedMessagesRunBy(int count, String name) {
+    return '$name 删除了 $count 条消息';
+  }
+
+  @override
+  String deletedMessagesRunByYou(int count) {
+    return '你删除了 $count 条消息';
+  }
 }

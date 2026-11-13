@@ -277,6 +277,13 @@ class Actor {
   Future<void> setRoomAvatar(String roomId, String url) =>
       _request('PUT', '${_roomPath(roomId)}/state/m.room.avatar', {'url': url});
 
+  Future<void> redact(String roomId, String eventId) => _request(
+    'PUT',
+    '${_roomPath(roomId)}/redact/${Uri.encodeComponent(eventId)}/'
+        '${_nextTransactionId++}',
+    {},
+  );
+
   Future<void> sendReaction(String roomId, String eventId, String key) =>
       _request(
         'PUT',

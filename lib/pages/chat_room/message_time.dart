@@ -33,3 +33,12 @@ String formatMessageTime(DateTime timestamp) {
 }
 
 String twoDigits(int value) => value.toString().padLeft(2, '0');
+
+/// Whether both moments fall on the same day of the user's calendar.
+bool isSameLocalDay(DateTime a, DateTime b) {
+  final localA = a.toLocal();
+  final localB = b.toLocal();
+  return localA.year == localB.year &&
+      localA.month == localB.month &&
+      localA.day == localB.day;
+}

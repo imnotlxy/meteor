@@ -23,6 +23,7 @@ import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
+import 'package:meteor/pages/chat_room/deleted_runs.dart';
 import 'package:meteor/pages/chat_room/message_list/history_viewport.dart';
 import 'package:meteor/pages/chat_room/message_time.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
@@ -105,6 +106,18 @@ class MessageList extends StatefulWidget {
   /// The oldest unread message, which a "new messages" divider precedes.
   final String? unreadDividerMessageId;
 
+  /// The lines over runs of deleted messages, by the id of the message whose
+  /// row shows each: in place of the message while the run is folded, and
+  /// above it otherwise.
+  final Map<String, DeletedRunHeader> deletedRunHeaders;
+
+  /// The members of a run that was just unfolded, whose rows ease in below
+  /// its line when they are first built.
+  final Set<String> revealedMessageIds;
+
+  /// Folds or unfolds the run whose line the row of the given message shows.
+  final ValueChanged<String>? onToggleDeletedRun;
+
   const MessageList({
     super.key,
     required this.messages,
@@ -119,6 +132,9 @@ class MessageList extends StatefulWidget {
     this.dissolvingMessages = const {},
     this.enteringMessageId,
     this.unreadDividerMessageId,
+    this.deletedRunHeaders = const {},
+    this.revealedMessageIds = const {},
+    this.onToggleDeletedRun,
   });
 
   @override
@@ -163,6 +179,12 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
   Map<String, int> _geometryMessageIndexById = const {};
   Map<String, int> _geometryReadReceiptCounts = const {};
   String? _geometryUnreadDividerMessageId;
+  Map<String, DeletedRunHeader> _geometryDeletedRunHeaders = const {};
+
+  /// The row whose top edge stays where it is on screen through the next
+  /// change of the list, and where that edge was, counted from the newest
+  /// end; see [_toggleDeletedRun].
+  ({String messageId, double topOffset})? _rowKeptInPlace;
   int? _geometryMessagesRevision;
   int? _geometryDataToken;
   int _stableNewestMessageCount = 0;
@@ -501,6 +523,58 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
   int _messageIndexOf(String messageId) =>
       widget.messages.indexWhere((message) => message.id == messageId);
 
+  /// The line the user tapped stays under the pointer while the messages
+  /// below it come or go, wherever the list is scrolled to.
+  void _toggleDeletedRun(String messageId) {
+    final onToggle = widget.onToggleDeletedRun;
+    final messageIndex = _messageIndexOf(messageId);
+    if (onToggle == null || messageIndex < 0) {
+      return;
+    }
+    final slot = _slots.slotOfMessage(messageIndex);
+    _rowKeptInPlace = (
+      messageId: messageId,
+      topOffset: _geometry.offsetOf(slot + 1),
+    );
+    final viewport = _viewportKey.currentContext?.findRenderObject();
+    if (viewport is RenderHistoryViewport) {
+      viewport.keepVisibleRowInPlace(slot);
+    }
+    onToggle(messageId);
+    // Nothing is kept for a later change if this one did not come.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _rowKeptInPlace = null);
+  }
+
+  /// Moves the scroll offset by as much as the top edge of [kept]'s row
+  /// moved away from the newest end, before the rows are materialized. Unlike
+  /// the viewport's layout anchor this also holds while the list follows the
+  /// newest message, which it stops doing for as long as the run is unfolded.
+  /// The layout anchor then corrects what the estimates of new rows were off
+  /// by.
+  void _keepRowInPlace(({String messageId, double topOffset}) kept) {
+    final offset = _viewportOffset;
+    final messageIndex = _messageIndexOf(kept.messageId);
+    if (offset == null || !offset.hasPixels || messageIndex < 0) {
+      return;
+    }
+    final slot = _slots.slotOfMessage(messageIndex);
+    final maxPixels = math.max(
+      _geometry.estimatedTotalExtent - _effectiveViewportHeight,
+      0.0,
+    );
+    final target =
+        (offset.pixels + _geometry.offsetOf(slot + 1) - kept.topOffset).clamp(
+          0.0,
+          math.max(maxPixels, offset.pixels),
+        );
+    final correction = target - offset.pixels;
+    if (correction.abs() > 0.5) {
+      offset.correctBy(correction);
+      _geometry.pendingLayoutCorrection += correction;
+      _refreshVisibleRange(notify: false);
+    }
+  }
+
   /// The scroll offset that reveals the message, or null when it is already
   /// fully visible or no longer in the list.
   double? _revealOffsetOf(String messageId) {
@@ -653,7 +727,13 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
         );
         final messagesChanged =
             _geometryMessagesRevision != widget.messageRevision;
-        final bottomAnchor = messagesChanged ? _captureBottomAnchor() : null;
+        final rowKeptInPlace = messagesChanged ? _rowKeptInPlace : null;
+        if (messagesChanged) {
+          _rowKeptInPlace = null;
+        }
+        final bottomAnchor = messagesChanged && rowKeptInPlace == null
+            ? _captureBottomAnchor()
+            : null;
         final relayoutAnchor =
             _geometry.resetToken != _extentEstimator.layoutFingerprint
             ? _captureRelayoutAnchor()
@@ -681,6 +761,9 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
         }
         if (bottomAnchor != null) {
           _keepPositionOnNewerInsertions(bottomAnchor);
+        }
+        if (rowKeptInPlace != null) {
+          _keepRowInPlace(rowKeptInPlace);
         }
         if (messagesChanged || _geometryDataToken != dataToken) {
           _syncGeometryMessagesSnapshot(dataToken);
@@ -838,6 +921,7 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
         if (entry.value.isNotEmpty) entry.key: entry.value.length,
     };
     _geometryUnreadDividerMessageId = widget.unreadDividerMessageId;
+    _geometryDeletedRunHeaders = widget.deletedRunHeaders;
     _geometryMessagesRevision = widget.messageRevision;
     _geometryDataToken = dataToken;
   }
@@ -890,6 +974,11 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
     }
     if ((message.id == widget.unreadDividerMessageId) !=
         (message.id == _geometryUnreadDividerMessageId)) {
+      return null;
+    }
+    // Folded, the run's line stands in for the message; unfolded, above it.
+    if (widget.deletedRunHeaders[message.id]?.isExpanded !=
+        _geometryDeletedRunHeaders[message.id]?.isExpanded) {
       return null;
     }
     return previousSlots.slotOfMessage(previousMessageIndex);
@@ -1378,6 +1467,13 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
         (messageMetrics.startsUnread
             ? _extentEstimator.unreadDividerExtent
             : 0.0);
+    if (messageMetrics.deletedRun case final run?) {
+      return separatorsExtent +
+          _extentEstimator.deletedRunHeaderExtent(run) +
+          (run.isExpanded
+              ? _extentEstimator.systemMessageExtent(messageMetrics.message)
+              : 0.0);
+    }
     if (messageMetrics.message.isSystem) {
       return separatorsExtent +
           _extentEstimator.systemMessageExtent(messageMetrics.message);
@@ -1536,18 +1632,43 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
     final daySeparatorLabel = messageMetrics.daySeparatorLabel;
     final dissolve = widget.dissolvingMessages[message.id];
     final dissolveCaptures = _rowInputs.dissolveCaptures;
+    final deletedRun = messageMetrics.deletedRun;
+    final Widget? deletedRunLine = deletedRun == null
+        ? null
+        : _DeletedRunLine(
+            key: ValueKey('deleted-run-${message.id}'),
+            header: deletedRun,
+            textStyle: messageTextStyles.systemStyle,
+            onToggle: () => _toggleDeletedRun(message.id),
+          );
     final Widget messageRow;
     if (dissolve != null) {
       messageRow = _DissolvingRow(
         key: ValueKey('dissolving-${message.id}'),
         dissolve: dissolve,
         onFinished: () => _rowInputs.actions.finishDissolving(message.id),
-        child: dissolve.leavesNote
-            ? _SystemTimelineEvent(
+        child: !dissolve.leavesNote
+            ? const SizedBox.shrink()
+            : _SystemTimelineEvent(
                 message: message,
                 textStyle: messageTextStyles.systemStyle,
-              )
-            : const SizedBox.shrink(),
+              ),
+      );
+    } else if (deletedRunLine != null) {
+      // The same column either way, so the line keeps its state as the run
+      // unfolds.
+      messageRow = Column(
+        key: ValueKey('deleted-run-row-${message.id}'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          deletedRunLine,
+          if (deletedRun!.isExpanded)
+            _SystemTimelineEvent(
+              message: message,
+              textStyle: messageTextStyles.systemStyle,
+            ),
+        ],
       );
     } else if (message.isSystem || dissolveCaptures == null) {
       messageRow = _buildMessageRow(
@@ -1584,7 +1705,10 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: _viewportPadding.left),
         child: MessageRowEntrance(
-          enters: message.id == widget.enteringMessageId,
+          enters:
+              message.id == widget.enteringMessageId ||
+              widget.revealedMessageIds.contains(message.id),
+          descends: widget.revealedMessageIds.contains(message.id),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -1683,13 +1807,13 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
     final isLastInGroup = _breaksGroup(message, nextGroupMessage);
     final startsNewDay =
         previousMessage == null ||
-        !_isSameLocalDay(previousMessage.timestamp, message.timestamp);
+        !isSameLocalDay(previousMessage.timestamp, message.timestamp);
     final dissolve = widget.dissolvingMessages[message.id];
     // A day separator or a system event between two rows sits outside both
     // selection highlights, so it splits them into separate blocks.
     final nextStartsNewDay =
         nextMessage != null &&
-        !_isSameLocalDay(message.timestamp, nextMessage.timestamp);
+        !isSameLocalDay(message.timestamp, nextMessage.timestamp);
 
     return _MessageMetrics(
       message: message,
@@ -1715,11 +1839,12 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
           dissolve != null &&
           !dissolve.leavesNote &&
           (nextGroupMessage == null ||
-              !_isSameLocalDay(message.timestamp, nextGroupMessage.timestamp)),
+              !isSameLocalDay(message.timestamp, nextGroupMessage.timestamp)),
       regroupedBy:
           _regroupedBy(message, previousMessage, isFirstInGroup) ??
           _regroupedBy(message, nextMessage, isLastInGroup),
       startsUnread: message.id == widget.unreadDividerMessageId,
+      deletedRun: widget.deletedRunHeaders[message.id],
     );
   }
 
@@ -1808,6 +1933,9 @@ class _MessageMetrics {
   /// divider precedes.
   final bool startsUnread;
 
+  /// The line of the run of deleted messages this row shows, if any.
+  final DeletedRunHeader? deletedRun;
+
   const _MessageMetrics({
     required this.message,
     required this.isFirstInGroup,
@@ -1818,15 +1946,8 @@ class _MessageMetrics {
     required this.daySeparatorLeaves,
     required this.regroupedBy,
     required this.startsUnread,
+    required this.deletedRun,
   });
-}
-
-bool _isSameLocalDay(DateTime a, DateTime b) {
-  final localA = a.toLocal();
-  final localB = b.toLocal();
-  return localA.year == localB.year &&
-      localA.month == localB.month &&
-      localA.day == localB.day;
 }
 
 /// A scroll position that survives the list, kept by the message whose row
@@ -1885,6 +2006,7 @@ class _CachedHistoryItem {
         this.metrics.daySeparatorLabel == metrics.daySeparatorLabel &&
         this.metrics.daySeparatorLeaves == metrics.daySeparatorLeaves &&
         this.metrics.startsUnread == metrics.startsUnread &&
+        this.metrics.deletedRun == metrics.deletedRun &&
         identical(this.metrics.regroupedBy, metrics.regroupedBy) &&
         identical(this.repliedToMessage, repliedToMessage) &&
         identical(this.replyDetails, replyDetails) &&

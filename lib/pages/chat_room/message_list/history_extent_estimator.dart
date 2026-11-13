@@ -270,6 +270,15 @@ class _HistoryExtentEstimator {
     return chromeExtent + textHeight + settingsHeight + noteHeight;
   }
 
+  double deletedRunHeaderExtent(DeletedRunHeader header) {
+    final textHeight = _estimateTextHeight(
+      header.label(_l10n),
+      _systemStyle,
+      maxWidth: double.infinity,
+    );
+    return textHeight + _DeletedRunLine.verticalChrome;
+  }
+
   double systemMessageExtent(ChatMessage message) {
     if (message.content case CallContent(:final call)) {
       return callExtent(message, call);

@@ -11706,6 +11706,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unlock Meteor'**
   String get appLockUnlockReason;
+
+  /// The line a run of deleted messages in a chat is folded into.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} deleted messages'**
+  String deletedMessagesRun(int count);
+
+  /// The line a run of messages that one other person deleted is folded into.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} deleted {count} messages'**
+  String deletedMessagesRunBy(int count, String name);
+
+  /// The line a run of messages the user deleted is folded into.
+  ///
+  /// In en, this message translates to:
+  /// **'You deleted {count} messages'**
+  String deletedMessagesRunByYou(int count);
 }
 
 class _AppLocalizationsDelegate

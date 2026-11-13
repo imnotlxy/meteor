@@ -75,7 +75,7 @@ class _ReadOnlyMessageRow extends StatelessWidget {
     final previous = this.previous;
     final startsNewDay =
         previous == null ||
-        !_isSameLocalDay(previous.timestamp, message.timestamp);
+        !isSameLocalDay(previous.timestamp, message.timestamp);
     final isFirstInGroup = MessageListState._breaksGroup(message, previous);
     final Widget row = switch (message.content) {
       CallContent(:final call) => MessageCallTile(

@@ -938,6 +938,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
                           key: _timeline.messageListKey,
                           unreadDividerMessageId:
                               _timeline.unreadDividerMessageId,
+                          deletedRunHeaders: _timeline.deletedRunHeaders,
+                          revealedMessageIds: _timeline.revealedMessageIds,
+                          onToggleDeletedRun: _timeline.toggleDeletedRun,
                           messages: _timeline.messages,
                           replyTargets: _timeline.timelineMessages,
                           extentRevision: _timeline.messageExtentRevision,

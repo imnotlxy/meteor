@@ -5177,5 +5177,35 @@
   "appLockOpenApp": "Too many wrong PINs. Open Meteor to go on.",
   "appLockOpenAppToSignOut": "Signing out did not finish. Open Meteor to go on.",
   "appLockStorageNotWritable": "Can't write to device storage, so the PIN was not checked. Free up space and try again.",
-  "appLockUnlockReason": "Unlock Meteor"
+  "appLockUnlockReason": "Unlock Meteor",
+  "deletedMessagesRun": "{count} deleted messages",
+  "@deletedMessagesRun": {
+    "description": "The line a run of deleted messages in a chat is folded into.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deletedMessagesRunBy": "{name} deleted {count} messages",
+  "@deletedMessagesRunBy": {
+    "description": "The line a run of messages that one other person deleted is folded into.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "deletedMessagesRunByYou": "You deleted {count} messages",
+  "@deletedMessagesRunByYou": {
+    "description": "The line a run of messages the user deleted is folded into.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

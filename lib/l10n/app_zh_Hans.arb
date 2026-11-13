@@ -1925,5 +1925,8 @@
   "appLockOpenApp": "PIN 输错次数过多。请打开 Meteor 继续。",
   "appLockOpenAppToSignOut": "退出登录未完成。请打开 Meteor 继续。",
   "appLockStorageNotWritable": "无法写入设备存储，因此没有验证 PIN。请腾出存储空间后再试。",
-  "appLockUnlockReason": "解锁 Meteor"
+  "appLockUnlockReason": "解锁 Meteor",
+  "deletedMessagesRun": "已删除 {count} 条消息",
+  "deletedMessagesRunBy": "{name} 删除了 {count} 条消息",
+  "deletedMessagesRunByYou": "你删除了 {count} 条消息"
 }

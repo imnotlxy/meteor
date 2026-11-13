@@ -214,6 +214,84 @@ class _SystemTimelineEvent extends StatelessWidget {
   }
 }
 
+/// The line a run of deleted messages is folded into, which tells how many
+/// there are and unfolds them when tapped. Unfolded, it stays above them to
+/// fold them again.
+class _DeletedRunLine extends StatelessWidget {
+  static const EdgeInsets _margin = EdgeInsets.symmetric(
+    horizontal: 18,
+    vertical: 4,
+  );
+  static const EdgeInsets _padding = EdgeInsets.symmetric(
+    horizontal: 10,
+    vertical: 6,
+  );
+
+  /// As tall as the note of one deleted message, which it replaces.
+  static final double verticalChrome = _margin.vertical + _padding.vertical;
+
+  final DeletedRunHeader header;
+  final TextStyle textStyle;
+  final VoidCallback onToggle;
+
+  const _DeletedRunLine({
+    super.key,
+    required this.header,
+    required this.textStyle,
+    required this.onToggle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final fontSize = textStyle.fontSize ?? 14;
+    return Padding(
+      padding: _margin,
+      child: Center(
+        child: Semantics(
+          button: true,
+          expanded: header.isExpanded,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: onToggle,
+              child: Padding(
+                padding: _padding,
+                child: ChatBackgroundLabelBackdrop(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          header.label(context.l10n),
+                          style: textStyle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      AnimatedRotation(
+                        turns: header.isExpanded ? 0.5 : 0,
+                        duration: Motion.of(context).short3,
+                        curve: Motion.inPlace,
+                        child: Icon(
+                          Icons.expand_more,
+                          size: fontSize * 1.25,
+                          color: textStyle.color,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The row below the newest message that tells who is typing: hopping dots
 /// in an incoming bubble next to the names. It fades in and out, and keeps
 /// the height of an empty row unless the names wrap, so the history does not

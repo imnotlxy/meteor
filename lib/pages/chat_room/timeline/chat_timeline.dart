@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/deleted_runs.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_search.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
@@ -299,6 +301,19 @@ class ChatTimeline extends ChangeNotifier {
   /// are followed, for as long as it takes to build its row. Several at
   /// once, history and jumps bring none.
   String? get enteringMessageId => _enteringMessageId;
+
+  /// The lines over runs of deleted messages, by the id of the message whose
+  /// row shows each.
+  Map<String, DeletedRunHeader> get deletedRunHeaders => _deletedRuns.headers;
+
+  /// The messages a run that was just unfolded brought back, for as long as
+  /// it takes to build their rows.
+  Set<String> get revealedMessageIds => _revealedMessageIds;
+
+  /// Unfolds or folds the run whose header the row of [headerMessageId]
+  /// shows.
+  void toggleDeletedRun(String headerMessageId) =>
+      _toggleDeletedRun(headerMessageId);
   void finishDissolving(String messageId) => _finishDissolving(messageId);
 
   PinnedMessages? get pinnedMessages => _pinnedMessages;
@@ -377,6 +392,12 @@ class ChatTimeline extends ChangeNotifier {
   /// [_messages] until done.
   Map<String, MessageDissolve> _dissolvingMessages = const {};
   String? _enteringMessageId;
+
+  /// The members of the runs the user unfolded, by [DeletedRun.keyOf], so a
+  /// run stays unfolded as it grows or joins another.
+  final Set<String> _expandedDeletedKeys = {};
+  FoldedDeletedRuns _deletedRuns = FoldedDeletedRuns.none;
+  Set<String> _revealedMessageIds = const {};
 
   /// The [_timelineGeneration] the last snapshot came from. A snapshot of
   /// another one replaces messages wholesale, which deletes none of them.
@@ -540,6 +561,14 @@ class ChatTimeline extends ChangeNotifier {
     }
     _reading._settleReadingStartByUser();
     _focusRequestGeneration++;
+    // Even the oldest member, whose row is shown, shows only the run's line.
+    final unfoldingJump = _PendingJump.event(eventId);
+    if (_unfoldRunHiding(unfoldingJump)) {
+      _pendingJump = unfoldingJump;
+      _applyMessagesSnapshot(_timelineMessages);
+      onShown?.call();
+      return;
+    }
     if (_hasMessageWithEventId(eventId)) {
       _scrollToJump(_PendingJump.event(eventId));
       onShown?.call();
@@ -548,6 +577,7 @@ class ChatTimeline extends ChangeNotifier {
     if (_timelineMessages.any(
       (message) => message.eventId == eventId && message.isDeleted,
     )) {
+      // Hidden by the settings.
       return;
     }
     final liveMessages = _isFocused ? _liveTimeline.readMessages() : null;
@@ -939,17 +969,53 @@ class ChatTimeline extends ChangeNotifier {
     final previousTimelineMessages = _timelineMessages;
     _timelineMessages = timelineMessages;
     MessageDocumentCache.instance.prepare(timelineMessages);
-    _startDissolvingDeletedMessages(previousTimelineMessages, timelineMessages);
-    final messages = _showDeletedMessages
-        ? timelineMessages
-        : timelineMessages
-              .where(
-                (message) =>
-                    !message.isDeleted ||
-                    _dissolvingMessages.containsKey(message.id),
-              )
-              .toList();
-    final change = _classifyMessageListChange(_messages, messages);
+    // As they will be once every message crumbling away has gone.
+    final settledRuns = _showDeletedMessages
+        ? findDeletedRuns(timelineMessages)
+        : const <DeletedRun>[];
+    _keepUnfoldedRunsWhole(settledRuns);
+    if (_pendingJump case final jump?) {
+      _unfoldRunHiding(jump, runs: settledRuns);
+    }
+    _startDissolvingDeletedMessages(
+      previousTimelineMessages,
+      timelineMessages,
+      settledRuns,
+    );
+    final runs = _dissolvingMessages.isEmpty
+        ? settledRuns
+        : _showDeletedMessages
+        ? findDeletedRuns(
+            timelineMessages,
+            isLeaving: (message) => _dissolvingMessages.containsKey(message.id),
+          )
+        : const <DeletedRun>[];
+    final folded = _showDeletedMessages
+        ? foldDeletedRuns(
+            timelineMessages,
+            runs,
+            expandedKeys: _expandedDeletedKeys,
+          )
+        : FoldedDeletedRuns(
+            shown: timelineMessages
+                .where(
+                  (message) =>
+                      !message.isDeleted ||
+                      _dissolvingMessages.containsKey(message.id),
+                )
+                .toList(),
+            headers: const {},
+            runsByHeaderId: const {},
+          );
+    final messages = folded.shown;
+    // A run that folds, unfolds or counts another member changes rows in the
+    // middle of the list, whatever that does to its length.
+    final headersChanged = !mapEquals(folded.headers, _deletedRuns.headers);
+    final previousRuns = _deletedRuns;
+    _deletedRuns = folded;
+    final change = headersChanged
+        ? _MessageListChange.other
+        : _classifyMessageListChange(_messages, messages);
     if (change == _MessageListChange.unchanged && !_isLoading) {
       // Only hidden deleted messages changed, yet replies and the draft may
       // point at them.
@@ -972,12 +1038,15 @@ class ChatTimeline extends ChangeNotifier {
             _isNearBottom &&
             !jumpToBottom &&
             !_isLoading &&
+            !headersChanged &&
             _appendsOneMessage(previousMessages, messages)
         ? messages.last.id
         : null;
+    final revealed = _membersUnfoldedSince(previousRuns);
     _update(() {
       _messages = messages;
       _enteringMessageId = entering;
+      _revealedMessageIds = revealed;
       _reading._followUnreadDivider();
       _messageDataRevision++;
       // Older insertions keep every newer message in place; the list detects
@@ -1000,6 +1069,9 @@ class ChatTimeline extends ChangeNotifier {
       if (_enteringMessageId == entering) {
         _enteringMessageId = null;
       }
+      if (identical(_revealedMessageIds, revealed)) {
+        _revealedMessageIds = const {};
+      }
       if (!context.mounted) {
         return;
       }
@@ -1017,9 +1089,14 @@ class ChatTimeline extends ChangeNotifier {
   /// Lets every message that turned from shown to deleted since [previous]
   /// crumble away, if its row is on screen. The user's own deletions buzz
   /// once per batch, as soon as one of them is sure to show its particles.
+  ///
+  /// One that joins a folded run of [settledRuns] once it has gone leaves
+  /// nothing behind, as the run's line counts it then, unless it is the
+  /// oldest, whose note turns into that line.
   void _startDissolvingDeletedMessages(
     List<ChatMessage> previous,
     List<ChatMessage> next,
+    List<DeletedRun> settledRuns,
   ) {
     final generation = _timelineGeneration;
     final isSameTimeline = _dissolveBaselineGeneration == generation;
@@ -1034,6 +1111,7 @@ class ChatTimeline extends ChangeNotifier {
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     Map<String, MessageDissolve>? started;
     final ownDissolves = <OwnDeletionBatch, List<MessageDissolve>>{};
+    Map<String, DeletedRun>? foldedRunByMemberId;
     for (final message in next) {
       final eventId = message.eventId;
       if (!message.isDeleted || eventId == null) {
@@ -1047,14 +1125,22 @@ class ChatTimeline extends ChangeNotifier {
         continue;
       }
       final ownBatch = _host.ownDeletions.settle(eventId);
-      if (!animate || list == null || !list.isMessageOnScreen(message.id)) {
-        continue;
-      }
-      final dissolve = _dissolveCaptures.capture(
-        message.id,
-        pixelRatio: pixelRatio,
-        leavesNote: _showDeletedMessages,
+      foldedRunByMemberId ??= foldedRunsByMemberId(
+        settledRuns,
+        _expandedDeletedKeys,
       );
+      final foldedRun = foldedRunByMemberId[message.id];
+      final leavesNote =
+          _showDeletedMessages &&
+          (foldedRun == null || identical(foldedRun.members.first, message));
+      final dissolve =
+          animate && list != null && list.isMessageOnScreen(message.id)
+          ? _dissolveCaptures.capture(
+              message.id,
+              pixelRatio: pixelRatio,
+              leavesNote: leavesNote,
+            )
+          : null;
       if (dissolve == null) {
         continue;
       }
@@ -1120,9 +1206,66 @@ class ChatTimeline extends ChangeNotifier {
       _dissolvingMessages = Map.of(_dissolvingMessages)..remove(messageId);
     });
     dissolve.dispose();
-    if (!dissolve.leavesNote) {
-      _applyMessagesSnapshot(_timelineMessages);
+    // It joins the deleted messages next to it only now.
+    _applyMessagesSnapshot(_timelineMessages);
+  }
+
+  bool _isUnfolded(DeletedRun run) => run.members.any(
+    (member) => _expandedDeletedKeys.contains(DeletedRun.keyOf(member)),
+  );
+
+  void _keepUnfoldedRunsWhole(List<DeletedRun> runs) {
+    for (final run in runs) {
+      if (_isUnfolded(run)) {
+        _expandedDeletedKeys.addAll(run.members.map(DeletedRun.keyOf));
+      }
     }
+  }
+
+  /// Unfolds the run that keeps the message [jump] leads to from being
+  /// shown, if any: one of [runs], or of those shown now.
+  bool _unfoldRunHiding(_PendingJump jump, {List<DeletedRun>? runs}) {
+    if (jump.restoring != null || jump.isUnreadStart || jump.since != null) {
+      return false;
+    }
+    for (final run in runs ?? _deletedRuns.runsByHeaderId.values) {
+      if (!_isUnfolded(run) && run.members.any(jump.matches)) {
+        _expandedDeletedKeys.addAll(run.members.map(DeletedRun.keyOf));
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _toggleDeletedRun(String headerMessageId) {
+    final run = _deletedRuns.runsByHeaderId[headerMessageId];
+    if (run == null) {
+      return;
+    }
+    final keys = run.members.map(DeletedRun.keyOf);
+    if (_isUnfolded(run)) {
+      _expandedDeletedKeys.removeAll(keys);
+    } else {
+      _expandedDeletedKeys.addAll(keys);
+    }
+    _applyMessagesSnapshot(_timelineMessages);
+  }
+
+  /// The members shown now that a run folded in [previous] kept hidden.
+  Set<String> _membersUnfoldedSince(FoldedDeletedRuns previous) {
+    Set<String>? revealed;
+    for (final MapEntry(key: headerId, value: run)
+        in _deletedRuns.runsByHeaderId.entries) {
+      if (!_deletedRuns.headers[headerId]!.isExpanded) {
+        continue;
+      }
+      for (final member in run.members) {
+        if (previous.isHidden(member)) {
+          (revealed ??= {}).add(member.id);
+        }
+      }
+    }
+    return revealed ?? const {};
   }
 
   void _discardDissolves() {

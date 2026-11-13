@@ -1,7 +1,8 @@
 part of 'message_list.dart';
 
 /// Eases the row of a message that just arrived into place: it fades in
-/// while it rises the last few pixels. Only what it is painted with changes,
+/// while it rises the last few pixels, or comes down them when it
+/// [descends] from what unfolded it. Only what it is painted with changes,
 /// so the row has its height from the start and the list is laid out once.
 ///
 /// Whether the row [enters] is read when it is first built. A row built for
@@ -11,11 +12,13 @@ class MessageRowEntrance extends StatefulWidget {
   static const double rise = 12;
 
   final bool enters;
+  final bool descends;
   final Widget child;
 
   const MessageRowEntrance({
     super.key,
     required this.enters,
+    this.descends = false,
     required this.child,
   });
 
@@ -29,6 +32,11 @@ class _MessageRowEntranceState extends State<MessageRowEntrance>
     begin: const Offset(0, MessageRowEntrance.rise),
     end: Offset.zero,
   );
+  static final Tween<Offset> _descent = Tween<Offset>(
+    begin: const Offset(0, -MessageRowEntrance.rise),
+    end: Offset.zero,
+  );
+  late final Tween<Offset> _path = widget.descends ? _descent : _rise;
 
   /// Decided once: a row that entered keeps the transition around its child
   /// afterwards, so that the child is not built anew when it ends.
@@ -81,7 +89,7 @@ class _MessageRowEntranceState extends State<MessageRowEntrance>
       child: AnimatedBuilder(
         animation: _progress,
         builder: (context, child) => Transform.translate(
-          offset: _rise.evaluate(_progress),
+          offset: _path.evaluate(_progress),
           child: child,
         ),
         child: widget.child,

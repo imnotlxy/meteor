@@ -353,7 +353,13 @@ class _ReadingPosition {
       _newestSeenIndex = _survivingSeenIndex(_newestSeenIndexIn);
       _newestSeenIndexIn = _view._messages;
     }
-    final seen = _view._messageListKey.currentState?.newestSeenMessageIndex;
+    // Until the list is built again it answers for the messages it was last
+    // given, where the index means another message.
+    final list = _view._messageListKey.currentState;
+    final seen =
+        list != null && identical(list.widget.messages, _view._messages)
+        ? list.newestSeenMessageIndex
+        : null;
     if (seen != null && seen > _newestSeenIndex) {
       _newestSeenIndex = seen;
       _newestSeenMessageId = _view._messages[seen].id;
@@ -463,15 +469,19 @@ class _ReadingPosition {
         _view._messages
             .skip(index + 1)
             .every((message) => message.eventId == null);
-    final readsEndAgain = reachedLatest && _hasUnreadPastEnd;
-    if (_covers(_sendingRead, index, reachedLatest) ||
-        (!readsEndAgain && _covers(_confirmedRead, index, reachedLatest))) {
-      return;
-    }
+    final seen = _view._messages[index];
+    // Who has seen the line of a folded run has seen all it stands for.
+    final newestSeen =
+        _view._deletedRuns.foldedRunOf(seen.id)?.members.last ?? seen;
     final report = (
-      eventId: _view._messages[index].eventId!,
+      eventId: newestSeen.eventId ?? seen.eventId!,
       reachedLatest: reachedLatest,
     );
+    final readsEndAgain = reachedLatest && _hasUnreadPastEnd;
+    if (_covers(_sendingRead, report) ||
+        (!readsEndAgain && _covers(_confirmedRead, report))) {
+      return;
+    }
     if (reachedLatest) {
       _hasUnreadPastEnd = false;
     }
@@ -479,15 +489,22 @@ class _ReadingPosition {
     unawaited(_sendReadPosition(report));
   }
 
-  bool _covers(_ReadReport? report, int index, bool reachedLatest) {
+  /// Compared in the timeline itself, as a run of deleted messages grows
+  /// without its line moving.
+  bool _covers(_ReadReport? report, _ReadReport next) {
     if (report == null) {
       return false;
     }
-    final reportIndex = _view._messages.lastIndexWhere(
+    final timeline = _view._timelineMessages;
+    final reportIndex = timeline.lastIndexWhere(
       (message) => message.eventId == report.eventId,
     );
-    return reportIndex > index ||
-        (reportIndex == index && (report.reachedLatest || !reachedLatest));
+    final nextIndex = timeline.lastIndexWhere(
+      (message) => message.eventId == next.eventId,
+    );
+    return reportIndex > nextIndex ||
+        (reportIndex == nextIndex &&
+            (report.reachedLatest || !next.reachedLatest));
   }
 
   /// The hub sends again what failed once sync recovers; a failed report is
