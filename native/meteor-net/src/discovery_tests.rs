@@ -1,9 +1,13 @@
 //! What the login page learns about an address.
 
-use super::{homeserver_url_in, probe_login_types, server_name_in};
-use crate::testing::{Route, plain_http_server, scripted_server};
-use meteor_dto::ErrorCode;
+use super::{Found, homeserver_url_in, insecure, probe_login_types, server_name_in};
+use crate::{
+    AuthFlow,
+    testing::{Requests, Route, https_front, plain_http_server, scripted_server},
+};
+use meteor_dto::{ErrorCode, InsecureHomeserver};
 use serde_json::json;
+use url::Url;
 
 async fn probe_error(address: &str) -> Option<ErrorCode> {
     match probe_login_types(address).await {
@@ -415,4 +419,251 @@ async fn a_server_without_oauth_takes_no_qr_login() {
 
     assert!(probed.supports_password);
     assert!(!probed.supports_qr_login && !probed.qr_login_can_show);
+}
+
+fn url(address: &str) -> Url {
+    match Url::parse(address) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[test]
+fn plain_http_off_this_machine_is_for_the_user_to_decide_on() {
+    for secure in [
+        "https://matrix.example.org/",
+        "http://127.0.0.1:8008/",
+        "http://[::1]:8008/",
+        "http://localhost:8008/",
+    ] {
+        assert_eq!(insecure(false, &url(secure)), None, "{secure}");
+    }
+    for plaintext in ["http://matrix.example.org/", "http://192.168.1.2:8008/"] {
+        assert_eq!(
+            insecure(false, &url(plaintext)),
+            Some(InsecureHomeserver::Plaintext),
+            "{plaintext}"
+        );
+    }
+}
+
+#[test]
+fn a_well_known_file_found_over_https_naming_plain_http_downgrades() {
+    let downgraded = |named: &str, well_known: Option<&str>| {
+        Found::by_name(url(named), well_known.map(url)).downgraded
+    };
+
+    assert!(downgraded(
+        "https://example.org",
+        Some("http://matrix.example.org/")
+    ));
+    assert!(downgraded(
+        "https://example.org",
+        Some("http://127.0.0.1:8008/")
+    ));
+    assert!(!downgraded(
+        "https://example.org",
+        Some("https://matrix.example.org/")
+    ));
+    assert!(!downgraded("https://example.org", None));
+    assert!(!downgraded(
+        "http://example.org",
+        Some("http://matrix.example.org/")
+    ));
+}
+
+#[test]
+fn an_https_lookup_ending_at_plain_http_is_asked_about_even_on_this_machine() {
+    for homeserver in ["http://matrix.example.org/", "http://127.0.0.1:8008/"] {
+        assert_eq!(
+            insecure(true, &url(homeserver)),
+            Some(InsecureHomeserver::Downgraded),
+            "{homeserver}"
+        );
+    }
+}
+
+/// A homeserver with sliding sync and password logins.
+async fn homeserver() -> (String, Requests) {
+    scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        if line.contains("/.well-known/") {
+            return Route::with_status("404 Not Found", json!({}));
+        }
+        Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }))
+    })
+    .await
+}
+
+/// A server name over HTTPS on `host` whose `.well-known` file `well_known`
+/// answers for, and which is a homeserver itself.
+async fn named_over_https(
+    host: &str,
+    well_known: impl Fn() -> Route + Send + Sync + 'static,
+) -> String {
+    let (backend, _) = scripted_server(move |line, _, _| {
+        if line.contains("/.well-known/matrix/client") {
+            return well_known();
+        }
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }))
+    })
+    .await;
+    https_front(&backend, host).await
+}
+
+fn names(base_url: &str) -> Route {
+    Route::ok(json!({ "m.homeserver": { "base_url": base_url } }))
+}
+
+fn moved(status: &'static str, to: &str) -> Route {
+    Route::page(status, "").with_header("location", &format!("{to}/.well-known/matrix/client"))
+}
+
+const REDIRECTS: [&str; 5] = [
+    "301 Moved Permanently",
+    "302 Found",
+    "303 See Other",
+    "307 Temporary Redirect",
+    "308 Permanent Redirect",
+];
+
+#[tokio::test]
+async fn a_login_nobody_is_asked_about_refuses_an_https_lookup_ending_at_plain_http_unasked() {
+    let (junk, junk_reached) =
+        scripted_server(|_, _, _| Route::page("200 OK", "<html>not a homeserver</html>")).await;
+    for plain in ["http://127.0.0.1:1".to_owned(), junk] {
+        let base_url = plain.clone();
+        let named = named_over_https("localhost", move || names(&base_url)).await;
+
+        let refused = AuthFlow::discover(&named).await;
+
+        assert_eq!(
+            refused.err().map(|error| error.code),
+            Some(ErrorCode::InsecureDiscovery),
+            "{plain}"
+        );
+    }
+    assert_eq!(junk_reached.received(), 0, "{:?}", junk_reached.lines());
+}
+
+#[tokio::test]
+async fn the_login_page_asks_about_an_https_lookup_ending_at_plain_http() {
+    let (plain, _) = homeserver().await;
+    let base_url = plain.clone();
+    let named = named_over_https("localhost", move || names(&base_url)).await;
+
+    let probed = match probe_login_types(&named).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
+
+    assert_eq!(probed.homeserver_url, format!("{plain}/"));
+    assert_eq!(probed.insecure, Some(InsecureHomeserver::Downgraded));
+}
+
+#[tokio::test]
+async fn a_well_known_file_is_not_fetched_through_a_redirect_down_to_plain_http() {
+    for status in REDIRECTS {
+        let (plain, reached) = homeserver().await;
+        let (plain_well_known, _) = {
+            let base_url = plain.clone();
+            scripted_server(move |_, _, _| names(&base_url)).await
+        };
+        let target = plain_well_known.clone();
+        let named = named_over_https("localhost", move || moved(status, &target)).await;
+
+        let probed = match probe_login_types(&named).await {
+            Ok(probed) => probed,
+            Err(error) => panic!("{status}: {error:?}"),
+        };
+
+        assert_eq!(probed.homeserver_url, format!("{named}/"), "{status}");
+        assert_eq!(probed.insecure, None, "{status}");
+        assert_eq!(reached.received(), 0, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_well_known_file_moved_to_https_on_another_host_is_followed() {
+    for status in REDIRECTS {
+        let (real, _) = homeserver().await;
+        let real = https_front(&real, "127.0.0.1").await;
+        let base_url = real.clone();
+        let elsewhere = named_over_https("127.0.0.1", move || names(&base_url)).await;
+        let named = named_over_https("localhost", move || moved(status, &elsewhere)).await;
+
+        let probed = match probe_login_types(&named).await {
+            Ok(probed) => probed,
+            Err(error) => panic!("{status}: {error:?}"),
+        };
+
+        assert_eq!(probed.homeserver_url, format!("{real}/"), "{status}");
+        assert_eq!(probed.insecure, None, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_chain_of_redirects_going_down_to_plain_http_halfway_is_not_followed() {
+    let (plain, reached) = homeserver().await;
+    let (plain_well_known, plain_well_known_reached) = {
+        let base_url = plain.clone();
+        scripted_server(move |_, _, _| names(&base_url)).await
+    };
+    let second = named_over_https("127.0.0.1", move || moved("302 Found", &plain_well_known)).await;
+    let named =
+        named_over_https("localhost", move || moved("301 Moved Permanently", &second)).await;
+
+    let probed = match probe_login_types(&named).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
+
+    assert_eq!(probed.homeserver_url, format!("{named}/"));
+    assert_eq!(probed.insecure, None);
+    assert_eq!(plain_well_known_reached.received(), 0);
+    assert_eq!(reached.received(), 0);
+}
+
+#[tokio::test]
+async fn a_homeserver_on_this_machine_is_not_asked_about() {
+    let (homeserver, _) = scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }))
+    })
+    .await;
+
+    let probed = match probe_login_types(&homeserver).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
+
+    assert_eq!(probed.insecure, None);
+}
+
+/// Off this machine as far as the address tells: an IPv4-mapped loopback
+/// address is not taken for loopback.
+#[tokio::test]
+async fn a_homeserver_at_plain_http_elsewhere_is_asked_about() {
+    let (homeserver, _) = scripted_server(|line, _, _| {
+        if line.contains("/_matrix/client/versions") {
+            return versions_with_sliding_sync();
+        }
+        Route::ok(json!({ "flows": [{ "type": "m.login.password" }] }))
+    })
+    .await;
+    let elsewhere = homeserver.replace("127.0.0.1", "[::ffff:127.0.0.1]");
+
+    let probed = match probe_login_types(&elsewhere).await {
+        Ok(probed) => probed,
+        Err(error) => panic!("{error:?}"),
+    };
+
+    assert_eq!(probed.insecure, Some(InsecureHomeserver::Plaintext));
 }

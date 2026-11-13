@@ -20,6 +20,7 @@
   "errorInvalidServerAddress": "This doesn't look like a server address. Enter a name like example.org or a URL like https://matrix.example.org",
   "errorServerNotFound": "Could not find this server. Check the address and your network connection",
   "errorNotMatrixServer": "There is a server at this address, but it isn't a Matrix homeserver",
+  "errorInsecureDiscovery": "The server was looked up over HTTPS, but names a homeserver that doesn't use it",
   "errorSyncKeepsFailing": "The homeserver can be reached, but syncing with it keeps failing",
   "errorIncorrectPassword": "Incorrect password",
   "errorAccountExists": "This account is already signed in",
@@ -2175,6 +2176,29 @@
   "loginHidePassword": "Hide password",
   "loginFailed": "Login failed",
   "loginServerUnreachable": "Could not connect to this server",
+  "loginInsecureTitle": "Connection without encryption",
+  "loginInsecurePlaintext": "{homeserver} doesn't use HTTPS. Your password and everything else this app sends to the server travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.",
+  "@loginInsecurePlaintext": {
+    "description": "Asked before signing in to a homeserver at a plain HTTP address that is not on this device.",
+    "placeholders": {
+      "homeserver": {
+        "type": "String"
+      }
+    }
+  },
+  "loginInsecureDowngraded": "{server} was looked up over HTTPS, but it names {homeserver} as its homeserver, which doesn't use HTTPS. Your password and everything else this app sends to the server would travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.",
+  "@loginInsecureDowngraded": {
+    "description": "Asked before signing in when a server name found over HTTPS points to a homeserver at a plain HTTP address.",
+    "placeholders": {
+      "server": {
+        "type": "String"
+      },
+      "homeserver": {
+        "type": "String"
+      }
+    }
+  },
+  "loginInsecureContinue": "Continue without encryption",
   "loginIncorrectCredentials": "Incorrect username or password",
   "loginBrowserSuccessTitle": "Signed in",
   "loginBrowserSuccessMessage": "You can close this tab and return to Meteor.",

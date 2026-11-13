@@ -65,6 +65,9 @@ pub enum ErrorCode {
     ServerNotFound,
     /// A server answered at the address, but not as a Matrix homeserver.
     NotMatrixServer,
+    /// A server name looked up over HTTPS names a homeserver without it,
+    /// where nobody can be asked whether that will do.
+    InsecureDiscovery,
     /// The homeserver answers, yet its sync requests keep failing.
     SyncKeepsFailing,
     /// No handler answers to the command: it has not been ported to the new
@@ -79,7 +82,7 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 30] = [
+    pub(crate) const ALL: [Self; 31] = [
         Self::Network,
         Self::Timeout,
         Self::RateLimited,
@@ -107,6 +110,7 @@ impl ErrorCode {
         Self::InvalidServerAddress,
         Self::ServerNotFound,
         Self::NotMatrixServer,
+        Self::InsecureDiscovery,
         Self::SyncKeepsFailing,
         Self::NotPorted,
         Self::Unknown,
@@ -191,6 +195,7 @@ mod tests {
                 "invalidServerAddress",
                 "serverNotFound",
                 "notMatrixServer",
+                "insecureDiscovery",
                 "syncKeepsFailing",
                 "notPorted",
                 "unknown",
@@ -217,7 +222,8 @@ mod tests {
                 | ErrorCode::AddressInUse
                 | ErrorCode::InvalidServerAddress
                 | ErrorCode::ServerNotFound
-                | ErrorCode::NotMatrixServer => ErrorCode::Invalid,
+                | ErrorCode::NotMatrixServer
+                | ErrorCode::InsecureDiscovery => ErrorCode::Invalid,
                 ErrorCode::SyncKeepsFailing | ErrorCode::AccountInUse | ErrorCode::NotPorted => {
                     ErrorCode::Unknown
                 }

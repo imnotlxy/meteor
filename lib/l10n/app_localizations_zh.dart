@@ -73,6 +73,10 @@ class AppLocalizationsZh extends AppLocalizations {
       'There is a server at this address, but it isn\'t a Matrix homeserver';
 
   @override
+  String get errorInsecureDiscovery =>
+      'The server was looked up over HTTPS, but names a homeserver that doesn\'t use it';
+
+  @override
   String get errorSyncKeepsFailing =>
       'The homeserver can be reached, but syncing with it keeps failing';
 
@@ -3338,6 +3342,22 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get loginServerUnreachable => 'Could not connect to this server';
+
+  @override
+  String get loginInsecureTitle => 'Connection without encryption';
+
+  @override
+  String loginInsecurePlaintext(String homeserver) {
+    return '$homeserver doesn\'t use HTTPS. Your password and everything else this app sends to the server travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.';
+  }
+
+  @override
+  String loginInsecureDowngraded(String server, String homeserver) {
+    return '$server was looked up over HTTPS, but it names $homeserver as its homeserver, which doesn\'t use HTTPS. Your password and everything else this app sends to the server would travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.';
+  }
+
+  @override
+  String get loginInsecureContinue => 'Continue without encryption';
 
   @override
   String get loginIncorrectCredentials => 'Incorrect username or password';
@@ -7398,6 +7418,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get errorNotMatrixServer => '此地址上有服务器，但它不是 Matrix 主服务器';
 
   @override
+  String get errorInsecureDiscovery => '服务器是通过 HTTPS 找到的，但它指定的主服务器不使用 HTTPS';
+
+  @override
   String get errorSyncKeepsFailing => '可以连接到主服务器，但同步一直失败';
 
   @override
@@ -10518,6 +10541,22 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get loginServerUnreachable => '无法连接到此服务器';
+
+  @override
+  String get loginInsecureTitle => '连接未加密';
+
+  @override
+  String loginInsecurePlaintext(String homeserver) {
+    return '$homeserver 不使用 HTTPS。你的密码以及本应用发给服务器的其他内容都将以未加密方式传输，同一网络中的其他人可能读取或篡改它们。\n\n只有在信任此网络和服务器时才继续。';
+  }
+
+  @override
+  String loginInsecureDowngraded(String server, String homeserver) {
+    return '$server 是通过 HTTPS 找到的，但它指定的主服务器 $homeserver 不使用 HTTPS。你的密码以及本应用发给服务器的其他内容将以未加密方式传输，同一网络中的其他人可能读取或篡改它们。\n\n只有在信任此网络和服务器时才继续。';
+  }
+
+  @override
+  String get loginInsecureContinue => '不加密继续';
 
   @override
   String get loginIncorrectCredentials => '用户名或密码不正确';

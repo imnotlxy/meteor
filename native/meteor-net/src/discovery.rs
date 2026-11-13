@@ -4,9 +4,12 @@ use crate::{
     auth::{oauth, rendezvous::RendezvousSupport},
     error::NetError,
     retry::SendOptions,
-    transport::Net,
+    transport::{Net, is_downgrade},
 };
-use meteor_dto::{ErrorCode, HubError, HubResult, ProbeLoginTypesResponse, SsoIdentityProvider};
+use meteor_dto::{
+    ErrorCode, HubError, HubResult, InsecureHomeserver, ProbeLoginTypesResponse,
+    SsoIdentityProvider,
+};
 use ruma::{
     ServerName,
     api::client::{
@@ -22,31 +25,92 @@ const CONTEXT: &str = "Failed to discover server";
 #[derive(Clone, Debug)]
 pub struct ServerDiscovery {
     pub net: Net,
+    /// The server name was looked up over HTTPS, and its `.well-known` file
+    /// named a homeserver without it.
+    pub downgraded: bool,
 }
 
 impl ServerDiscovery {
-    /// A server name goes through its `.well-known` file and falls back to
-    /// the name itself; anything else has to be a URL. What answers then has
-    /// to be a homeserver, and when it isn't, what it said tells why.
+    /// [`Found::at`] what the user entered, which has to be a homeserver.
     pub async fn run(input: &str) -> HubResult<Self> {
-        let homeserver = homeserver_for(input).await?;
-        let net = Net::anonymous(homeserver).map_err(|error| error.to_hub(CONTEXT))?;
+        Self::checked(input, Found::at(input).await?).await
+    }
+
+    /// What answers at `found` has to be a homeserver, and when it isn't,
+    /// what it said tells why.
+    pub(crate) async fn checked(input: &str, found: Found) -> HubResult<Self> {
+        let net = Net::anonymous(found.homeserver).map_err(|error| error.to_hub(CONTEXT))?;
         if let Err(error) = net.supported_versions().await {
             return Err(no_homeserver_at(input, &error).await);
         }
-        Ok(Self { net })
+        Ok(Self {
+            net,
+            downgraded: found.downgraded,
+        })
+    }
+
+    /// Why the user is to be asked before anything secret goes to the
+    /// homeserver: plain HTTP is fine only where it never leaves the machine,
+    /// and an HTTPS lookup never hands over to it unasked, not even there.
+    pub fn insecure(&self) -> Option<InsecureHomeserver> {
+        insecure(self.downgraded, self.net.homeserver())
     }
 }
 
-async fn homeserver_for(input: &str) -> HubResult<Url> {
+fn insecure(downgraded: bool, homeserver: &Url) -> Option<InsecureHomeserver> {
+    if downgraded {
+        Some(InsecureHomeserver::Downgraded)
+    } else if !Net::is_secure_address(homeserver) {
+        Some(InsecureHomeserver::Plaintext)
+    } else {
+        None
+    }
+}
+
+/// Where a homeserver is said to be, before anything is asked of it.
+pub(crate) struct Found {
+    pub(crate) homeserver: Url,
+    /// See [`ServerDiscovery::downgraded`].
+    pub(crate) downgraded: bool,
+}
+
+impl Found {
+    /// A server name goes through its `.well-known` file and falls back to
+    /// the name itself; anything else has to be a URL.
+    pub(crate) async fn at(input: &str) -> HubResult<Self> {
+        homeserver_for(input).await
+    }
+}
+
+async fn homeserver_for(input: &str) -> HubResult<Found> {
     let Some((name, scheme)) = server_name_in(input) else {
-        return homeserver_url_in(input).ok_or_else(|| {
+        let homeserver = homeserver_url_in(input).ok_or_else(|| {
             NetError::InvalidServerAddress.hub_with_code(CONTEXT, ErrorCode::InvalidServerAddress)
+        })?;
+        return Ok(Found {
+            homeserver,
+            downgraded: false,
         });
     };
     let named = Url::parse(&format!("{scheme}://{name}"))
         .map_err(|_| NetError::InvalidServerAddress.to_hub(CONTEXT))?;
-    Ok(well_known_homeserver(&named).await.unwrap_or(named))
+    let well_known = well_known_homeserver(&named).await;
+    Ok(Found::by_name(named, well_known))
+}
+
+impl Found {
+    fn by_name(named: Url, well_known: Option<Url>) -> Self {
+        match well_known {
+            Some(homeserver) => Self {
+                downgraded: is_downgrade(&named, &homeserver),
+                homeserver,
+            },
+            None => Self {
+                homeserver: named,
+                downgraded: false,
+            },
+        }
+    }
 }
 
 /// Takes `https://` and a trailing slash for the input they usually are:
@@ -106,7 +170,9 @@ async fn host_resolves(input: &str) -> bool {
 
 /// How the server at what the user entered can be signed in to.
 pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLoginTypesResponse> {
-    let flow = crate::AuthFlow::discover(server_name_or_url).await?;
+    let discovery = ServerDiscovery::run(server_name_or_url).await?;
+    let insecure = discovery.insecure();
+    let flow = crate::AuthFlow::found(discovery);
     flow.ensure_sliding_sync_supported().await?;
     let net = flow.net();
     let homeserver_url = net.homeserver().to_string();
@@ -143,6 +209,7 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
                 supports_qr_login,
                 qr_login_can_show,
                 supports_registration,
+                insecure,
             });
         }
         Err(error) => return Err(error.to_hub("Failed to get login types")),
@@ -183,6 +250,7 @@ pub async fn probe_login_types(server_name_or_url: &str) -> HubResult<ProbeLogin
         supports_qr_login,
         qr_login_can_show,
         supports_registration,
+        insecure,
     })
 }
 

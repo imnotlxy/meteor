@@ -9,6 +9,7 @@ mod scratch_tests;
 mod server;
 #[cfg(test)]
 mod server_tests;
+mod tls;
 
 pub use device_grant::{FakeDeviceGrant, USER_CODE};
 pub use rendezvous::FakeRendezvous;
@@ -17,3 +18,6 @@ pub use server::{
     Asked, HeldAnswers, LateRequests, Requests, Route, headed_server, plain_http_server,
     read_request, scripted_server,
 };
+pub use tls::https_front;
+#[cfg(test)]
+pub(crate) use tls::test_root;

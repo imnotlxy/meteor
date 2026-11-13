@@ -124,7 +124,8 @@ impl From<ErrorCode> for TransferFailure {
             | ErrorCode::AddressInUse
             | ErrorCode::InvalidServerAddress
             | ErrorCode::ServerNotFound
-            | ErrorCode::NotMatrixServer => Self::Invalid,
+            | ErrorCode::NotMatrixServer
+            | ErrorCode::InsecureDiscovery => Self::Invalid,
             ErrorCode::SyncKeepsFailing
             | ErrorCode::AccountInUse
             | ErrorCode::NotPorted

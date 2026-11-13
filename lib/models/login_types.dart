@@ -25,6 +25,10 @@ class LoginTypes {
   /// a user who has no account there yet.
   final bool supportsRegistration;
 
+  /// Set when signing in would go without HTTPS, which the user is asked
+  /// about first.
+  final InsecureHomeserver? insecure;
+
   const LoginTypes({
     required this.homeserverUrl,
     required this.supportsPassword,
@@ -35,6 +39,7 @@ class LoginTypes {
     this.supportsQrLogin = false,
     this.qrLoginCanShow = false,
     required this.supportsRegistration,
+    this.insecure,
   });
 
   factory LoginTypes.fromJson(JsonMap json) {
@@ -51,8 +56,22 @@ class LoginTypes {
       supportsQrLogin: json.boolean('supportsQrLogin'),
       qrLoginCanShow: json.boolean('qrLoginCanShow'),
       supportsRegistration: json.boolean('supportsRegistration'),
+      insecure: enumFromJsonOrNull(
+        InsecureHomeserver.values,
+        json.stringOrNull('insecure'),
+      ),
     );
   }
+}
+
+/// Why signing in to a homeserver would go without HTTPS.
+enum InsecureHomeserver {
+  /// The homeserver is at a plain HTTP address off this device.
+  plaintext,
+
+  /// The server name was looked up over HTTPS, and it names a homeserver
+  /// without it.
+  downgraded,
 }
 
 class SsoIdentityProvider {

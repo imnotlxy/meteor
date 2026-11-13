@@ -2734,6 +2734,7 @@ enum HubErrorCode {
   invalidServerAddress,
   serverNotFound,
   notMatrixServer,
+  insecureDiscovery,
   syncKeepsFailing,
   unknown;
 

@@ -327,6 +327,7 @@ class MediaByteCache {
     HubErrorCode.invalidServerAddress ||
     HubErrorCode.serverNotFound ||
     HubErrorCode.notMatrixServer ||
+    HubErrorCode.insecureDiscovery ||
     HubErrorCode.syncKeepsFailing ||
     HubErrorCode.sessionEnded ||
     HubErrorCode.notFound ||

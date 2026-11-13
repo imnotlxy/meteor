@@ -68,6 +68,20 @@ pub struct ProbeLoginTypesResponse {
     /// Whether the OAuth 2.0 login can start at the server's registration,
     /// for a user who has no account there yet.
     pub supports_registration: bool,
+    /// Set when the login would go without HTTPS, which the user decides on
+    /// before signing in.
+    pub insecure: Option<InsecureHomeserver>,
+}
+
+/// Why signing in to a homeserver would go without HTTPS.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub enum InsecureHomeserver {
+    /// The homeserver is at a plain HTTP address off this machine.
+    Plaintext,
+    /// The server name was looked up over HTTPS, and its `.well-known` file
+    /// names a homeserver without it.
+    Downgraded,
 }
 
 #[derive(Serialize)]

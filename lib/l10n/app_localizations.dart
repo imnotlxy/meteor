@@ -219,6 +219,12 @@ abstract class AppLocalizations {
   /// **'There is a server at this address, but it isn\'t a Matrix homeserver'**
   String get errorNotMatrixServer;
 
+  /// No description provided for @errorInsecureDiscovery.
+  ///
+  /// In en, this message translates to:
+  /// **'The server was looked up over HTTPS, but names a homeserver that doesn\'t use it'**
+  String get errorInsecureDiscovery;
+
   /// No description provided for @errorSyncKeepsFailing.
   ///
   /// In en, this message translates to:
@@ -5474,6 +5480,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not connect to this server'**
   String get loginServerUnreachable;
+
+  /// No description provided for @loginInsecureTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection without encryption'**
+  String get loginInsecureTitle;
+
+  /// Asked before signing in to a homeserver at a plain HTTP address that is not on this device.
+  ///
+  /// In en, this message translates to:
+  /// **'{homeserver} doesn\'t use HTTPS. Your password and everything else this app sends to the server travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.'**
+  String loginInsecurePlaintext(String homeserver);
+
+  /// Asked before signing in when a server name found over HTTPS points to a homeserver at a plain HTTP address.
+  ///
+  /// In en, this message translates to:
+  /// **'{server} was looked up over HTTPS, but it names {homeserver} as its homeserver, which doesn\'t use HTTPS. Your password and everything else this app sends to the server would travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.'**
+  String loginInsecureDowngraded(String server, String homeserver);
+
+  /// No description provided for @loginInsecureContinue.
+  ///
+  /// In en, this message translates to:
+  /// **'Continue without encryption'**
+  String get loginInsecureContinue;
 
   /// No description provided for @loginIncorrectCredentials.
   ///

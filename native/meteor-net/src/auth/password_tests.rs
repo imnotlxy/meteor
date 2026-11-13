@@ -1,7 +1,7 @@
 //! Password logins hold no refresh token: they don't ask for one and refuse a
 //! server that hands one out anyway.
 
-use super::{AuthFlow, LoggedIn, platform_name, validate_login_username};
+use super::{AuthFlow, LoggedIn, platform_name, session_homeserver, validate_login_username};
 use crate::{
     error::{NetError, RefreshError},
     file_lock::FileRefreshLock,
@@ -108,6 +108,72 @@ async fn the_homeserver_a_login_names_is_the_one_kept() {
     assert_eq!(
         login.map(|login| login.homeserver_url).ok().as_deref(),
         Some("https://real.example.org/")
+    );
+}
+
+#[test]
+fn a_login_over_https_keeps_it_whatever_the_server_names() {
+    let at = |address: &str| match url::Url::parse(address) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    };
+    let kept = |signed_in_at: &str, named: &str| {
+        session_homeserver(&at(signed_in_at), Some(at(named))).to_string()
+    };
+
+    assert_eq!(
+        kept("https://example.org/", "https://matrix.example.org/"),
+        "https://matrix.example.org/"
+    );
+    assert_eq!(
+        kept("https://example.org/", "http://matrix.example.org/"),
+        "https://example.org/"
+    );
+    assert_eq!(
+        kept("https://example.org/", "http://127.0.0.1:8008/"),
+        "https://example.org/"
+    );
+    assert_eq!(
+        kept("http://127.0.0.1:8008/", "http://localhost:8008/"),
+        "http://127.0.0.1:8008/"
+    );
+    assert_eq!(
+        kept("http://127.0.0.1:8008/", "https://matrix.example.org/"),
+        "https://matrix.example.org/"
+    );
+}
+
+/// The login answers on this machine, where nobody is asked about plain
+/// HTTP, and names a homeserver elsewhere without HTTPS.
+#[tokio::test]
+async fn a_login_on_this_machine_keeps_its_session_there_when_named_plain_http_elsewhere() {
+    let mut answer = successful_login();
+    answer["well_known"] = json!({ "m.homeserver": { "base_url": "http://remote.example/" } });
+    let (homeserver, _) = login_server(Route::ok(answer)).await;
+    let login = match logged_in(&homeserver, "me", "password").await {
+        Ok(login) => login,
+        Err(error) => panic!("{error:?}"),
+    };
+    let dir = scratch_dir("plain-well-known");
+    let store = SessionStore::at(dir.to_path_buf());
+    let saved = store.save(&login.homeserver_url, login.session.clone());
+    assert!(saved.is_ok(), "{saved:?}");
+    let Some(stored) = store.read() else {
+        panic!("the session was not stored");
+    };
+
+    let restored = Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        Arc::new(FileRefreshLock::at(&dir)),
+        crate::AccountTasks::new(),
+    );
+
+    assert_eq!(login.homeserver_url, format!("{homeserver}/"));
+    assert_eq!(
+        restored.map(|net| net.homeserver().to_string()).ok(),
+        Some(format!("{homeserver}/"))
     );
 }
 

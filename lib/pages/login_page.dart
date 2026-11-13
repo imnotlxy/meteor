@@ -294,6 +294,17 @@ class _ServerInputStepState extends State<_ServerInputStep> {
       _isProbing = false;
       _errorMessage = null;
     });
+    if (loginTypes.insecure case final insecure?) {
+      final goesOn = await showDialog<bool>(
+        context: context,
+        builder: (_) => _InsecureHomeserverDialog(
+          server: server,
+          homeserverUrl: loginTypes.homeserverUrl,
+          insecure: insecure,
+        ),
+      );
+      if (goesOn != true || !mounted) return;
+    }
     unawaited(AppSettingsScope.maybeRead(context)?.setLastLoginServer(server));
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -302,6 +313,51 @@ class _ServerInputStepState extends State<_ServerInputStep> {
           signInAgainAs: widget.signInAgainTo?.userId,
         ),
       ),
+    );
+  }
+}
+
+/// Asks before signing in to a homeserver without HTTPS: fine on a network
+/// the user trusts, as with a server at home, but nowhere else.
+class _InsecureHomeserverDialog extends StatelessWidget {
+  const _InsecureHomeserverDialog({
+    required this.server,
+    required this.homeserverUrl,
+    required this.insecure,
+  });
+
+  final String server;
+  final String homeserverUrl;
+  final InsecureHomeserver insecure;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final colorScheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      icon: Icon(Icons.no_encryption_outlined, color: colorScheme.error),
+      title: Text(l10n.loginInsecureTitle),
+      constraints: const BoxConstraints(maxWidth: 480),
+      content: Text(switch (insecure) {
+        InsecureHomeserver.plaintext => l10n.loginInsecurePlaintext(
+          homeserverUrl,
+        ),
+        InsecureHomeserver.downgraded => l10n.loginInsecureDowngraded(
+          server,
+          homeserverUrl,
+        ),
+      }),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: Text(l10n.cancel),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(foregroundColor: colorScheme.error),
+          onPressed: () => Navigator.of(context).pop(true),
+          child: Text(l10n.loginInsecureContinue),
+        ),
+      ],
     );
   }
 }

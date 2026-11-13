@@ -117,7 +117,7 @@ struct Inner {
 impl Net {
     /// For what comes before a session: discovery and logins.
     pub fn anonymous(homeserver: Url) -> Result<Self, NetError> {
-        Self::build(homeserver, None, redirect::Policy::default())
+        Self::build(homeserver, None, never_downgraded())
     }
 
     /// For a server that is handed a secret, or names one that is: it follows
@@ -165,11 +165,7 @@ impl Net {
         let homeserver =
             Url::parse(&stored.homeserver_url).map_err(|_| NetError::InvalidServerAddress)?;
         let session = ActiveSession::new(stored, store, role, lock, tasks);
-        Self::build(
-            homeserver,
-            Some(Arc::new(session)),
-            redirect::Policy::default(),
-        )
+        Self::build(homeserver, Some(Arc::new(session)), never_downgraded())
     }
 
     fn build(
@@ -406,8 +402,11 @@ impl Net {
                 .await
                 .map_err(TransportError::from)
                 .map_err(NetError::Transport)?;
-            if answers(&response.status()) {
+            let status = response.status();
+            if answers(&status) {
                 Ok(response)
+            } else if stopped_redirect(status) {
+                Err(NetError::Redirected { status })
             } else {
                 Err(failure_of_answer(response).await)
             }
@@ -569,6 +568,11 @@ impl Net {
             Method::GET | Method::HEAD => self.inner.http.execute(request).await?,
             _ => self.execute_undirected(request).await?,
         };
+        if stopped_redirect(response.status()) {
+            return Err(NetError::Redirected {
+                status: response.status(),
+            });
+        }
         self.inner.answers.send_modify(|count| *count += 1);
         if response.status().is_success() {
             self.inner.successes.send_modify(|count| *count += 1);
@@ -761,8 +765,42 @@ const MAX_CONFINED_REDIRECTS: usize = 10;
 /// Whether a confined [`Net`] named by `named` follows a redirect from `from`
 /// to `target`.
 fn follows_confined(named: &Url, from: &Url, target: &Url) -> bool {
-    let downgrades = from.scheme() == "https" && target.scheme() != "https";
-    target.host() == named.host() && !downgrades && Net::is_secure_address(target)
+    target.host() == named.host() && !is_downgrade(from, target) && Net::is_secure_address(target)
+}
+
+/// Redirects go anywhere but from HTTPS down to plain HTTP, where whoever is
+/// on the way could read and change what HTTPS kept from them: an answer that
+/// decides where secrets go next, such as a `.well-known` file or the OAuth
+/// metadata, or media. The redirect then ends the request, see
+/// [`stopped_redirect`].
+fn never_downgraded() -> redirect::Policy {
+    redirect::Policy::custom(|attempt| {
+        if follows_never_downgraded(attempt.previous(), attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
+
+/// A redirect a client did not follow, which is all a final answer with such
+/// a status can be where it is no answer of the endpoint.
+fn stopped_redirect(status: StatusCode) -> bool {
+    status.is_redirection()
+}
+
+/// Whether a client of [`never_downgraded`] that went through `previous`
+/// follows a redirect to `target`.
+fn follows_never_downgraded(previous: &[Url], target: &Url) -> bool {
+    previous.len() <= MAX_CONFINED_REDIRECTS
+        && previous
+            .last()
+            .is_some_and(|from| !is_downgrade(from, target))
+}
+
+/// Going from `from` to `to` gives up HTTPS, even to this machine.
+pub(crate) fn is_downgrade(from: &Url, to: &Url) -> bool {
+    from.scheme() == "https" && to.scheme() != "https"
 }
 
 fn http_client(redirects: redirect::Policy) -> Result<reqwest::Client, NetError> {
@@ -774,9 +812,16 @@ fn http_client(redirects: redirect::Policy) -> Result<reqwest::Client, NetError>
     Ok(with_platform_tls(builder)?.build()?)
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", test)))]
 fn with_platform_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, NetError> {
     Ok(builder)
+}
+
+/// This crate's own tests trust their test CA, and nothing else.
+#[cfg(all(test, not(target_os = "android")))]
+fn with_platform_tls(builder: reqwest::ClientBuilder) -> Result<reqwest::ClientBuilder, NetError> {
+    let root = reqwest::Certificate::from_der(&crate::testing::test_root())?;
+    Ok(builder.tls_certs_only([root]))
 }
 
 #[cfg(target_os = "android")]

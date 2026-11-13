@@ -16,7 +16,7 @@ pub use browser::{
 pub use oauth::{OAuthIntent, account_management_url, device_delete_url};
 
 use crate::{
-    discovery::ServerDiscovery,
+    discovery::{Found, ServerDiscovery},
     error::NetError,
     retry::SendOptions,
     session::{SessionMeta, SessionTokens, StoredAuthSession, UserSession},
@@ -161,10 +161,27 @@ impl AuthFlow {
         Ok(Self { net })
     }
 
-    /// At what the user entered, which may be a server name.
+    /// At what the user entered, which may be a server name. Nobody is
+    /// there to ask whether an HTTPS lookup may end at plain HTTP, so it may
+    /// not: the login page asks before it, see [`crate::probe_login_types`].
+    /// Refuses before a single request goes to the plain HTTP homeserver.
     pub async fn discover(server_name_or_url: &str) -> HubResult<Self> {
-        let net = ServerDiscovery::run(server_name_or_url).await?.net;
-        Ok(Self { net })
+        let found = Found::at(server_name_or_url).await?;
+        if found.downgraded {
+            return Err(HubError::new(
+                ErrorCode::InsecureDiscovery,
+                format!(
+                    "{server_name_or_url} was looked up over HTTPS but names {} without it",
+                    found.homeserver
+                ),
+            ));
+        }
+        let discovery = ServerDiscovery::checked(server_name_or_url, found).await?;
+        Ok(Self::found(discovery))
+    }
+
+    pub(crate) fn found(discovery: ServerDiscovery) -> Self {
+        Self { net: discovery.net }
     }
 
     pub fn net(&self) -> &Net {
@@ -248,11 +265,11 @@ impl AuthFlow {
     }
 
     fn logged_in(&self, response: login::v3::Response) -> LoggedIn {
-        let homeserver = response
+        let named = response
             .well_known
             .as_ref()
-            .and_then(|well_known| Url::parse(&well_known.homeserver.base_url).ok())
-            .unwrap_or_else(|| self.net.homeserver().clone());
+            .and_then(|well_known| Url::parse(&well_known.homeserver.base_url).ok());
+        let homeserver = session_homeserver(self.net.homeserver(), named);
         LoggedIn {
             homeserver_url: homeserver.to_string(),
             session: StoredAuthSession::Matrix(UserSession {
@@ -267,6 +284,15 @@ impl AuthFlow {
             }),
         }
     }
+}
+
+/// The homeserver may name another address for the session, but only one
+/// with HTTPS: plain HTTP is for the user to decide on before signing in,
+/// and nobody is asked here, not even after a login on this machine.
+fn session_homeserver(signed_in_at: &Url, named: Option<Url>) -> Url {
+    named
+        .filter(|named| named.scheme() == "https")
+        .unwrap_or_else(|| signed_in_at.clone())
 }
 
 async fn logout(net: &Net, access_token: &str) -> Result<(), NetError> {

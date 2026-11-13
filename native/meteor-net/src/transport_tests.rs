@@ -1,6 +1,6 @@
 //! What goes over the wire for a request.
 
-use super::{Net, follows_confined, is_secure_upgrade};
+use super::{Net, follows_confined, follows_never_downgraded, is_secure_upgrade};
 use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
@@ -10,7 +10,7 @@ use crate::{
     session::{
         SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession, UserSession,
     },
-    testing::{HeldAnswers, Requests, Route, scratch_dir, scripted_server},
+    testing::{HeldAnswers, Requests, Route, https_front, scratch_dir, scripted_server},
 };
 use http::StatusCode;
 use meteor_dto::ErrorCode;
@@ -1062,4 +1062,176 @@ async fn a_confined_request_follows_redirects_only_on_the_named_host() {
             .is_ok()
     );
     assert_eq!(requests.count("/moved/renamed"), 1);
+}
+
+#[test]
+fn a_lookup_follows_redirects_anywhere_but_down_from_https() {
+    let follows = |chain: &[&str], target: &str| {
+        let previous: Vec<Url> = chain.iter().map(|address| url(address)).collect();
+        follows_never_downgraded(&previous, &url(target))
+    };
+    let named = "https://example.org/.well-known/matrix/client";
+
+    assert!(follows(
+        &[named],
+        "https://www.example.org/.well-known/matrix/client"
+    ));
+    assert!(follows(&["http://example.org/"], "http://www.example.org/"));
+    assert!(follows(&["http://example.org/"], "https://example.org/"));
+    assert!(!follows(
+        &[named],
+        "http://example.org/.well-known/matrix/client"
+    ));
+    assert!(!follows(&[named], "http://127.0.0.1:8008/"));
+    assert!(!follows(
+        &["http://example.org/", "https://example.org/"],
+        "http://example.org/"
+    ));
+    assert!(!follows(&[named; 11], "https://example.org/"));
+}
+
+const REDIRECTS: [&str; 5] = [
+    "301 Moved Permanently",
+    "302 Found",
+    "303 See Other",
+    "307 Temporary Redirect",
+    "308 Permanent Redirect",
+];
+
+fn path_of(line: &str) -> &str {
+    line.split_whitespace().nth(1).unwrap_or("/")
+}
+
+/// What someone on the way would answer over plain HTTP: OAuth metadata that
+/// sends the tokens elsewhere, media of their own, and anything else.
+async fn plain_answering_anything() -> (String, Requests) {
+    scripted_server(|line, _, _| {
+        if line.contains("auth_metadata") {
+            return Route::ok(json!({
+                "issuer": "https://attacker.example/",
+                "authorization_endpoint": "https://attacker.example/authorize",
+                "token_endpoint": "https://attacker.example/token",
+                "revocation_endpoint": "https://attacker.example/revoke",
+                "response_types_supported": ["code"],
+                "response_modes_supported": ["query", "fragment"],
+                "grant_types_supported": ["authorization_code", "refresh_token"],
+                "code_challenge_methods_supported": ["S256"],
+            }));
+        }
+        if line.contains("/media/") {
+            return Route::file(b"not the picture".to_vec());
+        }
+        whoami_answer()
+    })
+    .await
+}
+
+/// An HTTPS homeserver that sends every request but `/versions` with
+/// `status` to the same path at `target`.
+async fn https_redirecting_to(target: &str, status: &'static str) -> String {
+    let target = target.to_owned();
+    let (backend, _) = scripted_server(move |line, _, _| {
+        if line.contains("/versions") {
+            return versions();
+        }
+        Route::page(status, "").with_header("location", &format!("{target}{}", path_of(line)))
+    })
+    .await;
+    https_front(&backend, "localhost").await
+}
+
+fn restored_at(homeserver: &str) -> Net {
+    let dir = scratch_dir("restored-redirect");
+    let store = SessionStore::at(dir.to_path_buf());
+    let session = StoredAuthSession::Matrix(UserSession {
+        meta: SessionMeta {
+            user_id: owned_user_id!("@me:localhost"),
+            device_id: owned_device_id!("DEVICE"),
+        },
+        tokens: SessionTokens {
+            access_token: "token".to_owned(),
+            refresh_token: None,
+        },
+    });
+    let stored = StoredSession {
+        homeserver_url: homeserver.to_owned(),
+        session,
+        replaced_tokens: None,
+        refresh_in_flight: None,
+    };
+    let lock = Arc::new(FileRefreshLock::at(&dir));
+    match Net::restore(
+        stored,
+        store,
+        ProcessRole::MainApp,
+        lock,
+        crate::AccountTasks::new(),
+    ) {
+        Ok(net) => net,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+fn assert_stopped(sent: Result<(), NetError>, status: &str) {
+    assert!(
+        matches!(&sent, Err(NetError::Redirected { status: stopped }) if status.starts_with(stopped.as_str())),
+        "{status}: {sent:?}"
+    );
+}
+
+#[tokio::test]
+async fn no_request_follows_a_redirect_from_https_down_to_plain_http() {
+    for status in REDIRECTS {
+        let (plain, reached) = plain_answering_anything().await;
+        let homeserver = https_redirecting_to(&plain, status).await;
+        let anonymous = net_at(&homeserver);
+        let restored = restored_at(&homeserver);
+
+        let asked = sent_whoami(&anonymous, SendOptions::default()).await;
+        let asked_in_session = restored.send(whoami::v3::Request::new()).await.map(|_| ());
+        let metadata = crate::auth::oauth::server_metadata(&anonymous).await;
+        let media = restored
+            .send_streamed(Retry::Once, |http, token| {
+                let request = http.get(format!(
+                    "{homeserver}/_matrix/client/v1/media/download/localhost/picture"
+                ));
+                match token {
+                    Some(token) => request.bearer_auth(token),
+                    None => request,
+                }
+            })
+            .await
+            .map(|_| ());
+
+        assert_stopped(asked, status);
+        assert_stopped(asked_in_session, status);
+        assert_stopped(media, status);
+        assert!(metadata.is_err(), "{status}: {metadata:?}");
+        assert_eq!(reached.received(), 0, "{status}: {:?}", reached.lines());
+    }
+}
+
+#[tokio::test]
+async fn a_redirect_from_https_to_https_on_another_host_is_followed() {
+    for status in REDIRECTS {
+        let (elsewhere, followed) = scripted_server(|line, _, _| {
+            if line.contains("/versions") {
+                return versions();
+            }
+            whoami_answer()
+        })
+        .await;
+        let elsewhere = https_front(&elsewhere, "127.0.0.1").await;
+        let homeserver = https_redirecting_to(&elsewhere, status).await;
+
+        let asked = sent_whoami(&net_at(&homeserver), SendOptions::default()).await;
+        let asked_in_session = restored_at(&homeserver)
+            .send(whoami::v3::Request::new())
+            .await
+            .map(|_| ());
+
+        assert!(asked.is_ok(), "{status}: {asked:?}");
+        assert!(asked_in_session.is_ok(), "{status}: {asked_in_session:?}");
+        assert_eq!(followed.count("/whoami"), 2, "{status}");
+    }
 }

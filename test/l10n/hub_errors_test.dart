@@ -148,6 +148,13 @@ void main() {
     }
   });
 
+  test('a lookup that would give up HTTPS unasked says so', () {
+    expect(
+      describeHubErrorCode(english, HubErrorCode.insecureDiscovery),
+      english.errorInsecureDiscovery,
+    );
+  });
+
   test('sync names what it lacks, unlike a generic unsupported feature', () {
     expect(
       describeSyncError(chinese, HubErrorCode.unsupported),

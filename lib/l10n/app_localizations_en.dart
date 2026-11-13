@@ -73,6 +73,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'There is a server at this address, but it isn\'t a Matrix homeserver';
 
   @override
+  String get errorInsecureDiscovery =>
+      'The server was looked up over HTTPS, but names a homeserver that doesn\'t use it';
+
+  @override
   String get errorSyncKeepsFailing =>
       'The homeserver can be reached, but syncing with it keeps failing';
 
@@ -3338,6 +3342,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get loginServerUnreachable => 'Could not connect to this server';
+
+  @override
+  String get loginInsecureTitle => 'Connection without encryption';
+
+  @override
+  String loginInsecurePlaintext(String homeserver) {
+    return '$homeserver doesn\'t use HTTPS. Your password and everything else this app sends to the server travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.';
+  }
+
+  @override
+  String loginInsecureDowngraded(String server, String homeserver) {
+    return '$server was looked up over HTTPS, but it names $homeserver as its homeserver, which doesn\'t use HTTPS. Your password and everything else this app sends to the server would travel unencrypted, and others on the network could read or change them.\n\nOnly continue if you trust this network and the server.';
+  }
+
+  @override
+  String get loginInsecureContinue => 'Continue without encryption';
 
   @override
   String get loginIncorrectCredentials => 'Incorrect username or password';

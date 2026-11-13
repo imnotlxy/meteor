@@ -8,9 +8,10 @@ workspace = true
 
 [features]
 # The scripted homeserver and scratch directories other crates' tests build on.
-testing = ["dep:tempfile"]
+testing = ["dep:tempfile", "dep:tokio-rustls"]
 
 [dependencies]
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }
 http = "1.5.0"
 httpdate = "1.0.3"
 meteor-dto = { path = "../meteor-dto" }
