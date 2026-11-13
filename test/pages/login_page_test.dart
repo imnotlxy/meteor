@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -38,6 +40,11 @@ Widget _signInAgainApp(AppSettingsController settings) => AppSettingsScope(
 );
 
 Finder _field(String label) => find.widgetWithText(TextFormField, label);
+
+EditableText _editable(WidgetTester tester, String label) =>
+    tester.widget<EditableText>(
+      find.descendant(of: _field(label), matching: find.byType(EditableText)),
+    );
 
 Future<void> _submit(WidgetTester tester) async {
   await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -270,5 +277,93 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('a server check that fails over several frames leaves the '
+      'cursor where it was in the server field', (tester) async {
+    native.responses['probe_login_types'] = const NativeCommandResult(
+      ok: false,
+      error: 'no such server',
+      errorCode: 'serverNotFound',
+      json: null,
+      bytes: null,
+    );
+    final probing = native.gates['probe_login_types'] = Completer<void>();
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(_app(settings));
+    await tester.enterText(_field('Server Name or URL'), 'exmaple.org');
+    final server = _editable(tester, 'Server Name or URL').controller;
+    server.selection = const TextSelection.collapsed(offset: 3);
+    await tester.pump();
+
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(native.commandNames, ['probe_login_types']);
+    expect(_editable(tester, 'Server Name or URL').readOnly, isTrue);
+    expect(_editable(tester, 'Server Name or URL').focusNode.hasFocus, isTrue);
+
+    probing.complete();
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Could not find this server. Check the address and your network '
+        'connection',
+      ),
+      findsOneWidget,
+    );
+    final field = _editable(tester, 'Server Name or URL');
+    expect(field.readOnly, isFalse);
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(server.text, 'exmaple.org');
+    expect(server.selection, const TextSelection.collapsed(offset: 3));
+  });
+
+  testWidgets('a password login that fails over several frames leaves the '
+      'cursor where it was in the password field', (tester) async {
+    native.responses['login'] = const NativeCommandResult(
+      ok: false,
+      error: 'wrong password',
+      errorCode: 'incorrectPassword',
+      json: null,
+      bytes: null,
+    );
+    final settings = createTestSettings();
+    addTearDown(settings.dispose);
+    await tester.pumpWidget(_app(settings));
+    await tester.enterText(_field('Server Name or URL'), 'example.org');
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await settings.pendingSave;
+    });
+    await tester.pumpAndSettle();
+
+    await tester.enterText(_field('Username'), 'alice');
+    await tester.enterText(_field('Password'), 'hunter2');
+    final password = _editable(tester, 'Password').controller;
+    password.selection = const TextSelection.collapsed(offset: 4);
+    await tester.pump();
+    final signingIn = native.gates['login'] = Completer<void>();
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(native.commandNames.last, 'login');
+    expect(_editable(tester, 'Username').readOnly, isTrue);
+    expect(_editable(tester, 'Password').readOnly, isTrue);
+    expect(_editable(tester, 'Password').focusNode.hasFocus, isTrue);
+
+    signingIn.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Incorrect username or password'), findsOneWidget);
+    final field = _editable(tester, 'Password');
+    expect(field.readOnly, isFalse);
+    expect(field.focusNode.hasFocus, isTrue);
+    expect(password.text, 'hunter2');
+    expect(password.selection, const TextSelection.collapsed(offset: 4));
   });
 }

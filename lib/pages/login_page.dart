@@ -215,7 +215,10 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                 autofillHints: const [AutofillHints.url],
                 // An account lives on its server, so another one could never
                 // bring it back.
-                enabled: !_isProbing && signInAgainTo == null,
+                enabled: signInAgainTo == null,
+                // Not disabled while probing: that takes the focus away, and a
+                // rejected server is corrected right where it was typed.
+                readOnly: _isProbing,
                 autovalidateMode: AutovalidateMode.onUserInteraction,
                 validator: (value) {
                   if (value == null || value.trim().isEmpty) {
@@ -627,7 +630,9 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
             ),
             textInputAction: TextInputAction.next,
             autofillHints: const [AutofillHints.username],
-            enabled: !_isLoading,
+            // Not disabled while signing in, which would take the focus away
+            // from what a failed login has the user correct.
+            readOnly: _isLoading,
             // Per field: on the form it would flag the fields not yet reached.
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (value) {
@@ -660,7 +665,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
             textInputAction: TextInputAction.done,
             onEditingComplete: _handleLogin,
             autofillHints: const [AutofillHints.password],
-            enabled: !_isLoading,
+            readOnly: _isLoading,
             autovalidateMode: AutovalidateMode.onUserInteraction,
             validator: (value) {
               if (value == null || value.isEmpty) {
