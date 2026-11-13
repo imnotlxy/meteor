@@ -3,7 +3,6 @@ import Flutter
 #elseif os(macOS)
 import FlutterMacOS
 #endif
-import AVFoundation
 import Foundation
 import Speech
 
@@ -28,26 +27,21 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
     case "transcribeAudio":
       guard
         let arguments = call.arguments as? [String: Any],
-        let typedData = arguments["audioBytes"] as? FlutterStandardTypedData
+        let audioPath = arguments["audioPath"] as? String
       else {
         result(FlutterError(
           code: "invalid_audio",
-          message: "Expected audio bytes",
+          message: "Expected the path of the audio",
           details: nil
         ))
         return
       }
       let mimeType = arguments["mimeType"] as? String
       let localeIdentifier = arguments["localeIdentifier"] as? String
-      let allowServer = arguments["allowServer"] as? Bool ?? false
-      let reportedDuration = (arguments["durationMillis"] as? Int)
-        .map { TimeInterval($0) / 1000 }
       transcribeAudio(
-        typedData.data,
+        at: URL(fileURLWithPath: audioPath),
         mimeType: mimeType,
-        reportedDuration: reportedDuration,
         localeIdentifier: localeIdentifier,
-        allowServer: allowServer,
         result: result
       )
     default:
@@ -56,11 +50,9 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
   }
 
   private func transcribeAudio(
-    _ data: Data,
+    at audioURL: URL,
     mimeType: String?,
-    reportedDuration: TimeInterval?,
     localeIdentifier: String?,
-    allowServer: Bool,
     result: @escaping FlutterResult
   ) {
     SFSpeechRecognizer.requestAuthorization { status in
@@ -96,7 +88,7 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
 
       // Apple only honors requiresOnDeviceRecognition when the recognizer
       // supports it, so without this check the audio could reach its servers.
-      if let recognizer, !allowServer, !recognizer.supportsOnDeviceRecognition {
+      if let recognizer, !recognizer.supportsOnDeviceRecognition {
         DispatchQueue.main.async {
           result(self.onDeviceUnsupportedError())
         }
@@ -114,38 +106,34 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
         return
       }
 
-      let fileURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString)
-        .appendingPathExtension(self.audioFileExtension(for: mimeType))
-
+      let audio: RecognizableAudio
       do {
-        try data.write(to: fileURL, options: .atomic)
+        audio = try RecognizableAudio(
+          at: audioURL,
+          named: self.audioFileExtension(for: mimeType)
+        )
       } catch {
         DispatchQueue.main.async {
           result(FlutterError(
-            code: "write_failed",
-            message: "Could not prepare audio for transcription",
+            code: "audio_unavailable",
+            message: "The audio cannot be read",
             details: error.localizedDescription
           ))
         }
         return
       }
-
-      let mayExceedLimit = SpeechRecognitionLimit.mayCutShort(
-        reported: reportedDuration,
-        measured: { self.duration(of: fileURL) }
-      )
+      let fileURL = audio.url
 
       let request = SFSpeechURLRecognitionRequest(url: fileURL)
       request.shouldReportPartialResults = false
-      request.requiresOnDeviceRecognition = !allowServer
+      request.requiresOnDeviceRecognition = true
       var transcript = SpeechTranscriptAssembler(locale: recognizer.locale)
       var hasReturned = false
       var recognitionTask: SFSpeechRecognitionTask?
       func finish(_ value: Any?) {
         hasReturned = true
         recognitionTask?.cancel()
-        try? FileManager.default.removeItem(at: fileURL)
+        audio.discard()
         DispatchQueue.main.async {
           result(value)
         }
@@ -163,14 +151,14 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
             to: transcription.segments.last.map { $0.timestamp + $0.duration } ?? 0
           )
           if transcriptionResult.isFinal {
-            finish(self.transcriptPayload(transcript.text, mayBeIncomplete: mayExceedLimit))
+            finish(self.transcriptPayload(transcript.text))
             return
           }
         }
 
         if let error {
           if !transcript.text.isEmpty {
-            finish(self.transcriptPayload(transcript.text, mayBeIncomplete: true))
+            finish(self.transcriptPayload(transcript.text))
           } else {
             finish(self.outcome(of: error as NSError))
           }
@@ -179,8 +167,8 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
     }
   }
 
-  private func transcriptPayload(_ text: String, mayBeIncomplete: Bool) -> [String: Any] {
-    ["text": text, "mayBeIncomplete": mayBeIncomplete]
+  private func transcriptPayload(_ text: String) -> [String: Any] {
+    ["text": text]
   }
 
   private func onDeviceUnsupportedError() -> FlutterError {
@@ -196,7 +184,7 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
   private func outcome(of error: NSError) -> Any {
     switch (error.domain, error.code) {
     case ("kAFAssistantErrorDomain", 1110):
-      return transcriptPayload("", mayBeIncomplete: false)
+      return transcriptPayload("")
     case ("kLSRErrorDomain", 102):
       return onDeviceUnsupportedError()
     case ("kLSRErrorDomain", 201):
@@ -212,13 +200,6 @@ public final class MeteorSpeechPlugin: NSObject, FlutterPlugin {
         details: nil
       )
     }
-  }
-
-  private func duration(of url: URL) -> TimeInterval? {
-    guard let file = try? AVAudioFile(forReading: url) else {
-      return nil
-    }
-    return Double(file.length) / file.processingFormat.sampleRate
   }
 
   private func audioFileExtension(for mimeType: String?) -> String {

@@ -1,5 +1,5 @@
 name: meteor_speech
-description: Transcribes voice messages with the system speech recognizer on iOS and macOS.
+description: Transcribes voice messages on device with the system speech recognizer on iOS and macOS.
 version: 0.1.0
 publish_to: none
 resolution: workspace

@@ -38,7 +38,6 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/settings_group.dart';
-import 'package:meteor_speech/meteor_speech.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// Saves a change made on a settings page. The page shows the change whether
@@ -783,7 +782,6 @@ class _GeneralSettingsPage extends StatelessWidget {
                   () => settings.setKeepVoicePlayingOutsideRoom(value),
                 ),
               ),
-              if (MeteorSpeech.isSupported) const _AppleSpeechServersSetting(),
               _VoicePlaybackSpeedSetting(
                 selected: settings.voicePlaybackSpeed,
                 onSelected: (speed) =>
@@ -930,44 +928,6 @@ class _SendMessageShortcutSetting extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Lets voice messages be transcribed on Apple's servers rather than only on
-/// this device.
-class _AppleSpeechServersSetting extends StatelessWidget {
-  const _AppleSpeechServersSetting();
-
-  @override
-  Widget build(BuildContext context) {
-    final settings = AppSettingsScope.of(context);
-    final l10n = context.l10n;
-    return SwitchListTile(
-      secondary: const Icon(Icons.cloud_outlined),
-      title: Text(l10n.settingsAllowAppleSpeechServers),
-      subtitle: Text(l10n.settingsAllowAppleSpeechServersDescription),
-      value: settings.allowAppleSpeechServers,
-      onChanged: (value) =>
-          _saveSetting(() => settings.setAllowAppleSpeechServers(value)),
-    );
-  }
-}
-
-/// Just the transcription setting, for where a failed transcription points
-/// the user at it: in the general settings it sits far down a long page.
-class SpeechRecognitionSettingsPage extends StatelessWidget {
-  const SpeechRecognitionSettingsPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.settingsVoiceMessages)),
-      body: const SettingsListView(
-        children: [
-          SettingsGroup(children: [_AppleSpeechServersSetting()]),
-        ],
-      ),
     );
   }
 }

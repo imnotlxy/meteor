@@ -3183,18 +3183,6 @@ abstract class AppLocalizations {
   /// **'A player bar on top pauses, closes or leads back to the message'**
   String get settingsKeepVoicePlayingDescription;
 
-  /// No description provided for @settingsAllowAppleSpeechServers.
-  ///
-  /// In en, this message translates to:
-  /// **'Use Apple servers for transcription'**
-  String get settingsAllowAppleSpeechServers;
-
-  /// No description provided for @settingsAllowAppleSpeechServersDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Voice messages, including those from encrypted rooms, are sent to Apple\'s servers to be transcribed. When off, they are only transcribed on this device.'**
-  String get settingsAllowAppleSpeechServersDescription;
-
   /// No description provided for @settingsVoicePlaybackSpeed.
   ///
   /// In en, this message translates to:
@@ -6660,13 +6648,13 @@ abstract class AppLocalizations {
   /// No description provided for @transcriptionOnDeviceUnsupported.
   ///
   /// In en, this message translates to:
-  /// **'This device doesn\'t have an on-device model for this language yet. You can allow Apple servers in settings.'**
+  /// **'This device doesn\'t support on-device transcription for this language.'**
   String get transcriptionOnDeviceUnsupported;
 
   /// No description provided for @transcriptionDictationDisabled.
   ///
   /// In en, this message translates to:
-  /// **'Transcribing on this device needs Dictation, which is off in system settings. You can turn it on there, or allow Apple servers in settings.'**
+  /// **'Transcribing on this device needs Dictation, which is off in system settings. You can turn it on there.'**
   String get transcriptionDictationDisabled;
 
   /// No description provided for @transcriptionLanguageUnsupported.
@@ -6674,18 +6662,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Speech recognition doesn\'t support this language.'**
   String get transcriptionLanguageUnsupported;
-
-  /// No description provided for @transcriptionMayBeIncomplete.
-  ///
-  /// In en, this message translates to:
-  /// **'This transcript may be incomplete.'**
-  String get transcriptionMayBeIncomplete;
-
-  /// No description provided for @transcriptionOpenSettings.
-  ///
-  /// In en, this message translates to:
-  /// **'Open settings'**
-  String get transcriptionOpenSettings;
 
   /// No description provided for @galleryImageStillLoading.
   ///

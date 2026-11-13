@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_speech/meteor_speech.dart';
 
 const _channel = MethodChannel('cc.lxy.meteor/audio_transcription');
+const _path = '/cache/voice.ogg';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -27,60 +28,39 @@ void main() {
         .setMockMethodCallHandler(_channel, null);
   });
 
-  test('sends the recording and returns the recognized text', () async {
-    answer = (_) async => {'text': 'hello there', 'mayBeIncomplete': true};
-    final audio = Uint8List.fromList([1, 2, 3]);
+  test(
+    'sends where the recording is and returns the recognized text',
+    () async {
+      answer = (_) async => {'text': 'hello there'};
 
-    final transcript = await MeteorSpeech.transcribe(
-      audio,
-      mimeType: 'audio/ogg',
-      duration: const Duration(seconds: 90),
-      localeIdentifier: 'zh-Hans',
-      allowServer: true,
-    );
+      final transcript = await MeteorSpeech.transcribe(
+        '/cache/voice.ogg',
+        mimeType: 'audio/ogg',
+        localeIdentifier: 'zh-Hans',
+      );
 
-    expect(transcript.text, 'hello there');
-    expect(transcript.mayBeIncomplete, isTrue);
-    expect(calls.single.method, 'transcribeAudio');
-    expect(calls.single.arguments, {
-      'audioBytes': audio,
-      'mimeType': 'audio/ogg',
-      'durationMillis': 90000,
-      'localeIdentifier': 'zh-Hans',
-      'allowServer': true,
-    });
-  });
+      expect(transcript, 'hello there');
+      expect(calls.single.method, 'transcribeAudio');
+      expect(calls.single.arguments, {
+        'audioPath': '/cache/voice.ogg',
+        'mimeType': 'audio/ogg',
+        'localeIdentifier': 'zh-Hans',
+      });
+    },
+  );
 
-  test('audio stays on the device unless the server is allowed', () async {
-    answer = (_) async => {'text': '', 'mayBeIncomplete': false};
-    await MeteorSpeech.transcribe(Uint8List(1));
-    expect((calls.single.arguments as Map)['allowServer'], isFalse);
-  });
-
-  test('an unknown duration stays unknown to the plugin', () async {
-    answer = (_) async => {'text': '', 'mayBeIncomplete': false};
-    await MeteorSpeech.transcribe(Uint8List(1));
-    expect((calls.single.arguments as Map)['durationMillis'], isNull);
-  });
-
-  test('the length limit applies with and without the server', () {
+  test('a transcript carries no word on whether it is complete', () {
     final plugin = File(
       'darwin/meteor_speech/Sources/meteor_speech/MeteorSpeechPlugin.swift',
     ).readAsStringSync();
 
-    final limitCheck = RegExp(
-      r'let mayExceedLimit = SpeechRecognitionLimit\.mayCutShort\(\s*'
-      r'reported: reportedDuration,\s*'
-      r'measured: \{ self\.duration\(of: fileURL\) \}\s*\)',
-    );
-
-    expect(plugin, contains(limitCheck));
-    expect(plugin, contains('mayBeIncomplete: mayExceedLimit'));
+    expect(plugin, isNot(contains('mayBeIncomplete')));
+    expect(plugin, contains('["text": text]'));
   });
 
   test('no answer means nothing was recognized', () async {
     answer = (_) async => null;
-    expect((await MeteorSpeech.transcribe(Uint8List(1))).text, isEmpty);
+    expect(await MeteorSpeech.transcribe(_path), isEmpty);
   });
 
   test('platform error codes become typed errors', () async {
@@ -90,16 +70,16 @@ void main() {
       'on_device_unsupported': SpeechTranscriptionError.onDeviceUnsupported,
       'dictation_disabled': SpeechTranscriptionError.dictationDisabled,
       'language_unsupported': SpeechTranscriptionError.languageUnsupported,
+      'audio_unavailable': SpeechTranscriptionError.audioUnavailable,
       'unsupported_platform': SpeechTranscriptionError.failed,
       'transcription_failed': SpeechTranscriptionError.failed,
-      'write_failed': SpeechTranscriptionError.failed,
       'invalid_audio': SpeechTranscriptionError.failed,
     };
     for (final MapEntry(key: code, value: error) in expected.entries) {
       answer = (_) async =>
           throw PlatformException(code: code, message: 'because $code');
       await expectLater(
-        MeteorSpeech.transcribe(Uint8List(1)),
+        MeteorSpeech.transcribe(_path),
         throwsA(
           isA<SpeechTranscriptionException>()
               .having((e) => e.error, 'error', error)
@@ -120,13 +100,13 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('audio stays out of a recognition task without an on-device model', () {
+  test('only an on-device model ever hears a recording', () {
     final plugin = File(
       'darwin/meteor_speech/Sources/meteor_speech/MeteorSpeechPlugin.swift',
     ).readAsStringSync();
 
     final refusal = RegExp(
-      r'if let recognizer, !allowServer, '
+      r'if let recognizer, '
       r'!recognizer\.supportsOnDeviceRecognition \{\s*'
       r'DispatchQueue\.main\.async \{\s*'
       r'result\(self\.onDeviceUnsupportedError\(\)\)\s*'
@@ -134,8 +114,10 @@ void main() {
     ).firstMatch(plugin);
 
     expect(refusal, isNotNull);
-    expect(plugin.indexOf('data.write('), greaterThan(refusal!.end));
+    expect(plugin.indexOf('try RecognizableAudio('), greaterThan(refusal!.end));
     expect(plugin.indexOf('recognitionTask(with:'), greaterThan(refusal.end));
-    expect(plugin, contains('requiresOnDeviceRecognition = !allowServer'));
+    expect(plugin, contains('requiresOnDeviceRecognition = true'));
+    expect(plugin, isNot(contains('requiresOnDeviceRecognition = false')));
+    expect(plugin, isNot(contains('allowServer')));
   });
 }

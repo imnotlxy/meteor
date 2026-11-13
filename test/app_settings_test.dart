@@ -683,6 +683,25 @@ void main() {
       },
     );
 
+    test('the retired Apple servers choice is dropped', () async {
+      await settingsFile().writeAsString(
+        jsonEncode({
+          'themeMode': 'dark',
+          'allowAppleSpeechServers': true,
+          'someFutureSetting': 1,
+        }),
+      );
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+
+      await settings.setNotifyMentionsOnly(true);
+
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved, isNot(contains('allowAppleSpeechServers')));
+      expect(saved['someFutureSetting'], 1);
+      expect(saved['themeMode'], 'dark');
+    });
+
     test('an unknown value JSON cannot encode does not block saving', () async {
       await settingsFile().writeAsString(
         '{"themeMode": "dark", "futureSetting": {"value": 1e999}}',
@@ -719,7 +738,6 @@ void main() {
       'hideUnknownEvents': true,
       'playVoiceMessagesInSequence': false,
       'keepVoicePlayingOutsideRoom': false,
-      'allowAppleSpeechServers': true,
       'voicePlaybackSpeed': VoicePlaybackSpeed.fast,
       'emojiSkinTone': EmojiSkinTone.dark,
       'doubleTapReactionEnabled': false,

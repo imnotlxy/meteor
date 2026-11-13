@@ -1,8 +1,8 @@
 // Checks for the plugin's Flutter-free logic, which `flutter test` cannot run.
 // On a Mac, from packages/meteor_speech/darwin:
 //   swiftc meteor_speech/Sources/meteor_speech/SpeechTranscriptAssembler.swift \
-//     meteor_speech/Sources/meteor_speech/SpeechRecognitionLimit.swift \
 //     meteor_speech/Sources/meteor_speech/SpeechRecognitionLocale.swift \
+//     meteor_speech/Sources/meteor_speech/RecognizableAudio.swift \
 //     checks/main.swift -o /tmp/meteor-speech-checks && /tmp/meteor-speech-checks
 import Foundation
 
@@ -109,59 +109,6 @@ check(
   equals: "one two"
 )
 
-func checkLimit(
-  _ name: String,
-  reported: TimeInterval?,
-  measured: TimeInterval?,
-  equals expected: Bool
-) {
-  let flagged = SpeechRecognitionLimit.mayCutShort(
-    reported: reported,
-    measured: { measured }
-  )
-  if flagged != expected {
-    failures += 1
-    print("FAIL \(name): got \(flagged), expected \(expected)")
-  }
-}
-
-checkLimit(
-  "a long reported duration is flagged though the file is unreadable",
-  reported: 61,
-  measured: nil,
-  equals: true
-)
-checkLimit(
-  "exactly the limit is not past it",
-  reported: 60,
-  measured: nil,
-  equals: false
-)
-checkLimit(
-  "the reported duration wins over the measured one",
-  reported: 30,
-  measured: 90,
-  equals: false
-)
-checkLimit(
-  "a missing report falls back to the file",
-  reported: nil,
-  measured: 90,
-  equals: true
-)
-checkLimit(
-  "a zero report falls back to the file",
-  reported: 0,
-  measured: 90,
-  equals: true
-)
-checkLimit(
-  "an unknown length is not flagged",
-  reported: nil,
-  measured: nil,
-  equals: false
-)
-
 let recognizers = ["de-AT", "de-CH", "de-DE", "en-GB", "en-US", "fr-CA", "zh-CN", "zh-HK", "zh-TW", "yue-CN"]
 
 func checkLocale(_ name: String, _ tag: String, among supported: [String] = recognizers, equals expected: String?) {
@@ -193,6 +140,46 @@ checkLocale(
   "en", among: ["en_GB", "en_US"],
   equals: "en_US"
 )
+
+func expect(_ name: String, _ condition: Bool) {
+  if !condition {
+    failures += 1
+    print("FAIL \(name)")
+  }
+}
+
+let cache = FileManager.default.temporaryDirectory
+  .appendingPathComponent("meteor-speech-checks-\(UUID().uuidString)")
+try! FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+let recording = Data([1, 2, 3])
+
+let named = cache.appendingPathComponent("voice.OGG")
+try! recording.write(to: named)
+let inPlace = try! RecognizableAudio(at: named, named: "ogg")
+expect("a file named for its type is read in place", inPlace.url == named)
+inPlace.discard()
+expect("and stays in the cache", FileManager.default.fileExists(atPath: named.path))
+
+let misnamed = cache.appendingPathComponent("voice.opus")
+try! recording.write(to: misnamed)
+let clone = try! RecognizableAudio(at: misnamed, named: "ogg")
+expect("a file named otherwise is cloned under its type", clone.url.pathExtension == "ogg")
+expect("the clone holds the recording", (try? Data(contentsOf: clone.url)) == recording)
+clone.discard()
+expect("the clone goes away", !FileManager.default.fileExists(atPath: clone.url.path))
+expect("the cached file does not", FileManager.default.fileExists(atPath: misnamed.path))
+
+let unnamed = cache.appendingPathComponent("voice")
+try! recording.write(to: unnamed)
+let unnamedClone = try! RecognizableAudio(at: unnamed, named: "m4a")
+expect("a file without an extension is cloned too", unnamedClone.url != unnamed)
+unnamedClone.discard()
+
+expect(
+  "a missing file cannot be read",
+  (try? RecognizableAudio(at: cache.appendingPathComponent("gone.ogg"), named: "ogg")) == nil
+)
+try? FileManager.default.removeItem(at: cache)
 
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

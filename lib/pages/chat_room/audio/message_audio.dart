@@ -3,19 +3,15 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
-import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/keyed_listeners.dart';
@@ -311,29 +307,6 @@ class _AudioTranscriptionContentState
                 style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: foreground, height: 1.35),
               ),
-              if (_snapshot.mayBeIncomplete) ...[
-                const SizedBox(height: 4),
-                Text(
-                  context.l10n.transcriptionMayBeIncomplete,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: subtleForeground, height: 1.35),
-                ),
-              ],
-              if (_snapshot.offersSettings)
-                TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: foreground,
-                    padding: EdgeInsets.zero,
-                    minimumSize: const Size(0, 32),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const SpeechRecognitionSettingsPage(),
-                    ),
-                  ),
-                  child: Text(context.l10n.transcriptionOpenSettings),
-                ),
             ],
           ),
         ),

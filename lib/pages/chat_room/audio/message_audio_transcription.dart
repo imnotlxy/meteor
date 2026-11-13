@@ -17,10 +17,6 @@ enum _AudioTranscriptionNotice {
   dictationDisabled,
   languageUnsupported;
 
-  /// Allowing Apple's servers in settings gets past this one.
-  bool get offersSettings =>
-      this == onDeviceUnsupported || this == dictationDisabled;
-
   String message(AppLocalizations l10n) => switch (this) {
     preparing => l10n.transcriptionPreparing,
     transcribing => l10n.transcriptionInProgress,
@@ -44,14 +40,11 @@ class AudioTranscriptionSnapshot {
   /// The platform's own error message, preferred over a generic [_notice].
   final String? errorDetail;
 
-  final bool mayBeIncomplete;
-
   const AudioTranscriptionSnapshot._({
     required this.status,
     this.text,
     this._notice,
     this.errorDetail,
-    this.mayBeIncomplete = false,
   });
 
   static const idle = AudioTranscriptionSnapshot._(
@@ -61,14 +54,8 @@ class AudioTranscriptionSnapshot {
   const AudioTranscriptionSnapshot._loading(_AudioTranscriptionNotice notice)
     : this._(status: AudioTranscriptionStatus.loading, notice: notice);
 
-  const AudioTranscriptionSnapshot.success(
-    String text, {
-    bool mayBeIncomplete = false,
-  }) : this._(
-         status: AudioTranscriptionStatus.success,
-         text: text,
-         mayBeIncomplete: mayBeIncomplete,
-       );
+  const AudioTranscriptionSnapshot.success(String text)
+    : this._(status: AudioTranscriptionStatus.success, text: text);
 
   const AudioTranscriptionSnapshot._error(
     _AudioTranscriptionNotice notice, {
@@ -81,10 +68,6 @@ class AudioTranscriptionSnapshot {
 
   String? message(AppLocalizations l10n) =>
       errorDetail ?? _notice?.message(l10n);
-
-  bool get offersSettings =>
-      status == AudioTranscriptionStatus.error &&
-      (_notice?.offersSettings ?? false);
 }
 
 /// The voice message could not be read for transcribing.
@@ -127,8 +110,8 @@ class MessageAudioTranscriptionRepository {
   KeyedSubscription watch(String key, VoidCallback listener) =>
       _listeners.watch(key, listener);
 
-  /// Without [settings], the audio stays on the device and the system
-  /// language is recognized.
+  /// Recordings are only ever transcribed on this device. Without
+  /// [settings], the system language is recognized.
   Future<void> transcribe({
     required String roomId,
     required ChatMessage message,
@@ -165,25 +148,32 @@ class MessageAudioTranscriptionRepository {
     );
 
     try {
-      final bytes = await _loadAudioBytes(
+      final lease = await _leaseAudio(
         key: key,
         roomId: roomId,
         message: message,
       );
-      updateIfCurrent(
-        const AudioTranscriptionSnapshot._loading(
-          _AudioTranscriptionNotice.transcribing,
-        ),
-      );
-
-      final transcript = await MeteorSpeech.transcribe(
-        bytes,
-        mimeType: message.audio?.mimeType,
-        duration: message.audio?.duration,
-        localeIdentifier: _recognitionLocale(settings).toLanguageTag(),
-        allowServer: settings?.allowAppleSpeechServers ?? false,
-      );
-      final normalizedText = transcript.text.trim();
+      final String transcript;
+      try {
+        updateIfCurrent(
+          const AudioTranscriptionSnapshot._loading(
+            _AudioTranscriptionNotice.transcribing,
+          ),
+        );
+        transcript = await MeteorSpeech.transcribe(
+          lease.path,
+          mimeType: message.audio?.mimeType,
+          localeIdentifier: _recognitionLocale(settings).toLanguageTag(),
+        );
+      } on SpeechTranscriptionException catch (error) {
+        if (error.error == SpeechTranscriptionError.audioUnavailable) {
+          MessageAudioRepository.instance.forget(key);
+        }
+        rethrow;
+      } finally {
+        lease.release();
+      }
+      final normalizedText = transcript.trim();
       if (normalizedText.isEmpty) {
         updateIfCurrent(
           const AudioTranscriptionSnapshot._error(
@@ -191,12 +181,7 @@ class MessageAudioTranscriptionRepository {
           ),
         );
       } else {
-        updateIfCurrent(
-          AudioTranscriptionSnapshot.success(
-            normalizedText,
-            mayBeIncomplete: transcript.mayBeIncomplete,
-          ),
-        );
+        updateIfCurrent(AudioTranscriptionSnapshot.success(normalizedText));
       }
     } on SpeechTranscriptionException catch (error) {
       updateIfCurrent(_errorSnapshotFor(error));
@@ -226,22 +211,6 @@ class MessageAudioTranscriptionRepository {
     return audioSource == null
         ? '$roomId|${message.id}'
         : MessageAudioRepository.instance.buildKey(roomId, audioSource);
-  }
-
-  Future<Uint8List> _loadAudioBytes({
-    required String key,
-    required String roomId,
-    required ChatMessage message,
-  }) async {
-    final lease = await _leaseAudio(key: key, roomId: roomId, message: message);
-    try {
-      return await File(lease.path).readAsBytes();
-    } on FileSystemException {
-      MessageAudioRepository.instance.forget(key);
-      throw const _AudioLoadFailure.unavailable();
-    } finally {
-      lease.release();
-    }
   }
 
   Future<MediaFileLease> _leaseAudio({
@@ -315,6 +284,10 @@ class MessageAudioTranscriptionRepository {
       SpeechTranscriptionError.languageUnsupported =>
         const AudioTranscriptionSnapshot._error(
           _AudioTranscriptionNotice.languageUnsupported,
+        ),
+      SpeechTranscriptionError.audioUnavailable =>
+        const AudioTranscriptionSnapshot._error(
+          _AudioTranscriptionNotice.audioUnavailable,
         ),
       SpeechTranscriptionError.failed => AudioTranscriptionSnapshot._error(
         _AudioTranscriptionNotice.failed,

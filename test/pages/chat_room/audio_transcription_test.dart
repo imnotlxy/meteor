@@ -21,6 +21,7 @@ class _MediaCacheNative extends MeteorNative {
   _MediaCacheNative(this.path) : super.forTesting();
 
   final String path;
+  final List<String> commands = [];
 
   @override
   Stream<NativeEvent> get events => const Stream.empty();
@@ -31,14 +32,29 @@ class _MediaCacheNative extends MeteorNative {
     Map<String, Object?> args = const {},
     Uint8List? payload,
     String? accountId,
-  ]) async => NativeCommandResult(
-    ok: true,
-    error: null,
-    json: name == 'message_media_file'
-        ? jsonEncode({'path': path, 'lease': 1})
-        : null,
-    bytes: null,
-  );
+  ]) async {
+    commands.add(name);
+    return NativeCommandResult(
+      ok: true,
+      error: null,
+      json: name == 'message_media_file'
+          ? jsonEncode({'path': path, 'lease': 1})
+          : null,
+      bytes: null,
+    );
+  }
+}
+
+/// Stands in for every file Dart opens, so a test sees which it touched.
+class _WatchedFile implements File {
+  _WatchedFile(this.path);
+
+  @override
+  final String path;
+
+  @override
+  Object? noSuchMethod(Invocation invocation) =>
+      throw UnsupportedError('$path was opened in Dart');
 }
 
 ChatMessage _voice(String id, {int? durationMillis = 4000}) => ChatMessage(
@@ -65,6 +81,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late Directory dataDir;
+  late File audio;
   late AppSettingsController settings;
   late List<Map<Object?, Object?>> requests;
   late Future<Object?> Function() answer;
@@ -74,12 +91,11 @@ void main() {
 
   setUp(() {
     dataDir = Directory.systemTemp.createTempSync('meteor_transcription_test');
-    final audio = File('${dataDir.path}/voice.ogg')
-      ..writeAsBytesSync([1, 2, 3]);
+    audio = File('${dataDir.path}/voice.ogg')..writeAsBytesSync([1, 2, 3]);
     MeteorNative.instanceForTesting = _MediaCacheNative(audio.path);
     settings = AppSettingsController(dataDir: dataDir.path);
     requests = [];
-    answer = () async => {'text': 'hello', 'mayBeIncomplete': false};
+    answer = () async => {'text': 'hello'};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) {
           requests.add(call.arguments as Map<Object?, Object?>);
@@ -96,12 +112,16 @@ void main() {
     dataDir.deleteSync(recursive: true);
   });
 
-  Future<void> pumpVoice(WidgetTester tester, ChatMessage message) async {
+  Future<void> pumpVoice(
+    WidgetTester tester,
+    ChatMessage message, {
+    Locale locale = const Locale('en'),
+  }) async {
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
         child: MaterialApp(
-          locale: const Locale('en'),
+          locale: locale,
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: appSupportedLocales,
           home: Scaffold(
@@ -144,26 +164,12 @@ void main() {
       return requests.last;
     }
 
-    test('keeps audio on the device by default', () async {
-      expect((await request())['allowServer'], isFalse);
-    });
-
-    test('passes on the choice to allow servers', () async {
-      await settings.setAllowAppleSpeechServers(true);
-      expect((await request())['allowServer'], isTrue);
-    });
-
-    test('tells how long the message says the recording is', () async {
-      expect((await request())['durationMillis'], 4000);
-    });
-
-    test('leaves the length out when the message has none', () async {
-      await transcribeAudioForTesting(
-        roomId: _roomId,
-        message: _voice('voiceWithoutDuration', durationMillis: null),
-        settings: settings,
-      );
-      expect(requests.last['durationMillis'], isNull);
+    test('offers the recognizer no way off the device', () async {
+      expect((await request()).keys, {
+        'audioPath',
+        'mimeType',
+        'localeIdentifier',
+      });
     });
 
     test('follows the language chosen in the app', () async {
@@ -181,29 +187,112 @@ void main() {
     });
   });
 
+  group('the recording', () {
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.macOS);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('is read by the recognizer from the cache, never by Dart', () async {
+      final recording = File('${dataDir.path}/long voice.ogg');
+      recording.openSync(mode: FileMode.write)
+        ..truncateSync(8 << 30)
+        ..closeSync();
+      MeteorNative.instanceForTesting = _MediaCacheNative(recording.path);
+      final openedInDart = <String>[];
+
+      await IOOverrides.runZoned(
+        () => transcribeAudioForTesting(
+          roomId: _roomId,
+          message: nextVoice(),
+          settings: settings,
+        ),
+        createFile: (path) {
+          openedInDart.add(path);
+          return _WatchedFile(path);
+        },
+      );
+
+      expect(openedInDart, isEmpty);
+      expect(requests.single['audioPath'], recording.path);
+      expect(requests.single.values, isNot(contains(isA<Uint8List>())));
+    });
+
+    test('stays leased until the recognizer is done with it', () async {
+      final native = _MediaCacheNative(audio.path);
+      MeteorNative.instanceForTesting = native;
+      late List<String> commandsWhileRecognizing;
+      answer = () async {
+        commandsWhileRecognizing = [...native.commands];
+        return {'text': 'hello'};
+      };
+
+      await transcribeAudioForTesting(
+        roomId: _roomId,
+        message: nextVoice(),
+        settings: settings,
+      );
+      await pumpEventQueue();
+
+      int outstanding(List<String> commands) =>
+          commands.where((name) => name == 'message_media_file').length -
+          commands.where((name) => name == 'message_media_file_release').length;
+      expect(outstanding(commandsWhileRecognizing), 1);
+      expect(outstanding(native.commands), 0);
+    });
+  });
+
+  testWidgets(
+    'a recording the recognizer cannot read is fetched again next time',
+    variant: _apple,
+    (tester) async {
+      answer = () async => throw PlatformException(code: 'audio_unavailable');
+      final message = nextVoice();
+      await pumpVoice(tester, message);
+
+      await transcribe(tester, message);
+
+      expect(find.text('Audio could not be loaded.'), findsOneWidget);
+      final key = MessageAudioRepository.instance.buildKey(
+        _roomId,
+        message.audio!.source,
+      );
+      expect(MessageAudioRepository.instance.cachedPathFor(key), isNull);
+    },
+  );
+
   group('explains a failure where the transcript would be', () {
-    for (final (code, text) in const [
-      ('on_device_unsupported', 'on-device model for this language'),
-      ('dictation_disabled', 'which is off in system settings'),
+    for (final (code, english, chinese) in const [
+      (
+        'on_device_unsupported',
+        "This device doesn't support on-device transcription for this "
+            'language.',
+        '此设备不支持在本机转写这种语言。',
+      ),
+      (
+        'dictation_disabled',
+        'Transcribing on this device needs Dictation, which is off in system '
+            'settings. You can turn it on there.',
+        '在本机转写需要听写功能，但系统设置中已关闭听写。可以在系统设置中打开。',
+      ),
     ]) {
-      testWidgets('$code leads to the setting', variant: _apple, (
-        tester,
-      ) async {
-        answer = () async => throw PlatformException(code: code);
-        final message = nextVoice();
-        await pumpVoice(tester, message);
+      for (final (locale, text) in [
+        (const Locale('en'), english),
+        (const Locale('zh', 'Hans'), chinese),
+      ]) {
+        testWidgets(
+          '$code in ${locale.toLanguageTag()} points nowhere but the device',
+          variant: _apple,
+          (tester) async {
+            answer = () async => throw PlatformException(code: code);
+            final message = nextVoice();
+            await pumpVoice(tester, message, locale: locale);
 
-        await transcribe(tester, message);
+            await transcribe(tester, message);
 
-        expect(find.textContaining(text), findsOneWidget);
-        await tester.tap(find.text('Open settings'));
-        await tester.pumpAndSettle();
-        expect(find.byType(SpeechRecognitionSettingsPage), findsOneWidget);
-
-        await tester.tap(find.byType(SwitchListTile));
-        await tester.pump();
-        expect(settings.allowAppleSpeechServers, isTrue);
-      });
+            expect(find.text(text), findsOneWidget);
+            expect(find.byType(TextButton), findsNothing);
+          },
+        );
+      }
     }
 
     testWidgets(
@@ -217,44 +306,34 @@ void main() {
 
         await transcribe(tester, message);
 
-        expect(find.textContaining("doesn't support"), findsOneWidget);
-        expect(find.text('Open settings'), findsNothing);
+        expect(
+          find.text("Speech recognition doesn't support this language."),
+          findsOneWidget,
+        );
+        expect(find.byType(TextButton), findsNothing);
       },
     );
   });
 
-  testWidgets('says when a transcript may be incomplete', variant: _apple, (
-    tester,
-  ) async {
-    answer = () async => {'text': 'hello', 'mayBeIncomplete': true};
-    final message = nextVoice();
-    await pumpVoice(tester, message);
+  testWidgets(
+    'a long transcript stands without a word on being incomplete',
+    variant: _apple,
+    (tester) async {
+      answer = () async => {'text': 'hello', 'mayBeIncomplete': true};
+      final message = _voice('longVoice', durationMillis: 5 * 60 * 1000);
+      await pumpVoice(tester, message);
 
-    await transcribe(tester, message);
+      await transcribe(tester, message);
 
-    expect(find.text('hello'), findsOneWidget);
-    expect(find.text('This transcript may be incomplete.'), findsOneWidget);
-  });
+      expect(find.text('hello'), findsOneWidget);
+      expect(find.textContaining('incomplete'), findsNothing);
+    },
+  );
 
-  testWidgets('says nothing about a complete transcript', variant: _apple, (
-    tester,
-  ) async {
-    final message = nextVoice();
-    await pumpVoice(tester, message);
-
-    await transcribe(tester, message);
-
-    expect(find.text('hello'), findsOneWidget);
-    expect(find.text('This transcript may be incomplete.'), findsNothing);
-  });
-
-  group('the server setting', () {
-    final tile = find.text(
-      'Use Apple servers for transcription',
-      skipOffstage: false,
-    );
-
-    Future<void> pumpGeneralSettings(WidgetTester tester) async {
+  testWidgets(
+    'the settings offer no Apple servers for transcription',
+    variant: _apple,
+    (tester) async {
       await tester.pumpWidget(
         AppSettingsScope(
           controller: settings,
@@ -266,31 +345,15 @@ void main() {
           ),
         ),
       );
-    }
-
-    testWidgets('starts off on Apple platforms', variant: _apple, (
-      tester,
-    ) async {
-      await pumpGeneralSettings(tester);
-      await tester.scrollUntilVisible(tile, 300);
-      final toggle = find.ancestor(
-        of: tile,
-        matching: find.byType(SwitchListTile, skipOffstage: false),
+      await tester.scrollUntilVisible(
+        find.byType(SegmentedButton<VoicePlaybackSpeed>),
+        300,
       );
-      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
-    });
 
-    testWidgets(
-      'is absent elsewhere',
-      variant: TargetPlatformVariant.only(TargetPlatform.linux),
-      (tester) async {
-        await pumpGeneralSettings(tester);
-        await tester.scrollUntilVisible(
-          find.byType(SegmentedButton<VoicePlaybackSpeed>),
-          300,
-        );
-        expect(tile, findsNothing);
-      },
-    );
-  });
+      expect(
+        find.textContaining('Apple servers', skipOffstage: false),
+        findsNothing,
+      );
+    },
+  );
 }

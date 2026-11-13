@@ -283,10 +283,6 @@ class AppSettingsController extends ChangeNotifier {
     'keepVoicePlayingOutsideRoom',
     defaultValue: true,
   );
-  static final _allowAppleSpeechServers = AppSetting<bool>.flag(
-    'allowAppleSpeechServers',
-    defaultValue: false,
-  );
   static final _voicePlaybackSpeed = AppSetting<VoicePlaybackSpeed>.choice(
     'voicePlaybackSpeed',
     defaultValue: VoicePlaybackSpeed.normal,
@@ -366,7 +362,6 @@ class AppSettingsController extends ChangeNotifier {
     _hideUnknownEvents,
     _playVoiceMessagesInSequence,
     _keepVoicePlayingOutsideRoom,
-    _allowAppleSpeechServers,
     _voicePlaybackSpeed,
     _emojiSkinTone,
     _doubleTapReactionEnabled,
@@ -469,7 +464,6 @@ class AppSettingsController extends ChangeNotifier {
 
   /// Whether voice messages may leave this device to be transcribed, which
   /// otherwise happens on it alone.
-  bool get allowAppleSpeechServers => _get(_allowAppleSpeechServers);
   VoicePlaybackSpeed get voicePlaybackSpeed => _get(_voicePlaybackSpeed);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
 
@@ -555,12 +549,21 @@ class AppSettingsController extends ChangeNotifier {
       if (settingsJson[_customEmojiKey] case final List<Object?> items)
         for (final item in items) ?CustomEmoji.fromJson(item),
     ]);
-    final knownKeys = {_customEmojiKey, for (final s in _settings) s.key};
+    final knownKeys = {
+      _customEmojiKey,
+      ..._retiredKeys,
+      for (final s in _settings) s.key,
+    };
     _unknownEntries = {
       for (final MapEntry(:key, :value) in settingsJson.entries)
         if (!knownKeys.contains(key) && _isEncodable(value)) key: value,
     };
   }
+
+  /// Pre-release migration, to be removed before the official release: keys
+  /// of settings that are gone, dropped rather than kept as unknown. Apple's
+  /// servers are no longer offered for transcription.
+  static const _retiredKeys = {'allowAppleSpeechServers'};
 
   /// Pre-release migration, to be removed before the official release: "Show
   /// more error messages" moved into the developer options, which have to be
@@ -659,9 +662,6 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setKeepVoicePlayingOutsideRoom(bool keepPlaying) =>
       _set(_keepVoicePlayingOutsideRoom, keepPlaying);
-
-  Future<void> setAllowAppleSpeechServers(bool allow) =>
-      _set(_allowAppleSpeechServers, allow);
 
   Future<void> setVoicePlaybackSpeed(VoicePlaybackSpeed speed) =>
       _set(_voicePlaybackSpeed, speed);
