@@ -394,6 +394,24 @@ void main() {
     expect(_composerText(tester), 'caption that came along');
   });
 
+  testWidgets('a paste the user declined to let Meteor read pastes '
+      'nothing, not even the text that came along', (tester) async {
+    clipboardHasText = true;
+    final transfer = clipboard([const ClipboardDeclined()]);
+    await _openRoom(tester);
+
+    await tester.longPress(_composer);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paste'));
+    await tester.pumpAndSettle();
+
+    expect(transfer.reads, 1);
+    expect(textPastes, 0);
+    expect(_composerText(tester), isEmpty);
+    expect(find.widgetWithText(FilledButton, 'Send'), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets('the paste the selection menu adds pastes text when the '
       'clipboard holds text after all', (tester) async {
     final transfer = clipboard([

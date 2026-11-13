@@ -150,6 +150,10 @@ void main() {
       );
     });
 
+    test('a paste the user declined is neither attachment nor text', () async {
+      expect(await read({'kind': 'declined'}), isA<ClipboardDeclined>());
+    });
+
     test('files without copies have nothing to discard', () async {
       final content = await read({
         'kind': 'files',
@@ -220,6 +224,15 @@ void main() {
       expect(calls, isEmpty);
     });
   }, skip: !Platform.isLinux);
+
+  test('the systems with a clipboard for attachments', () {
+    for (final system in ['linux', 'macos', 'windows', 'android', 'ios']) {
+      expect(hasAttachmentClipboard(system), isTrue, reason: system);
+    }
+    for (final system in ['fuchsia', 'web', '']) {
+      expect(hasAttachmentClipboard(system), isFalse, reason: system);
+    }
+  });
 
   group('the macOS and Windows answer', () {
     test('names files, an image or why the image failed', () {

@@ -1,5 +1,5 @@
 name: meteor_files
-description: Hands files between the app and the system, saving downloads on Android and iOS, taking drops on Linux, and taking clipboard attachments and copying images on Linux, macOS, Windows and Android, and opening sign-in pages in the system's browser session on Android and iOS.
+description: Hands files between the app and the system, saving downloads on Android and iOS, taking drops on Linux, and taking clipboard attachments and copying images on Linux, macOS, Windows, Android and iOS, and opening sign-in pages in the system's browser session on Android and iOS.
 version: 0.1.0
 publish_to: none
 resolution: workspace

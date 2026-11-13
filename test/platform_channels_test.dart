@@ -40,8 +40,8 @@ void main() {
     },
     'packages/meteor_files': {
       'file_exporter': {android, ios},
-      'image_clipboard': {linux, android},
-      'attachment_transfer': {linux, android},
+      'image_clipboard': {linux, android, ios},
+      'attachment_transfer': {linux, android, ios},
       'browser_sign_in': {android, ios},
     },
     'packages/meteor_media': {

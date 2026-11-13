@@ -57,6 +57,38 @@ void main() {
     expect(arguments['originalMimeType'], 'image/png');
   });
 
+  test('the systems with an image clipboard', () {
+    for (final system in ['linux', 'macos', 'windows', 'android', 'ios']) {
+      expect(hasImageClipboard(system), isTrue, reason: system);
+    }
+    for (final system in ['fuchsia', 'web', '']) {
+      expect(hasImageClipboard(system), isFalse, reason: system);
+    }
+  });
+
+  test('a PNG the platform cannot decode is reported as undecodable', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          channel,
+          (call) async => throw PlatformException(code: 'undecodable'),
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    await expectLater(
+      ImageClipboard.instance.write(_png),
+      throwsA(
+        isA<ImageClipboardException>().having(
+          (exception) => exception.error,
+          'error',
+          ImageClipboardError.undecodable,
+        ),
+      ),
+    );
+  });
+
   test('a refused clipboard is reported by type', () async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(

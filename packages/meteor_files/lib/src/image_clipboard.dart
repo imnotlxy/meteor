@@ -24,12 +24,13 @@ typedef ImageClipboardException = PlatformCallException<ImageClipboardError>;
 
 /// Puts images on the system clipboard, as PNG, which every app that takes
 /// pasted images reads, and also in their own format, so that e.g. a GIF
-/// stays animated where it can. Linux, macOS, Windows and Android have an
-/// implementation; elsewhere [isSupported] is false and nothing should offer
-/// to copy an image. On the desktop the image only ever exists in memory and
-/// on the clipboard. Android's clipboard only holds a URI, so the image lies
-/// in the cache until the clipboard no longer offers it, which the plugin
-/// checks whenever the clipboard changes or the app gains focus.
+/// stays animated where it can. Linux, macOS, Windows, Android and iOS have
+/// an implementation; elsewhere [isSupported] is false and nothing should
+/// offer to copy an image. On the desktop and on iOS the image only ever
+/// exists in memory and on the clipboard. Android's clipboard only holds a
+/// URI, so the image lies in the cache until the clipboard no longer offers
+/// it, which the plugin checks whenever the clipboard changes or the app
+/// gains focus.
 class ImageClipboard {
   ImageClipboard._();
 
@@ -48,11 +49,7 @@ class ImageClipboard {
   );
 
   bool get isSupported =>
-      !kIsWeb &&
-      (Platform.isLinux ||
-          Platform.isMacOS ||
-          Platform.isWindows ||
-          Platform.isAndroid);
+      !kIsWeb && hasImageClipboard(Platform.operatingSystem);
 
   /// Copies the image in [bytes]; [mimeType] is what the message declares,
   /// used only when the bytes do not tell their format themselves.
@@ -83,7 +80,9 @@ class ImageClipboard {
           'original': bytes,
           'originalMimeType': originalType,
         }),
-        (_) => ImageClipboardError.unavailable,
+        (code) => code == 'undecodable'
+            ? ImageClipboardError.undecodable
+            : ImageClipboardError.unavailable,
       );
     } on MissingPluginException {
       throw const ImageClipboardException(ImageClipboardError.unavailable);
@@ -114,6 +113,17 @@ class ImageClipboard {
     }
   }
 }
+
+/// Whether the system named [operatingSystem], as [Platform.operatingSystem]
+/// names it, has an image clipboard here.
+@visibleForTesting
+bool hasImageClipboard(String operatingSystem) => const {
+  'linux',
+  'macos',
+  'windows',
+  'android',
+  'ios',
+}.contains(operatingSystem);
 
 /// The image format [bytes] start with, for the formats chat images come in.
 @visibleForTesting

@@ -135,6 +135,8 @@ class ComposerAttachments extends ChangeNotifier {
     switch (clipboard) {
       case ClipboardText():
         return false;
+      case ClipboardDeclined():
+        return true;
       case ClipboardFiles(:final files) when !offersAttachments(files):
         unawaited(files.discardCopies());
         return false;

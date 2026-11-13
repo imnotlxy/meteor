@@ -28,7 +28,7 @@ The Kotlin of `packages/meteor_media` has JVM unit tests, run from `android/`:
 ./gradlew :meteor_media:testDebugUnitTest
 ```
 
-Its Swift that needs no Flutter has checks in `packages/meteor_media/darwin/checks/main.swift`, run on a Mac for macOS and on an iOS simulator; the file's header says how.
+Its Swift that needs no Flutter has checks in `packages/meteor_media/darwin/checks/main.swift`, run on a Mac for macOS and on an iOS simulator; the file's header says how. Likewise the iOS clipboard of `packages/meteor_files` in `packages/meteor_files/ios/checks/main.swift`, run on an iOS simulator.
 
 The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`. On a Mac without a camera, use the [test camera](test-camera.md).
 

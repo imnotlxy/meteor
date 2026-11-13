@@ -23,8 +23,9 @@ enum PortalFailure {
 /// a `text/uri-list` of the source's own paths. Inside a Flatpak sandbox only
 /// the portal paths are guaranteed to be readable. On macOS and Windows the
 /// system names the files directly, in [paths]. On Android the clipboard
-/// holds content URIs, which are copied into [temporaryDirectory] and named
-/// in [paths] too; whoever takes them calls [discardCopies] when done.
+/// holds content URIs, and iOS hands pasted files over only for a moment,
+/// so they are copied into [temporaryDirectory] and named in [paths] too;
+/// whoever takes them calls [discardCopies] when done.
 @immutable
 class TransferredFiles {
   /// Document portal paths, when a portal key was offered and resolved.
@@ -158,6 +159,12 @@ final class ClipboardImageFailure extends ClipboardAttachment {
   const ClipboardImageFailure(this.error);
 }
 
+/// The user did not let Meteor read what another app copied, which iOS asks
+/// them about. Nothing is pasted, not even text, which would ask again.
+final class ClipboardDeclined extends ClipboardAttachment {
+  const ClipboardDeclined();
+}
+
 /// Nothing to attach; a paste inserts text.
 final class ClipboardText extends ClipboardAttachment {
   const ClipboardText();
@@ -182,6 +189,8 @@ ClipboardAttachment _clipboardAttachment(Object? payload) {
       );
     case 'files':
       return ClipboardFiles(TransferredFiles._fromChannel(payload));
+    case 'declined':
+      return const ClipboardDeclined();
   }
   return const ClipboardText();
 }
@@ -223,9 +232,20 @@ final class AttachmentDrop extends AttachmentDragEvent {
   const AttachmentDrop(super.position, this.files);
 }
 
+/// Whether the system named [operatingSystem], as [Platform.operatingSystem]
+/// names it, reads attachments off the clipboard here.
+@visibleForTesting
+bool hasAttachmentClipboard(String operatingSystem) => const {
+  'linux',
+  'macos',
+  'windows',
+  'android',
+  'ios',
+}.contains(operatingSystem);
+
 /// Files dragged from other apps onto the window, which only Linux takes,
-/// and attachments on the clipboard, which Linux, macOS, Windows and Android
-/// read. Elsewhere nothing is dropped and pastes stay plain text.
+/// and attachments on the clipboard, which Linux, macOS, Windows, Android
+/// and iOS read. Elsewhere nothing is dropped and pastes stay plain text.
 class AttachmentTransfer {
   AttachmentTransfer._();
 
@@ -246,15 +266,12 @@ class AttachmentTransfer {
   bool get supportsDrops => !kIsWeb && Platform.isLinux;
 
   bool get supportsClipboard =>
-      !kIsWeb &&
-      (Platform.isLinux ||
-          Platform.isMacOS ||
-          Platform.isWindows ||
-          Platform.isAndroid);
+      !kIsWeb && hasAttachmentClipboard(Platform.operatingSystem);
 
   /// Whether a paste may find an attachment, told without reading the
-  /// clipboard, which Android announces to the user. Only Android answers;
-  /// elsewhere text fields offer to paste as they always do.
+  /// clipboard, which Android announces to the user and iOS asks them about.
+  /// Only Android and iOS answer; elsewhere text fields offer to paste as
+  /// they always do.
   Future<bool> clipboardMayHoldAttachment() async {
     if (!supportsClipboard || NativeClipboard.active != null) {
       return false;
