@@ -171,12 +171,7 @@ class _GalleryTransition {
   _GalleryTransition(ModalRoute<Object?>? route)
     : route = route is GalleryRoute ? route : null,
       status = route?.animation ?? kAlwaysCompleteAnimation {
-    progress = CurvedAnimation(
-      parent: status,
-      curve: Motion.enter,
-      // Run backwards, a curve is seen mirrored: this one speeds up.
-      reverseCurve: Motion.exit.flipped,
-    );
+    progress = GalleryRoute.flightProgress(status);
   }
 
   final GalleryRoute<Object?>? route;
@@ -981,12 +976,17 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   final TransformationController _transformationController =
       TransformationController();
-  late final AnimationController _zoomAnimationController;
+
+  /// Only there while a double tap zooms, as [_dismissReturnController].
+  AnimationController? _zoomController;
   Animation<Matrix4>? _zoomAnimation;
 
   /// How far the image has been dragged towards closing the gallery.
   final ValueNotifier<Offset> _dismissOffset = ValueNotifier(Offset.zero);
-  late final AnimationController _dismissReturnController;
+
+  /// Only there while the image is on its way back from a drag: a gallery
+  /// at rest holds no controller and no ticker for it.
+  AnimationController? _dismissReturnController;
   late final Listenable _placementChanges;
   Offset _dismissReturnStart = Offset.zero;
   Size _dismissPageSize = Size.zero;
@@ -1004,6 +1004,14 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   bool _isTooLarge = false;
   final Set<int> _touchingPointers = {};
   Offset? _singlePointerDownPosition;
+
+  /// Whether the gesture under way may still become a swipe to another
+  /// page or a drag that closes the gallery, until it has gone far enough
+  /// to tell.
+  bool _mayDrag = false;
+
+  /// Whether that gesture comes from a device the app scrolls with, which
+  /// turns pages too. A mouse only drags the image away.
   bool _mayTurnPage = false;
   bool _isTurningPage = false;
   double _edgePullDistance = 0;
@@ -1017,12 +1025,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   @override
   void initState() {
     super.initState();
-    _zoomAnimationController = AnimationController(vsync: this)
-      ..addListener(_applyZoomAnimation);
     _transformationController.addListener(_keepZoomOnWayOut);
-    _dismissReturnController = AnimationController(vsync: this)
-      ..addListener(_applyDismissReturn)
-      ..addStatusListener(_handleDismissReturnStatus);
     _placementChanges = Listenable.merge([
       widget.transition.progress,
       _dismissOffset,
@@ -1050,8 +1053,18 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (Motion.of(context).isReduced && _zoomAnimationController.isAnimating) {
-      _zoomAnimationController.value = 1;
+    if (!Motion.of(context).isReduced) {
+      return;
+    }
+    _zoomController?.value = 1;
+    if (_dismissReturnController != null) {
+      // Putting the image back makes the route opaque again, which changes
+      // the overlay this build is under.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _dismissReturnController != null) {
+          _settleDismissReturn();
+        }
+      });
     }
   }
 
@@ -1073,8 +1086,8 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     _thumbnailPicture?.dispose();
     _subscription?.cancel();
     widget.transition.status.removeStatusListener(_handleRouteStatus);
-    _zoomAnimationController.dispose();
-    _dismissReturnController.dispose();
+    _releaseZoom();
+    _dismissReturnController?.dispose();
     _dismissOffset.dispose();
     _transformationController.dispose();
     super.dispose();
@@ -1100,8 +1113,8 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   /// Stops what moves the image: a zoom, or its way back from a drag.
   void _stayAsShown() {
-    _zoomAnimationController.stop();
-    _dismissReturnController.stop();
+    _releaseZoom();
+    _releaseDismissReturn();
     _zoomOnWayOut = _transformationController.value.clone();
   }
 
@@ -1255,7 +1268,11 @@ class _GalleryImageViewState extends State<_GalleryImageView>
 
   void _handlePointerDown(PointerDownEvent event) {
     _touchingPointers.add(event.pointer);
-    _singlePointerDownPosition = _touchingPointers.length == 1
+    // Other mouse buttons are for menus and the like, not for dragging.
+    final isDrag =
+        event.kind != PointerDeviceKind.mouse ||
+        event.buttons == kPrimaryMouseButton;
+    _singlePointerDownPosition = _touchingPointers.length == 1 && isDrag
         ? event.position
         : null;
   }
@@ -1268,13 +1285,14 @@ class _GalleryImageViewState extends State<_GalleryImageView>
   }
 
   void _handleInteractionStart(ScaleStartDetails details) {
-    _zoomAnimationController.stop();
+    _releaseZoom();
     _edgePullDistance = 0;
-    // A finger left over from a pinch never turns the page; only a fresh
-    // single-finger gesture from a device the app scrolls with does.
+    // A finger left over from a pinch never turns the page or drags the
+    // image away; only a fresh single-pointer gesture does. Two fingers on
+    // a trackpad zoom.
+    _mayDrag = details.pointerCount == 1 && _singlePointerDownPosition != null;
     _mayTurnPage =
-        details.pointerCount == 1 &&
-        _singlePointerDownPosition != null &&
+        _mayDrag &&
         ScrollConfiguration.of(context).dragDevices.contains(details.kind);
   }
 
@@ -1295,34 +1313,38 @@ class _GalleryImageViewState extends State<_GalleryImageView>
       }
       return;
     }
-    if (!_mayTurnPage || details.pointerCount != 1) {
+    if (!_mayDrag || details.pointerCount != 1) {
       return;
     }
 
     if (_currentScale > _zoomedScale) {
-      _updateEdgePull(details);
+      if (_mayTurnPage) {
+        _updateEdgePull(details);
+      }
       return;
     }
 
     final downPosition = _singlePointerDownPosition;
     if (downPosition == null) {
-      _mayTurnPage = false;
+      _mayDrag = false;
       return;
     }
     final travelled = details.focalPoint - downPosition;
     if (travelled.distance < kTouchSlop) {
       return;
     }
-    _mayTurnPage = false;
+    _mayDrag = false;
     if (travelled.dx.abs() > travelled.dy.abs()) {
-      _startTurningPage(details);
+      if (_mayTurnPage) {
+        _startTurningPage(details);
+      }
     } else if (travelled.dy > 0) {
       _startDismissing(details);
     }
   }
 
   void _startDismissing(ScaleUpdateDetails details) {
-    _dismissReturnController.stop();
+    _releaseDismissReturn();
     _isDismissing = true;
     _dismissPageSize = context.size ?? Size.zero;
     widget.transition.route?.showsPageBelow = true;
@@ -1341,25 +1363,49 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     if (closes && await widget.onDismiss() || !mounted) {
       return;
     }
+    final duration = Motion.of(context).short4;
+    if (duration == Duration.zero) {
+      _settleDismissReturn();
+      return;
+    }
     _dismissReturnStart = _dismissOffset.value;
-    _dismissReturnController
-      ..duration = Motion.of(context).short4
-      ..forward(from: 0);
+    final controller = _dismissReturnController = AnimationController(
+      vsync: this,
+      duration: duration,
+    );
+    controller
+      ..addListener(_applyDismissReturn)
+      ..addStatusListener(_handleDismissReturnStatus);
+    unawaited(controller.forward());
   }
 
   void _applyDismissReturn() {
     _dismissOffset.value = Offset.lerp(
       _dismissReturnStart,
       Offset.zero,
-      Motion.inPlace.transform(_dismissReturnController.value),
+      Motion.inPlace.transform(_dismissReturnController!.value),
     )!;
     widget.transition.dismissDrag.value = _dismissProgress;
   }
 
   void _handleDismissReturnStatus(AnimationStatus status) {
     if (status.isCompleted) {
-      widget.transition.route?.showsPageBelow = false;
+      _settleDismissReturn();
     }
+  }
+
+  /// Puts the image back in its place, at once.
+  void _settleDismissReturn() {
+    _releaseDismissReturn();
+    _dismissOffset.value = Offset.zero;
+    widget.transition.dismissDrag.value = 0;
+    widget.transition.route?.showsPageBelow = false;
+  }
+
+  /// Stops the image on its way back from a drag, where it is.
+  void _releaseDismissReturn() {
+    _dismissReturnController?.dispose();
+    _dismissReturnController = null;
   }
 
   void _updateEdgePull(ScaleUpdateDetails details) {
@@ -1411,7 +1457,7 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     if (widget.transition.isClosing) {
       return;
     }
-    _mayTurnPage = false;
+    _mayDrag = false;
     if (_isDismissing) {
       final pageHeight = _dismissPageSize.height;
       unawaited(
@@ -1464,19 +1510,28 @@ class _GalleryImageViewState extends State<_GalleryImageView>
             -focus.dy * (scale - 1),
             0,
           ));
-    _zoomAnimation =
-        Matrix4Tween(
-          begin: _transformationController.value,
-          end: target,
-        ).animate(
-          CurvedAnimation(
-            parent: _zoomAnimationController,
-            curve: Motion.inPlace,
-          ),
-        );
-    _zoomAnimationController
-      ..duration = Motion.of(context).short4
-      ..forward(from: 0);
+    final duration = Motion.of(context).short4;
+    if (duration == Duration.zero) {
+      _transformationController.value = target;
+      return;
+    }
+    _releaseZoom();
+    final controller = _zoomController = AnimationController(
+      vsync: this,
+      duration: duration,
+    );
+    _zoomAnimation = Matrix4Tween(
+      begin: _transformationController.value,
+      end: target,
+    ).animate(CurvedAnimation(parent: controller, curve: Motion.inPlace));
+    controller
+      ..addListener(_applyZoomAnimation)
+      ..addStatusListener((status) {
+        if (status.isCompleted) {
+          _releaseZoom();
+        }
+      });
+    unawaited(controller.forward());
   }
 
   void _applyZoomAnimation() {
@@ -1486,8 +1541,15 @@ class _GalleryImageViewState extends State<_GalleryImageView>
     }
   }
 
+  /// Stops a zoom where it is.
+  void _releaseZoom() {
+    _zoomController?.dispose();
+    _zoomController = null;
+    _zoomAnimation = null;
+  }
+
   void _resetZoom() {
-    _zoomAnimationController.stop();
+    _releaseZoom();
     _edgePullDistance = 0;
     _transformationController.value = Matrix4.identity();
   }

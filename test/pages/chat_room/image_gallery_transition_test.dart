@@ -159,6 +159,10 @@ void main() {
   showMediaPreviews();
   useSilentNative();
 
+  /// Reduced motion turned on while the app runs.
+  final turnsReducedMotionOn = ValueNotifier(false);
+  setUp(() => turnsReducedMotionOn.value = false);
+
   final gallery = find.byType(ImageGalleryPage);
   Finder thumbnail(int index) => find.byKey(ValueKey('thumbnail$index'));
 
@@ -208,10 +212,13 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: appLocalizationsDelegates,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(disableAnimations: reducesMotion),
-          child: child!,
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: turnsReducedMotionOn,
+          builder: (context, turnedOn, _) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: reducesMotion || turnedOn),
+            child: child!,
+          ),
         ),
         // An initial route is put over the routes its path leads through.
         initialRoute: isOverAnotherPage ? '/list' : '/',
@@ -1078,6 +1085,164 @@ void main() {
       await sideways.up();
       await tester.pumpAndSettle();
       expect(find.text('3 / 3'), findsOneWidget);
+    });
+
+    testWidgets('fades the list in and shrinks the image as it goes', (
+      tester,
+    ) async {
+      await pumpList(tester);
+      await open(tester, 1);
+
+      final gesture = await dragImage(tester, const Offset(0, 80));
+
+      // A drag over half the page's height leaves nothing of the scrim and
+      // the image 30% smaller, shrunk towards where the finger moved it.
+      final fadeDistance = _pageSize.height / 2;
+      final dragged = 1 - scrimOpacity(tester);
+      expect(dragged, inExclusiveRange(0.1, 0.25));
+      final image = shownImage(tester);
+      expect(
+        image.width,
+        moreOrLessEquals(_restingImage.width * (1 - 0.3 * dragged)),
+      );
+      expect(
+        image.center,
+        offsetMoreOrLessEquals(
+          _restingImage.center + Offset(0, dragged * fadeDistance),
+        ),
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('closes the gallery by mouse too', (tester) async {
+      await pumpList(tester);
+      await open(tester, 1);
+
+      final gesture = await tester.startGesture(
+        _pageSize.center(Offset.zero),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(const Offset(0, 16));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scrimOpacity(tester), lessThan(1));
+      expect(thumbnail(0), findsOneWidget, reason: 'the list shows through');
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(gallery, findsNothing);
+    });
+
+    testWidgets('springs back by mouse with no ticker left behind', (
+      tester,
+    ) async {
+      await pumpList(tester);
+      await open(tester, 1);
+
+      final gesture = await tester.startGesture(
+        _pageSize.center(Offset.zero),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.moveBy(const Offset(0, 60));
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(scrimOpacity(tester), inExclusiveRange(0, 1));
+
+      await tester.pump(const Duration(milliseconds: 101));
+      expect(shownImage(tester), rectCloseTo(_restingImage));
+      expect(scrimOpacity(tester), 1);
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(thumbnail(0), findsNothing, reason: 'the gallery covers the list');
+    });
+
+    testWidgets('springs back at once when motion is reduced on the way', (
+      tester,
+    ) async {
+      await pumpList(tester);
+      await open(tester, 1);
+
+      final gesture = await tester.startGesture(
+        _pageSize.center(Offset.zero),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.moveBy(const Offset(0, 60));
+      await tester.pump(const Duration(milliseconds: 16));
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(scrimOpacity(tester), inExclusiveRange(0, 1));
+
+      turnsReducedMotionOn.value = true;
+      await tester.pump();
+      await tester.pump();
+      expect(shownImage(tester), rectCloseTo(_restingImage));
+      expect(scrimOpacity(tester), 1);
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(thumbnail(0), findsNothing, reason: 'the gallery covers the list');
+    });
+
+    testWidgets('leaves other mouse buttons and sideways mouse drags be', (
+      tester,
+    ) async {
+      await pumpList(tester);
+      await open(tester, 1);
+
+      final secondary = await tester.startGesture(
+        _pageSize.center(Offset.zero),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await secondary.moveBy(const Offset(0, 200));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(scrimOpacity(tester), 1);
+      expect(shownImage(tester), rectCloseTo(_restingImage));
+      await secondary.up();
+      await tester.pumpAndSettle();
+      expect(gallery, findsOneWidget);
+
+      final sideways = await tester.startGesture(
+        _pageSize.center(Offset.zero),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await sideways.moveBy(const Offset(-300, 0));
+      await tester.pump(const Duration(milliseconds: 16));
+      await sideways.up();
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 3'), findsOneWidget);
+      expect(scrimOpacity(tester), 1);
+    });
+
+    testWidgets('leaves two fingers on a trackpad to zoom', (tester) async {
+      await pumpList(tester);
+      await open(tester, 1);
+
+      final trackpad = await tester.createGesture(
+        kind: PointerDeviceKind.trackpad,
+      );
+      await trackpad.panZoomStart(_pageSize.center(Offset.zero));
+      await tester.pump(const Duration(milliseconds: 16));
+      for (var i = 1; i <= 10; i++) {
+        await trackpad.panZoomUpdate(
+          _pageSize.center(Offset.zero),
+          pan: Offset(0, 20.0 * i),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(scrimOpacity(tester), 1);
+      }
+      await trackpad.panZoomEnd();
+      await tester.pumpAndSettle();
+
+      expect(gallery, findsOneWidget);
+      expect(scrimOpacity(tester), 1);
     });
 
     testWidgets('pans a zoomed image instead', (tester) async {

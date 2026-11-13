@@ -8,10 +8,17 @@ import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/room_media_page.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
+import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
+import 'package:meteor/pages/video_player_page.dart';
+import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 
+import '../../support/fake_native.dart';
 import '../../support/silent_native.dart';
 import '../../support/media_previews.dart';
 
@@ -316,6 +323,100 @@ void main() {
     expect(find.text('1:23'), findsOneWidget);
     expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
     expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
+  });
+
+  testWidgets('the video badge rides the picture to the player and back', (
+    tester,
+  ) async {
+    // The file never arrives, so the player stays on the still frame.
+    MeteorNative.instanceForTesting = FakeNative(failUnanswered: true)
+      ..gates['message_media_file'] = Completer<void>();
+    Future<RoomMediaHistoryPage> loadVideo({
+      required String roomId,
+      String? from,
+      required int limit,
+    }) async => RoomMediaHistoryPage(
+      items: [
+        RoomMediaHistoryItem(
+          eventId: r'$video',
+          kind: RoomMediaKind.video,
+          source: 'mxc://test/video',
+          fileName: 'clip.mp4',
+          duration: const Duration(minutes: 1, seconds: 23),
+          width: 1280,
+          height: 720,
+          timestamp: DateTime(2026, 10, 1),
+        ),
+      ],
+    );
+    await pumpPage(tester, loadVideo);
+    await tester.pumpAndSettle();
+
+    final badges = find.byType(VideoBadge);
+    final tile = tester.getRect(find.byType(GalleryThumbnail));
+    final restingBadge = tester.getRect(badges);
+    final player = find.byType(VideoPlayerPage);
+    Finder flyingBadge() => badges.last;
+    int? alpha() => thumbnailBadgeAlphaOf(tester.renderObject(flyingBadge()));
+    RRect? badgeClip() =>
+        thumbnailBadgeClipOf(tester.renderObject(flyingBadge()));
+    RRect? pageClip() => thumbnailPageClipOf(tester.renderObject(player));
+
+    /// The badge as it is drawn at [t] of the way between the tile and
+    /// [target], where the player shows the video.
+    Rect badgeAt(double t, Rect target) {
+      final frame = Rect.lerp(tile, target, t)!.deflate(thumbnailBadgeInset);
+      return Rect.fromLTRB(
+        frame.right - restingBadge.width,
+        frame.bottom - restingBadge.height,
+        frame.right,
+        frame.bottom,
+      );
+    }
+
+    await tester.tapAt(tile.center);
+    await tester.pump();
+    expect(badges, findsNWidgets(2), reason: "the tile's and the way's");
+    expect(tester.getRect(flyingBadge()), restingBadge);
+    expect(alpha(), 255);
+    expect(badgeClip()!.outerRect, rectMoreOrLessEquals(tile));
+    expect(badgeClip()!.tlRadius, Radius.zero);
+
+    await tester.pump(const Duration(milliseconds: 150));
+    final openingT = Motion.enter.transform(0.5);
+    final openingBadge = tester.getRect(flyingBadge());
+    expect(alpha(), ((1 - openingT) * 255).round());
+    expect(badgeClip(), pageClip());
+
+    await tester.pump(const Duration(milliseconds: 151));
+    expect(alpha(), isNull, reason: 'the page in place has no badge');
+    final target = tester.getRect(find.byType(ThumbnailPageTarget));
+    expect(openingBadge, rectMoreOrLessEquals(badgeAt(openingT, target)));
+    expect(
+      openingBadge.top,
+      greaterThan(restingBadge.top + 50),
+      reason: 'it moved with the picture',
+    );
+
+    await tester.tap(find.byType(BackButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    final closingT = 1 - Motion.exit.transform(0.5);
+    expect(
+      tester.getRect(flyingBadge()),
+      rectMoreOrLessEquals(badgeAt(closingT, target)),
+    );
+    expect(alpha(), ((1 - closingT) * 255).round());
+    expect(badgeClip(), pageClip());
+
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(tester.getRect(flyingBadge()), rectMoreOrLessEquals(restingBadge));
+    expect(alpha(), 255);
+
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    expect(player, findsNothing);
+    expect(badges, findsOneWidget);
   });
 
   testWidgets('the image the gallery opened on stays when the settings '

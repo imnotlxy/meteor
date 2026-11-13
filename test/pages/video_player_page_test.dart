@@ -6,10 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_file.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
+import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
 import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/playback_problem.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -28,6 +31,7 @@ const _video = PlayableVideo(
 class _FakeVideoPlatform extends VideoPlayerPlatform {
   final unplayable = <String>{};
   final disposed = <int>[];
+  var created = 0;
   final _events = <int, StreamController<VideoEvent>>{};
   var _nextId = 0;
 
@@ -40,6 +44,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
       throw PlatformException(code: 'missing_plugins');
     }
     final id = _nextId++;
+    created++;
     final events = StreamController<VideoEvent>();
     _events[id] = events;
     events.add(
@@ -149,6 +154,61 @@ void main() {
     expect(releasedAfterDisposing, [
       1,
     ], reason: 'the cache may evict the file once the player let it go');
+  });
+
+  testWidgets('a video opened out of its thumbnail plays once, as it '
+      'arrives, and is released once its way out ends', (tester) async {
+    final thumbnails = GalleryThumbnails();
+    await tester.pumpWidget(
+      _app(
+        GalleryThumbnailScope(
+          thumbnails: thumbnails,
+          child: Center(
+            child: GalleryThumbnail(
+              messageId: 'clip',
+              child: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    ThumbnailPageRoute<void>(
+                      motion: Motion.of(context),
+                      thumbnails: thumbnails,
+                      messageId: 'clip',
+                      builder: (context) => page(
+                        loadFile: (_) async => lease('/cache/clip.webm'),
+                      ),
+                    ),
+                  ),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      find.byTooltip('Pause'),
+      findsOneWidget,
+      reason: 'it plays as soon as it is ready, on its way in or not',
+    );
+    await tester.pumpAndSettle();
+    expect(platform.created, 1);
+
+    await tester.pageBack();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 125));
+    expect(platform.disposed, isEmpty, reason: 'it plays on its way out');
+
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(find.byType(VideoPlayerPage), findsNothing);
+    expect(platform.created, 1);
+    expect(platform.disposed, [0]);
+    expect(releasedAfterDisposing, [1]);
   });
 
   testWidgets('a video without its decoder names it, says how to install it '

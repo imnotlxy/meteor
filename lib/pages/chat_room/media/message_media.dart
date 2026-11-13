@@ -222,15 +222,9 @@ class VideoMessageContent extends StatelessWidget {
   void _open(BuildContext context) {
     // Opening it is asking for it, so settings that tighten later leave it.
     MediaPreviewPolicy.instance.reveal(message.id);
-    final playable = _playable;
     MessageAudioPlaybackController.instance.stop();
     unawaited(
-      // Media fills the window, not the detail pane the room may be in.
-      Navigator.of(context, rootNavigator: true).push(
-        MaterialPageRoute<void>(
-          builder: (context) => VideoPlayerPage(video: playable),
-        ),
-      ),
+      VideoPlayerPage.open(context, video: _playable, messageId: message.id),
     );
   }
 
@@ -257,84 +251,89 @@ class VideoMessageContent extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ClipRRect(
+        GalleryThumbnail(
+          messageId: message.id,
+          fit: BoxFit.cover,
           borderRadius: borderRadius,
-          child: MediaPreviewGate(
-            roomId: roomId,
-            messageId: message.id,
-            isOwn: message.isMe,
-            kind: HiddenMediaKind.video,
-            width: size.width,
-            height: size.height,
-            builder: (context) => MediaSpoilerCover(
+          child: ClipRRect(
+            borderRadius: borderRadius,
+            child: MediaPreviewGate(
+              roomId: roomId,
               messageId: message.id,
-              isSpoiler: spoiler != null,
-              reason: spoiler?.reason,
-              child: SizedBox(
-                width: size.width,
-                height: size.height,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (loopsInline)
-                      ViewportVisibilityBuilder(
-                        builder: (context, isVisible) => InlineLoopingVideo(
-                          video: _playable,
-                          plays: isVisible && autoplays,
-                          still: still,
-                        ),
-                      )
-                    else
-                      still,
-                    Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        onTap: () => _open(context),
-                        child: Semantics(
-                          button: true,
-                          label: context.l10n.messageVideoPlay(fileName),
-                          child: loopsInline && autoplays
-                              ? const SizedBox.expand()
-                              : Center(
-                                  child: _PlayBadge(
-                                    foreground: overlayForeground,
-                                    background: overlayBackground,
+              isOwn: message.isMe,
+              kind: HiddenMediaKind.video,
+              width: size.width,
+              height: size.height,
+              builder: (context) => MediaSpoilerCover(
+                messageId: message.id,
+                isSpoiler: spoiler != null,
+                reason: spoiler?.reason,
+                child: SizedBox(
+                  width: size.width,
+                  height: size.height,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (loopsInline)
+                        ViewportVisibilityBuilder(
+                          builder: (context, isVisible) => InlineLoopingVideo(
+                            video: _playable,
+                            plays: isVisible && autoplays,
+                            still: still,
+                          ),
+                        )
+                      else
+                        still,
+                      Material(
+                        type: MaterialType.transparency,
+                        child: InkWell(
+                          onTap: () => _open(context),
+                          child: Semantics(
+                            button: true,
+                            label: context.l10n.messageVideoPlay(fileName),
+                            child: loopsInline && autoplays
+                                ? const SizedBox.expand()
+                                : Center(
+                                    child: _PlayBadge(
+                                      foreground: overlayForeground,
+                                      background: overlayBackground,
+                                    ),
                                   ),
-                                ),
-                        ),
-                      ),
-                    ),
-                    if (video.duration case final duration?)
-                      PositionedDirectional(
-                        start: 8,
-                        bottom: 8,
-                        child: IgnorePointer(
-                          child: _VideoDurationLabel(
-                            duration: duration,
-                            foreground: overlayForeground,
-                            background: overlayBackground,
                           ),
                         ),
                       ),
-                    PositionedDirectional(
-                      top: 4,
-                      end: 4,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: overlayBackground,
-                          shape: BoxShape.circle,
+                      if (video.duration case final duration?)
+                        PositionedDirectional(
+                          start: 8,
+                          bottom: 8,
+                          child: IgnorePointer(
+                            child: _VideoDurationLabel(
+                              duration: duration,
+                              foreground: overlayForeground,
+                              background: overlayBackground,
+                            ),
+                          ),
                         ),
-                        child: MediaDownloadButton(
-                          roomId: roomId,
-                          source: file.source,
-                          fileName: file.name,
-                          mimeType: file.mimeType,
-                          size: file.size,
-                          color: overlayForeground,
+                      PositionedDirectional(
+                        top: 4,
+                        end: 4,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: overlayBackground,
+                            shape: BoxShape.circle,
+                          ),
+                          child: MediaDownloadButton(
+                            roomId: roomId,
+                            source: file.source,
+                            fileName: file.name,
+                            mimeType: file.mimeType,
+                            size: file.size,
+                            color: overlayForeground,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

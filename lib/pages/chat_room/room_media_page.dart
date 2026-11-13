@@ -3,29 +3,30 @@ library;
 
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart' show DateFormat;
+import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/services/media_preview_policy.dart';
-import 'package:meteor/theme/motion.dart';
-import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/pages/video_player_page.dart';
-import 'package:meteor/services/file_downloads.dart';
-import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/widgets/message_image_preview.dart';
-import 'package:meteor/widgets/status_view.dart';
-import 'package:meteor/widgets/video_thumbnail.dart';
-import 'package:meteor/widgets/transfer_progress.dart';
-import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_route.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
+import 'package:meteor/pages/video_player_page.dart';
+import 'package:meteor/services/file_downloads.dart';
+import 'package:meteor/services/media_preview_policy.dart';
+import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/widgets/media_preview_gate.dart';
+import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/transfer_progress.dart';
+import 'package:meteor/widgets/video_thumbnail.dart';
 
 typedef RoomMediaHistoryLoader = Future<RoomMediaHistoryPage> Function({
   required String roomId,
@@ -223,23 +224,22 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     final width = item.width;
     final height = item.height;
     unawaited(
-      // Media fills the window, not the detail pane this page may be in.
-      Navigator.of(context, rootNavigator: true).push(
-        MaterialPageRoute<void>(
-          builder: (context) => VideoPlayerPage(
-            video: PlayableVideo(
-              roomId: widget.roomId,
-              source: item.source,
-              fileName: item.fileName,
-              mimeType: item.mimeType,
-              size: item.size,
-              thumbnailSource: item.thumbnailSource,
-              blurhash: item.blurhash,
-              aspectRatio: width != null && height != null && height > 0
-                  ? width / height
-                  : null,
-            ),
-          ),
+      VideoPlayerPage.open(
+        context,
+        messageId: item.eventId,
+        thumbnails: _galleryThumbnails,
+        badge: VideoBadge(duration: item.duration),
+        video: PlayableVideo(
+          roomId: widget.roomId,
+          source: item.source,
+          fileName: item.fileName,
+          mimeType: item.mimeType,
+          size: item.size,
+          thumbnailSource: item.thumbnailSource,
+          blurhash: item.blurhash,
+          aspectRatio: width != null && height != null && height > 0
+              ? width / height
+              : null,
         ),
       ),
     );
@@ -504,12 +504,6 @@ class _RoomMediaTile extends StatelessWidget {
                     item: item,
                     extent: constraints.biggest.shortestSide,
                   ),
-                  if (isVideo)
-                    PositionedDirectional(
-                      end: 4,
-                      bottom: 4,
-                      child: VideoBadge(duration: item.duration),
-                    ),
                   Positioned.fill(
                     child: Material(
                       type: MaterialType.transparency,
@@ -558,12 +552,28 @@ class _RoomMediaPicture extends StatelessWidget {
           fit: BoxFit.cover,
         ),
       ),
-      RoomMediaKind.video => VideoThumbnail(
-        roomId: roomId,
-        thumbnailSource: item.thumbnailSource,
-        blurhash: item.blurhash,
-        width: extent,
-        height: extent,
+      // The badge is hidden with the picture, and the player's route
+      // carries one like it on the way.
+      RoomMediaKind.video => GalleryThumbnail(
+        messageId: item.eventId,
+        fit: BoxFit.cover,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            VideoThumbnail(
+              roomId: roomId,
+              thumbnailSource: item.thumbnailSource,
+              blurhash: item.blurhash,
+              width: extent,
+              height: extent,
+            ),
+            PositionedDirectional(
+              end: thumbnailBadgeInset,
+              bottom: thumbnailBadgeInset,
+              child: VideoBadge(duration: item.duration),
+            ),
+          ],
+        ),
       ),
     };
   }

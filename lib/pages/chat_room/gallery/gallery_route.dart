@@ -19,11 +19,43 @@ class GalleryRoute<T> extends PageRoute<T> {
   /// The thumbnails of the list the gallery was opened from, if it has any.
   final GalleryThumbnails? thumbnails;
 
-  @override
-  final Duration transitionDuration;
+  /// How far along its way an image is, from 0 at its thumbnail to 1 in
+  /// its place, for the route's [animation] as [parent].
+  static CurvedAnimation flightProgress(Animation<double> parent) =>
+      CurvedAnimation(
+        parent: parent,
+        curve: Motion.enter,
+        // Run backwards, a curve is seen mirrored: this one speeds up.
+        reverseCurve: Motion.exit.flipped,
+      );
 
   @override
-  final Duration reverseTransitionDuration;
+  Duration transitionDuration;
+
+  @override
+  Duration reverseTransitionDuration;
+
+  /// Ends the way in or out where it is going and makes every later one
+  /// instant, for reduced motion turned on while the route is shown.
+  void _settle() {
+    final controller = this.controller;
+    if (controller == null) {
+      return;
+    }
+    transitionDuration = Duration.zero;
+    reverseTransitionDuration = Duration.zero;
+    controller
+      ..duration = Duration.zero
+      ..reverseDuration = Duration.zero;
+    switch (controller.status) {
+      case AnimationStatus.forward:
+        controller.value = 1;
+      case AnimationStatus.reverse:
+        controller.value = 0;
+      case AnimationStatus.completed || AnimationStatus.dismissed:
+        break;
+    }
+  }
 
   bool _showsPageBelow = false;
 
@@ -60,7 +92,10 @@ class GalleryRoute<T> extends PageRoute<T> {
     BuildContext context,
     Animation<double> animation,
     Animation<double> secondaryAnimation,
-  ) => builder(context);
+  ) => _SettlesUnderReducedMotion(
+    route: this,
+    child: Builder(builder: builder),
+  );
 
   @override
   Widget buildTransitions(
@@ -69,4 +104,38 @@ class GalleryRoute<T> extends PageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) => child;
+}
+
+/// Settles its [route] once reduced motion is turned on.
+class _SettlesUnderReducedMotion extends StatefulWidget {
+  const _SettlesUnderReducedMotion({required this.route, required this.child});
+
+  final GalleryRoute<Object?> route;
+  final Widget child;
+
+  @override
+  State<_SettlesUnderReducedMotion> createState() =>
+      _SettlesUnderReducedMotionState();
+}
+
+class _SettlesUnderReducedMotionState
+    extends State<_SettlesUnderReducedMotion> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!Motion.of(context).isReduced) {
+      return;
+    }
+    final route = widget.route;
+    // Ending the way out removes the route, which the navigator must not do
+    // while this build is under way.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        route._settle();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

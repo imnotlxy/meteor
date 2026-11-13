@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_file.dart';
+import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
+import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/playback_problem.dart';
+import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/playback_problem_view.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:video_player/video_player.dart';
@@ -53,9 +57,14 @@ VideoPlayerController _controllerForFile(String path) =>
 
 /// Plays a video message full screen. Rust fetches and decrypts the file
 /// into its media cache first, which keeps it until the player is disposed;
-/// the player and its texture are released when the page closes. Saving stays available whether or not it plays.
+/// the player and its texture are released when the page closes. Saving
+/// stays available whether or not it plays.
 class VideoPlayerPage extends StatefulWidget {
   final PlayableVideo video;
+
+  /// What the thumbnail the page opens from shows, which stands in for the
+  /// still frame until that is read. The page disposes of it.
+  final ui.Image? still;
 
   /// Replaceable so widget tests can run without Rust or a real player.
   final VideoFileLoader loadFile;
@@ -65,10 +74,37 @@ class VideoPlayerPage extends StatefulWidget {
   const VideoPlayerPage({
     super.key,
     required this.video,
+    this.still,
     this.loadFile = _loadFromHub,
     this.createController = _controllerForFile,
     this.resolveProblem = PlaybackProblem.forFile,
   });
+
+  /// Opens [video] full window, out of the thumbnail of the message
+  /// [messageId] in [thumbnails], or else in the [GalleryThumbnailScope]
+  /// around [context], if any.
+  static Future<void> open(
+    BuildContext context, {
+    required PlayableVideo video,
+    required String messageId,
+    GalleryThumbnails? thumbnails,
+    Widget? badge,
+  }) {
+    thumbnails ??= context
+        .getInheritedWidgetOfExactType<GalleryThumbnailScope>()
+        ?.thumbnails;
+    final still = thumbnails?.pictureOf(messageId);
+    // Media fills the window, not the detail pane the list may be in.
+    return Navigator.of(context, rootNavigator: true).push(
+      ThumbnailPageRoute<void>(
+        motion: Motion.of(context),
+        thumbnails: thumbnails,
+        messageId: messageId,
+        badge: badge,
+        builder: (context) => VideoPlayerPage(video: video, still: still),
+      ),
+    );
+  }
 
   @override
   State<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -98,6 +134,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
 
   @override
   void dispose() {
+    widget.still?.dispose();
     unawaited(_progressSubscription?.cancel());
     _releasePlayer();
     super.dispose();
@@ -225,7 +262,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     } else if (_loadFailed) {
       body = _LoadFailed(onRetry: _open);
     } else if (controller == null || !controller.value.isInitialized) {
-      body = _Preparing(video: widget.video, progress: _loadProgress);
+      body = _Preparing(
+        video: widget.video,
+        still: widget.still,
+        progress: _loadProgress,
+      );
     } else {
       body = _VideoView(controller: controller);
     }
@@ -252,16 +293,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   }
 }
 
-/// The still frame, dimmed under the progress of fetching the file.
+/// The still frame, dimmed under the progress of fetching the file. Both
+/// come with the page, so that the frame first looks as its thumbnail did.
 class _Preparing extends StatelessWidget {
   final PlayableVideo video;
+  final ui.Image? still;
   final double? progress;
 
-  const _Preparing({required this.video, required this.progress});
+  const _Preparing({
+    required this.video,
+    required this.still,
+    required this.progress,
+  });
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final shown = ModalRoute.of(context)?.animation ?? kAlwaysCompleteAnimation;
+    final still = this.still;
     return LayoutBuilder(
       builder: (context, constraints) {
         final aspectRatio = video.aspectRatio ?? 16 / 9;
@@ -275,21 +324,36 @@ class _Preparing extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Opacity(
-                opacity: 0.5,
-                child: VideoThumbnail(
-                  roomId: video.roomId,
-                  thumbnailSource: video.thumbnailSource,
-                  blurhash: video.blurhash,
-                  width: width,
-                  height: height,
+              FadeTransition(
+                opacity: shown.drive(Tween(begin: 1, end: 0.5)),
+                child: ThumbnailPageTarget(
+                  // The thumbnail's own picture is the whole still frame, as
+                  // servers cannot thumbnail videos; fetching it again would
+                  // show a placeholder over it.
+                  child: still != null
+                      ? RawImage(
+                          image: still,
+                          width: width,
+                          height: height,
+                          fit: BoxFit.cover,
+                        )
+                      : VideoThumbnail(
+                          roomId: video.roomId,
+                          thumbnailSource: video.thumbnailSource,
+                          blurhash: video.blurhash,
+                          width: width,
+                          height: height,
+                        ),
                 ),
               ),
-              Semantics(
-                label: context.l10n.videoPlayerPreparing,
-                child: CircularProgressIndicator(
-                  value: progress,
-                  color: colorScheme.primary,
+              FadeTransition(
+                opacity: shown,
+                child: Semantics(
+                  label: context.l10n.videoPlayerPreparing,
+                  child: CircularProgressIndicator(
+                    value: progress,
+                    color: colorScheme.primary,
+                  ),
                 ),
               ),
             ],
@@ -348,9 +412,11 @@ class _VideoView extends StatelessWidget {
               child: GestureDetector(
                 onTap: _toggle,
                 child: Center(
-                  child: AspectRatio(
-                    aspectRatio: controller.value.aspectRatio,
-                    child: VideoPlayer(controller),
+                  child: ThumbnailPageTarget(
+                    child: AspectRatio(
+                      aspectRatio: controller.value.aspectRatio,
+                      child: VideoPlayer(controller),
+                    ),
                   ),
                 ),
               ),
