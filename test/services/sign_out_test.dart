@@ -6,9 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/devices_page.dart';
+import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/app_lock/sign_out_everywhere.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
@@ -292,6 +295,108 @@ void main() {
 
     expect(imageCache.containsKey(key), isFalse);
     expect(imageCache.currentSizeBytes, 0);
+  });
+
+  group('MessageDocumentCache', () {
+    final documents = MessageDocumentCache.instance;
+    const firstAccountMessage = '<p>read by <b>the first</b> account</p>';
+    const secondAccountMessage = '<p>read by <b>the second</b> account</p>';
+
+    setUp(documents.clear);
+    tearDown(documents.clear);
+
+    void read(String html) {
+      documents.hasBlocks(html);
+      expect(documents.holds(html), isTrue);
+    }
+
+    test('a logout from this device forgets the messages read', () async {
+      read(firstAccountMessage);
+
+      await controller.signOut();
+      await pumpEventQueue();
+
+      expect(documents.holds(firstAccountMessage), isFalse);
+    });
+
+    test('a logout Rust starts on its own forgets the messages read', () async {
+      read(firstAccountMessage);
+
+      native.emit('logged_out');
+      await pumpEventQueue();
+
+      expect(documents.holds(firstAccountMessage), isFalse);
+    });
+
+    test('switching accounts, or signing out of one of several, forgets the '
+        'messages the previous one read', () async {
+      for (final signedOut in [false, true]) {
+        read(firstAccountMessage);
+
+        native.emit('account_switching', {'signedOut': signedOut});
+        await pumpEventQueue();
+
+        expect(documents.holds(firstAccountMessage), isFalse);
+      }
+    });
+
+    test(
+      'a restored session that fails to start forgets the messages read',
+      () async {
+        native.emit('session_restored', true);
+        read(firstAccountMessage);
+
+        native.emit('session_restored', false);
+        await pumpEventQueue();
+
+        expect(documents.holds(firstAccountMessage), isFalse);
+      },
+    );
+
+    test('the app lock signing every account out forgets the messages of '
+        'each one', () async {
+      final rounds = [
+        [
+          _account('a', '@tpl1:localhost', isActive: true),
+          _account('b', '@tpl2:localhost'),
+        ],
+        [_account('b', '@tpl2:localhost', isActive: true)],
+        <Map<String, Object?>>[],
+      ];
+      final shownBy = [firstAccountMessage, secondAccountMessage];
+      var round = 0;
+      read(shownBy[0]);
+
+      await signOutEverywhere(
+        listAccounts: () async =>
+            rounds[round].map(AccountSummary.fromJson).toList(),
+        signOutActive: () async {
+          await controller.signOut();
+          await pumpEventQueue();
+          expect(documents.holds(shownBy[round]), isFalse);
+          round++;
+          if (round < shownBy.length) {
+            read(shownBy[round]);
+          }
+        },
+        removeAccount: (_) async => fail('no account waits for a sign-in'),
+      );
+
+      expect(round, 2);
+      expect(documents.holds(firstAccountMessage), isFalse);
+      expect(documents.holds(secondAccountMessage), isFalse);
+    });
+
+    test('an account in the background that signs out or is removed leaves '
+        'the messages of the one in front', () async {
+      native.emit('session_restored', true);
+      read(firstAccountMessage);
+
+      native.emit('accounts_changed');
+      await pumpEventQueue();
+
+      expect(documents.holds(firstAccountMessage), isTrue);
+    });
   });
 
   group('MxcImageCache', () {

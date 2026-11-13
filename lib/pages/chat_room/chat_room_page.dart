@@ -60,6 +60,7 @@ void clearChatRoomCaches() {
   MessageAudioTranscriptionRepository.instance.clear();
   SpoilerReveals.instance.clear();
   ExpandedDetails.instance.clear();
+  MessageDocumentCache.instance.clear();
   ImagePackStore.instance.clear();
   ThreadLatestReply.clearCache();
   clearTimelineCaches();

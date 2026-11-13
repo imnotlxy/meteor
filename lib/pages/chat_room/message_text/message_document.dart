@@ -146,6 +146,8 @@ class _MessageTableCell {
   const _MessageTableCell({required this.markup, required this.isHeader});
 }
 
+/// The parsed documents of message HTML that the bubbles, the history
+/// estimates and the code highlighting share, most recently used first.
 class MessageDocumentCache {
   static const int _maxEntries = 512;
   static final MessageDocumentCache instance = MessageDocumentCache._();
@@ -156,6 +158,13 @@ class MessageDocumentCache {
       LinkedHashMap<String, _MessageDocument?>();
 
   MessageDocumentCache._();
+
+  /// Forgets the documents of the messages read so far, which hold their
+  /// text, so that none of it outlives the account it was shown for.
+  void clear() => _documents.clear();
+
+  @visibleForTesting
+  bool holds(String html) => _documents.containsKey(html);
 
   /// Whether the message [html] has tables, quotes or details, which are
   /// laid out apart from its text.
