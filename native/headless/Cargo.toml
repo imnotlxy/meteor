@@ -23,6 +23,7 @@ meteor-faults = { path = "../meteor-faults", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { workspace = true }
 tokio = { version = "1.53.1", features = ["macros", "rt", "sync"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 
 [dev-dependencies]
 meteor-net = { path = "../meteor-net", features = ["testing"] }

@@ -11,9 +11,13 @@ import 'e2e_environment.dart';
 /// of its own account, and those of other users if asked to, confirms the
 /// emoji, and confirms that the app scanned the QR code it shows.
 class HeadlessDevice {
-  HeadlessDevice._(this._process, this._acceptsOtherUsers);
+  HeadlessDevice._(this._process, this._log, this._acceptsOtherUsers);
 
   final Process _process;
+
+  /// Its stderr, and what the scenario said to it and heard about its
+  /// verifications, which is what a stuck verification is told by.
+  final IOSink _log;
   final bool _acceptsOtherUsers;
   final _answers = <int, Completer<Object?>>{};
   final _events = StreamController<Map<String, Object?>>.broadcast();
@@ -35,7 +39,7 @@ class HeadlessDevice {
     final log = File('${E2eEnvironment.outputDir.path}/headless-device.log')
         .openWrite();
     process.stderr.listen(log.add);
-    final device = HeadlessDevice._(process, acceptsOtherUsers);
+    final device = HeadlessDevice._(process, log, acceptsOtherUsers);
     final ready = device._nextEvent('ready');
     process.stdout
         .transform(utf8.decoder)
@@ -64,11 +68,15 @@ class HeadlessDevice {
   void _onLine(String line) {
     final message = jsonDecode(line) as Map<String, Object?>;
     if (message.containsKey('event')) {
+      if (message['event'] == 'verification_status') {
+        _note('flows ${jsonEncode((message['data']! as Map)['flows'])}');
+      }
       _events.add(message);
       return;
     }
     final answer = _answers.remove(message['id']);
     if (message['error'] case final Object error) {
+      _note('command ${message['id']} failed: $error');
       answer?.completeError(StateError('the headless device said $error'));
     } else {
       answer?.complete(message['ok']);
@@ -85,6 +93,10 @@ class HeadlessDevice {
   ]) {
     final id = _nextCommand++;
     final answer = _answers[id] = Completer<Object?>();
+    // A login's arguments hold the password.
+    if (command != 'login') {
+      _note('command $id: $command ${jsonEncode(args)}');
+    }
     _process.stdin.writeln(
       jsonEncode({
         'id': id,
@@ -95,6 +107,9 @@ class HeadlessDevice {
     );
     return answer.future;
   }
+
+  void _note(String line) =>
+      _log.writeln('scenario ${DateTime.now().toIso8601String()}: $line');
 
   void _takeCareOfFlows(Object? status) {
     final flows = (status! as Map<String, Object?>)['flows']! as List<Object?>;

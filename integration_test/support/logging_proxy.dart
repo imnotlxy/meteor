@@ -22,6 +22,12 @@ class RecordedRequest {
   /// The actor who sent the request; null when the app did.
   final String? actor;
 
+  /// The device that sent the request, known from the login through this
+  /// proxy that gave it its access token; null for an app whose session the
+  /// scenario seeded. Requests of the app and of headless devices are told
+  /// apart by it alone.
+  String? device;
+
   /// Null until the homeserver answered.
   int? status;
 
@@ -35,6 +41,7 @@ class RecordedRequest {
     'path': path,
     if (query.isNotEmpty) 'query': query,
     if (actor != null) 'actor': actor,
+    if (device != null) 'device': device,
     'status': status,
   };
 }
@@ -216,6 +223,31 @@ class LoggingProxy {
   static bool _isLogin(HttpRequest request) =>
       request.method == 'POST' && request.uri.path.endsWith('/login');
 
+  static bool _isRefresh(HttpRequest request) =>
+      request.method == 'POST' && request.uri.path.endsWith('/refresh');
+
+  final _devicesByToken = <String, String>{};
+
+  static String? _tokenOf(HttpRequest request) {
+    const scheme = 'Bearer ';
+    final authorization = request.headers.value(
+      HttpHeaders.authorizationHeader,
+    );
+    if (authorization == null || !authorization.startsWith(scheme)) {
+      return null;
+    }
+    return authorization.substring(scheme.length);
+  }
+
+  /// A refresh keeps the device of the token it was made with.
+  void _learnDevice(Map<String, Object?> answer, String? device) {
+    final token = answer['access_token'];
+    final answeredDevice = answer['device_id'] ?? device;
+    if (token is String && answeredDevice is String) {
+      _devicesByToken[token] = answeredDevice;
+    }
+  }
+
   StandInAnswer? _standInFor(HttpRequest request) {
     for (final MapEntry(key: ending, value: answer) in standIns.entries) {
       if (request.uri.path.endsWith(ending)) {
@@ -256,6 +288,9 @@ class LoggingProxy {
       query: request.uri.query,
       actor: request.headers.value(actorHeader),
     );
+    if (_tokenOf(request) case final token?) {
+      recorded.device = _devicesByToken[token];
+    }
     log._add(recorded);
     final sentJson = await _jsonBodyOf(request, recorded);
     await log._untilReleased(recorded);
@@ -315,7 +350,9 @@ class LoggingProxy {
       });
       final rewrites = log._rewritesOf(recorded);
       final changesAnswer = additions != null || rewrites.isNotEmpty;
-      if (changesAnswer) {
+      final learnsDevice =
+          recorded.actor == null && (_isLogin(request) || _isRefresh(request));
+      if (changesAnswer || learnsDevice) {
         forwarded.headers.removeAll(HttpHeaders.acceptEncodingHeader);
       }
       if (sentJson != null) {
@@ -336,12 +373,16 @@ class LoggingProxy {
           response.headers.set(name, values);
         }
       });
-      if (changesAnswer && answer.statusCode == HttpStatus.ok) {
+      if ((changesAnswer || learnsDevice) &&
+          answer.statusCode == HttpStatus.ok) {
         final body = await answer.transform(utf8.decoder).join();
         final json = {
           ...jsonDecode(body) as Map<String, Object?>,
           ...?additions,
         };
+        if (learnsDevice) {
+          _learnDevice(json, recorded.device);
+        }
         for (final rewrite in rewrites) {
           rewrite.rewrite(json);
         }

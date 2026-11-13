@@ -33,6 +33,7 @@ impl Listener for Events {
 
 fn main() -> ExitCode {
     signals::block_sigterm();
+    log_crypto_to_stderr();
     let output = Output::new(QUEUE_LIMIT);
     let Some(handle) = headless::start(Arc::new(Events(output.clone()))) else {
         eprintln!("meteor-headless: the runtime did not start");
@@ -93,4 +94,19 @@ fn main() -> ExitCode {
         eprintln!("meteor-headless: the writer panicked");
     }
     ExitCode::SUCCESS
+}
+
+/// What the crypto machine passes over without telling the caller, such as a
+/// verification request from a device it does not know, is only ever said
+/// in its logs.
+fn log_crypto_to_stderr() {
+    use tracing_subscriber::filter::{LevelFilter, Targets};
+    use tracing_subscriber::{fmt, prelude::*};
+    let targets = Targets::new()
+        .with_target("matrix_sdk_crypto", LevelFilter::INFO)
+        .with_default(LevelFilter::WARN);
+    tracing_subscriber::registry()
+        .with(fmt::layer().with_writer(std::io::stderr).with_ansi(false))
+        .with(targets)
+        .init();
 }

@@ -800,10 +800,12 @@ impl Security {
             .driver
             .machine()
             .get_verification_request(&user_id, flow_id);
-        if let Some(request) = request {
-            let hold = self.driver.verification_hold();
-            self.track_request(user_id, device, request, hold, false);
-        }
+        let Some(request) = request else {
+            eprintln!("meteor: the verification request {flow_id} of {user_id} was passed over");
+            return;
+        };
+        let hold = self.driver.verification_hold();
+        self.track_request(user_id, device, request, hold, false);
     }
 
     /// A request the machine already cancelled is still tracked: a second
