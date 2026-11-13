@@ -704,6 +704,7 @@ class MessageBubble extends StatelessWidget {
                       child: IgnorePointer(
                         ignoring: isReadOnly,
                         child: _ParticipantAvatar(
+                          key: ValueKey('open-profile-${message.senderId}'),
                           roomId: roomId,
                           name: message.senderName,
                           avatarUrl: message.senderAvatarUrl,
@@ -1273,6 +1274,7 @@ class _ParticipantAvatar extends StatelessWidget {
   final VoidCallback onMention;
 
   const _ParticipantAvatar({
+    super.key,
     required this.roomId,
     required this.name,
     required this.avatarUrl,

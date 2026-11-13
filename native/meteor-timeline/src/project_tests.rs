@@ -835,7 +835,7 @@ impl ItemDetails for Details {
 }
 
 #[test]
-fn profiles_and_details_come_from_the_caller_and_unknown_senders_show_their_id() {
+fn profiles_and_details_come_from_the_caller_and_unknown_senders_show_their_localpart() {
     let room = Room::with(&[
         text("$a", ALICE, 1, "hi"),
         text("$b", BOB, 2, "hi"),
@@ -871,7 +871,7 @@ fn profiles_and_details_come_from_the_caller_and_unknown_senders_show_their_id()
         known.thread_summary.map(|summary| summary.num_replies),
         Some(3)
     );
-    assert_eq!(of("$b").sender_name, BOB);
+    assert_eq!(of("$b").sender_name, "bob");
     assert!(matches!(
         of("$r").reply_details,
         Some(ChatReplyDetailsData::Pending)
@@ -910,7 +910,7 @@ fn thread_previews_read_like_the_room_list() {
     };
     let preview = thread_event_preview(&item, &NoProfiles);
     assert_eq!(preview.event_id.as_deref(), Some("$m"));
-    assert_eq!(preview.sender_name, ALICE);
+    assert_eq!(preview.sender_name, "alice");
     let MessagePreviewData::Text { body, .. } = preview.preview else {
         panic!("a text message previews as text");
     };

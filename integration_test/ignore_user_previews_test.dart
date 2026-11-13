@@ -13,10 +13,9 @@ Finder _preview(String text) => find.descendant(
   skipOffstage: false,
 );
 
-Finder _profileButtonOf(String userId) => find.byWidgetPredicate(
-  (widget) =>
-      widget is Semantics && widget.properties.label == 'Open $userId profile',
-);
+/// By id, as the label carries the name, which may arrive at any point.
+Finder _profileButtonOf(String userId) =>
+    find.byKey(ValueKey('open-profile-$userId'));
 
 /// Counts the frames on which none of [texts] is in the room list, as a blank
 /// can be over before any check made now and then would see it.

@@ -11,6 +11,7 @@ mod global_search;
 mod ignoring;
 mod lookups;
 mod media_page;
+mod names;
 mod paging;
 mod reading;
 mod search;

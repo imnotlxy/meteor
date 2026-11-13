@@ -24,6 +24,7 @@ use meteor_rules::{
         room_preview_from_msgtype, sticker_preview, visual_media,
     },
     html::{is_plain_text_html, shown_body_and_html},
+    names::name_without_profile,
     polls::ResolvedPoll,
     redactions::{Redaction, chat_redaction},
     spoilers::{media_spoiler_from_event_json, spoiler_safe_body},
@@ -405,14 +406,16 @@ fn chat_message_send_state(
     }
 }
 
-/// A member's name and avatar, or their id while they are unknown.
+/// A member's name and avatar, or their localpart while they are unknown.
 pub fn sender_name_and_avatar(
     user_id: &UserId,
     profiles: &dyn Profiles,
 ) -> (String, Option<String>) {
     let profile = profiles.profile(user_id).unwrap_or_default();
     (
-        profile.display_name.unwrap_or_else(|| user_id.to_string()),
+        profile
+            .display_name
+            .unwrap_or_else(|| name_without_profile(user_id)),
         profile.avatar_url,
     )
 }

@@ -21,6 +21,7 @@ use meteor_rules::{
         MediaPreviewHints, message_type_is_forwardable, message_type_supports_edit,
         room_preview_from_msgtype,
     },
+    names::name_without_profile,
     polls::{PollEdit, PollRelations, PollResponse, may_end_poll, resolve_poll},
     reactions::{is_image_reaction_key, wire_shortcode},
     spoilers::{MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, media_spoiler_from_content},
@@ -525,7 +526,7 @@ impl RoomMessages {
         Ok(Some(ThreadEventPreviewData {
             event_id: Some(event.event_id.to_string()),
             sender_id: event.sender.to_string(),
-            sender_name: sender_name.unwrap_or_else(|| event.sender.to_string()),
+            sender_name: sender_name.unwrap_or_else(|| name_without_profile(&event.sender)),
             sender_avatar_url,
             preview: preview_of(&event),
             timestamp_millis: event.timestamp.get().into(),

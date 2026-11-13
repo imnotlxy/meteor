@@ -680,10 +680,13 @@ impl RoomCore {
                 .values()
                 .flat_map(|entry| entry.view.shown())
                 .filter(|(_, message)| {
-                    change
-                        .members
-                        .iter()
-                        .any(|user_id| user_id.as_str() == message.sender_id)
+                    let deleter = message
+                        .content
+                        .redaction()
+                        .and_then(|redaction| redaction.redacted_by_id.as_deref());
+                    change.members.iter().any(|user_id| {
+                        user_id.as_str() == message.sender_id || Some(user_id.as_str()) == deleter
+                    })
                 })
                 .map(|(id, _)| id.clone())
                 .collect();

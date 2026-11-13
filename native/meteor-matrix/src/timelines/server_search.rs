@@ -5,6 +5,7 @@
 
 use super::{Timelines, pagination::store_error};
 use meteor_dto::{ChatMessageData, HubResult};
+use meteor_rules::names::name_without_profile;
 use meteor_timeline::project::search_result_to_chat_message;
 use ruma::{
     OwnedRoomId, OwnedUserId, RoomId, UInt, UserId,
@@ -138,7 +139,9 @@ impl Timelines {
             .deserialize_as_unchecked::<RoomMemberEventContent>()
             .ok()?;
         Some((
-            member.displayname.unwrap_or_else(|| sender_id.to_string()),
+            member
+                .displayname
+                .unwrap_or_else(|| name_without_profile(sender_id)),
             member.avatar_url.as_ref().map(ToString::to_string),
         ))
     }

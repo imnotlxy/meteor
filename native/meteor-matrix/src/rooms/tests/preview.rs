@@ -309,6 +309,31 @@ async fn an_undecrypted_reaction_leaves_the_preview_alone() -> TestResult {
     Ok(())
 }
 
+/// Servers that ignore `$LAZY` list a room without the member event of
+/// whoever wrote its latest message.
+#[tokio::test]
+async fn a_sender_without_a_member_event_shows_by_their_localpart_until_named() -> TestResult {
+    let fixture = Fixture::new("unnamed-sender").await?;
+    fixture
+        .joined(ROOM, vec![text_by("@carol:localhost", "$a", "one")])
+        .await?;
+    assert_eq!(
+        fixture.row(ROOM)?["lastMessage"]["senderName"],
+        json!("carol")
+    );
+    fixture
+        .sync_room(
+            ROOM,
+            json!({ "required_state": [member("@carol:localhost", "join", Some("Carol"))] }),
+        )
+        .await?;
+    assert_eq!(
+        fixture.row(ROOM)?["lastMessage"]["senderName"],
+        json!("Carol")
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_message_being_sent_shows_with_the_own_name() -> TestResult {
     let fixture = Fixture::new("sending").await?;

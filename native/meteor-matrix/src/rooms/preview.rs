@@ -23,7 +23,10 @@ use super::{
 };
 use crate::ops::{now, ringing_kind};
 use meteor_dto::{MessagePreviewData, RoomMessageBriefData};
-use meteor_rules::{highlights::current_event, reactions::shortcode_from_reaction_content};
+use meteor_rules::{
+    highlights::current_event, names::name_without_profile,
+    reactions::shortcode_from_reaction_content,
+};
 use meteor_store::{
     MemberRow, PreviewStatus, ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError, StoredEvent,
 };
@@ -587,7 +590,7 @@ fn sender_identity(member: Option<&MemberRow>, user_id: &UserId) -> (String, Opt
     (
         member
             .and_then(|member| member.display_name.clone())
-            .unwrap_or_else(|| user_id.to_string()),
+            .unwrap_or_else(|| name_without_profile(user_id)),
         member
             .and_then(|member| member.avatar.as_ref())
             .map(ToString::to_string),

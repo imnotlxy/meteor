@@ -1,5 +1,6 @@
 //! Who deleted a message, and why.
 
+use crate::names::name_without_profile;
 use meteor_dto::ChatRedactionData;
 use ruma::{OwnedUserId, UserId};
 use serde_json::Value;
@@ -28,7 +29,7 @@ pub fn redaction_from_event_json(event: &Value) -> Option<Redaction> {
 }
 
 /// How a deleted message is described. `redacted_by_name` is `None` while
-/// the deleter's membership is unknown, which leaves their id to show;
+/// the deleter's name is unknown, which leaves their localpart to show;
 /// `redaction` is `None` when only the stripped event says it was deleted.
 pub fn chat_redaction(
     redaction: Option<&Redaction>,
@@ -39,7 +40,7 @@ pub fn chat_redaction(
         Some(redaction) => ChatRedactionData {
             is_redacted_by_me: redaction.redacted_by == own_user_id,
             redacted_by_name: Some(
-                redacted_by_name.unwrap_or_else(|| redaction.redacted_by.to_string()),
+                redacted_by_name.unwrap_or_else(|| name_without_profile(&redaction.redacted_by)),
             ),
             redacted_by_id: Some(redaction.redacted_by.to_string()),
             reason: redaction.reason.clone(),
@@ -92,13 +93,13 @@ mod tests {
     }
 
     #[test]
-    fn the_name_falls_back_to_the_id_and_own_deletions_are_marked() {
+    fn the_name_falls_back_to_the_localpart_and_own_deletions_are_marked() {
         let redaction = Redaction {
             redacted_by: alice(),
             reason: None,
         };
         let data = chat_redaction(Some(&redaction), None, user_id!("@alice:localhost"));
-        assert_eq!(data.redacted_by_name.as_deref(), Some("@alice:localhost"));
+        assert_eq!(data.redacted_by_name.as_deref(), Some("alice"));
         assert!(data.is_redacted_by_me);
         let data = chat_redaction(
             Some(&redaction),
