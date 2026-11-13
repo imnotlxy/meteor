@@ -8,7 +8,7 @@ workspace = true
 
 [features]
 # The scripted homeserver and scratch directories other crates' tests build on.
-testing = ["dep:tempfile", "dep:tokio-rustls"]
+testing = ["dep:libc", "dep:tempfile", "dep:tokio-rustls"]
 
 [dependencies]
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }
@@ -28,6 +28,9 @@ thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 url = "2.5.8"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2.191", optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.4"

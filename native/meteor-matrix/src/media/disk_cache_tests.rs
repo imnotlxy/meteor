@@ -221,6 +221,7 @@ fn leftovers_of_a_download_go_and_finished_copies_stay() {
 #[test]
 fn the_cache_is_private_to_the_user() {
     use std::os::unix::fs::PermissionsExt;
+    meteor_net::testing::let_others_read_new_files();
     let root = scratch_dir("private");
     let folder = root.join("device");
     if let Err(error) = std::fs::create_dir(&folder) {

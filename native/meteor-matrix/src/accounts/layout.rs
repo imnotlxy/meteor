@@ -52,13 +52,16 @@
 //! so an account's directory can't go, or come back, between an opener looking
 //! at it and locking it. The card's lock is only held for the file access of
 //! one update, and nothing is waited for under it.
+//!
+//! On Unix only their owner may enter the app data directory and the account
+//! directories, see [`keep_private`].
 
 use crate::import::MIGRATION_LOCK;
 use meteor_dto::AccountUnreadData;
-use meteor_net::SessionStore;
 pub use meteor_net::{
     REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE,
 };
+use meteor_net::{SessionStore, create_private_folder, make_private};
 use std::{
     fs::{File, TryLockError},
     io,
@@ -300,7 +303,7 @@ impl AccountDir {
     }
 
     pub fn mark_for_discard(&self) -> io::Result<()> {
-        std::fs::create_dir_all(&self.0)?;
+        create_private_folder(&self.0)?;
         write_atomically(&self.discard_marker(), b"")
     }
 
@@ -479,6 +482,27 @@ pub fn media_cache_dir(app_dir: &Path) -> PathBuf {
     app_dir.join(MEDIA_CACHE_DIR)
 }
 
+/// Takes away what other users may do with the app data directory and the
+/// account directories, which may have been made before Meteor made them
+/// private, or by Dart, or restored from a backup with the umask's mode.
+/// Everything of an account lies inside these, so their files need not be
+/// private themselves. Run on every start rather than once, as nothing else
+/// keeps them private later on.
+pub fn keep_private(app_dir: &Path) {
+    let accounts = accounts_dir(app_dir);
+    let dirs = [app_dir.to_path_buf(), accounts.clone()]
+        .into_iter()
+        .chain(account_dirs(app_dir).into_iter().map(|dir| dir.0));
+    for dir in dirs {
+        match make_private(&dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                eprintln!("meteor: making {} private failed: {error}", dir.display());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Every account directory, those with a stored session first, then by name
 /// so that the choice among several is stable.
 pub fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
@@ -542,7 +566,7 @@ pub fn set_active_account(app_dir: &Path, dir: &AccountDir) -> io::Result<()> {
     if std::fs::read_to_string(&marker).is_ok_and(|active| active.trim() == id) {
         return Ok(());
     }
-    std::fs::create_dir_all(app_dir)?;
+    create_private_folder(app_dir)?;
     write_atomically(&marker, id.as_bytes())
 }
 
@@ -609,7 +633,7 @@ pub fn take_layout(app_dir: &Path) -> io::Result<File> {
 }
 
 fn open_layout_lock(app_dir: &Path) -> io::Result<File> {
-    std::fs::create_dir_all(app_dir)?;
+    create_private_folder(app_dir)?;
     File::options()
         .create(true)
         .truncate(false)
@@ -714,9 +738,9 @@ pub fn remove_if_empty(dir: &AccountDir) {
 mod tests {
     use super::{
         ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
-        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, legacy_avatar,
-        main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
-        write_atomically,
+        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, keep_private,
+        legacy_avatar, main_account_dir, new_login_dir, remove_if_empty, set_active_account,
+        signed_in_account_dirs, write_atomically,
     };
     use crate::testing::scratch_dir;
     use std::{
@@ -730,6 +754,58 @@ mod tests {
             .and_then(|()| std::fs::write(account.session_file(), contents));
         assert!(written.is_ok(), "{written:?}");
         account
+    }
+
+    #[cfg(unix)]
+    fn mode_of(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        match std::fs::metadata(path) {
+            Ok(metadata) => metadata.permissions().mode() & 0o777,
+            Err(error) => panic!("reading the mode of {path:?} failed: {error}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_login_makes_only_private_directories() {
+        meteor_net::testing::let_others_read_new_files();
+        let parent = scratch_dir("private-login");
+        let app = parent.join("app");
+
+        let dir = new_login_dir(&app);
+
+        assert_eq!(mode_of(&app), 0o700);
+        assert_eq!(mode_of(&app.join("accounts")), 0o700);
+        assert_eq!(mode_of(dir.path()), 0o700);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_makes_directories_of_earlier_builds_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = scratch_dir("private-start");
+        let account = account_with_session(&app, "{}");
+        let accounts = app.join("accounts");
+        for dir in [&*app, &accounts, account.path()] {
+            let widened = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+            assert!(widened.is_ok(), "{widened:?}");
+        }
+
+        keep_private(&app);
+
+        assert_eq!(mode_of(&app), 0o700);
+        assert_eq!(mode_of(&accounts), 0o700);
+        assert_eq!(mode_of(account.path()), 0o700);
+    }
+
+    #[test]
+    fn a_start_without_any_account_yet_changes_nothing() {
+        let parent = scratch_dir("private-nothing");
+        let app = parent.join("app");
+
+        keep_private(&app);
+
+        assert!(!app.exists());
     }
 
     #[test]

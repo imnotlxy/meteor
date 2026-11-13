@@ -7,6 +7,7 @@
 //! before the SDK's removal wrote, which the golden files in
 //! `tests/fixtures` hold on to.
 
+use crate::private_files::create_private_file;
 use meteor_faults::crash_point;
 use ruma::{OwnedDeviceId, OwnedUserId};
 use serde::{Deserialize, Serialize};
@@ -342,8 +343,18 @@ pub(crate) trait SessionFiles {
 pub(crate) struct DiskFiles;
 
 impl SessionFiles for DiskFiles {
+    /// Only this user may read the tokens, also after a refresh replaced a
+    /// file someone made private by hand. The name is this process's, and it
+    /// writes under the session lock, so a file already there was left by an
+    /// earlier process of the same id that died before renaming it.
     fn write_new(&self, path: &Path, contents: &[u8]) -> io::Result<File> {
-        let mut file = File::create(path)?;
+        let mut file = match create_private_file(path) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                fs::remove_file(path)?;
+                create_private_file(path)?
+            }
+            created => created?,
+        };
         file.write_all(contents)?;
         Ok(file)
     }

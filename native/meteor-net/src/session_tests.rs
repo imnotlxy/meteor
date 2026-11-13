@@ -508,3 +508,54 @@ fn a_session_that_could_not_reach_the_disk_does_not_count_as_stored() {
         assert_eq!(contents, expected_contents, "{failing}");
     }
 }
+
+#[cfg(unix)]
+fn mode_of(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::metadata(path) {
+        Ok(metadata) => metadata.permissions().mode() & 0o777,
+        Err(error) => panic!("reading the mode of {path:?} failed: {error}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_user_can_read_the_session_also_after_a_refresh() {
+    crate::testing::let_others_read_new_files();
+    let dir = scratch_dir("private-session");
+    let spent = tokens("access", "refresh");
+    let store = store_at(&dir, &stored(spent.clone(), None));
+    let session_file = dir.join(SESSION_FILE);
+    assert_eq!(mode_of(&session_file), 0o600);
+
+    let meta = session_of("@me:localhost", spent.clone()).meta().clone();
+    let flight = match store.begin_refresh(&meta, &spent) {
+        Ok(super::FlightStart::Started(flight)) => flight,
+        other => panic!("the refresh did not start: {other:?}"),
+    };
+    assert_eq!(mode_of(&session_file), 0o600);
+    let finished = store.finish_refresh(&flight, tokens("access-2", "refresh-2"));
+    assert!(
+        matches!(finished, Ok(super::FlightEnd::Stored)),
+        "{finished:?}"
+    );
+    assert_eq!(mode_of(&session_file), 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_temporary_file_left_by_a_dead_process_of_the_same_id_is_replaced() {
+    crate::testing::let_others_read_new_files();
+    let dir = scratch_dir("left-temporary");
+    let temporary = dir.join("session.tmp");
+    let target = dir.join("elsewhere");
+    if let Err(error) = std::os::unix::fs::symlink(&target, &temporary) {
+        panic!("planting the link failed: {error}");
+    }
+
+    let written = DiskFiles.write_new(&temporary, b"tokens");
+    assert!(written.is_ok(), "{written:?}");
+    assert!(!target.exists(), "the write followed a planted link");
+    assert_eq!(fs::read(&temporary).ok().as_deref(), Some(&b"tokens"[..]));
+    assert_eq!(mode_of(&temporary), 0o600);
+}

@@ -14,6 +14,8 @@
 //! account has its own, in its own folder, which go when the account does.
 
 use meteor_dto::{ErrorCode, HubError};
+// The copies are decrypted, so only this user may list or read them.
+pub(super) use meteor_net::{create_private_file, create_private_folder};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -536,32 +538,6 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 /// A digest of `canonical`, which names a stored copy.
 pub(super) fn digest_name(canonical: &[u8]) -> String {
     hex(&Sha256::digest(canonical)[..20])
-}
-
-/// Only this user may list or read the copies, which are decrypted.
-pub(super) fn create_private_folder(folder: &Path) -> io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        builder.mode(0o700);
-        builder.create(folder)?;
-        // Tightens a folder made before, as `mode` only applies to new ones.
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))
-    }
-    #[cfg(not(unix))]
-    builder.create(folder)
-}
-
-/// Creates a file only this user can read, failing if `path` exists. Even a
-/// symbolic link there stops it, so nothing planted can redirect the write.
-pub(super) fn create_private_file(path: &Path) -> io::Result<File> {
-    let mut options = File::options();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
 }
 
 #[cfg(test)]

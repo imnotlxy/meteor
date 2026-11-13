@@ -254,6 +254,7 @@ impl AccountManager {
     async fn start_accounts(&self, app_dir: PathBuf) {
         let settled_dir = app_dir.clone();
         let settled = tokio::task::spawn_blocking(move || {
+            layout::keep_private(&settled_dir);
             removal::settle_accounts(&settled_dir);
             card_identity::record_identities(&settled_dir);
             layout::main_account_dir(&settled_dir)
