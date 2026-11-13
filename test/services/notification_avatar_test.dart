@@ -1,7 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:meteor/services/account_session.dart';
@@ -202,6 +203,117 @@ void main() {
     expect(
       NotificationAvatarLoader.tempFileName(first),
       NotificationAvatarLoader.tempFileName(' $first '),
+    );
+  });
+
+  group('temporary files', () {
+    late Directory directory;
+    final loader = NotificationAvatarLoader.instance;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('avatars');
+      loader.tempDirectory = directory;
+    });
+
+    tearDown(() async {
+      loader.tempDirectory = null;
+      await directory.delete(recursive: true);
+    });
+
+    final png = PreparedNotificationAvatar(
+      width: 1,
+      height: 1,
+      rgbaBytes: Uint8List(4),
+      pngBytes: Uint8List.fromList([1, 2, 3]),
+    );
+
+    Future<String> held(String url) async {
+      final path = await loader.holdTempPng(avatarUrl: url, avatar: png);
+      expect(path, isNotNull, reason: url);
+      return path!;
+    }
+
+    Future<String> written(String url) async {
+      final path = await held(url);
+      loader.releaseTempPng(path);
+      return path;
+    }
+
+    bool readable(String path) =>
+        File(path).existsSync() &&
+        listEquals(File(path).readAsBytesSync(), png.pngBytes);
+
+    File earlier(String name, DateTime modified) {
+      final file = File('${directory.path}/$name')..writeAsBytesSync([0]);
+      file.setLastModifiedSync(modified);
+      return file;
+    }
+
+    test('only the files written last are kept', () async {
+      loader.tempFileCapacity = 1;
+      final first = await written('mxc://x/first');
+      final second = await written('mxc://x/second');
+      final third = await written('mxc://x/third');
+
+      expect(File(first).existsSync(), isFalse);
+      expect(readable(second), isTrue);
+      expect(readable(third), isTrue);
+    });
+
+    test('a file a show still holds stays however many come after', () async {
+      loader.tempFileCapacity = 1;
+      final showing = await held('mxc://x/showing');
+      for (var i = 0; i < 3; i++) {
+        await written('mxc://x/after$i');
+      }
+      expect(readable(showing), isTrue);
+
+      loader.releaseTempPng(showing);
+      final next = await written('mxc://x/next');
+
+      expect(File(showing).existsSync(), isFalse);
+      expect(readable(next), isTrue);
+    });
+
+    test('files of earlier runs go first, whatever their times say', () async {
+      loader.tempFileCapacity = 1;
+      final ahead = earlier('ahead', DateTime.utc(2100));
+      final before = await written('mxc://x/before');
+
+      final now = await written('mxc://x/now');
+
+      expect(ahead.existsSync(), isFalse);
+      expect(readable(before), isTrue);
+      expect(readable(now), isTrue);
+    });
+
+    test('of two files of earlier runs the older goes', () async {
+      loader.tempFileCapacity = 1;
+      final older = earlier('b_older', DateTime.utc(2026, 1, 1));
+      final newer = earlier('a_newer', DateTime.utc(2026, 1, 2));
+
+      await written('mxc://x/now');
+
+      expect(older.existsSync(), isFalse);
+      expect(newer.existsSync(), isTrue);
+    });
+
+    test(
+      'a file gone while it is looked at leaves the write as it is',
+      () async {
+        loader.tempFileCapacity = 1;
+        final taken = earlier('taken', DateTime.utc(2026));
+        final left = earlier('left', DateTime.utc(2026));
+        loader.beforeLookingAt = (file) async {
+          if (file.path == taken.path) await file.delete();
+        };
+
+        final path = await written('mxc://x/now');
+
+        expect(readable(path), isTrue);
+        expect(taken.existsSync(), isFalse);
+        expect(left.existsSync(), isTrue);
+      },
     );
   });
 }

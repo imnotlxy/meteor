@@ -514,33 +514,44 @@ class NotificationService {
       return;
     }
 
-    final details = await _plainDetails(notification, avatar);
-
-    await _serializePluginCall(() async {
-      if (superseded()) {
-        return;
-      }
-      _shownEvents[id] = notification.eventId;
-      await _plugin.show(
-        id: id,
-        title: notification.roomName,
-        body: notification.line.body,
-        notificationDetails: details,
-        payload: target.encode(),
-      );
-    });
+    final (details, avatarFile) = await _plainDetails(notification, avatar);
+    try {
+      await _serializePluginCall(() async {
+        if (superseded()) {
+          return;
+        }
+        _shownEvents[id] = notification.eventId;
+        await _plugin.show(
+          id: id,
+          title: notification.roomName,
+          body: notification.line.body,
+          notificationDetails: details,
+          payload: target.encode(),
+        );
+      });
+    } finally {
+      _releaseAvatarFile(avatarFile);
+    }
   }
 
-  /// What a platform without conversations shows [notification] with.
-  /// [silently] for a change to what the user was already alerted to.
-  Future<NotificationDetails> _plainDetails(
+  void _releaseAvatarFile(String? path) {
+    if (path != null) {
+      _avatars.releaseTempPng(path);
+    }
+  }
+
+  /// What a platform without conversations shows [notification] with, and
+  /// the avatar file it shows, which stays until [_releaseAvatarFile] once
+  /// the show is through. [silently] for a change to what the user was
+  /// already alerted to.
+  Future<(NotificationDetails, String?)> _plainDetails(
     RoomNotification notification,
     PreparedNotificationAvatar? avatar, {
     bool silently = false,
   }) async {
     final avatarPath = avatar == null
         ? null
-        : await _avatars.writeTempPng(
+        : await _avatars.holdTempPng(
             avatarUrl: notification.avatarUrl!,
             avatar: avatar,
           );
@@ -556,7 +567,7 @@ class NotificationService {
       interruptionLevel: interruptionLevel,
       attachments: _darwinAttachments(avatarPath),
     );
-    return NotificationDetails(
+    final details = NotificationDetails(
       iOS: darwin(),
       macOS: darwin(),
       windows: WindowsNotificationDetails(
@@ -573,6 +584,7 @@ class NotificationService {
               ],
       ),
     );
+    return (details, avatarPath);
   }
 
   /// Has the line of [notification], shown before as encrypted and of the same
@@ -634,23 +646,31 @@ class NotificationService {
       return;
     }
 
-    final details = await _plainDetails(notification, avatar, silently: true);
-    await _serializePluginCall(() async {
-      if (_shownEvents[id] != notification.eventId) {
-        return;
-      }
-      final shown = await _plugin.getActiveNotifications();
-      if (shown.every((active) => active.id != id)) {
-        return;
-      }
-      await _plugin.show(
-        id: id,
-        title: notification.roomName,
-        body: notification.line.body,
-        notificationDetails: details,
-        payload: target.encode(),
-      );
-    });
+    final (details, avatarFile) = await _plainDetails(
+      notification,
+      avatar,
+      silently: true,
+    );
+    try {
+      await _serializePluginCall(() async {
+        if (_shownEvents[id] != notification.eventId) {
+          return;
+        }
+        final shown = await _plugin.getActiveNotifications();
+        if (shown.every((active) => active.id != id)) {
+          return;
+        }
+        await _plugin.show(
+          id: id,
+          title: notification.roomName,
+          body: notification.line.body,
+          notificationDetails: details,
+          payload: target.encode(),
+        );
+      });
+    } finally {
+      _releaseAvatarFile(avatarFile);
+    }
   }
 
   /// Takes the line of [notification] out of its room's notification, for a

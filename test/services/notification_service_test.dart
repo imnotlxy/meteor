@@ -1910,4 +1910,61 @@ void main() {
       expect((await send('two')).body, 'one\ntwo');
     });
   });
+
+  test('the avatar file stays held until the plugin has shown it', () async {
+    final files = _AvatarFiles();
+    final showing = NotificationService.forTesting(
+      plugin: plugin,
+      avatars: files,
+    );
+    await showing.init();
+    plugin.showGate = Completer<void>();
+
+    final shown = showing.showMessage(
+      roomNotification(
+        roomId: '!a:localhost',
+        roomName: 'Room',
+        body: 'hello',
+        isMention: false,
+        avatarUrl: 'mxc://localhost/avatar',
+      ),
+    );
+    await pumpEventQueue();
+    expect(files.held, ['/avatars/mxc://localhost/avatar']);
+    expect(files.released, isEmpty);
+
+    plugin.showGate!.complete();
+    await shown;
+
+    expect(plugin.shownBodies, ['hello']);
+    expect(files.released, files.held);
+  });
+}
+
+/// Writes nothing, and tells which avatar files were held and released.
+class _AvatarFiles implements NotificationAvatarLoader {
+  final List<String> held = [];
+  final List<String> released = [];
+
+  @override
+  Future<PreparedNotificationAvatar?> prepare({
+    required String roomId,
+    required String? avatarUrl,
+  }) async => _KnownAvatars.downloaded;
+
+  @override
+  Future<String?> holdTempPng({
+    required String avatarUrl,
+    required PreparedNotificationAvatar avatar,
+  }) async {
+    final path = '/avatars/$avatarUrl';
+    held.add(path);
+    return path;
+  }
+
+  @override
+  void releaseTempPng(String path) => released.add(path);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

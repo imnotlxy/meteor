@@ -4,7 +4,7 @@ use super::layout::{
     self, AccountDir, AccountLockError, DATA_DIR, DOOMED_DATA_DIR, DOOMED_NATIVE_DIR, NATIVE_DIR,
     REPLACED_STORES_DIR,
 };
-use crate::notify::{INBOX_DIR, WANTED_KEYS_DIR};
+use crate::notify::{AVATAR_CACHE_DIR, INBOX_DIR, WANTED_KEYS_DIR};
 use std::{io, path::Path};
 
 /// Removes `account` with everything stored of it if `wanted` says so of the
@@ -42,14 +42,15 @@ fn discard_account(account: &AccountDir) -> io::Result<()> {
     remove_dir_if_present(&account.path().join(INBOX_DIR));
     remove_dir_if_present(&account.path().join(WANTED_KEYS_DIR));
     remove_chat_backgrounds(account);
-    remove_media_cache_without_accounts(account);
+    remove_shared_caches_without_accounts(account);
     layout::remove_if_empty(account);
     Ok(())
 }
 
-/// The media cache is shared between accounts, so it goes once the last of
-/// them is gone. Only for directories in the app's own layout.
-fn remove_media_cache_without_accounts(account: &AccountDir) {
+/// The media cache and the notifications' avatars are shared between
+/// accounts, so they go once the last of them is gone. Only for directories
+/// in the app's own layout.
+fn remove_shared_caches_without_accounts(account: &AccountDir) {
     let Some(app_dir) = account.app_dir() else {
         return;
     };
@@ -60,6 +61,7 @@ fn remove_media_cache_without_accounts(account: &AccountDir) {
         return;
     }
     remove_dir_if_present(&layout::media_cache_dir(app_dir));
+    remove_dir_if_present(&app_dir.join(AVATAR_CACHE_DIR));
 }
 
 fn remove_stores(dir: &Path) {
@@ -174,7 +176,7 @@ mod tests {
         test_server::{ALICE, TestDevice, TestServer},
     };
     use crate::import::MIGRATION_LOCK;
-    use crate::notify::{INBOX_DIR, WANTED_KEYS_DIR};
+    use crate::notify::{AVATAR_CACHE_DIR, INBOX_DIR, WANTED_KEYS_DIR};
     use crate::testing::{OtherProcess, scratch_dir};
     use std::path::Path;
 
@@ -290,6 +292,23 @@ mod tests {
 
         assert!(remove_account(&second).is_ok());
         assert!(!cache.exists());
+    }
+
+    #[test]
+    fn notification_avatars_go_with_the_last_account_only() {
+        let app = scratch_dir("remove-notification-avatars");
+        let first = account(&app, "first");
+        let second = account(&app, "second");
+        let avatars = app.join(AVATAR_CACHE_DIR);
+        let picture = avatars.join("0".repeat(64));
+        let kept = std::fs::create_dir_all(&avatars).and_then(|()| std::fs::write(&picture, b""));
+        assert!(kept.is_ok(), "{kept:?}");
+
+        assert!(remove_account(&first).is_ok());
+        assert!(picture.exists());
+
+        assert!(remove_account(&second).is_ok());
+        assert!(!avatars.exists());
     }
 
     #[test]

@@ -31,8 +31,11 @@
 //!   layout.lock               see hold_layout
 //!   media-cache/              plain copies of media for the players; shared by
 //!                             content, so every account can use them
-//!   transfers/                partial downloads, notification_avatars/ and
-//!                             Dart's settings: the device's, not an account's
+//!   notification_avatars/     room pictures for notifications, named by the
+//!                             digest of their address and shared by every
+//!                             account; only those used last, see notify/avatar.rs
+//!   transfers/                partial downloads and Dart's settings: the
+//!                             device's, not an account's
 //! ```
 //!
 //! An account directory is named by an opaque id chosen when its login

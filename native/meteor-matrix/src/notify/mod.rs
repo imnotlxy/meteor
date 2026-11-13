@@ -32,7 +32,7 @@ mod standalone;
 mod tests;
 mod wanted_keys;
 
-pub(crate) use avatar::cached_avatar;
+pub(crate) use avatar::{AVATAR_CACHE_DIR, cached_avatar};
 pub(crate) use inbox::INBOX_DIR;
 pub(crate) use standalone::crypto_store_of;
 pub(crate) use wanted_keys::WANTED_KEYS_DIR;
