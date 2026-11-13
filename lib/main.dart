@@ -79,7 +79,7 @@ Future<void> main() async {
   unawaited(IncomingShares.instance.listen());
   SystemScreenPicker.attach();
   NativeScreenSourceWatcher.attach();
-  final dataDir = await AppDataDirectory.resolve();
+  final dataDir = await AppDataDirectory.prepare();
   MeteorNative.initialize();
   await NotificationService.instance.init();
   await fcmTransport?.beforeRunApp();

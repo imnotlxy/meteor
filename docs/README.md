@@ -12,4 +12,5 @@ Start with [`AGENTS.md`](../AGENTS.md) for the architecture and the coding rules
 - [Push notifications](push.md): enabling Firebase Cloud Messaging for the builds that need it.
 - [System integration](system-integration.md): single instance and opening `matrix:` links.
 - [App lock](app-lock.md): where the lock lives, what it hides, and its native parts.
+- [Backups and device transfer](backups.md): why no platform backs up or transfers the data directory, and how each keeps it out.
 - [Packaging](packaging.md): the Windows MSIX and the Flatpak.

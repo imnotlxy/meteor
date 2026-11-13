@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 /// Small iOS/macOS-only bridge (`cc.lxy.meteor/darwin_platform` in
 /// `AppDelegate` / `MainFlutterWindow`) for capabilities Flutter plugins do
 /// not cover: the App Group container shared with the notification service
-/// extension, and the app icon badge.
+/// extension, keeping the data directory out of backups, and the app icon
+/// badge.
 abstract final class DarwinPlatform {
   static const appGroupIdentifier = 'group.cc.lxy.meteor';
 
@@ -30,6 +31,15 @@ abstract final class DarwinPlatform {
     } on MissingPluginException {
       return null;
     }
+  }
+
+  /// Keeps the directory at [path] and everything below it out of iCloud
+  /// backups, device migration and Time Machine, creating it when missing.
+  static Future<void> excludeFromBackup(String path) async {
+    if (!isSupported) {
+      return;
+    }
+    await _channel.invokeMethod<void>('excludeFromBackup', {'path': path});
   }
 
   static Future<void> setBadgeCount(int count) async {

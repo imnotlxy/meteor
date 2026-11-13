@@ -50,6 +50,25 @@ import UserNotifications
             .containerURL(forSecurityApplicationGroupIdentifier: identifier)?
             .path
         )
+      case "excludeFromBackup":
+        guard let path = (call.arguments as? [String: Any])?["path"] as? String else {
+          result(FlutterError(
+            code: "invalid_arguments",
+            message: "Expected a directory path",
+            details: nil
+          ))
+          return
+        }
+        do {
+          try BackupExclusion.exclude(directory: URL(fileURLWithPath: path, isDirectory: true))
+          result(nil)
+        } catch {
+          result(FlutterError(
+            code: "exclude_failed",
+            message: error.localizedDescription,
+            details: nil
+          ))
+        }
       case "setBadgeCount":
         let count = (call.arguments as? [String: Any])?["count"] as? Int ?? 0
         UNUserNotificationCenter.current().setBadgeCount(count) { _ in

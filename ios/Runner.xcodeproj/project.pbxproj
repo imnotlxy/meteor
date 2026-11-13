@@ -25,6 +25,7 @@
 		E1B5100D49679CAC19D42595 /* ShareItemLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11C2EE9C2A52549B4973B5A2 /* ShareItemLoader.swift */; };
 		D418C0C33172C0258E0C5361 /* ShareMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72F227A7D9BA05788B60610F /* ShareMedia.swift */; };
 		392781441C4C451A5E6753B8 /* ShareExtensionHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2F8D34CFD6BA05BE3C417D3 /* ShareExtensionHost.swift */; };
+		12257F1F05DBD7DE1B985D95 /* BackupExclusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8582D03F228CAA6BD3266BF2 /* BackupExclusion.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -107,6 +108,7 @@
 		B2F8D34CFD6BA05BE3C417D3 /* ShareExtensionHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareExtensionHost.swift; sourceTree = "<group>"; };
 		11C2EE9C2A52549B4973B5A2 /* ShareItemLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareItemLoader.swift; sourceTree = "<group>"; };
 		72F227A7D9BA05788B60610F /* ShareMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareMedia.swift; sourceTree = "<group>"; };
+		8582D03F228CAA6BD3266BF2 /* BackupExclusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupExclusion.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -198,6 +200,7 @@
 				66439278990A7BC577136F32 /* GoogleService-Info.plist */,
 				3576DF785A700147219A0C3E /* ShareExtension */,
 				02383762ED0345645E4041D1 /* SharedSharing */,
+				DB669DFD72431F107A186CF9 /* SharedStorage */,
 			);
 			sourceTree = "<group>";
 		};
@@ -249,6 +252,15 @@
 			);
 			name = SharedSharing;
 			path = ../darwin/Sharing;
+			sourceTree = SOURCE_ROOT;
+		};
+		DB669DFD72431F107A186CF9 /* SharedStorage */ = {
+			isa = PBXGroup;
+			children = (
+				8582D03F228CAA6BD3266BF2 /* BackupExclusion.swift */,
+			);
+			name = SharedStorage;
+			path = ../darwin/Storage;
 			sourceTree = SOURCE_ROOT;
 		};
 /* End PBXGroup section */
@@ -487,6 +499,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
+				12257F1F05DBD7DE1B985D95 /* BackupExclusion.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

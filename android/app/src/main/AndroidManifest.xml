@@ -8,10 +8,17 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Nothing of the app goes into backups or onto another device: its data
+         holds the sessions' tokens and the devices' private keys, and a copy
+         of them would be a clone of the device, see docs/backups.md.
+         allowBackup covers backups and, up to Android 11, device transfers;
+         from Android 12 on, data_extraction_rules covers device transfers. -->
     <application
         android:label="Meteor"
         android:name=".MeteorApplication"
         android:networkSecurityConfig="@xml/network_security_config"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher">
         <activity
             android:name=".MainActivity"
