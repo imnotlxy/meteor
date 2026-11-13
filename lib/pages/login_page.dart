@@ -12,6 +12,7 @@ import 'package:meteor/pages/qr_login_page.dart';
 import 'package:meteor/pages/share_target_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/account_switcher.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor_files/meteor_files.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -228,17 +229,7 @@ class _ServerInputStepState extends State<_ServerInputStep> {
                 },
               ),
               const SizedBox(height: 24),
-              if (_errorMessage != null) ...[
-                Text(
-                  _errorMessage!,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontSize: 14,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 16),
-              ],
+              _LoginError(_errorMessage),
               FilledButton(
                 onPressed: _isProbing ? null : _handleProbe,
                 child: Padding(
@@ -675,17 +666,7 @@ class _PasswordLoginFormState extends State<_PasswordLoginForm> {
             },
           ),
           const SizedBox(height: 24),
-          if (_errorMessage != null) ...[
-            Text(
-              _errorMessage!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 14,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-          ],
+          _LoginError(_errorMessage),
           FilledButton(
             onPressed: _isLoading ? null : _handleLogin,
             child: Padding(
@@ -935,17 +916,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
             ),
           ],
           const SizedBox(height: 16),
-          if (_errorMessage != null) ...[
-            Text(
-              _errorMessage!,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.error,
-                fontSize: 14,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-          ],
+          _LoginError(_errorMessage),
           if (widget.usesOAuth || widget.identityProviders.isEmpty)
             _SsoButton(
               label: l10n.loginContinueWithSso,
@@ -1181,4 +1152,33 @@ String describeLoginError(
     HubErrorCode.notMatrixServer => l10n.errorNotMatrixServer,
     _ => hubErrorCodeMessage(l10n, action, code),
   };
+}
+
+/// What went wrong with the last try, which makes room for itself instead of
+/// pushing the buttons below it down at once.
+class _LoginError extends StatelessWidget {
+  const _LoginError(this.message);
+
+  final String? message;
+
+  @override
+  Widget build(BuildContext context) {
+    final message = this.message;
+    return MotionReveal(
+      pace: RevealPace.notice,
+      child: message == null
+          ? null
+          : Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Text(
+                message,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
+                  fontSize: 14,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+    );
+  }
 }

@@ -22,10 +22,10 @@ class CurrentPinPage extends StatefulWidget {
 class _CurrentPinPageState extends State<CurrentPinPage> {
   PinUnlockResult? _last;
 
-  Future<void> _entered(String pin) async {
+  Future<bool> _entered(String pin) async {
     final result = await AppLockScope.of(context).confirmPin(pin);
     if (!mounted) {
-      return;
+      return true;
     }
     switch (result) {
       case PinUnlockResult.unlocked:
@@ -35,6 +35,7 @@ class _CurrentPinPageState extends State<CurrentPinPage> {
       case PinUnlockResult.wrong || PinUnlockResult.notCounted:
         setState(() => _last = result);
     }
+    return result != PinUnlockResult.wrong;
   }
 
   @override

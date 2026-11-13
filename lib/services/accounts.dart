@@ -86,6 +86,12 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
   List<AccountSummary> get others =>
       value.where((account) => !account.isActive).toList(growable: false);
 
+  /// Lists the running account no more once it signed out, before [refresh]
+  /// has the listing that leaves it out, so that nothing shows it meanwhile.
+  void forgetActive() {
+    value = others;
+  }
+
   /// A refresh asked for while one is running runs again once it finishes,
   /// as the list may have changed in between.
   Future<List<AccountSummary>> refresh() {

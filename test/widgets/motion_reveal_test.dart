@@ -135,6 +135,28 @@ void main() {
     expect(find.byKey(_bannerKey), findsNothing);
   });
 
+  testWidgets('a notice opens and closes as fast as a strip, in place', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_host(isShown: false, pace: RevealPace.notice));
+    await tester.pumpWidget(_host(isShown: true, pace: RevealPace.notice));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_height(tester), closeTo(40 * Easing.standard.transform(0.5), 0.01));
+    expect(_opacity(tester), closeTo(Easing.standard.transform(0.5), 0.01));
+    await tester.pump(const Duration(milliseconds: 101));
+    expect(_height(tester), 40);
+
+    await tester.pumpWidget(_host(isShown: false, pace: RevealPace.notice));
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(
+      _height(tester),
+      closeTo(40 * (1 - Easing.standard.transform(0.5)), 0.01),
+    );
+    await tester.pump(const Duration(milliseconds: 76));
+    await tester.pump();
+    expect(find.byKey(_bannerKey), findsNothing);
+  });
+
   testWidgets('under reduced motion it opens and closes at once', (
     tester,
   ) async {

@@ -58,6 +58,8 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/share_extension/main.dart' as share_extension;
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/widgets/root_page_switcher.dart';
+import 'package:meteor/widgets/snapshot_boundary.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
 
 // Keeps the entrypoint of the debug build's DebugPushReceiver in the program,
@@ -186,6 +188,10 @@ class _MainAppState extends State<MainApp> {
   late AppLanguage _language;
   late AppFonts _fonts;
   final _navigatorKey = GlobalKey<NavigatorState>();
+
+  /// Around the navigator, so that the root page's transition fades out all
+  /// that was on screen with it.
+  final _screenBoundary = GlobalKey(debugLabel: 'screen');
   final _pageDepthObserver = PageDepthObserver();
 
   /// A notifier of the session shown, as the room list of the session before
@@ -214,6 +220,10 @@ class _MainAppState extends State<MainApp> {
   /// from scratch even when no frame showed the startup page in between.
   int _sessionCount = 0;
   bool _isSwitchingAccount = false;
+
+  /// Whether the account switched away from signed out, so nothing of it
+  /// may stay on screen while the next one starts.
+  bool _isSwitchingAfterSignOut = false;
 
   @override
   void initState() {
@@ -304,11 +314,12 @@ class _MainAppState extends State<MainApp> {
       }
     });
     _loggedOutSubscription = HubEvents.loggedOut.listen((_) {
+      AccountsStore.instance.forgetActive();
       _showRootScreen(AppAuthState.unauthenticated);
       unawaited(AccountsStore.instance.refresh());
     });
     _accountSwitchingSubscription = HubEvents.accountSwitching.listen(
-      (_) => _handleAccountSwitching(),
+      _handleAccountSwitching,
     );
     _sessionRestoreSubscription = HubEvents.sessionRestored.listen(
       _handleSessionRestore,
@@ -426,6 +437,7 @@ class _MainAppState extends State<MainApp> {
       _authState = state;
       if (state != AppAuthState.checking) {
         _isSwitchingAccount = false;
+        _isSwitchingAfterSignOut = false;
       }
       if (state == AppAuthState.authenticated) {
         _sessionCount++;
@@ -440,13 +452,16 @@ class _MainAppState extends State<MainApp> {
 
   /// The account that ran is gone and the next one is starting, which
   /// `session_restored` or `login_completed` announces like a launch.
-  void _handleAccountSwitching() {
+  void _handleAccountSwitching(bool signedOut) {
     MatrixLinkRouter.instance.sessionEnded();
     _notificationTaps.accountSwitching();
-    _showRootScreen(AppAuthState.checking);
     if (mounted) {
-      setState(() => _isSwitchingAccount = true);
+      setState(() {
+        _isSwitchingAccount = true;
+        _isSwitchingAfterSignOut = signedOut;
+      });
     }
+    _showRootScreen(AppAuthState.checking);
   }
 
   void _handleHideUnknownEventsChanged() {
@@ -506,8 +521,39 @@ class _MainAppState extends State<MainApp> {
     });
   }
 
+  /// Takes the pages and dialogs over the root page away without the
+  /// animation of a pop when the root page changes: after a sign-out
+  /// nothing of the account may show for a moment over the next root page,
+  /// and otherwise the root page's own transition fades them out with it.
+  /// A route in its pop transition shows a frozen picture of the routes
+  /// below it, which would hide that transition until it is over.
+  void _removePagesOverRoot() {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) {
+      return;
+    }
+    while (true) {
+      late Route<Object?> top;
+      navigator.popUntil((route) {
+        top = route;
+        return true;
+      });
+      if (top.isFirst) {
+        return;
+      }
+      navigator.removeRoute(top);
+    }
+  }
+
   void _showRootScreen(AppAuthState state) {
-    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    final hasSignedOut =
+        state == AppAuthState.unauthenticated ||
+        (state == AppAuthState.checking && _isSwitchingAfterSignOut);
+    if (hasSignedOut || state != _authState) {
+      _removePagesOverRoot();
+    } else {
+      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+    }
     _callCenter?.dispose();
     _callCenter = state == AppAuthState.authenticated
         ? (CallCenter.forAccount(
@@ -667,7 +713,10 @@ class _MainAppState extends State<MainApp> {
                           pageDepth: _pageDepthObserver.depth,
                           alertOutlets: _callAlertOutlets,
                           openInAccount: _notificationTaps.open,
-                          child: child!,
+                          child: SnapshotBoundary(
+                            key: _screenBoundary,
+                            child: child!,
+                          ),
                         ),
                       ),
                     ),
@@ -677,8 +726,10 @@ class _MainAppState extends State<MainApp> {
                   authState: _authState,
                   sessionCount: _sessionCount,
                   isSwitchingAccount: _isSwitchingAccount,
+                  isSwitchingAfterSignOut: _isSwitchingAfterSignOut,
                   pendingNotificationTarget: _pendingNotificationTarget,
                   startupFailure: _startupFailure,
+                  screenBoundary: _screenBoundary,
                 ),
                 theme: _buildAppTheme(
                   colorSchemeSeed: colorSchemeSeed,
@@ -727,29 +778,45 @@ class _AppRoot extends StatelessWidget {
     required this.authState,
     required this.sessionCount,
     required this.isSwitchingAccount,
+    required this.isSwitchingAfterSignOut,
     required this.pendingNotificationTarget,
     required this.startupFailure,
+    required this.screenBoundary,
   });
 
   final AppAuthState authState;
   final int sessionCount;
   final bool isSwitchingAccount;
+  final bool isSwitchingAfterSignOut;
   final HubException? startupFailure;
   final ValueNotifier<NotificationTarget?> pendingNotificationTarget;
+  final GlobalKey screenBoundary;
 
   @override
   Widget build(BuildContext context) {
-    return switch (authState) {
-      AppAuthState.checking => _StartupPage(
-        isSwitchingAccount: isSwitchingAccount,
-      ),
-      AppAuthState.authenticated => RoomListPage(
-        key: ValueKey(sessionCount),
-        pendingNotificationTarget: pendingNotificationTarget,
-      ),
-      AppAuthState.unauthenticated => const LoginPage(),
-      AppAuthState.unavailable => _StartupFailedPage(error: startupFailure!),
-    };
+    return RootPageSwitcher(
+      // A launch shows the startup page only until the store is open, and a
+      // cold start is not to be held up by a transition.
+      leavesAtOnce: authState == AppAuthState.checking && !isSwitchingAccount,
+      // An account that signed out leaves nothing of itself on screen, not
+      // even fading.
+      entersAtOnce:
+          authState == AppAuthState.unauthenticated ||
+          (authState == AppAuthState.checking && isSwitchingAfterSignOut),
+      isLocked: AppLockScope.of(context).isLocked,
+      screen: screenBoundary,
+      child: switch (authState) {
+        AppAuthState.checking => _StartupPage(
+          isSwitchingAccount: isSwitchingAccount,
+        ),
+        AppAuthState.authenticated => RoomListPage(
+          key: ValueKey(sessionCount),
+          pendingNotificationTarget: pendingNotificationTarget,
+        ),
+        AppAuthState.unauthenticated => const LoginPage(),
+        AppAuthState.unavailable => _StartupFailedPage(error: startupFailure!),
+      },
+    );
   }
 }
 

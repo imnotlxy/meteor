@@ -85,11 +85,13 @@ class _AppLockScreenState extends State<AppLockScreen> {
     }
   }
 
-  Future<void> _submit(String pin) async {
+  Future<bool> _submit(String pin) async {
     final result = await AppLockScope.of(context).unlockWithPin(pin);
+    final wasWrong = result == PinUnlockResult.wrong;
     if (mounted) {
-      setState(() => _wasWrong = result == PinUnlockResult.wrong);
+      setState(() => _wasWrong = wasWrong);
     }
+    return !wasWrong;
   }
 
   Future<void> _forgotPin() async {

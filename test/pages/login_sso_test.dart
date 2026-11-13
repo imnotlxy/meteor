@@ -7,6 +7,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/login_page.dart';
+import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -483,6 +484,13 @@ void main() {
       await startRegistration(tester);
 
       expect(find.text('Login failed'), findsOneWidget);
+      final reveal = tester.widget<MotionReveal>(
+        find.ancestor(
+          of: find.text('Login failed'),
+          matching: find.byType(MotionReveal),
+        ),
+      );
+      expect(reveal.pace, RevealPace.notice);
       expect(find.text('Waiting for browser…'), findsNothing);
       expect(browser.opened, isEmpty);
       expect(aborted(), isEmpty);
@@ -497,6 +505,7 @@ void main() {
       }
 
       await startLogin(tester);
+      await tester.pump(Durations.short3);
 
       expect(native.argsOf('oauth_login').last['createAccount'], isFalse);
       expect(browser.opened, [_authUrl]);

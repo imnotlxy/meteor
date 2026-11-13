@@ -9,7 +9,11 @@ enum RevealPace {
 
   /// For a strip that belongs to a control, like what the composer replies
   /// to.
-  strip(enterCurve: Motion.enter, exitCurve: Motion.exit);
+  strip(enterCurve: Motion.enter, exitCurve: Motion.exit),
+
+  /// For a line of text within a form, like what went wrong with the last
+  /// try.
+  notice(enterCurve: Motion.inPlace, exitCurve: Motion.inPlace);
 
   const RevealPace({required this.enterCurve, required this.exitCurve});
 
@@ -18,12 +22,12 @@ enum RevealPace {
 
   Duration _enter(Motion motion) => switch (this) {
     banner => motion.medium1,
-    strip => motion.short4,
+    strip || notice => motion.short4,
   };
 
   Duration _exit(Motion motion) => switch (this) {
     banner => motion.short4,
-    strip => motion.short3,
+    strip || notice => motion.short3,
   };
 }
 

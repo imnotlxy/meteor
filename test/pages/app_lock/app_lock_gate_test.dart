@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
@@ -34,6 +35,8 @@ void main() {
     BiometricOutcome promptAnswer = BiometricOutcome.success,
     int wrongPinsBefore = 0,
     Future<void> Function()? signOut,
+    bool reducedMotion = false,
+    VoidCallback? onSecretTapped,
   }) async {
     final setup = createAppLockOn(store, system: system);
     await setup.setPin(_pin);
@@ -62,10 +65,24 @@ void main() {
           locale: const Locale('en'),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) =>
-              AppLockGate(lockNavigatorKey: lockNavigatorKey, child: child!),
-          home: const Scaffold(
-            body: Column(children: [Text(_secret), TextField(autofocus: true)]),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: reducedMotion),
+            child: AppLockGate(
+              lockNavigatorKey: lockNavigatorKey,
+              child: child!,
+            ),
+          ),
+          home: Scaffold(
+            body: Column(
+              children: [
+                GestureDetector(
+                  onTap: onSecretTapped,
+                  child: const Text(_secret),
+                ),
+                const TextField(autofocus: true),
+              ],
+            ),
           ),
         ),
       ),
@@ -132,6 +149,28 @@ void main() {
     await enter(tester, '2222');
 
     expect(find.text('Wrong PIN. 1 attempt left.'), findsOneWidget);
+  });
+
+  testWidgets('a wrong PIN shakes the dots', (tester) async {
+    final dots = find.byWidgetPredicate(
+      (widget) =>
+          widget is Container &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration! as BoxDecoration).shape == BoxShape.circle,
+    );
+    await pumpLockedApp(tester);
+    final restingLeft = tester.getTopLeft(dots.first).dx;
+
+    for (final digit in '1111'.split('')) {
+      await tester.tap(find.byKey(ValueKey('pin-key-$digit')));
+      await tester.pump();
+    }
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 25));
+
+    expect(tester.getTopLeft(dots.first).dx, greaterThan(restingLeft + 4));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(dots.first).dx, restingLeft);
   });
 
   testWidgets('a long notice wraps and leaves the keys their size', (
@@ -303,6 +342,192 @@ void main() {
     await tester.pump();
 
     expectLocked();
+  });
+
+  group('unlocking', () {
+    final leavingLockScreen = find.descendant(
+      of: find.byType(AppLockGate),
+      matching: find.byType(RawImage),
+    );
+
+    double lockScreenOpacity(WidgetTester tester) => tester
+        .widget<FadeTransition>(
+          find
+              .ancestor(
+                of: leavingLockScreen,
+                matching: find.byType(FadeTransition),
+              )
+              .first,
+        )
+        .opacity
+        .value;
+
+    double lockScreenScale(WidgetTester tester) => tester
+        .widget<ScaleTransition>(
+          find
+              .ancestor(
+                of: leavingLockScreen,
+                matching: find.byType(ScaleTransition),
+              )
+              .first,
+        )
+        .scale
+        .value;
+
+    double appScale(WidgetTester tester) => tester
+        .widget<ScaleTransition>(
+          find
+              .ancestor(
+                of: find.text(_secret),
+                matching: find.byType(ScaleTransition),
+              )
+              .last,
+        )
+        .scale
+        .value;
+
+    /// What shows around the app while it is smaller than the window.
+    Color appBacking(WidgetTester tester) => tester
+        .widget<ColoredBox>(
+          find
+              .ancestor(
+                of: find.byWidget(
+                  tester.widget<ScaleTransition>(
+                    find
+                        .ancestor(
+                          of: find.text(_secret),
+                          matching: find.byType(ScaleTransition),
+                        )
+                        .last,
+                  ),
+                ),
+                matching: find.byType(ColoredBox),
+              )
+              .first,
+        )
+        .color;
+
+    ColorScheme colorScheme(WidgetTester tester) =>
+        Theme.of(tester.element(find.text(_secret))).colorScheme;
+
+    bool fieldHasFocus(WidgetTester tester) => tester
+        .widget<EditableText>(find.byType(EditableText))
+        .focusNode
+        .hasFocus;
+
+    /// Enters the PIN and lets the lock take it, without waiting for
+    /// anything to settle.
+    Future<void> unlock(WidgetTester tester) async {
+      for (final digit in _pin.split('')) {
+        await tester.tap(find.byKey(ValueKey('pin-key-$digit')));
+        await tester.pump();
+      }
+      await tester.pump();
+      expect(controller.isLocked, isFalse);
+    }
+
+    testWidgets('the lock screen grows and fades away, then the app comes '
+        'forward, which takes no tap or key before it is gone', (tester) async {
+      var taps = 0;
+      await pumpLockedApp(tester, onSecretTapped: () => taps++);
+
+      await unlock(tester);
+
+      expect(find.byType(AppLockScreen), findsNothing);
+      expect(lockScreenOpacity(tester), 1);
+      expect(lockScreenScale(tester), 1);
+      expect(appScale(tester), 0.92);
+      expect(appBacking(tester), colorScheme(tester).surface);
+      expect(find.text(_secret), findsOneWidget);
+
+      // Halfway out the lock screen has done most of its growing while it
+      // still mostly shows; the app waits for it.
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        lockScreenOpacity(tester),
+        closeTo(1 - Easing.emphasizedAccelerate.transform(0.5), 0.001),
+      );
+      expect(
+        lockScreenScale(tester),
+        closeTo(1 + 0.1 * Easing.standardDecelerate.transform(0.5), 0.001),
+      );
+      expect(lockScreenScale(tester), greaterThan(1.07));
+      expect(appScale(tester), 0.92);
+
+      // Once the lock screen is gone the app still has most of its growing
+      // ahead, in plain sight.
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(lockScreenOpacity(tester), 0);
+      expect(
+        appScale(tester),
+        closeTo(
+          0.92 + 0.08 * Curves.easeInOutCubic.transform(0.2 / 0.7),
+          0.001,
+        ),
+      );
+      expect(appScale(tester), lessThan(0.96));
+      await tester.tap(find.text(_secret), warnIfMissed: false);
+      expect(taps, 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(fieldHasFocus(tester), isFalse);
+
+      await tester.pump(const Duration(milliseconds: 201));
+      expect(leavingLockScreen, findsNothing);
+      expect(appScale(tester), 1);
+      expect(appBacking(tester).a, 0);
+      expectOpen();
+      await tester.tap(find.text(_secret));
+      expect(taps, 1);
+    });
+
+    testWidgets('a lock during the fade puts the lock screen back at once', (
+      tester,
+    ) async {
+      await pumpLockedApp(tester);
+      await unlock(tester);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      controller.handleLifecycle(AppLifecycleState.hidden);
+      now += AppLockController.gracePeriod;
+      controller.handleLifecycle(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(leavingLockScreen, findsNothing);
+      expectLocked();
+      expect(tester.hasRunningAnimations, isFalse);
+    });
+
+    testWidgets('under reduced motion the app is there at once', (
+      tester,
+    ) async {
+      var taps = 0;
+      await pumpLockedApp(
+        tester,
+        reducedMotion: true,
+        onSecretTapped: () => taps++,
+      );
+
+      await unlock(tester);
+
+      expect(leavingLockScreen, findsNothing);
+      expectOpen();
+      await tester.tap(find.text(_secret));
+      expect(taps, 1);
+    });
+
+    testWidgets('locking shows no trace of the app in between', (tester) async {
+      await pumpLockedApp(tester);
+      await enter(tester, _pin);
+
+      controller.handleLifecycle(AppLifecycleState.hidden);
+      now += AppLockController.gracePeriod;
+      controller.handleLifecycle(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(leavingLockScreen, findsNothing);
+      expectLocked();
+    });
   });
 
   group('biometrics', () {

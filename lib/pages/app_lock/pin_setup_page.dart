@@ -19,7 +19,7 @@ class _PinSetupPageState extends State<PinSetupPage> {
   String? _chosen;
   _PinProblem? _problem;
 
-  Future<void> _entered(String pin) async {
+  Future<bool> _entered(String pin) async {
     final chosen = _chosen;
     if (chosen == null) {
       final allowed = AppLockController.isPinAllowed(pin);
@@ -27,14 +27,17 @@ class _PinSetupPageState extends State<PinSetupPage> {
         _chosen = allowed ? pin : null;
         _problem = allowed ? null : _PinProblem.tooEasy;
       });
-    } else if (pin == chosen) {
-      Navigator.of(context).pop(pin);
-    } else {
-      setState(() {
-        _chosen = null;
-        _problem = _PinProblem.mismatch;
-      });
+      return allowed;
     }
+    if (pin == chosen) {
+      Navigator.of(context).pop(pin);
+      return true;
+    }
+    setState(() {
+      _chosen = null;
+      _problem = _PinProblem.mismatch;
+    });
+    return false;
   }
 
   @override

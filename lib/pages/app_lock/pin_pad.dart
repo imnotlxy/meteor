@@ -1,10 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/theme/motion.dart';
 
 /// Takes a PIN of [length] digits from its own keys or the keyboard, showing
 /// only how many are in. [onCompleted] gets the PIN once it is whole; the pad
-/// takes nothing while that runs and starts empty again after it.
+/// takes nothing while that runs and starts empty again after it. A PIN
+/// turned down shakes the dots first, which stay filled meanwhile, unless the
+/// next digit comes sooner: that ends the shake and is the first of the next
+/// PIN, so typing on right away loses nothing.
 class PinPad extends StatefulWidget {
   const PinPad({
     required this.length,
@@ -16,7 +22,10 @@ class PinPad extends StatefulWidget {
   });
 
   final int length;
-  final Future<void> Function(String pin) onCompleted;
+
+  /// Answers whether the PIN was taken; false shakes the dots, except under
+  /// reduced motion, where what the screen says about it has to do.
+  final Future<bool> Function(String pin) onCompleted;
   final bool enabled;
 
   /// Takes the free place left of the zero, e.g. for a fingerprint button.
@@ -33,21 +42,60 @@ class PinPad extends StatefulWidget {
   State<PinPad> createState() => _PinPadState();
 }
 
-class _PinPadState extends State<PinPad> {
+class _PinPadState extends State<PinPad> with SingleTickerProviderStateMixin {
   final _focusNode = FocusNode(debugLabel: 'PinPad');
   String _digits = '';
   bool _isSubmitting = false;
 
+  /// Whether [_digits] are those of a PIN turned down, which stay on show
+  /// while the dots shake.
+  bool _isTurnedDown = false;
+  late final AnimationController _shake = AnimationController(vsync: this);
+
   bool get _takesInput => widget.enabled && !_isSubmitting;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final motion = Motion.of(context);
+    _shake.duration = motion.medium2;
+    if (motion.isReduced && _isTurnedDown) {
+      _forgetTurnedDown();
+    }
+  }
+
+  @override
   void dispose() {
+    _shake.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  /// Whether the shake ran to its end, which it does at once under reduced
+  /// motion, where what the screen says about the PIN has to do.
+  Future<bool> _shakeDots() async {
+    try {
+      await _shake.forward(from: 0).orCancel;
+      return true;
+    } on TickerCanceled {
+      return false;
+    }
+  }
+
+  void _forgetTurnedDown() {
+    _shake.value = 0;
+    _isTurnedDown = false;
+    _digits = '';
+  }
+
   Future<void> _addDigit(String digit) async {
-    if (!_takesInput || _digits.length >= widget.length) {
+    if (!_takesInput) {
+      return;
+    }
+    if (_isTurnedDown) {
+      _forgetTurnedDown();
+    }
+    if (_digits.length >= widget.length) {
       return;
     }
     setState(() => _digits += digit);
@@ -55,20 +103,33 @@ class _PinPadState extends State<PinPad> {
       return;
     }
     setState(() => _isSubmitting = true);
+    var isTaken = true;
     try {
-      await widget.onCompleted(_digits);
+      isTaken = await widget.onCompleted(_digits);
     } finally {
       if (mounted) {
         setState(() {
-          _digits = '';
           _isSubmitting = false;
+          _isTurnedDown = !isTaken;
+          if (isTaken) {
+            _digits = '';
+          }
         });
       }
+    }
+    // A shake cut short ended with the digit that cut it, which is on show
+    // now and must stay.
+    if (!isTaken && mounted && await _shakeDots() && mounted) {
+      setState(_forgetTurnedDown);
     }
   }
 
   void _deleteDigit() {
     if (!_takesInput || _digits.isEmpty) {
+      return;
+    }
+    if (_isTurnedDown) {
+      setState(_forgetTurnedDown);
       return;
     }
     setState(() => _digits = _digits.substring(0, _digits.length - 1));
@@ -108,7 +169,11 @@ class _PinPadState extends State<PinPad> {
             container: true,
             label: l10n.appLockPinProgress(_digits.length, widget.length),
             liveRegion: true,
-            child: _PinDots(length: widget.length, filled: _digits.length),
+            child: _PinDots(
+              length: widget.length,
+              filled: _digits.length,
+              shake: _shake,
+            ),
           ),
           const SizedBox(height: 32),
           // The keyboard types into the pad as a whole, so a key that took
@@ -160,35 +225,137 @@ class _PinPadState extends State<PinPad> {
   }
 }
 
+/// The dots, which [shake] moves to each side.
 class _PinDots extends StatelessWidget {
-  const _PinDots({required this.length, required this.filled});
+  const _PinDots({
+    required this.length,
+    required this.filled,
+    required this.shake,
+  });
 
   final int length;
   final int filled;
+  final Animation<double> shake;
+
+  /// How far the dots go to each side at first.
+  static const _shakeDistance = 8.0;
+
+  /// How often they go to each side before they come to rest.
+  static const _shakeSwings = 3;
+
+  /// Where the dots are [t] of the way through a shake: swinging to each
+  /// side with less and less force.
+  static double _shakeOffset(double t) =>
+      _shakeDistance * math.sin(t * _shakeSwings * 2 * math.pi) * (1 - t);
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: shake,
+      builder: (context, child) => Transform.translate(
+        offset: Offset(_shakeOffset(shake.value), 0),
+        child: child,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var index = 0; index < length; index++)
+            _PinDot(isFilled: index < filled),
+        ],
+      ),
+    );
+  }
+}
+
+/// One dot, which fills as it grows to its full size.
+class _PinDot extends StatefulWidget {
+  const _PinDot({required this.isFilled});
+
+  final bool isFilled;
+
+  static const _size = 16.0;
+  static const _growsFrom = 0.8;
+
+  @override
+  State<_PinDot> createState() => _PinDotState();
+}
+
+class _PinDotState extends State<_PinDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _fill = AnimationController(
+    vsync: this,
+    value: widget.isFilled ? 1 : 0,
+  );
+  late final CurvedAnimation _fillCurve = CurvedAnimation(
+    parent: _fill,
+    curve: Motion.enter,
+    reverseCurve: Motion.exit.flipped,
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fill.duration = Motion.of(context).short2;
+    if (Motion.of(context).isReduced && _fill.isAnimating) {
+      _fill.value = widget.isFilled ? 1 : 0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(_PinDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isFilled == oldWidget.isFilled) {
+      return;
+    }
+    if (_fill.duration == Duration.zero) {
+      _fill.value = widget.isFilled ? 1 : 0;
+    } else if (widget.isFilled) {
+      _fill.forward(from: 0);
+    } else {
+      _fill.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _fillCurve.dispose();
+    _fill.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (var index = 0; index < length; index++)
-          Container(
-            width: 16,
-            height: 16,
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: index < filled ? colorScheme.primary : null,
-              border: Border.all(
-                color: index < filled
-                    ? colorScheme.primary
-                    : colorScheme.outline,
-                width: 2,
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      child: AnimatedBuilder(
+        animation: _fillCurve,
+        builder: (context, child) {
+          final fill = _fillCurve.value;
+          // Only a dot being filled grows; one being emptied keeps its size.
+          final scale = _fill.status.isForwardOrCompleted
+              ? _PinDot._growsFrom + (1 - _PinDot._growsFrom) * fill
+              : 1.0;
+          return Transform.scale(
+            scale: scale,
+            child: Container(
+              width: _PinDot._size,
+              height: _PinDot._size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: colorScheme.primary.withValues(alpha: fill),
+                border: Border.all(
+                  color: Color.lerp(
+                    colorScheme.outline,
+                    colorScheme.primary,
+                    fill,
+                  )!,
+                  width: 2,
+                ),
               ),
             ),
-          ),
-      ],
+          );
+        },
+      ),
     );
   }
 }
