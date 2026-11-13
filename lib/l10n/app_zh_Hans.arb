@@ -478,6 +478,8 @@
   "settingsNotifyInForegroundDescription": "对当前未查看的房间也发送通知",
   "settingsMentionsOnly": "此设备仅通知提及",
   "settingsMentionsOnlyDescription": "无论上面的规则如何，此设备只在消息提及你时通知",
+  "settingsChatSounds": "聊天音效",
+  "settingsChatSoundsDescription": "在打开的聊天中，自己的消息送达或收到别人的消息时播放提示音",
   "settingsFullScreenCalls": "全屏显示来电",
   "settingsFullScreenCallsDescription": "Android 目前只用通知显示来电。允许 Meteor 使用全屏通知后，来电会显示在锁屏上。",
   "settingsPushProviderDisabledDescription": "仅在 Meteor 运行时通知",

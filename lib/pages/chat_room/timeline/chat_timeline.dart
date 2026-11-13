@@ -24,6 +24,7 @@ import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 import 'package:meteor/pages/chat_room/timeline/jump_buttons.dart';
 import 'package:meteor/pages/chat_room/timeline_pagination.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/services/native/native_timeline.dart';
@@ -177,6 +178,10 @@ abstract interface class ChatTimelineHost {
 
   /// After a timeline snapshot changed the shown messages.
   void onMessagesApplied();
+
+  /// The live timeline changed in a way [ChatSounds] may want heard, whether
+  /// it is shown or a focused one is.
+  void cueChatSound(ChatSoundCue cue);
 }
 
 /// Shows a chat room's timeline: the live one, or a focused one loaded
@@ -740,6 +745,7 @@ class ChatTimeline extends ChangeNotifier {
       }
       if (identical(timeline, _liveTimeline)) {
         _jumps._onUnreadMentionsMayHaveChanged();
+        _cueSoundOfLiveChange();
       }
     });
     _liveTimelineLifecycleSubscription = timeline.lifecycle.listen((event) {
@@ -766,6 +772,7 @@ class ChatTimeline extends ChangeNotifier {
           }
           if (context.mounted && identical(timeline, _liveTimeline)) {
             _reading._onLiveTimelineOpened();
+            _cueSoundOfLiveChange();
           }
         },
         onError: (Object error) {
@@ -782,6 +789,25 @@ class ChatTimeline extends ChangeNotifier {
         },
       ),
     );
+  }
+
+  /// The live timeline's messages as [_cueSoundOfLiveChange] saw them last.
+  List<ChatMessage> _soundBaseline = const [];
+
+  void _cueSoundOfLiveChange() {
+    final live = identical(_liveTimeline, _timeline)
+        ? _timelineMessages
+        : _liveTimeline.readMessages();
+    if (live == null) return;
+    final cue = chatSoundCueOf(_soundBaseline, live);
+    _soundBaseline = live;
+    // A page or thread covering the room keeps it quiet; what came meanwhile
+    // is in the baseline, so nothing sounds late once it shows again.
+    if (cue != null &&
+        _reading._isOnTopRoute &&
+        _reading._isRoomTimelineShown) {
+      _host.cueChatSound(cue);
+    }
   }
 
   /// Swaps the list over to [timeline]'s messages, which have nothing in

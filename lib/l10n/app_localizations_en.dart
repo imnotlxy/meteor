@@ -1849,6 +1849,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'This device notifies only for messages that mention you, whatever the rules above say';
 
   @override
+  String get settingsChatSounds => 'Chat sounds';
+
+  @override
+  String get settingsChatSoundsDescription =>
+      'Play a short sound in the open chat when a message you sent is delivered or someone else\'s arrives';
+
+  @override
   String get settingsFullScreenCalls => 'Show calls on the full screen';
 
   @override

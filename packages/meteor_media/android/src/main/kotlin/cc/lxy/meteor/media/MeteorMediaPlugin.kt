@@ -6,8 +6,8 @@ import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodChannel
 
 /**
- * Registers the `cc.lxy.meteor/video_metadata`, `cc.lxy.meteor/image_saver`
- * and `cc.lxy.meteor/qr_camera` channels. The camera for photos is
+ * Registers the `cc.lxy.meteor/video_metadata`, `cc.lxy.meteor/image_saver`,
+ * `cc.lxy.meteor/qr_camera` and `cc.lxy.meteor/chat_sounds` channels. The camera for photos is
  * image_picker's on Android, so there is no `cc.lxy.meteor/camera`.
  */
 class MeteorMediaPlugin : FlutterPlugin, ActivityAware {
@@ -15,6 +15,8 @@ class MeteorMediaPlugin : FlutterPlugin, ActivityAware {
     private var videoMetadataReader: VideoMetadataReader? = null
     private var imageSaverChannel: MethodChannel? = null
     private var qrCameraChannel: QrCameraChannel? = null
+    private var chatSoundsChannel: MethodChannel? = null
+    private var chatSounds: ChatSounds? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         val reader = VideoMetadataReader()
@@ -30,6 +32,11 @@ class MeteorMediaPlugin : FlutterPlugin, ActivityAware {
             binding.binaryMessenger,
             binding.textureRegistry,
         )
+        val sounds = ChatSounds(binding.applicationContext)
+        chatSounds = sounds
+        chatSoundsChannel = MethodChannel(binding.binaryMessenger, "cc.lxy.meteor/chat_sounds").also {
+            it.setMethodCallHandler(sounds)
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -41,6 +48,10 @@ class MeteorMediaPlugin : FlutterPlugin, ActivityAware {
         imageSaverChannel = null
         qrCameraChannel?.dispose()
         qrCameraChannel = null
+        chatSoundsChannel?.setMethodCallHandler(null)
+        chatSoundsChannel = null
+        chatSounds?.release()
+        chatSounds = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {

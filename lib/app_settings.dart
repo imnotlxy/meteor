@@ -245,6 +245,10 @@ class AppSettingsController extends ChangeNotifier {
     'notifyMentionsOnly',
     defaultValue: false,
   );
+  static final _playChatSounds = AppSetting<bool>.flag(
+    'playChatSounds',
+    defaultValue: true,
+  );
   static final _treatMessagesAsMarkdown = AppSetting<bool>.flag(
     'treatMessagesAsMarkdown',
     defaultValue: false,
@@ -353,6 +357,7 @@ class AppSettingsController extends ChangeNotifier {
     _notificationsEnabled,
     _notifyWhenAppInForeground,
     _notifyMentionsOnly,
+    _playChatSounds,
     _treatMessagesAsMarkdown,
     _sendMessageShortcut,
     _showDeletedMessages,
@@ -432,6 +437,10 @@ class AppSettingsController extends ChangeNotifier {
   bool get notificationsEnabled => _get(_notificationsEnabled);
   bool get notifyWhenAppInForeground => _get(_notifyWhenAppInForeground);
   bool get notifyMentionsOnly => _get(_notifyMentionsOnly);
+
+  /// Whether the open chat sounds as messages are sent and arrive, see
+  /// `ChatSounds`.
+  bool get playChatSounds => _get(_playChatSounds);
   bool get treatMessagesAsMarkdown => _get(_treatMessagesAsMarkdown);
   SendMessageShortcut get sendMessageShortcut => _get(_sendMessageShortcut);
   bool get showDeletedMessages => _get(_showDeletedMessages);
@@ -634,6 +643,9 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setNotifyMentionsOnly(bool notifyMentionsOnly) =>
       _set(_notifyMentionsOnly, notifyMentionsOnly);
+
+  Future<void> setPlayChatSounds(bool playChatSounds) =>
+      _set(_playChatSounds, playChatSounds);
 
   Future<void> setTreatMessagesAsMarkdown(bool treatMessagesAsMarkdown) =>
       _set(_treatMessagesAsMarkdown, treatMessagesAsMarkdown);

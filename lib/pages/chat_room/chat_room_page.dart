@@ -37,6 +37,7 @@ import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
+import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
@@ -372,12 +373,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void initState() {
     super.initState();
-    _voiceRecorder = VoiceRecorder(
-      this,
-      context: context,
-      roomId: widget.roomId,
-      threadRootEventId: widget.threadRootEventId,
-    )..addListener(_onPartChanged);
+    _chatSounds = ChatSoundsScope.maybeOf(context);
+    _voiceRecorder =
+        VoiceRecorder(
+            this,
+            context: context,
+            roomId: widget.roomId,
+            threadRootEventId: widget.threadRootEventId,
+          )
+          ..addListener(_onPartChanged)
+          ..addListener(_onVoiceRecorderChanged);
     _attachments = ComposerAttachments(
       this,
       context: context,
@@ -477,8 +482,21 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _messageActions.dispose();
     _status.dispose();
     _voiceRecorder.dispose();
+    _chatSounds?.setRecording(this, recording: false);
     _attachments.dispose();
     super.dispose();
+  }
+
+  @override
+  void cueChatSound(ChatSoundCue cue) {
+    _chatSounds?.cue(cue, roomMode: _status.notificationMode);
+  }
+
+  /// Taken in [initState], as [dispose] still tells it of the recorder.
+  late final ChatSounds? _chatSounds;
+
+  void _onVoiceRecorderChanged() {
+    _chatSounds?.setRecording(this, recording: _voiceRecorder.isRecording);
   }
 
   @override

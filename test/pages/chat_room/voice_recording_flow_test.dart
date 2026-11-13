@@ -10,9 +10,11 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
+import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:record_platform_interface/record_platform_interface.dart';
@@ -256,7 +258,24 @@ class _FakeClockStopwatch implements Stopwatch {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<FakeNative> _openRoom(WidgetTester tester) async {
+class _FakeChatSoundOutput implements ChatSoundOutput {
+  final played = <ChatSound>[];
+
+  @override
+  void prepare() {}
+
+  @override
+  void play(ChatSound sound) => played.add(sound);
+
+  @override
+  void dispose() {}
+}
+
+Future<FakeNative> _openRoom(
+  WidgetTester tester, {
+  FakeTimeline? timeline,
+  ChatSoundOutput? sounds,
+}) async {
   final native = FakeNative(responses: chatRoomResponses);
   MeteorNative.instanceForTesting = native;
   tester.view.physicalSize = const Size(600, 900);
@@ -264,21 +283,27 @@ Future<FakeNative> _openRoom(WidgetTester tester) async {
   addTearDown(tester.view.reset);
   final settings = createTestSettings();
   addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: ChatRoomPage(
-          roomId: _roomId,
-          roomName: 'Room',
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(messages: const []),
-        ),
-      ),
+  Widget app = MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    home: ChatRoomPage(
+      roomId: _roomId,
+      roomName: 'Room',
+      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+          timeline ?? FakeTimeline(messages: const []),
     ),
   );
+  if (sounds != null) {
+    app = ChatSoundsScope(
+      sounds: ChatSounds(
+        settings: settings,
+        output: sounds,
+        isOccupied: () => false,
+      ),
+      child: app,
+    );
+  }
+  await tester.pumpWidget(AppSettingsScope(controller: settings, child: app));
   await tester.pumpAndSettle();
   return native;
 }
@@ -436,6 +461,39 @@ void main() {
       reason: 'the file says how long it plays, not the clock of the press',
     );
     expect(_composer, findsOneWidget);
+  });
+
+  testWidgets('the chat sounds keep quiet while the user records', (
+    tester,
+  ) async {
+    ChatMessage message(String id, int minute) => ChatMessage(
+      id: id,
+      eventId: '\$$id',
+      senderId: '@bob:localhost',
+      senderName: 'Bob',
+      body: id,
+      timestamp: DateTime(2026, 1, 1, 10, minute),
+    );
+    final recorder = _FakeRecorder(tester);
+    final timeline = FakeTimeline(messages: [message('a', 0)]);
+    final sounds = _FakeChatSoundOutput();
+    await _openRoom(tester, timeline: timeline, sounds: sounds);
+    await recorder.startLockedByMouse();
+    await recorder.talk();
+
+    timeline.replaceMessages([message('a', 0), message('b', 1)]);
+    await tester.pump();
+    expect(sounds.played, isEmpty);
+
+    await tester.tap(_cancelButton);
+    await _settleComposer(tester);
+    timeline.replaceMessages([
+      message('a', 0),
+      message('b', 1),
+      message('c', 2),
+    ]);
+    await tester.pump();
+    expect(sounds.played, [ChatSound.receive]);
   });
 
   testWidgets('cancel on a locked recording throws it away', (tester) async {

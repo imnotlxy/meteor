@@ -49,6 +49,7 @@ void main() {
       'image_saver': {android, ios},
       'camera': {ios},
       'qr_camera': {android, ios, macos, windows},
+      'chat_sounds': {android, ios, macos},
     },
     'packages/meteor_screen_share': {
       'screen_share': {macos},

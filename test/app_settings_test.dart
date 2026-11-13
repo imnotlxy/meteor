@@ -172,6 +172,20 @@ void main() {
       expect(restored.showDeletedMessages, isFalse);
     },
   );
+  test('chat sounds play by default and the choice persists', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.playChatSounds, isTrue);
+
+    await settings.setPlayChatSounds(false);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['playChatSounds'], isFalse);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.playChatSounds, isFalse);
+  });
+
   test('deleted messages animate by default and the choice persists', () async {
     final settings = AppSettingsController(dataDir: dataDir.path);
     await settings.load();
@@ -729,6 +743,7 @@ void main() {
       'notificationsEnabled': false,
       'notifyWhenAppInForeground': false,
       'notifyMentionsOnly': true,
+      'playChatSounds': false,
       'treatMessagesAsMarkdown': true,
       'sendMessageShortcut': SendMessageShortcut.primaryModifierEnter,
       'showDeletedMessages': false,

@@ -516,6 +516,18 @@ class _NotificationSettingsPage extends StatelessWidget {
               ),
             ],
           ),
+          SettingsGroup(
+            children: [
+              SwitchListTile(
+                secondary: const Icon(Icons.music_note_outlined),
+                title: Text(l10n.settingsChatSounds),
+                subtitle: Text(l10n.settingsChatSoundsDescription),
+                value: settings.playChatSounds,
+                onChanged: (value) =>
+                    _saveSetting(() => settings.setPlayChatSounds(value)),
+              ),
+            ],
+          ),
           if (Platform.isAndroid) const FullScreenCallsSetting(),
         ],
       ),

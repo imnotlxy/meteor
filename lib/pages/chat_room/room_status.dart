@@ -91,6 +91,14 @@ class ChatRoomStatus extends ChangeNotifier {
   /// longer in.
   bool get isClosedToSending => _isReplaced || lostMembership != null;
 
+  /// How the room notifies, as sync last told, else as the room list has it
+  /// from before the page opened.
+  RoomNotificationMode get notificationMode =>
+      (_syncedRoom ??
+              Hub.roomList()?.where((room) => room.id == roomId).firstOrNull)
+          ?.notificationMode ??
+      RoomNotificationMode.allMessages;
+
   List<String> get typingUsers => _typingUsers;
   RoomKeyDownload? get keyDownload => _keyDownload;
   bool get isRetryingDecryption => _isRetryingDecryption;

@@ -28,6 +28,7 @@ import 'package:meteor/services/call/camera_question_exit.dart';
 import 'package:meteor/services/call/screen_source_watcher.dart';
 import 'package:meteor/services/call/system_screen_picker.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
+import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/media_byte_cache.dart';
@@ -161,6 +162,7 @@ class _MainAppState extends State<MainApp> {
   late final StreamSubscription _verificationStatusSubscription;
   late final AppSettingsController _settings;
   late final NotificationCoordinator _notificationCoordinator;
+  late final ChatSounds _chatSounds;
   late final PushManager _pushManager;
   late final _notificationTaps =
       widget.notificationTaps ??
@@ -222,6 +224,11 @@ class _MainAppState extends State<MainApp> {
       settings: _settings,
       taps: _notificationTaps,
     );
+    _chatSounds = ChatSounds(
+      settings: _settings,
+      output: ChatSoundOutput.forPlatform(),
+      isOccupied: () => _appLock.isLocked || _hasCall,
+    );
     _pushManager = PushManager(
       settings: _settings,
       taps: _notificationTaps,
@@ -269,6 +276,7 @@ class _MainAppState extends State<MainApp> {
     _listener = AppLifecycleListener(
       onStateChange: (state) {
         _notificationCoordinator.setLifecycle(state);
+        _chatSounds.setLifecycle(state);
         _cameraQuestionExit.lifecycleChanged(state);
         _ownPresenceReporter.setLifecycle(state);
         _appLock.handleLifecycle(state);
@@ -357,6 +365,7 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription.cancel();
     unawaited(_callSystemActions?.cancel());
     unawaited(_notificationCoordinator.stop());
+    _chatSounds.dispose();
     _callCenter?.dispose();
     _signOut.dispose();
     WidgetsBinding.instance.removeObserver(_lockedBackButton);
@@ -617,6 +626,11 @@ class _MainAppState extends State<MainApp> {
     unawaited(AccountsStore.instance.refresh());
   }
 
+  bool get _hasCall => switch (_callCenter) {
+    final calls? => calls.active != null || calls.ringing.isNotEmpty,
+    null => false,
+  };
+
   @override
   Widget build(BuildContext context) {
     final colorSchemeSeed = _themeSeedColor;
@@ -629,57 +643,61 @@ class _MainAppState extends State<MainApp> {
           controller: _settings,
           child: NotificationCoordinatorScope(
             coordinator: _notificationCoordinator,
-            child: MaterialApp(
-              title: 'Meteor',
-              navigatorKey: _navigatorKey,
-              navigatorObservers: [_pageDepthObserver],
-              builder: (context, child) => LinuxHeaderBarSync(
-                isReady:
-                    _settings.hasLoaded && _authState != AppAuthState.checking,
-                isRoomListRoot:
-                    _authState == AppAuthState.authenticated &&
-                    !AppLockScope.of(context).isLocked,
-                pageDepth: _pageDepthObserver.depth,
-                child: AppLockGate(
-                  lockNavigatorKey: _lockNavigatorKey,
-                  child: AppShortcuts(
-                    child: MenuRowButtonTheme(
-                      child: CallLayer(
-                        center: _callCenter,
-                        navigatorKey: _navigatorKey,
-                        pageDepth: _pageDepthObserver.depth,
-                        alertOutlets: _callAlertOutlets,
-                        openInAccount: _notificationTaps.open,
-                        child: child!,
+            child: ChatSoundsScope(
+              sounds: _chatSounds,
+              child: MaterialApp(
+                title: 'Meteor',
+                navigatorKey: _navigatorKey,
+                navigatorObservers: [_pageDepthObserver],
+                builder: (context, child) => LinuxHeaderBarSync(
+                  isReady:
+                      _settings.hasLoaded &&
+                      _authState != AppAuthState.checking,
+                  isRoomListRoot:
+                      _authState == AppAuthState.authenticated &&
+                      !AppLockScope.of(context).isLocked,
+                  pageDepth: _pageDepthObserver.depth,
+                  child: AppLockGate(
+                    lockNavigatorKey: _lockNavigatorKey,
+                    child: AppShortcuts(
+                      child: MenuRowButtonTheme(
+                        child: CallLayer(
+                          center: _callCenter,
+                          navigatorKey: _navigatorKey,
+                          pageDepth: _pageDepthObserver.depth,
+                          alertOutlets: _callAlertOutlets,
+                          openInAccount: _notificationTaps.open,
+                          child: child!,
+                        ),
                       ),
                     ),
                   ),
                 ),
+                home: _AppRoot(
+                  authState: _authState,
+                  sessionCount: _sessionCount,
+                  isSwitchingAccount: _isSwitchingAccount,
+                  pendingNotificationTarget: _pendingNotificationTarget,
+                  startupFailure: _startupFailure,
+                ),
+                theme: _buildAppTheme(
+                  colorSchemeSeed: colorSchemeSeed,
+                  brightness: Brightness.light,
+                  usePureBackground: _themeUsePureBackground,
+                  fonts: _fonts,
+                ),
+                darkTheme: _buildAppTheme(
+                  colorSchemeSeed: colorSchemeSeed,
+                  brightness: Brightness.dark,
+                  usePureBackground: _themeUsePureBackground,
+                  fonts: _fonts,
+                ),
+                themeMode: _themeMode,
+                locale: _language.locale,
+                localizationsDelegates: appLocalizationsDelegates,
+                supportedLocales: appSupportedLocales,
+                debugShowCheckedModeBanner: false,
               ),
-              home: _AppRoot(
-                authState: _authState,
-                sessionCount: _sessionCount,
-                isSwitchingAccount: _isSwitchingAccount,
-                pendingNotificationTarget: _pendingNotificationTarget,
-                startupFailure: _startupFailure,
-              ),
-              theme: _buildAppTheme(
-                colorSchemeSeed: colorSchemeSeed,
-                brightness: Brightness.light,
-                usePureBackground: _themeUsePureBackground,
-                fonts: _fonts,
-              ),
-              darkTheme: _buildAppTheme(
-                colorSchemeSeed: colorSchemeSeed,
-                brightness: Brightness.dark,
-                usePureBackground: _themeUsePureBackground,
-                fonts: _fonts,
-              ),
-              themeMode: _themeMode,
-              locale: _language.locale,
-              localizationsDelegates: appLocalizationsDelegates,
-              supportedLocales: appSupportedLocales,
-              debugShowCheckedModeBanner: false,
             ),
           ),
         ),

@@ -1406,6 +1406,8 @@
   "settingsNotifyInForegroundDescription": "Also notify for rooms you are not currently viewing",
   "settingsMentionsOnly": "Mentions only on this device",
   "settingsMentionsOnlyDescription": "This device notifies only for messages that mention you, whatever the rules above say",
+  "settingsChatSounds": "Chat sounds",
+  "settingsChatSoundsDescription": "Play a short sound in the open chat when a message you sent is delivered or someone else's arrives",
   "settingsFullScreenCalls": "Show calls on the full screen",
   "settingsFullScreenCallsDescription": "Android shows incoming calls only as a notification for now. Allow Meteor to use full screen notifications to see calls over the lock screen.",
   "settingsPushProviderDisabledDescription": "Notifications only while Meteor is running",

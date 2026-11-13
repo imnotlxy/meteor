@@ -8,8 +8,8 @@ import Foundation
 import meteor_plugin_support
 #endif
 
-/// Registers `cc.lxy.meteor/video_metadata` and `cc.lxy.meteor/qr_camera` on
-/// iOS and macOS, and `cc.lxy.meteor/camera` and `cc.lxy.meteor/image_saver`
+/// Registers `cc.lxy.meteor/video_metadata`, `cc.lxy.meteor/qr_camera` and
+/// `cc.lxy.meteor/chat_sounds` on iOS and macOS, and `cc.lxy.meteor/camera` and `cc.lxy.meteor/image_saver`
 /// on iOS.
 public final class MeteorMediaPlugin: NSObject, FlutterPlugin {
   public static func register(with registrar: FlutterPluginRegistrar) {
@@ -35,6 +35,11 @@ public final class MeteorMediaPlugin: NSObject, FlutterPlugin {
       return registrar?.view?.layer
       #endif
     }
+    let chatSounds = ChatSounds()
+    FlutterMethodChannel(
+      name: "cc.lxy.meteor/chat_sounds",
+      binaryMessenger: messenger
+    ).setMethodCallHandler(chatSounds.handle)
     #if os(iOS)
     FlutterMethodChannel(
       name: "cc.lxy.meteor/camera",

@@ -112,5 +112,7 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - assets/sounds/chat_receive.wav
+    - assets/sounds/chat_send.wav
     - assets/sounds/ringtone.m4a
     - assets/sounds/ringtone.ogg

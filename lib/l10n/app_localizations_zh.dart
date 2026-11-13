@@ -1849,6 +1849,13 @@ class AppLocalizationsZh extends AppLocalizations {
       'This device notifies only for messages that mention you, whatever the rules above say';
 
   @override
+  String get settingsChatSounds => 'Chat sounds';
+
+  @override
+  String get settingsChatSoundsDescription =>
+      'Play a short sound in the open chat when a message you sent is delivered or someone else\'s arrives';
+
+  @override
   String get settingsFullScreenCalls => 'Show calls on the full screen';
 
   @override
@@ -9228,6 +9235,12 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsMentionsOnlyDescription => '无论上面的规则如何，此设备只在消息提及你时通知';
+
+  @override
+  String get settingsChatSounds => '聊天音效';
+
+  @override
+  String get settingsChatSoundsDescription => '在打开的聊天中，自己的消息送达或收到别人的消息时播放提示音';
 
   @override
   String get settingsFullScreenCalls => '全屏显示来电';

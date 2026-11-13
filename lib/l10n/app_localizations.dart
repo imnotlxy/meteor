@@ -2979,6 +2979,18 @@ abstract class AppLocalizations {
   /// **'This device notifies only for messages that mention you, whatever the rules above say'**
   String get settingsMentionsOnlyDescription;
 
+  /// No description provided for @settingsChatSounds.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat sounds'**
+  String get settingsChatSounds;
+
+  /// No description provided for @settingsChatSoundsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Play a short sound in the open chat when a message you sent is delivered or someone else\'s arrives'**
+  String get settingsChatSoundsDescription;
+
   /// No description provided for @settingsFullScreenCalls.
   ///
   /// In en, this message translates to:
