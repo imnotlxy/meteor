@@ -874,6 +874,11 @@ impl CryptoDriver {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The store itself, for what the machine's view of it has no way to do.
+    pub(super) fn olm_store(&self) -> &OlmStore {
+        &self.inner.olm_store
+    }
+
     pub(super) async fn identities_changing(&self) -> tokio::sync::RwLockWriteGuard<'_, ()> {
         if let Ok(changing) = self.inner.identities.try_write() {
             return changing;

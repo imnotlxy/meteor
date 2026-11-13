@@ -1,6 +1,7 @@
 use super::{
     CryptoError, Holder, OwnVerification, Round,
     outgoing::{InFlight, Kind, MAX_CONCURRENT_REQUESTS},
+    pause,
     test_server::{ALICE, BOB, TestDevice, TestServer, owned_device},
 };
 use crate::testing::scratch_dir;
@@ -238,6 +239,108 @@ async fn a_server_unreachable_in_an_answer_that_comes_in_late_is_still_asked() {
         )
     });
     assert!(asks_about_carol);
+}
+
+/// A share extension asks for the devices of those it sends to on its own,
+/// and takes the answer in under the lease, maybe after the main app took
+/// in a newer one and saw Bob up to date. An answer from before a device
+/// signed in then leaves the device known, and Bob asked about again, as
+/// the extension can't tell which of the two answers is the newer one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_another_process_takes_in_late_leaves_newer_devices_known() {
+    let server = TestServer::start().await;
+    let dir = scratch_dir("late-elsewhere");
+    let main = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let _bob = signed_in_bob(&server, "BOB").await;
+    let bob = user_id!("@bob:localhost");
+    let guard = main.driver.guard().await;
+    let guard = guard.unwrap_or_else(|error| panic!("no lease: {error}"));
+    let tracked = guard.update_tracked_users([bob]).await;
+    assert!(tracked.is_ok(), "{tracked:?}");
+    drop(guard);
+    let share = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Share).await;
+    let before_the_login = HeldAnswers::default();
+    let answer = answer_about_bob(&server).held_by(&before_the_login);
+    server.state().failures.push(("/keys/query", answer));
+    let outgoing = share.outgoing.clone();
+    let late = tokio::spawn(async move {
+        let users = [bob.to_owned()].into_iter().collect();
+        outgoing.query_unknown_devices(&users).await
+    });
+    before_the_login.until_arrived().await;
+
+    let _new_login = signed_in_bob(&server, "BOB2").await;
+    let sent = main.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert!(knows_device(&main, "BOB2").await);
+    assert!(!is_dirty(&main, bob).await);
+    before_the_login.release();
+    let queried = late.await;
+
+    assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
+    assert!(knows_device(&share, "BOB2").await);
+    assert!(is_dirty(&share, bob).await);
+    let queries = server.requests.count("/keys/query");
+    let sent = main.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    assert_eq!(server.requests.count("/keys/query"), queries + 1);
+    assert!(knows_device(&main, "BOB2").await);
+}
+
+/// The record of an answer covers what another process took in before the
+/// machine has the answer. Should the machine fail to take it in, an answer
+/// asked earlier still finds it took in a newer one, and the users of the
+/// failed one are asked about again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_the_machine_failed_to_take_in_still_outdates_earlier_ones() {
+    let server = TestServer::start().await;
+    let dir = scratch_dir("failed-over-elsewhere");
+    let main = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::MainApp).await;
+    let _bob = signed_in_bob(&server, "BOB").await;
+    let bob = user_id!("@bob:localhost");
+    let guard = main.driver.guard().await;
+    let guard = guard.unwrap_or_else(|error| panic!("no lease: {error}"));
+    let tracked = guard.update_tracked_users([bob]).await;
+    assert!(tracked.is_ok(), "{tracked:?}");
+    drop(guard);
+    let sent = main.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    let share = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Share).await;
+    let before_the_login = HeldAnswers::default();
+    let answer = answer_about_bob(&server).held_by(&before_the_login);
+    server.state().failures.push(("/keys/query", answer));
+    let late = query_in_background(&main, BOB);
+    before_the_login.until_arrived().await;
+
+    let _new_login = signed_in_bob(&server, "BOB2").await;
+    let queried = share.outgoing.query_users([bob].into_iter()).await;
+    assert!(queried.is_ok(), "{queried:?}");
+    assert!(knows_device(&share, "BOB2").await);
+    let saving = pause::arm("crypto.save.changes");
+    let failing = query_in_background(&main, BOB);
+    saving.until_arrived().await;
+    pause::fail_next("crypto.save.changes");
+    saving.release();
+    let failed = failing.await;
+    assert!(matches!(failed, Ok(Err(_))), "{failed:?}");
+    assert!(!pause::fails("crypto.save.changes"));
+    before_the_login.release();
+    let queried = late.await;
+
+    assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
+    let guard = share.driver.guard().await;
+    let guard = guard.unwrap_or_else(|error| panic!("no lease: {error}"));
+    drop(guard);
+    assert!(knows_device(&share, "BOB2").await);
+    assert!(is_dirty(&share, bob).await);
+}
+
+async fn is_dirty(alice: &TestDevice, user: &UserId) -> bool {
+    let tracked = alice.driver.machine().store().load_tracked_users().await;
+    let tracked = tracked.unwrap_or_else(|error| panic!("no tracked users: {error}"));
+    tracked
+        .iter()
+        .any(|tracked| tracked.user_id == user && tracked.dirty)
 }
 
 async fn signed_in_bob(server: &TestServer, device: &str) -> TestDevice {

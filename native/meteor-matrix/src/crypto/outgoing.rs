@@ -7,7 +7,7 @@
 
 use super::{
     driver::{CryptoDriver, CryptoError, CryptoGuard},
-    key_queries::Asked,
+    key_queries::{self, Asked, TakenIn},
     pause,
 };
 use futures_util::{StreamExt, TryStreamExt, future::BoxFuture, stream};
@@ -19,7 +19,7 @@ use matrix_sdk_crypto::{
     },
 };
 use meteor_faults::crash_point;
-use meteor_net::{Net, NetError, SendOptions};
+use meteor_net::{Net, SendOptions};
 use ruma::{
     OwnedDeviceId, OwnedTransactionId, OwnedUserId, RoomId, TransactionId, UserId,
     api::client::{
@@ -540,6 +540,7 @@ pub(super) async fn query_keys(
 /// What the server answered to a keys query, and when it was asked.
 pub(super) struct KeysAnswer {
     asked: Asked,
+    seen: TakenIn,
     pub(super) response: get_keys::v3::Response,
 }
 
@@ -549,12 +550,17 @@ pub(super) async fn ask_for_keys(
     net: &Net,
     device_keys: BTreeMap<OwnedUserId, Vec<OwnedDeviceId>>,
     options: SendOptions,
-) -> Result<KeysAnswer, NetError> {
+) -> Result<KeysAnswer, CryptoError> {
     let mut request = get_keys::v3::Request::new();
     request.device_keys = device_keys;
+    let seen = key_queries::taken_in_so_far(driver.olm_store()).await?;
     let ask = || driver.key_queries().ask();
     let (response, asked) = net.send_stamped(request, options, ask).await?;
-    Ok(KeysAnswer { asked, response })
+    Ok(KeysAnswer {
+        asked,
+        seen,
+        response,
+    })
 }
 
 /// Gives the machine the answer to the key query it made as `request_id`,
@@ -566,17 +572,85 @@ pub(super) async fn take_in_keys(
     host: Option<&dyn OutgoingHost>,
 ) -> Result<(), CryptoError> {
     let guard = driver.guard().await?;
-    let changing = driver.identities_changing().await;
-    let response = (driver.key_queries()).current(answer.asked, &answer.response);
-    guard.mark_request_as_sent(request_id, &*response).await?;
-    driver.key_queries().taken_in(answer.asked, &response);
-    drop(changing);
+    // On a task of its own, as stopping between the record that covers what
+    // another process took in and the machine taking the answer in would
+    // leave the users of the answer to be asked about by nobody.
+    let taking_in = tokio::spawn(take_in_under(
+        driver.clone(),
+        guard.clone(),
+        request_id.to_owned(),
+        answer.asked,
+        answer.seen,
+        answer.response.clone(),
+    ));
+    let response = taking_in.await.map_err(|_| CryptoError::ShuttingDown)??;
 
     if response.device_keys.contains_key(guard.user_id()) {
         driver.update_own_verification().await;
     }
     if let Some(host) = host {
         host.keys_queried(&response);
+    }
+    Ok(())
+}
+
+/// What of `response` the machine took in, under `guard`.
+async fn take_in_under(
+    driver: CryptoDriver,
+    guard: CryptoGuard,
+    request_id: OwnedTransactionId,
+    asked: Asked,
+    seen: TakenIn,
+    response: get_keys::v3::Response,
+) -> Result<get_keys::v3::Response, CryptoError> {
+    let changing = driver.identities_changing().await;
+    let store = driver.olm_store();
+    let process = driver.holder().name();
+    let users = response.device_keys.keys();
+    let elsewhere = key_queries::taken_in_elsewhere(store, process, seen, users).await?;
+    let response = (driver.key_queries())
+        .current(asked, &response, &elsewhere)
+        .into_owned();
+    // Before the record of this process covers that of another: answers
+    // asked before this one must not be taken in over what that process
+    // took in, whether or not this one makes it into the machine.
+    driver.key_queries().taken_in(asked, &response);
+    let taken_in = async {
+        key_queries::record_taken_in(store, process, response.device_keys.keys()).await?;
+        guard.mark_request_as_sent(&request_id, &response).await?;
+        Ok::<_, CryptoError>(())
+    }
+    .await;
+    drop(changing);
+    if let Err(error) = taken_in {
+        let users = response.device_keys.keys().cloned().collect();
+        if let Err(error) = ask_again_about(&driver, &guard, &users).await {
+            eprintln!("meteor: users of a keys query not taken in stay as they are: {error}");
+        }
+        return Err(error);
+    }
+    ask_again_about(&driver, &guard, &elsewhere).await?;
+    Ok(response)
+}
+
+/// Has `users` asked about again: their answer was left out for what another
+/// process took in, and may have been the newer one, or the machine failed to
+/// take it in. The machine has no way to mark only them.
+async fn ask_again_about(
+    driver: &CryptoDriver,
+    guard: &CryptoGuard,
+    users: &BTreeSet<OwnedUserId>,
+) -> Result<(), CryptoError> {
+    if users.is_empty() {
+        return Ok(());
+    }
+    let tracked = guard.store().load_tracked_users().await?;
+    let up_to_date = tracked
+        .iter()
+        .any(|tracked| !tracked.dirty && users.contains(&tracked.user_id));
+    if up_to_date {
+        guard.mark_all_tracked_users_as_dirty().await?;
+        driver.wake_outgoing();
     }
     Ok(())
 }

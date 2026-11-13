@@ -988,6 +988,22 @@ impl OlmStore {
     ) -> Result<T> {
         self.0.connections.write(work).await
     }
+
+    /// The custom values of `keys`, in their order.
+    pub async fn custom_values(&self, keys: Vec<String>) -> Result<Vec<Option<Vec<u8>>>> {
+        self.read(move |connection| keys.iter().map(|key| kv(connection, key)).collect())
+            .await
+    }
+
+    /// Writes all of `values` as custom values, or none of them.
+    pub async fn set_custom_values(&self, values: Vec<(String, Vec<u8>)>) -> Result<()> {
+        self.write(move |transaction| {
+            values
+                .iter()
+                .try_for_each(|(key, value)| set_kv(transaction, key, value))
+        })
+        .await
+    }
 }
 
 fn owned_bytes(value: impl AsRef<[u8]>) -> [Vec<u8>; 1] {
