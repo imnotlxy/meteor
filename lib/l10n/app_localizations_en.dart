@@ -7342,4 +7342,127 @@ class AppLocalizationsEn extends AppLocalizations {
   String deletedMessagesRunByYou(int count) {
     return 'You deleted $count messages';
   }
+
+  @override
+  String get roomListCalls => 'Calls';
+
+  @override
+  String get callsSearchHint => 'Search calls';
+
+  @override
+  String get callsFilterAll => 'All';
+
+  @override
+  String get callsFilterMissed => 'Missed';
+
+  @override
+  String get callsOngoing => 'Ongoing';
+
+  @override
+  String callsOngoingKind(String kind, int count) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Video call',
+      'other': 'Voice call',
+    });
+    String _temp1 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count people',
+      one: '1 person',
+    );
+    return '$_temp0 · $_temp1';
+  }
+
+  @override
+  String get callsJoin => 'Join';
+
+  @override
+  String callsIncoming(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Incoming video call',
+      'other': 'Incoming voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callsOutgoing(String kind) {
+    String _temp0 = intl.Intl.selectLogic(kind, {
+      'video': 'Outgoing video call',
+      'other': 'Outgoing voice call',
+    });
+    return '$_temp0';
+  }
+
+  @override
+  String callsPeople(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count people',
+      one: '1 person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String callsMergedCount(int count) {
+    return '($count)';
+  }
+
+  @override
+  String get callsCallBack => 'Call back';
+
+  @override
+  String get callsCallBackVoice => 'Call back (voice)';
+
+  @override
+  String get callsCallBackVideo => 'Call back (video)';
+
+  @override
+  String get callsOpenRoom => 'Open room';
+
+  @override
+  String get callsRemove => 'Remove from call log';
+
+  @override
+  String get callsEmptyTitle => 'No calls yet';
+
+  @override
+  String get callsEmptyBody =>
+      'Your incoming, outgoing and missed calls show up here. Calls from before you signed in on this device don\'t.';
+
+  @override
+  String get callsNoMissed => 'No missed calls';
+
+  @override
+  String get callsNoMatches => 'No calls match';
+
+  @override
+  String get callsLoadFailed => 'Couldn\'t load the call log';
+
+  @override
+  String get callsStartCall => 'Start a call';
+
+  @override
+  String get startCallSearchHint => 'Search people and groups';
+
+  @override
+  String get startCallPrompt =>
+      'Pick someone to call, or a group to start a group call in.';
+
+  @override
+  String get startCallChats => 'Chats';
+
+  @override
+  String get startCallPeople => 'People';
+
+  @override
+  String get startCallVoice => 'Voice call';
+
+  @override
+  String get startCallVideo => 'Video call';
+
+  @override
+  String get startCallFailed => 'Couldn\'t start the call';
 }

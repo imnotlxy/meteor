@@ -82,30 +82,7 @@ class _CallButtonState extends State<CallButton> {
   Future<void> _press(CallEntry entry, {bool video = false}) async {
     final scope = _scope;
     if (scope == null) return;
-    final center = scope.center;
-    final roomId = widget.roomId;
-    switch (entry) {
-      case CallEntry.start || CallEntry.join || CallEntry.inCall:
-        unawaited(center.call(roomId, video: video));
-        scope.showCallScreen();
-      case CallEntry.openSlot:
-        final opened = await showDialog<bool>(
-          context: context,
-          builder: (_) =>
-              _OpenCallSlotDialog(open: () => center.openSlot(roomId)),
-        );
-        if (opened != true || !mounted) return;
-        unawaited(center.call(roomId, video: video));
-        scope.showCallScreen();
-      case CallEntry.notOpened ||
-          CallEntry.keptOut ||
-          CallEntry.unknownEncryption ||
-          CallEntry.noSfu:
-        await showDialog<void>(
-          context: context,
-          builder: (_) => _CallUnavailableDialog(entry: entry),
-        );
-    }
+    await enterCallAs(context, scope, widget.roomId, entry, video: video);
   }
 
   @override
@@ -251,5 +228,60 @@ class _CallUnavailableDialog extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// Starts, joins or goes back to the room's call the way the room's call
+/// button would, asking about the room's call first.
+Future<void> enterCall(
+  BuildContext context,
+  String roomId, {
+  bool video = false,
+}) async {
+  final scope = CallScope.maybeOf(context);
+  if (scope == null) return;
+  final CallSession session;
+  try {
+    session = await scope.center.link.session(roomId);
+  } on HubException {
+    // Without the room's call there is nothing to start; the room's own
+    // call button tells why.
+    return;
+  }
+  if (!context.mounted) return;
+  await enterCallAs(context, scope, roomId, callEntryOf(session), video: video);
+}
+
+/// What pressing a call button of [entry] does: start, join or go back to
+/// the call, open the room for calls first, or tell why there is no call.
+Future<void> enterCallAs(
+  BuildContext context,
+  CallScope scope,
+  String roomId,
+  CallEntry entry, {
+  bool video = false,
+}) async {
+  final center = scope.center;
+  switch (entry) {
+    case CallEntry.start || CallEntry.join || CallEntry.inCall:
+      unawaited(center.call(roomId, video: video));
+      scope.showCallScreen();
+    case CallEntry.openSlot:
+      final opened = await showDialog<bool>(
+        context: context,
+        builder: (_) =>
+            _OpenCallSlotDialog(open: () => center.openSlot(roomId)),
+      );
+      if (opened != true) return;
+      unawaited(center.call(roomId, video: video));
+      scope.showCallScreen();
+    case CallEntry.notOpened ||
+        CallEntry.keptOut ||
+        CallEntry.unknownEncryption ||
+        CallEntry.noSfu:
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _CallUnavailableDialog(entry: entry),
+      );
   }
 }

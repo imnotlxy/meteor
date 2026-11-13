@@ -16,6 +16,7 @@ use super::{
     unread::is_main_timeline_receipt,
 };
 use crate::crypto::changes_key_recipients;
+use meteor_rules::calls::CALL_MEMBER;
 use meteor_store::{
     HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomEncryption, RoomRow as StoredRoom,
     StateRow, StoreError, StoredEvent, StrippedStateRow,
@@ -713,13 +714,17 @@ fn apply_required_state(
             change.reaches_push_rules |=
                 stored.is_none_or(|stored| stored.raw.json().get() != raw.json().get());
         }
-        tx.put_state_event(&StateRow {
+        let state = StateRow {
             room_id: room_id.clone(),
             event_type: head.event_type.clone(),
             state_key: head.state_key.clone(),
             event_id,
             raw: raw.clone(),
-        })?;
+        };
+        if head.event_type.to_string() == CALL_MEMBER {
+            tx.keep_call_state_event(&state)?;
+        }
+        tx.put_state_event(&state)?;
         match head.event_type {
             StateEventType::RoomMember => members.push((head.state_key, raw)),
             StateEventType::RoomEncryption => room.encryption = RoomEncryption::Encrypted,

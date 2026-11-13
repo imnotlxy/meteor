@@ -582,6 +582,54 @@ pub async fn own_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, H
     Ok(calls)
 }
 
+/// The calls going on in the account's joined rooms, and those this device
+/// is joining or in, as [`call_session`] tells of them: each goes on being
+/// told of as it changes. A call that starts elsewhere later shows in the
+/// call log, which tells Dart to ask again.
+pub async fn ongoing_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, HubError> {
+    let session = session_of(account)?;
+    let now = now();
+    let mut rooms: BTreeSet<OwnedRoomId> = session
+        .store
+        .read(move |tx| tx.rooms_with_call_members(now))
+        .await
+        .map_err(store_failure)?
+        .into_iter()
+        .collect();
+    rooms.extend(session.calls.own_calls().keys().cloned());
+    let mut ongoing = Vec::new();
+    let mut watched = session.calls.watched.lock().await;
+    for room in rooms {
+        let (data, next_change, _) = match current(&session, &room).await {
+            Ok(current) => current,
+            Err(error) => {
+                eprintln!(
+                    "meteor: reading the call of {room} failed: {}",
+                    error.message
+                );
+                continue;
+            }
+        };
+        let own_in = matches!(
+            data.own.state,
+            OwnCallStateData::Joining | OwnCallStateData::Joined
+        );
+        if data.participants.is_empty() && !own_in {
+            continue;
+        }
+        session.calls.tell(&data);
+        watched.insert(
+            room,
+            Watched {
+                data: data.clone(),
+                next_change,
+            },
+        );
+        ongoing.push(data);
+    }
+    Ok(ongoing)
+}
+
 /// Works out the calls of the rooms among `rooms` someone asked about and
 /// tells of those that read differently now. `None` means all of them.
 async fn publish_call_sessions(

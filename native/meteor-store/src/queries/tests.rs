@@ -3,8 +3,8 @@
 use super::{
     chunks::{EVENT_POSITION_SQL, gap_with_token_sql, last_chunk_sql},
     events::{
-        events_missing_session_sql, messages_newest_first_sql, related_events_sql,
-        thread_events_sql,
+        call_events_sql, events_missing_session_sql, messages_newest_first_sql, related_events_sql,
+        rooms_with_call_events_sql, thread_events_sql,
     },
     members::{MESSAGES_SENT_LAST_SQL, MESSAGES_TELLING_OF_CONTACT},
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
@@ -58,7 +58,7 @@ fn queued_time() -> MilliSecondsSinceUnixEpoch {
     MilliSecondsSinceUnixEpoch(UInt::from(1_700_000_000_u32))
 }
 
-fn room(room_id: OwnedRoomId) -> RoomRow {
+pub(super) fn room(room_id: OwnedRoomId) -> RoomRow {
     RoomRow {
         room_id,
         membership: MembershipState::Join,
@@ -1354,6 +1354,10 @@ async fn removing_a_room_leaves_nothing_of_it_and_nothing_else_goes() -> TestRes
                 tx.enqueue_send(&child, room_id, SendKind::Edit, b"", queued_time())?;
                 tx.add_send_dependency(&parent, &child, SendDependencyKind::Event)?;
                 tx.put_sticky_event(&sticky(room_id, "$sticky", 1_000))?;
+                tx.replace_room_calls(
+                    room_id,
+                    &[super::call_log_tests::call(room_id, "$call", 1)],
+                )?;
             }
             Ok(())
         })
@@ -1379,6 +1383,7 @@ async fn removing_a_room_leaves_nothing_of_it_and_nothing_else_goes() -> TestRes
         "send_queue",
         "drafts",
         "sticky_events",
+        "call_log",
     ];
     for table in tables {
         let rows_left = |room: &RoomId| -> rusqlite::Result<i64> {
@@ -1669,6 +1674,8 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
     let connection = Connection::open(&fixture.path)?;
     for (query, index) in [
         (events_missing_session_sql(), "events_utd"),
+        (call_events_sql(), "events_calls"),
+        (rooms_with_call_events_sql(), "events_calls"),
         (related_events_sql(), "events_rel"),
         (thread_events_sql(), "events_thread"),
         (messages_newest_first_sql(), "events_messages_by_time"),

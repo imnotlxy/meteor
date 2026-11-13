@@ -10,6 +10,7 @@ use ruma::{
     serde::Raw,
 };
 use rusqlite::{OptionalExtension, Row, params};
+use std::collections::BTreeSet;
 
 /// One event as the server sent it, and what decrypting it produced.
 /// `encryption_info` is encoded by the timeline; `push_actions` is only set on
@@ -53,6 +54,26 @@ pub(crate) fn chunk_page_sql() -> String {
             AND chunk_events.position < ?3
          ORDER BY chunk_events.position DESC LIMIT ?4"
     )
+}
+
+/// Repeats the condition of the `events_calls` index word for word, as
+/// SQLite only uses a partial index for a query that names its condition.
+pub(crate) const CALL_EVENTS: &str = "(type IN ('org.matrix.msc4143.rtc.member', 'm.rtc.member',
+        'org.matrix.msc3401.call.member', 'org.matrix.msc4075.rtc.notification',
+        'm.rtc.invite', 'org.matrix.msc4310.rtc.decline', 'm.rtc.decline')
+    OR clear_type IN ('org.matrix.msc4143.rtc.member', 'm.rtc.member',
+        'org.matrix.msc3401.call.member', 'org.matrix.msc4075.rtc.notification',
+        'm.rtc.invite', 'org.matrix.msc4310.rtc.decline', 'm.rtc.decline'))";
+
+pub(crate) fn call_events_sql() -> String {
+    format!(
+        "SELECT {EVENT_COLUMNS} FROM events
+         WHERE room_id = ?1 AND {CALL_EVENTS} AND NOT redacted ORDER BY ts"
+    )
+}
+
+pub(crate) fn rooms_with_call_events_sql() -> String {
+    format!("SELECT DISTINCT room_id FROM events WHERE {CALL_EVENTS}")
 }
 
 pub(crate) fn events_missing_session_sql() -> String {
@@ -241,6 +262,32 @@ impl ReadTx<'_> {
         };
         let rows = statement.query_map(params![ts, event_id, limit], stored_event)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The events of calls of a room that are not redacted, in the order they
+    /// were sent: what its call log is drawn from.
+    pub fn call_events(&self, room_id: &RoomId) -> Result<Vec<StoredEvent>, StoreError> {
+        let mut statement = self.connection.prepare_cached(&call_events_sql())?;
+        let rows = statement.query_map([room_id.as_str()], stored_event)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The rooms with stored events of calls, or memberships of calls that
+    /// came as state.
+    pub fn rooms_with_call_events(&self) -> Result<Vec<OwnedRoomId>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached(&rooms_with_call_events_sql())?;
+        let rows = statement.query_map([], |row| Ok(row.get::<_, Parsed<_>>(0)?.0))?;
+        let mut rooms: BTreeSet<OwnedRoomId> = rows.collect::<Result<_, _>>()?;
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT DISTINCT room_id FROM call_state_events")?;
+        let rows = statement.query_map([], |row| Ok(row.get::<_, Parsed<_>>(0)?.0))?;
+        for room_id in rows {
+            rooms.insert(room_id?);
+        }
+        Ok(rooms.into_iter().collect())
     }
 
     /// The events waiting for the key of `session_id`, for the retry when it

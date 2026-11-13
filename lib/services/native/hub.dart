@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/account_summary.dart';
+import 'package:meteor/models/call_log.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_message.dart' show PollEditOutcome;
 import 'package:meteor/models/composer_draft.dart';
@@ -576,6 +577,42 @@ abstract base class AccountCommands {
 
   /// The calls this device is joining or in, each as [callSession] tells
   /// of it, which outlive a hot restart of the user interface.
+  /// The calls going on in the account's rooms, and those this device is
+  /// joining or in, each as [callSession] tells of it; later changes arrive
+  /// through [HubEvents.callSession], and a call starting through
+  /// [HubEvents.callLogChanged].
+  Future<List<CallSession>> ongoingCalls() =>
+      _decodeList('ongoing_calls', const {}, CallSession.fromJson);
+
+  /// A page of the calls of the account's joined rooms, the newest first,
+  /// older than [before] when given. [query] keeps the calls of rooms named
+  /// like it or with someone named like it.
+  Future<CallLogPage> callLog({
+    CallLogEntry? before,
+    int limit = 50,
+    bool missedOnly = false,
+    String? query,
+  }) => _decode('call_log', {
+    'before': before?.position,
+    'limit': limit,
+    'missedOnly': missedOnly,
+    'query': query,
+  }, CallLogPage.fromJson);
+
+  /// Removes the call from the log on this device only.
+  Future<void> hideCallLogEntry(String roomId, String eventId) =>
+      _call('hide_call_log_entry', {'roomId': roomId, 'eventId': eventId});
+
+  /// The user has seen the missed calls, which badge the calls no more.
+  Future<void> markMissedCallsSeen() => _call('mark_missed_calls_seen');
+
+  /// The missed calls the user has not seen; changes arrive through
+  /// [HubEvents.callLogChanged].
+  Future<int> unseenMissedCalls() async {
+    final result = await _run('unseen_missed_calls');
+    return result.value as int;
+  }
+
   Future<List<CallSession>> ownCalls() =>
       _decodeList('own_calls', const {}, CallSession.fromJson);
 
@@ -2483,6 +2520,13 @@ abstract base class AccountEventStreams {
   Stream<CallSession> get callSession => _on(
     'call_session',
     (payload) => CallSession.fromJson(payload as JsonMap),
+  );
+
+  /// The call log reads differently, or a call may have started or ended;
+  /// carries the missed calls the user has not seen.
+  Stream<int> get callLogChanged => _on(
+    'call_log_changed',
+    (payload) => (payload as JsonMap).integer('unseenMissed'),
   );
 
   /// The calls ringing for the account across its rooms, all of them, each

@@ -1,11 +1,11 @@
 //! What hangs on rooms changing and isn't the room list: the details page
-//! being told to reload, the requests to join someone asked about, the calls,
-//! the spaces.
+//! being told to reload, the requests to join someone asked about, the calls
+//! and the call log, the spaces.
 //! All of it reads the store, so it runs here, out of the way of sync.
 
 use super::Session;
 use crate::accounts::{Account, AccountEvent};
-use crate::ops::{publish_knock_requests, publish_space_list, publish_space_room_lists};
+use crate::ops::{LogChange, publish_knock_requests, publish_space_list, publish_space_room_lists};
 use crate::rooms::RoomListChange;
 use ruma::{OwnedRoomId, events::room::member::MembershipState};
 use std::{collections::BTreeSet, sync::Arc};
@@ -21,6 +21,9 @@ pub(super) struct SyncedChanges {
     pub(super) account_data: BTreeSet<OwnedRoomId>,
     /// Rooms whose timeline may have rung, or stopped ringing.
     pub(super) calls: BTreeSet<OwnedRoomId>,
+    /// Rooms whose timeline got events of calls, which the call log is
+    /// drawn from.
+    pub(super) call_events: BTreeSet<OwnedRoomId>,
 }
 
 /// Where the rooms connection tells of a round.
@@ -45,7 +48,9 @@ impl RoomChanges {
 struct Pending {
     state: BTreeSet<OwnedRoomId>,
     calls: BTreeSet<OwnedRoomId>,
+    call_events: BTreeSet<OwnedRoomId>,
     touched: BTreeSet<OwnedRoomId>,
+    gone: BTreeSet<OwnedRoomId>,
     removed: bool,
     lagged: bool,
 }
@@ -56,11 +61,13 @@ impl Pending {
         self.touched.extend(changes.account_data);
         self.state.extend(changes.state);
         self.calls.extend(changes.calls);
+        self.call_events.extend(changes.call_events);
     }
 
     fn add_row_change(&mut self, change: RoomListChange) {
         self.removed |= !change.removed.is_empty();
         self.touched.extend(change.changed);
+        self.gone.extend(change.removed.iter().cloned());
         self.touched.extend(change.removed);
     }
 }
@@ -111,6 +118,12 @@ async fn tell(account: &Account, session: &Session, mut pending: Pending) {
     session.calls.rooms_changed(match pending.lagged {
         true => pending.touched.clone(),
         false => pending.state.union(&pending.calls).cloned().collect(),
+    });
+    session.call_log.changed(LogChange {
+        events: std::mem::take(&mut pending.call_events),
+        state: pending.state.clone(),
+        gone: std::mem::take(&mut pending.gone),
+        all: pending.lagged,
     });
     tell_details(account, session, pending.state).await;
     let spaces = session.rooms.any_space(pending.touched.clone()).await;

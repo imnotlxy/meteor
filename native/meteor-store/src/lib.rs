@@ -29,6 +29,7 @@ mod writer;
 
 pub use error::{StoreError, is_database_damage};
 pub use queries::{
+    call_log::{CallLogFilter, CallLogIntent, CallLogOutcome, CallLogPosition, CallLogRow},
     chunks::{ChunkEventPosition, ChunkRow},
     drafts::{DraftKind, DraftRow},
     events::{RedactedReply, SenderEncryptionInfo, StoredEvent, ThreadCountRow},

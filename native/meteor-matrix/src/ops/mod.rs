@@ -12,6 +12,7 @@ mod account_presence;
 mod account_profile;
 mod account_push;
 mod account_push_defaults;
+mod call_log;
 mod calls;
 mod calls_handover;
 mod calls_keeper;
@@ -62,9 +63,13 @@ pub use account_push_defaults::{
     notification_defaults, notification_defaults_turn, set_default_notification_mode,
     set_notification_switch,
 };
+pub use call_log::{
+    CallLog, call_log, hide_call_log_entry, mark_missed_calls_seen, unseen_missed_calls,
+};
+pub(crate) use call_log::{LogChange, follow_call_log};
 pub use calls::{
     Calls, call_livekit_token, call_media_connected, call_media_keys, call_session, join_call,
-    leave_all_calls, leave_call, open_call_slot, own_calls,
+    leave_all_calls, leave_call, ongoing_calls, open_call_slot, own_calls,
 };
 pub(crate) use calls::{follow_calls, follow_new_devices, now};
 pub(crate) use calls_ringing::{

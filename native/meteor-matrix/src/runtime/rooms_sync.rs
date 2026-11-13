@@ -16,6 +16,7 @@ use crate::rtc::{is_decline_type, is_notification_type};
 use crate::timelines::Commit;
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::SendOptions;
+use meteor_rules::calls::CALL_MEMBER;
 use meteor_store::SyncConnection;
 use meteor_sync::{
     Connection, Generation, Recovery, RequestInput, RequestToken, SubscriptionChange, SyncBatch,
@@ -357,8 +358,29 @@ fn synced_changes(batch: &SyncBatch) -> SyncedChanges {
         {
             changes.calls.insert(room_id.clone());
         }
+        if room.room.as_ref().is_some_and(|room| {
+            room.timeline.iter().any(may_change_calls)
+                || room.required_state.iter().any(is_call_membership)
+        }) {
+            changes.call_events.insert(room_id.clone());
+        }
     }
     changes
+}
+
+/// Events of calls, and redactions, which may take one back.
+fn may_change_calls(event: &Raw<AnySyncTimelineEvent>) -> bool {
+    matches!(
+        event.get_field::<String>("type"),
+        Ok(Some(event_type))
+            if meteor_timeline::calls::is_call_type(&event_type) || event_type == "m.room.redaction"
+    )
+}
+
+/// The call log reads the current call memberships too, which a sync that
+/// skips events brings only as state.
+fn is_call_membership<T>(event: &Raw<T>) -> bool {
+    event.get_field::<String>("type").ok().flatten().as_deref() == Some(CALL_MEMBER)
 }
 
 /// A redaction carries no state key, yet redacting the current name, topic or

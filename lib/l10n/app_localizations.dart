@@ -11742,6 +11742,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'You deleted {count} messages'**
   String deletedMessagesRunByYou(int count);
+
+  /// Navigation destination with the call log.
+  ///
+  /// In en, this message translates to:
+  /// **'Calls'**
+  String get roomListCalls;
+
+  /// No description provided for @callsSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search calls'**
+  String get callsSearchHint;
+
+  /// Filter showing every call.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get callsFilterAll;
+
+  /// Filter showing missed calls only.
+  ///
+  /// In en, this message translates to:
+  /// **'Missed'**
+  String get callsFilterMissed;
+
+  /// Section of calls going on now.
+  ///
+  /// In en, this message translates to:
+  /// **'Ongoing'**
+  String get callsOngoing;
+
+  /// An ongoing call: its kind and how many people are in it.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Video call} other{Voice call}} · {count, plural, =1{1 person} other{{count} people}}'**
+  String callsOngoingKind(String kind, int count);
+
+  /// Joins an ongoing call.
+  ///
+  /// In en, this message translates to:
+  /// **'Join'**
+  String get callsJoin;
+
+  /// A call someone else started that the user was in.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Incoming video call} other{Incoming voice call}}'**
+  String callsIncoming(String kind);
+
+  /// A call the user started that someone joined.
+  ///
+  /// In en, this message translates to:
+  /// **'{kind, select, video{Outgoing video call} other{Outgoing voice call}}'**
+  String callsOutgoing(String kind);
+
+  /// How many took part in a group call.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 person} other{{count} people}}'**
+  String callsPeople(int count);
+
+  /// How many calls one row of the call log stands for.
+  ///
+  /// In en, this message translates to:
+  /// **'({count})'**
+  String callsMergedCount(int count);
+
+  /// No description provided for @callsCallBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Call back'**
+  String get callsCallBack;
+
+  /// No description provided for @callsCallBackVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Call back (voice)'**
+  String get callsCallBackVoice;
+
+  /// No description provided for @callsCallBackVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Call back (video)'**
+  String get callsCallBackVideo;
+
+  /// No description provided for @callsOpenRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Open room'**
+  String get callsOpenRoom;
+
+  /// No description provided for @callsRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from call log'**
+  String get callsRemove;
+
+  /// No description provided for @callsEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No calls yet'**
+  String get callsEmptyTitle;
+
+  /// No description provided for @callsEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your incoming, outgoing and missed calls show up here. Calls from before you signed in on this device don\'t.'**
+  String get callsEmptyBody;
+
+  /// No description provided for @callsNoMissed.
+  ///
+  /// In en, this message translates to:
+  /// **'No missed calls'**
+  String get callsNoMissed;
+
+  /// No description provided for @callsNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No calls match'**
+  String get callsNoMatches;
+
+  /// No description provided for @callsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load the call log'**
+  String get callsLoadFailed;
+
+  /// No description provided for @callsStartCall.
+  ///
+  /// In en, this message translates to:
+  /// **'Start a call'**
+  String get callsStartCall;
+
+  /// No description provided for @startCallSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search people and groups'**
+  String get startCallSearchHint;
+
+  /// No description provided for @startCallPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick someone to call, or a group to start a group call in.'**
+  String get startCallPrompt;
+
+  /// Rooms the user is in, to call in.
+  ///
+  /// In en, this message translates to:
+  /// **'Chats'**
+  String get startCallChats;
+
+  /// People found in the user directory.
+  ///
+  /// In en, this message translates to:
+  /// **'People'**
+  String get startCallPeople;
+
+  /// No description provided for @startCallVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice call'**
+  String get startCallVoice;
+
+  /// No description provided for @startCallVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Video call'**
+  String get startCallVideo;
+
+  /// No description provided for @startCallFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t start the call'**
+  String get startCallFailed;
 }
 
 class _AppLocalizationsDelegate

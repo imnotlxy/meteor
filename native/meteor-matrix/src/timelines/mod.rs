@@ -30,6 +30,7 @@ mod view;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, GlobalSettings, TimelineHistoryGap};
 use crate::crypto::{CryptoDriver, KeyRequest, Security};
+use crate::ops::CallLog;
 use crate::rooms::{ApplyOutcome, RoomsModel, RowHold, RowHolds, is_known_encrypted};
 use crate::runtime::SyncControl;
 use crate::search::{BackfillTurns, ForegroundWork, IndexInbox};
@@ -228,6 +229,7 @@ struct Inner {
     settings: Arc<GlobalSettings>,
     send: Arc<SendQueue>,
     search_inbox: Arc<IndexInbox>,
+    call_log: Arc<CallLog>,
     /// How many commands the user is waiting for are at work.
     backfill_turns: Arc<BackfillTurns>,
     #[cfg(test)]
@@ -315,6 +317,7 @@ pub(crate) struct TimelineParts {
     pub(crate) sync: Arc<SyncControl>,
     pub(crate) send: Arc<SendQueue>,
     pub(crate) search_inbox: Arc<IndexInbox>,
+    pub(crate) call_log: Arc<CallLog>,
 }
 
 impl Timelines {
@@ -329,6 +332,7 @@ impl Timelines {
             sync,
             send,
             search_inbox,
+            call_log,
         } = parts;
         let (commits, commit_receiver) = mpsc::unbounded_channel();
         let (caught_up, caught_up_receiver) = mpsc::unbounded_channel();
@@ -365,6 +369,7 @@ impl Timelines {
                 settings: account.global_settings(),
                 send,
                 search_inbox,
+                call_log,
                 backfill_turns: account.backfill_turns(),
                 #[cfg(test)]
                 decrypt_attempts: Default::default(),

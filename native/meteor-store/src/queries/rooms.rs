@@ -280,6 +280,8 @@ impl DurableTx<'_> {
             "thread_count_replies",
             "unread_baselines",
             "sticky_events",
+            "call_log",
+            "call_state_events",
         ] {
             self.connection
                 .prepare_cached(&format!("DELETE FROM {table} WHERE room_id = ?1"))?

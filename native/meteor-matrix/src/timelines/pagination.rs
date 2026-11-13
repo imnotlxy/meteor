@@ -275,6 +275,9 @@ impl Timelines {
         let inbox = &self.inner.search_inbox;
         inbox.note_events(room_id, ids_of(room_id, events));
         inbox.note_events(room_id, redacted.iter().cloned());
+        self.inner
+            .call_log
+            .rooms_changed(std::collections::BTreeSet::from([room_id.to_owned()]));
     }
 
     /// Goes back further in a timeline. Returns whether its start is reached.

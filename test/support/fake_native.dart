@@ -102,8 +102,11 @@ class FakeNative extends MeteorNative with FakeRoomLists {
     String name,
     Map<String, Object?> args,
   ) async {
-    if (!responses.containsKey(name)) return failUnanswered ? notFaked : ok;
-    var value = responses[name];
+    if (!responses.containsKey(name)) {
+      if (failUnanswered) return notFaked;
+      if (!_startupAnswers.containsKey(name)) return ok;
+    }
+    var value = responses[name] ?? _startupAnswers[name];
     if (value is FakeAnswer) value = await value(args);
     return switch (value) {
       NativeCommandResult() => value,
@@ -117,6 +120,10 @@ class FakeNative extends MeteorNative with FakeRoomLists {
     };
   }
 }
+
+/// Answers for what the room list asks as it opens, so that every test that
+/// shows it need not fake them.
+const _startupAnswers = <String, Object?>{'unseen_missed_calls': 0};
 
 typedef _FakeRoomRow = ({String id, int revision, String json});
 

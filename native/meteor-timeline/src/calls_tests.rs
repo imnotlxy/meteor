@@ -1,10 +1,10 @@
 use crate::{
-    calls::CallOutcome,
+    calls::{CallOutcome, calls_of, room_calls_of},
     event::Encryption,
     item::{ItemContent, ItemId},
     testing::{
         ALICE, BOB, ME, Room, encrypted, event, for_each_permutation, item_id, power_levels_of,
-        redaction, stored_as, text,
+        redaction, stored_as, text, user,
     },
 };
 use meteor_dto::{CallIntentData, ChatCallOutcomeData, MessageContent, MessagePreviewData};
@@ -691,4 +691,71 @@ fn keeping_calls_up_takes_only_the_events_of_the_calls_that_change() {
         ));
     }
     assert_eq!(taken(&room) - before, 300);
+}
+
+/// The history of calls across rooms draws each room's calls from its events
+/// at once, and has to read them as the room's timeline shows them.
+#[test]
+fn calls_drawn_at_once_are_those_the_timeline_shows() {
+    let mut events = calls(0, 3);
+    events.extend([
+        state_join("$a_in", ALICE, 10 * HOUR, "ALICE", 11 * HOUR),
+        ring("$a_ring", ALICE, 10 * HOUR + 10, "$a_in", ME),
+        decline("$a_no", ME, 10 * HOUR + 20, "$a_ring"),
+        state_leave("$a_out", ALICE, 10 * HOUR + 30, "ALICE"),
+        join("$b_in", BOB, 12 * HOUR, "BOB"),
+        join("$me_in", ME, 12 * HOUR + 5, "MINE"),
+        leave("$me_out", ME, 12 * HOUR + 50, "MINE"),
+        join("$open", ALICE, 20 * HOUR, "ALICE"),
+    ]);
+    let mut shuffled = events.clone();
+    shuffled.reverse();
+    let room = Room::with(&shuffled);
+
+    let drawn = calls_of(events.iter());
+
+    let mut anchors: Vec<String> = drawn
+        .iter()
+        .map(|session| session.anchor.to_string())
+        .collect();
+    anchors.sort();
+    assert_eq!(anchors, shown(&room));
+    assert_eq!(drawn.len(), 6);
+    for session in &drawn {
+        let Some(ItemContent::Call(call)) = room
+            .item(&ItemId::Event(session.anchor.clone()))
+            .map(|item| item.content)
+        else {
+            panic!("{} shows no call", session.anchor);
+        };
+        assert_eq!(call.session, *session);
+        assert_eq!(
+            session.outcome(user(ME), room.power_levels.as_ref(), room.is_direct),
+            call.outcome,
+        );
+    }
+}
+
+#[test]
+fn an_open_call_runs_out_with_its_last_membership_or_its_last_ring() {
+    let open_until = |events: &[Value]| {
+        room_calls_of(events.iter())
+            .open_until
+            .map(|until| u64::from(until.0))
+    };
+    let joined = [
+        state_join("$a", ALICE, 10 * HOUR, "ALICE", HOUR),
+        state_join("$b", BOB, 10 * HOUR + 5, "BOB", 2 * HOUR),
+    ];
+    assert_eq!(open_until(&joined), Some(12 * HOUR + 5));
+    let rung = [
+        ring("$first", ALICE, 10 * HOUR, "$nobody", ME),
+        ring("$again", ALICE, 10 * HOUR + 30_000, "$nobody", ME),
+    ];
+    assert_eq!(open_until(&rung), Some(10 * HOUR + 120_000));
+    let left = [
+        state_join("$a", ALICE, 10 * HOUR, "ALICE", HOUR),
+        state_leave("$out", ALICE, 10 * HOUR + 10, "ALICE"),
+    ];
+    assert_eq!(open_until(&left), None);
 }

@@ -8,12 +8,12 @@
 use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
-    AccountId, AccountUnreadData, CallMediaKeyData, CallSessionData, ErrorCode, HubResult,
-    IncomingCallData, KnockRequestsData, MediaPreviewConfigData, NotificationDefaultsData,
-    OwnMembershipData, PinnedMessagesData, QrLoginProgress, RoomIdentityWarningsData,
-    RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData, SpaceRoomData,
-    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
-    UserPresenceData, VerificationStatusResponse,
+    AccountId, AccountUnreadData, CallLogChangedData, CallMediaKeyData, CallSessionData, ErrorCode,
+    HubResult, IncomingCallData, KnockRequestsData, MediaPreviewConfigData,
+    NotificationDefaultsData, OwnMembershipData, PinnedMessagesData, QrLoginProgress,
+    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
+    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
+    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -135,6 +135,9 @@ events! {
         /// The calls ringing for the account across its rooms, all of them,
         /// each time that changes.
         IncomingCalls(Vec<IncomingCallData>) = "incoming_calls",
+        /// The call log reads differently, or a call may have started or
+        /// ended somewhere.
+        CallLogChanged(CallLogChangedData) = "call_log_changed",
         /// A key to decrypt a call participant's media with, or this
         /// device's own key to encrypt with from now on.
         CallMediaKey(CallMediaKeyData) = "call_media_key",
@@ -280,7 +283,7 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 28);
+        assert_eq!(AccountEvent::NAMES.len(), 29);
         assert_eq!(AppEvent::NAMES.len(), 9);
     }
 

@@ -237,3 +237,40 @@ impl std::fmt::Debug for CallMediaKeyData {
             .finish_non_exhaustive()
     }
 }
+
+/// One call of the call log, which holds the calls of all the account's
+/// joined rooms.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallLogEntryData {
+    pub room_id: String,
+    /// Where the room's timeline shows the call.
+    pub event_id: String,
+    pub call: super::ChatCallData,
+}
+
+/// A page of the call log, the newest call first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallLogPageData {
+    pub entries: Vec<CallLogEntryData>,
+    /// Older calls follow the last entry.
+    pub has_more: bool,
+}
+
+/// The entry a page of the call log goes on after.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallLogPositionData {
+    pub room_id: String,
+    pub event_id: String,
+    pub started_at_millis: u64,
+}
+
+/// The call log reads differently, or a call may have started or ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallLogChangedData {
+    /// The missed calls the user has not seen since opening the calls.
+    pub unseen_missed: u64,
+}

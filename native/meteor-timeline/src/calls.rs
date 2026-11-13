@@ -86,7 +86,7 @@ struct Renewal {
 }
 
 /// Whether events of `event_type` may say something of calls.
-pub(crate) fn is_call_type(event_type: &str) -> bool {
+pub fn is_call_type(event_type: &str) -> bool {
     meteor_rules::calls::is_member_type(event_type)
         || event_type == meteor_rules::calls::CALL_MEMBER
         || is_notification_type(event_type)
@@ -257,6 +257,45 @@ impl CallSession {
     }
 }
 
+/// The calls of a room drawn from its events of calls at once, the same way
+/// its timeline draws them as they come: what a history of calls across rooms
+/// is made of. Events that are redacted or not of calls belong left out, as
+/// the timeline leaves them out.
+pub fn calls_of<'a>(events: impl IntoIterator<Item = &'a Value>) -> Vec<CallSession> {
+    room_calls_of(events).sessions
+}
+
+/// The calls of a room as [`calls_of`] draws them, with when the open one
+/// runs out unless more events come.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomCalls {
+    pub sessions: Vec<CallSession>,
+    /// When the members of the open call run out, or, for one nobody joined,
+    /// its notifications stop ringing: the moment it is over unless an event
+    /// says otherwise first. `None` without an open call.
+    pub open_until: Option<MilliSecondsSinceUnixEpoch>,
+}
+
+pub fn room_calls_of<'a>(events: impl IntoIterator<Item = &'a Value>) -> RoomCalls {
+    let mut history = CallHistory::default();
+    for event in events {
+        let Some(event_id) = event
+            .get("event_id")
+            .and_then(Value::as_str)
+            .and_then(|id| OwnedEventId::try_from(id).ok())
+        else {
+            continue;
+        };
+        history.set(&event_id, CallFact::parse(event));
+    }
+    history.settle();
+    let open_until = history.open_until();
+    RoomCalls {
+        sessions: history.sessions.into_values().collect(),
+        open_until,
+    }
+}
+
 /// Where an event is in the order events are taken in.
 type Key = (MilliSecondsSinceUnixEpoch, OwnedEventId);
 
@@ -314,6 +353,23 @@ impl CallHistory {
     pub(crate) fn started_by(&self, event_id: &EventId) -> Option<&CallSession> {
         let at = self.facts.get(event_id)?.at;
         self.sessions.get(&(at, event_id.to_owned()))
+    }
+
+    /// When the call going on after the last fact is over unless another
+    /// fact comes: the moments [`Draft::run_out`] ends it at.
+    fn open_until(&self) -> Option<MilliSecondsSinceUnixEpoch> {
+        let session = self.sessions.get(self.tail.current.as_ref()?)?;
+        if !session.is_open {
+            return None;
+        }
+        match session.participants.is_empty() {
+            false => self.tail.members.values().map(|(until, _)| *until).max(),
+            true => session
+                .invites
+                .iter()
+                .map(|invite| invite.invite.expires_at)
+                .max(),
+        }
     }
 
     pub(crate) fn knows(&self, event_id: &EventId) -> bool {

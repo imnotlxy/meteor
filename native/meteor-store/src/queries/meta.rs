@@ -19,6 +19,9 @@ pub enum MetaKey {
     /// Set in the store a share keeps the rooms to choose from in, once it
     /// has had the whole list, see `meteor_matrix::share`.
     ShareListWhole,
+    /// When the call log was first drawn: missed calls from before count as
+    /// seen, see `meteor_matrix::ops::call_log`.
+    CallLogSince,
 }
 
 impl MetaKey {
@@ -32,6 +35,7 @@ impl MetaKey {
             Self::LegacyImported => "legacy_imported",
             Self::CallHandovers => "call_handovers",
             Self::ShareListWhole => "share_list_whole",
+            Self::CallLogSince => "call_log_since",
         }
     }
 }

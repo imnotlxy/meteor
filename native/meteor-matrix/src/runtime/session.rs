@@ -7,8 +7,8 @@ use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
 use crate::import::{ImportError, check_old_stores, import_account, take_migration_turn};
 use crate::media::Media;
 use crate::ops::{
-    AccountOps, Calls, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts, RoomVersions,
-    SpaceLists, WatchedKnocks,
+    AccountOps, CallLog, Calls, DirectChatLocks, FolderEdits, KeyedLocks, ReadReceipts,
+    RoomVersions, SpaceLists, WatchedKnocks,
 };
 use crate::rooms::{RoomRules, RoomsModel};
 use crate::rtc::Rtc;
@@ -75,6 +75,7 @@ pub struct Session {
     pub room_versions: RoomVersions,
     pub rtc: Rtc,
     pub calls: Calls,
+    pub call_log: Arc<CallLog>,
     tasks: AccountTasks,
 }
 
@@ -236,6 +237,7 @@ impl Session {
             gates,
         ));
         let search_inbox = Arc::<IndexInbox>::default();
+        let call_log = Arc::<CallLog>::default();
         let timelines = Timelines::new(
             account,
             TimelineParts {
@@ -248,6 +250,7 @@ impl Session {
                 sync: sync.clone(),
                 send: send.clone(),
                 search_inbox: search_inbox.clone(),
+                call_log: call_log.clone(),
             },
         );
         let search = Arc::new(Search::new(account, timelines.clone(), search_inbox));
@@ -273,6 +276,7 @@ impl Session {
             folders: FolderEdits::default(),
             rtc,
             calls: Calls::default(),
+            call_log,
         })
     }
 

@@ -11,7 +11,10 @@ import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/call/call_mini_bar.dart';
+import 'package:meteor/pages/call/call_button.dart';
 import 'package:meteor/pages/call/call_scope.dart';
+import 'package:meteor/pages/calls/calls_pane.dart';
+import 'package:meteor/pages/calls/start_call_page.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
@@ -104,6 +107,10 @@ class _RoomListPageState extends State<RoomListPage>
   late final StreamSubscription _roomListSubscription;
   late final StreamSubscription _roomSummaryUpdateSubscription;
   late final StreamSubscription<OwnMembershipChange> _ownMembershipSubscription;
+  late final StreamSubscription<int> _callLogSubscription;
+
+  /// The missed calls the user has not seen, which badge the calls.
+  int _unseenMissedCalls = 0;
   List<RoomSummary> _serverRooms = [];
   List<RoomSummary> _rooms = [];
   List<RoomSummary> _filteredRooms = [];
@@ -241,6 +248,7 @@ class _RoomListPageState extends State<RoomListPage>
   bool _detailPaneHandlesBack = false;
   bool _isLoading = true;
   _RoomListSection _section = _RoomListSection.chats;
+  var _callsShown = false;
   NotificationCoordinator? _notificationCoordinator;
 
   @override
@@ -260,6 +268,10 @@ class _RoomListPageState extends State<RoomListPage>
     _ownMembershipSubscription = HubEvents.ownMembershipChanged.listen(
       _onOwnMembershipChanged,
     );
+    _callLogSubscription = HubEvents.callLogChanged.listen(
+      _onUnseenMissedCalls,
+    );
+    unawaited(_loadUnseenMissedCalls());
     final rooms = Hub.roomList();
     if (rooms != null) {
       _takeServerRooms(rooms);
@@ -431,6 +443,7 @@ class _RoomListPageState extends State<RoomListPage>
     _notificationCoordinator?.setActiveRoom(null);
     _roomSummaryUpdateSubscription.cancel();
     _ownMembershipSubscription.cancel();
+    _callLogSubscription.cancel();
     _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     _searchDebounceTimer?.cancel();
@@ -692,6 +705,14 @@ class _RoomListPageState extends State<RoomListPage>
           ),
           label: Text(l10n.roomListSpaces),
         ),
+        NavigationRailDestination(
+          icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
+          selectedIcon: _CallsIcon(
+            unseenMissed: _unseenMissedCalls,
+            isSelected: true,
+          ),
+          label: Text(l10n.roomListCalls),
+        ),
       ],
     );
   }
@@ -763,6 +784,14 @@ class _RoomListPageState extends State<RoomListPage>
                     ),
                     label: l10n.roomListSpaces,
                   ),
+                  NavigationDestination(
+                    icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
+                    selectedIcon: _CallsIcon(
+                      unseenMissed: _unseenMissedCalls,
+                      isSelected: true,
+                    ),
+                    label: l10n.roomListCalls,
+                  ),
                 ],
               ),
             ),
@@ -793,6 +822,10 @@ class _RoomListPageState extends State<RoomListPage>
         SafeArea(
           bottom: false,
           child: _buildSpacesPane(isTwoPane: false, hasRail: hasRail),
+        ),
+        SafeArea(
+          bottom: false,
+          child: _buildCallsPane(isTwoPane: false, hasRail: hasRail),
         ),
       ],
     );
@@ -848,8 +881,73 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
+  Widget _buildCallsPane({required bool isTwoPane, required bool hasRail}) {
+    // The call log loads once the calls are first shown, not with the app.
+    if (!_callsShown) return const SizedBox.shrink();
+    return CallsPane(
+      roomOf: _findRoom,
+      isTwoPane: isTwoPane,
+      startsFromHeader: hasRail,
+      onOpenCall: (entry) => _showLinkedRoom(
+        _findRoom(entry.roomId) ??
+            RoomSummary(id: entry.roomId, name: entry.roomId),
+        eventId: entry.eventId,
+      ),
+      onOpenRoom: (roomId) => _showLinkedRoom(
+        _findRoom(roomId) ?? RoomSummary(id: roomId, name: roomId),
+      ),
+      onStartCall: () => unawaited(_startCall()),
+      onOpenSettings: _openSettings,
+    );
+  }
+
+  Future<void> _startCall() async {
+    final target = await _pageNavigator().push<CallTarget>(
+      MaterialPageRoute(builder: (context) => StartCallPage(rooms: _rooms)),
+    );
+    if (!mounted || target == null) {
+      return;
+    }
+    _refreshRoomList();
+    await enterCall(context, target.roomId, video: target.video);
+  }
+
+  Future<void> _loadUnseenMissedCalls() async {
+    try {
+      _onUnseenMissedCalls(await Hub.unseenMissedCalls());
+    } on HubException {
+      // The next change of the call log tells the count again.
+    }
+  }
+
+  /// Missed calls that come in while the calls are on screen are seen.
+  void _onUnseenMissedCalls(int unseen) {
+    if (!mounted) {
+      return;
+    }
+    if (unseen > 0 && _section == _RoomListSection.calls) {
+      unawaited(_markMissedCallsSeen());
+    }
+    setState(() => _unseenMissedCalls = unseen);
+  }
+
+  Future<void> _markMissedCallsSeen() async {
+    try {
+      await Hub.markMissedCallsSeen();
+    } on HubException {
+      // The badge stays until the calls are opened again.
+    }
+  }
+
   void _selectSection(int index) {
-    setState(() => _section = _RoomListSection.values[index]);
+    final section = _RoomListSection.values[index];
+    if (section == _RoomListSection.calls && _unseenMissedCalls > 0) {
+      unawaited(_markMissedCallsSeen());
+    }
+    setState(() {
+      _section = section;
+      _callsShown |= section == _RoomListSection.calls;
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -905,6 +1003,7 @@ class _RoomListPageState extends State<RoomListPage>
                           ],
                         ),
                         _buildSpacesPane(isTwoPane: true, hasRail: true),
+                        _buildCallsPane(isTwoPane: true, hasRail: true),
                       ],
                     ),
                   ),
@@ -2756,7 +2855,7 @@ class _NewChatActionsSheet extends StatelessWidget {
   }
 }
 
-enum _RoomListSection { chats, spaces }
+enum _RoomListSection { chats, spaces, calls }
 
 /// Navigation icon of the Chats destination, badged with the chats that hold
 /// unread messages or a pending invite.
@@ -2772,6 +2871,28 @@ class _ChatsIcon extends StatelessWidget {
       count: waitingCount,
       isLabelVisible: waitingCount > 0,
       child: Icon(isSelected ? Icons.chat_bubble : Icons.chat_bubble_outline),
+    );
+  }
+}
+
+/// Navigation icon of the Calls destination, badged with the missed calls
+/// the user has not seen.
+class _CallsIcon extends StatelessWidget {
+  final int unseenMissed;
+  final bool isSelected;
+
+  const _CallsIcon({required this.unseenMissed, this.isSelected = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Badge.count(
+      key: const ValueKey('callsBadge'),
+      count: unseenMissed,
+      isLabelVisible: unseenMissed > 0,
+      backgroundColor: colorScheme.error,
+      textColor: colorScheme.onError,
+      child: Icon(isSelected ? Icons.call : Icons.call_outlined),
     );
   }
 }

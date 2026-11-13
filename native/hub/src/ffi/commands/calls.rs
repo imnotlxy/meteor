@@ -5,7 +5,7 @@ use super::{
     support::{parse, unit},
 };
 use crate::ffi::runtime::CommandOutput;
-use meteor_dto::CallIntentData;
+use meteor_dto::{CallIntentData, CallLogPositionData};
 use meteor_matrix::ops;
 use serde::Deserialize;
 
@@ -49,6 +49,34 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         "own_calls" => Ok(Box::pin(async move {
             CommandOutput::json(&ops::own_calls(call.account()?).await?)
         })),
+        "ongoing_calls" => Ok(Box::pin(async move {
+            CommandOutput::json(&ops::ongoing_calls(call.account()?).await?)
+        })),
+        "call_log" => Ok(Box::pin(async move {
+            let args: CallLogArgs = parse(call.args)?;
+            CommandOutput::json(
+                &ops::call_log(
+                    call.account()?,
+                    args.before,
+                    args.limit,
+                    args.missed_only,
+                    args.query,
+                )
+                .await?,
+            )
+        })),
+        "hide_call_log_entry" => Ok(Box::pin(async move {
+            let args: RingArgs = parse(call.args)?;
+            ops::hide_call_log_entry(call.account()?, &args.room_id, &args.event_id).await?;
+            unit()
+        })),
+        "mark_missed_calls_seen" => Ok(Box::pin(async move {
+            ops::mark_missed_calls_seen(call.account()?).await?;
+            unit()
+        })),
+        "unseen_missed_calls" => Ok(Box::pin(async move {
+            CommandOutput::json(&ops::unseen_missed_calls(call.account()?).await?)
+        })),
         "incoming_calls" => Ok(Box::pin(async move {
             CommandOutput::json(&ops::incoming_calls(call.account()?).await?)
         })),
@@ -80,10 +108,20 @@ struct JoinCallArgs {
     intent: CallIntentData,
 }
 
-/// A call that rang with `event_id`.
+/// A call by the event it rang with, or its first event.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RingArgs {
     room_id: String,
     event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallLogArgs {
+    before: Option<CallLogPositionData>,
+    limit: u32,
+    #[serde(default)]
+    missed_only: bool,
+    query: Option<String>,
 }

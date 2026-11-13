@@ -90,6 +90,21 @@ impl ReadTx<'_> {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Every membership of calls the room's state brought, by event: what
+    /// the call log is drawn from besides the timeline.
+    pub fn call_state_events(
+        &self,
+        room_id: &RoomId,
+    ) -> Result<Vec<(OwnedEventId, Raw<AnySyncStateEvent>)>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT event_id, raw FROM call_state_events WHERE room_id = ?1")?;
+        let rows = statement.query_map([room_id.as_str()], |row| {
+            Ok((row.get::<_, Parsed<_>>(0)?.0, row.get::<_, Json<_>>(1)?.0))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     pub fn stripped_state(&self, room_id: &RoomId) -> Result<Vec<StrippedStateRow>, StoreError> {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {STRIPPED_COLUMNS} FROM stripped_state WHERE room_id = ?1"
@@ -109,6 +124,22 @@ impl ReplayableTx<'_> {
                 state.room_id.as_str(),
                 state.event_type.to_string(),
                 state.state_key,
+                state.event_id.as_str(),
+                json_bytes(&state.raw),
+            ])?;
+        Ok(())
+    }
+
+    /// Keeps a membership of calls the room's state brought, which the
+    /// state itself keeps only until the next of its key.
+    pub fn keep_call_state_event(&mut self, state: &StateRow) -> Result<(), StoreError> {
+        self.connection
+            .prepare_cached(
+                "INSERT OR REPLACE INTO call_state_events(room_id, event_id, raw)
+                 VALUES (?1, ?2, ?3)",
+            )?
+            .execute(params![
+                state.room_id.as_str(),
                 state.event_id.as_str(),
                 json_bytes(&state.raw),
             ])?;
