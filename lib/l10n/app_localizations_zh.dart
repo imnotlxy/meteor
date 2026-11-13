@@ -2764,14 +2764,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get encryptionResetIdentityApprovalMessage =>
-      'Approve the reset on your account page in the browser. This continues by itself once you have approved it.';
+      'Open your account page in the browser and approve the reset there. This continues by itself once you have approved it.';
 
   @override
-  String get encryptionResetIdentityOpenBrowser => 'Open again';
+  String get encryptionResetIdentityApprovalSite => 'Account page site';
+
+  @override
+  String get encryptionResetIdentityOpenBrowser => 'Open in browser';
 
   @override
   String get encryptionResetIdentityOpenBrowserFailed =>
       'Could not open the browser.';
+
+  @override
+  String get encryptionResetIdentityApprovalLinkInvalid =>
+      'The homeserver sent an approval link that is not a secure HTTPS address, so it was not opened.';
 
   @override
   String get encryptionResetIdentityApproved => 'I\'ve approved';
@@ -9982,13 +9989,20 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get encryptionResetIdentityApprovalMessage =>
-      '请在浏览器打开的账号页面中批准重置，批准后这里会自动继续。';
+      '请在浏览器中打开账号页面并批准重置，批准后这里会自动继续。';
 
   @override
-  String get encryptionResetIdentityOpenBrowser => '重新打开';
+  String get encryptionResetIdentityApprovalSite => '账号页面所在站点';
+
+  @override
+  String get encryptionResetIdentityOpenBrowser => '在浏览器中打开';
 
   @override
   String get encryptionResetIdentityOpenBrowserFailed => '无法打开浏览器。';
+
+  @override
+  String get encryptionResetIdentityApprovalLinkInvalid =>
+      '服务器给出的审批链接不是安全的 HTTPS 地址，因此没有打开。';
 
   @override
   String get encryptionResetIdentityApproved => '我已批准';

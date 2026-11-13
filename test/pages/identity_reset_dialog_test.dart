@@ -71,6 +71,10 @@ final _approvalRequired = _ok({
 });
 
 final _openedUrls = <Uri>[];
+var _browserOpens = true;
+
+NativeCommandResult _approvalAt(String url) =>
+    _ok({'kind': 'oauthApprovalRequired', 'approvalUrl': url});
 
 Widget _app() => MaterialApp(
   locale: const Locale('en'),
@@ -83,7 +87,7 @@ Widget _app() => MaterialApp(
           context,
           openUrl: (url) async {
             _openedUrls.add(url);
-            return true;
+            return _browserOpens;
           },
         ),
         child: const Text('open'),
@@ -101,6 +105,10 @@ Finder get _confirmButton =>
     find.byKey(const ValueKey('identity-reset-confirm'));
 Finder get _passwordField =>
     find.byKey(const ValueKey('identity-reset-password'));
+Finder get _approvalSite =>
+    find.byKey(const ValueKey('identity-reset-approval-site'));
+Finder get _openApproval =>
+    find.byKey(const ValueKey('identity-reset-open-approval'));
 
 /// The browser approval shows a spinner that never settles, so its tests
 /// pass `settle: false`.
@@ -134,6 +142,7 @@ void main() {
     native = _FakeNative();
     MeteorNative.instanceForTesting = native;
     _openedUrls.clear();
+    _browserOpens = true;
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);
@@ -223,17 +232,11 @@ void main() {
   });
 
   testWidgets(
-    'a browser approval opens the approval page and can be cancelled',
+    'a browser approval waits for the approval and can be cancelled',
     (tester) async {
-      native.answers['start_identity_reset'] = [
-        _ok({
-          'kind': 'oauthApprovalRequired',
-          'approvalUrl': 'https://auth.localhost/approve',
-        }),
-      ];
+      native.answers['start_identity_reset'] = [_approvalRequired];
 
       await _openAndConfirm(tester, settle: false);
-      expect(_openedUrls, [Uri.parse('https://auth.localhost/approve')]);
       expect(find.text('Approve in your browser'), findsOneWidget);
       expect(_inDialog(find.byType(CircularProgressIndicator)), findsOneWidget);
       expect(native.commands, contains('await_identity_reset_approval'));
@@ -244,6 +247,88 @@ void main() {
       expect(_dialog, findsNothing);
     },
   );
+
+  testWidgets(
+    'the approval page opens only when asked, after its site is shown',
+    (tester) async {
+      native.answers['start_identity_reset'] = [
+        _approvalAt('https://auth.localhost:8443/account/?action=reset'),
+      ];
+
+      await _openAndConfirm(tester, settle: false);
+      expect(_openedUrls, isEmpty);
+      expect(
+        tester.widget<SelectableText>(_approvalSite).data,
+        'https://auth.localhost:8443',
+      );
+
+      await tester.tap(_openApproval);
+      await tester.pump();
+      expect(_openedUrls, [
+        Uri.parse('https://auth.localhost:8443/account/?action=reset'),
+      ]);
+    },
+  );
+
+  testWidgets('a browser that does not open is told in the dialog', (
+    tester,
+  ) async {
+    _browserOpens = false;
+    native.answers['start_identity_reset'] = [_approvalRequired];
+
+    await _openAndConfirm(tester, settle: false);
+    expect(find.text('Could not open the browser.'), findsNothing);
+
+    await tester.tap(_openApproval);
+    await tester.pump();
+    expect(find.text('Could not open the browser.'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  for (final url in [
+    'http://auth.localhost/approve',
+    'javascript:alert(1)',
+    'file:///etc/passwd',
+    'https:///approve',
+    'auth.localhost/approve',
+    'https://[::1',
+  ]) {
+    testWidgets('an approval link like $url is refused and never opened', (
+      tester,
+    ) async {
+      native.answers['start_identity_reset'] = [
+        _approvalAt(url),
+        _ok({'kind': 'done'}),
+      ];
+
+      await _openAndConfirm(tester);
+      expect(_openedUrls, isEmpty);
+      expect(native.commands, isNot(contains('await_identity_reset_approval')));
+      expect(native.commands, contains('cancel_identity_reset'));
+      expect(
+        _inDialog(find.textContaining('not a secure HTTPS address')),
+        findsOneWidget,
+      );
+      expect(_openApproval, findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
+      await tester.pumpAndSettle();
+      expect(find.text('Encryption identity reset'), findsOneWidget);
+    });
+  }
+
+  test('only HTTPS pages on a named host are approval pages', () {
+    expect(
+      approvalPage('https://auth.localhost/approve'),
+      Uri.parse('https://auth.localhost/approve'),
+    );
+    expect(approvalPage('HTTPS://auth.localhost/')?.scheme, 'https');
+    expect(approvalPage('http://auth.localhost/approve'), isNull);
+    expect(approvalPage('https:///approve'), isNull);
+    expect(approvalPage('intent://auth.localhost/#Intent;end'), isNull);
+    expect(approvalPage(''), isNull);
+  });
 
   testWidgets(
     'coming back from the browser asks the homeserver again at once',

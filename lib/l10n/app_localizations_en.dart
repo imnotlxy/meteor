@@ -2764,14 +2764,21 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get encryptionResetIdentityApprovalMessage =>
-      'Approve the reset on your account page in the browser. This continues by itself once you have approved it.';
+      'Open your account page in the browser and approve the reset there. This continues by itself once you have approved it.';
 
   @override
-  String get encryptionResetIdentityOpenBrowser => 'Open again';
+  String get encryptionResetIdentityApprovalSite => 'Account page site';
+
+  @override
+  String get encryptionResetIdentityOpenBrowser => 'Open in browser';
 
   @override
   String get encryptionResetIdentityOpenBrowserFailed =>
       'Could not open the browser.';
+
+  @override
+  String get encryptionResetIdentityApprovalLinkInvalid =>
+      'The homeserver sent an approval link that is not a secure HTTPS address, so it was not opened.';
 
   @override
   String get encryptionResetIdentityApproved => 'I\'ve approved';

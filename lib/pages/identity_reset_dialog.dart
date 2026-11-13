@@ -16,6 +16,18 @@ typedef OpenApprovalUrl = Future<bool> Function(Uri url);
 Future<bool> _openInBrowser(Uri url) =>
     launchUrl(url, mode: LaunchMode.externalApplication);
 
+/// The approval page the homeserver sent, if it may be handed to a browser:
+/// only HTTPS pages on a named host, since any other scheme would let the
+/// homeserver launch arbitrary apps or send the user over plain HTTP.
+@visibleForTesting
+Uri? approvalPage(String url) {
+  final page = Uri.tryParse(url);
+  if (page == null || page.scheme != 'https' || page.host.isEmpty) {
+    return null;
+  }
+  return page;
+}
+
 /// Walks the user through resetting their encryption identity: a confirmation
 /// that spells out the consequences, the password or browser approval the
 /// homeserver asks for, and setting up a new recovery key afterwards. Every
@@ -139,15 +151,31 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
           _passwordRejected = passwordRejected;
         });
       case IdentityResetApprovalRequired(:final approvalUrl):
+        final page = approvalPage(approvalUrl);
+        if (page == null) {
+          _rejectApprovalPage();
+          return;
+        }
+        // The user opens the page themselves, after seeing which site it
+        // is on.
         setState(() {
           _stage = _Stage.approval;
-          _approvalUrl = Uri.parse(approvalUrl);
+          _approvalUrl = page;
+          _browserFailed = false;
         });
-        unawaited(_openApprovalUrl());
         unawaited(_awaitApproval());
       case IdentityResetCancelled():
         Navigator.of(context).pop();
     }
+  }
+
+  void _rejectApprovalPage() {
+    unawaited(Hub.cancelIdentityReset());
+    setState(() {
+      _stage = _Stage.failed;
+      _error = context.l10n.encryptionResetIdentityApprovalLinkInvalid;
+      _retry = _startReset;
+    });
   }
 
   Future<void> _submitPassword() async {
@@ -325,6 +353,10 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _ProgressContent(l10n.encryptionResetIdentityApprovalMessage),
+            if (_approvalUrl case final page?) ...[
+              const SizedBox(height: 16),
+              _ApprovalSite(page),
+            ],
             if (_browserFailed) ...[
               const SizedBox(height: 16),
               InlineError(l10n.encryptionResetIdentityOpenBrowserFailed),
@@ -333,14 +365,15 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
         ),
         actions: [
           TextButton(onPressed: _cancel, child: Text(l10n.cancel)),
-          TextButton.icon(
+          TextButton(
+            onPressed: _retryApproval,
+            child: Text(l10n.encryptionResetIdentityApproved),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('identity-reset-open-approval'),
             onPressed: _openApprovalUrl,
             icon: const Icon(Icons.open_in_new),
             label: Text(l10n.encryptionResetIdentityOpenBrowser),
-          ),
-          FilledButton(
-            onPressed: _retryApproval,
-            child: Text(l10n.encryptionResetIdentityApproved),
           ),
         ],
       ),
@@ -454,6 +487,53 @@ class _ConfirmContent extends StatelessWidget {
             title: Text(l10n.encryptionResetIdentityUnderstand),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// The site the approval page is on, so the user knows where the browser
+/// goes before opening it.
+class _ApprovalSite extends StatelessWidget {
+  const _ApprovalSite(this.page);
+
+  final Uri page;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Icon(Icons.lock_outline, color: colorScheme.onSurfaceVariant),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.l10n.encryptionResetIdentityApprovalSite,
+                    style: textTheme.labelMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  SelectableText(
+                    page.origin,
+                    key: const ValueKey('identity-reset-approval-site'),
+                    style: textTheme.titleSmall,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

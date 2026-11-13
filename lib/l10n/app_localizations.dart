@@ -4458,13 +4458,19 @@ abstract class AppLocalizations {
   /// No description provided for @encryptionResetIdentityApprovalMessage.
   ///
   /// In en, this message translates to:
-  /// **'Approve the reset on your account page in the browser. This continues by itself once you have approved it.'**
+  /// **'Open your account page in the browser and approve the reset there. This continues by itself once you have approved it.'**
   String get encryptionResetIdentityApprovalMessage;
+
+  /// No description provided for @encryptionResetIdentityApprovalSite.
+  ///
+  /// In en, this message translates to:
+  /// **'Account page site'**
+  String get encryptionResetIdentityApprovalSite;
 
   /// No description provided for @encryptionResetIdentityOpenBrowser.
   ///
   /// In en, this message translates to:
-  /// **'Open again'**
+  /// **'Open in browser'**
   String get encryptionResetIdentityOpenBrowser;
 
   /// No description provided for @encryptionResetIdentityOpenBrowserFailed.
@@ -4472,6 +4478,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not open the browser.'**
   String get encryptionResetIdentityOpenBrowserFailed;
+
+  /// No description provided for @encryptionResetIdentityApprovalLinkInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'The homeserver sent an approval link that is not a secure HTTPS address, so it was not opened.'**
+  String get encryptionResetIdentityApprovalLinkInvalid;
 
   /// No description provided for @encryptionResetIdentityApproved.
   ///
