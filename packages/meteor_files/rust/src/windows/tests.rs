@@ -492,6 +492,27 @@ fn a_corrupt_png_falls_back_to_the_dib() {
     assert_eq!(pasted_pixels(), [10, 20, 30, 255]);
 }
 
+/// What apps copying with .NET's `Clipboard.SetImage` offer WinRT: a bitmap
+/// and nothing else.
+#[test]
+fn a_lone_bitmap_pastes_as_png() {
+    use windows::ApplicationModel::DataTransfer::{Clipboard, DataPackage};
+    use windows::Storage::Streams::RandomAccessStreamReference;
+    let _thread = PlatformThread::enter();
+    let bmp = super::dib::as_bmp_file(&dib(1, 24, BI_RGB, 0, &[10, 20, 30, 0]))
+        .unwrap_or_else(|| panic!("the DIB makes a BMP file"));
+    let package = DataPackage::new().unwrap_or_else(|error| panic!("DataPackage: {error}"));
+    let stream = super::memory_stream(&bmp).unwrap_or_else(|error| panic!("stream: {error}"));
+    package
+        .SetBitmap(
+            &RandomAccessStreamReference::CreateFromStream(&stream)
+                .unwrap_or_else(|error| panic!("stream reference: {error}")),
+        )
+        .unwrap_or_else(|error| panic!("SetBitmap: {error}"));
+    Clipboard::SetContent(&package).unwrap_or_else(|error| panic!("SetContent: {error}"));
+    assert_eq!(pasted_pixels(), [10, 20, 30, 255]);
+}
+
 #[test]
 fn a_truncated_png_is_not_an_image() {
     let _thread = PlatformThread::enter();

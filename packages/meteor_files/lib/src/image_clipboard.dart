@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -48,8 +47,7 @@ class ImageClipboard {
     'cc.lxy.meteor/image_clipboard',
   );
 
-  bool get isSupported =>
-      !kIsWeb && hasImageClipboard(Platform.operatingSystem);
+  bool get isSupported => !kIsWeb && hasImageClipboard(defaultTargetPlatform);
 
   /// Copies the image in [bytes]; [mimeType] is what the message declares,
   /// used only when the bytes do not tell their format themselves.
@@ -114,16 +112,16 @@ class ImageClipboard {
   }
 }
 
-/// Whether the system named [operatingSystem], as [Platform.operatingSystem]
-/// names it, has an image clipboard here.
+/// Whether [platform] has an image clipboard here.
 @visibleForTesting
-bool hasImageClipboard(String operatingSystem) => const {
-  'linux',
-  'macos',
-  'windows',
-  'android',
-  'ios',
-}.contains(operatingSystem);
+bool hasImageClipboard(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.linux ||
+  TargetPlatform.macOS ||
+  TargetPlatform.windows ||
+  TargetPlatform.android ||
+  TargetPlatform.iOS => true,
+  TargetPlatform.fuchsia => false,
+};
 
 /// The image format [bytes] start with, for the formats chat images come in.
 @visibleForTesting

@@ -58,11 +58,12 @@ void main() {
   });
 
   test('the systems with an image clipboard', () {
-    for (final system in ['linux', 'macos', 'windows', 'android', 'ios']) {
-      expect(hasImageClipboard(system), isTrue, reason: system);
-    }
-    for (final system in ['fuchsia', 'web', '']) {
-      expect(hasImageClipboard(system), isFalse, reason: system);
+    for (final platform in TargetPlatform.values) {
+      expect(
+        hasImageClipboard(platform),
+        platform != TargetPlatform.fuchsia,
+        reason: platform.name,
+      );
     }
   });
 

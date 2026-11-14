@@ -1,6 +1,6 @@
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -294,6 +294,25 @@ void main() {
       expect(find.text('Save'), findsOneWidget);
       expect(find.text('Copy image'), findsNothing);
     });
+
+    testWidgets(
+      'copying is offered where the platform has an image clipboard',
+      (tester) async {
+        serveOriginal();
+        await openRoom(tester, _message(body: '', imageSource: _imageSource));
+
+        await openMenu(tester, find.byType(MessageImagePreview));
+
+        expect(find.text('Save'), findsOneWidget);
+        expect(
+          find.text('Copy image'),
+          defaultTargetPlatform == TargetPlatform.fuchsia
+              ? findsNothing
+              : findsOneWidget,
+        );
+      },
+      variant: TargetPlatformVariant.all(),
+    );
   });
 
   group('replying to a selection', () {

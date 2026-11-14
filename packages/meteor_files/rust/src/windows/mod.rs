@@ -149,9 +149,9 @@ pub fn paste(reply: impl FnOnce(Paste) + Send + 'static) {
     });
 }
 
-/// Copied files, then an image. With neither the paste stays text, which
-/// Flutter's own clipboard handles. While another app holds the clipboard
-/// the view comes out empty.
+/// Copied files, then an image, in its own encoding, as a DIB or as a
+/// bitmap. With neither the paste stays text, which Flutter's own clipboard
+/// handles. While another app holds the clipboard the view comes out empty.
 fn attachment(view: &DataPackageView) -> Result<Paste> {
     if view.Contains(&StandardDataFormats::StorageItems()?)? {
         let paths: Vec<String> = view
@@ -176,28 +176,53 @@ fn attachment(view: &DataPackageView) -> Result<Paste> {
         }
         image_error = Some(ImageError::Undecodable);
     }
+    let mut offers_dib = false;
     for format in [DIB_V5, DIB] {
+        offers_dib |= view.Contains(&HSTRING::from(format))?;
         let Some(dib) = offered_bytes(view, format, &mut image_error)? else {
             continue;
         };
         if format == DIB_V5 && !dib::declares_alpha(&dib) {
             continue;
         }
-        let Some(pixels) = dib::as_bmp_file(&dib).and_then(|bmp| wic::decode(&bmp)) else {
-            image_error = Some(ImageError::Undecodable);
-            continue;
-        };
-        match wic::encode_png(&pixels) {
-            Some(bytes) => {
-                return Ok(Paste::Image {
-                    bytes,
-                    mime_type: "image/png",
-                });
+        if let Some(paste) = as_png(dib::as_bmp_file(&dib).as_deref(), &mut image_error) {
+            return Ok(paste);
+        }
+    }
+    // Apps that put only a bitmap on the clipboard, like those copying with
+    // .NET's `Clipboard.SetImage`, have it offered to WinRT as nothing else.
+    // Next to a DIB the bitmap is the system's rendering of that DIB, which
+    // failed above.
+    if !offers_dib && view.Contains(&StandardDataFormats::Bitmap()?)? {
+        match bitmap_bytes(view) {
+            Ok(bmp) if !bmp.is_empty() => {
+                if let Some(paste) = as_png(Some(&bmp), &mut image_error) {
+                    return Ok(paste);
+                }
             }
-            None => image_error = Some(ImageError::Unencodable),
+            Err(error) if is_busy(&error) => return Err(error),
+            _ => image_error = Some(ImageError::Unreadable),
         }
     }
     Ok(image_error.map_or(Paste::Nothing, Paste::ImageError))
+}
+
+/// The image in [encoded], which WIC reads, pasted as PNG.
+fn as_png(encoded: Option<&[u8]>, image_error: &mut Option<ImageError>) -> Option<Paste> {
+    let Some(pixels) = encoded.and_then(wic::decode) else {
+        *image_error = Some(ImageError::Undecodable);
+        return None;
+    };
+    match wic::encode_png(&pixels) {
+        Some(bytes) => Some(Paste::Image {
+            bytes,
+            mime_type: "image/png",
+        }),
+        None => {
+            *image_error = Some(ImageError::Unencodable);
+            None
+        }
+    }
 }
 
 /// The bytes of [format] if the clipboard offers it. Data that cannot be
@@ -225,7 +250,16 @@ fn offered_bytes(
 /// For a format given by name WinRT hands over a stream of the clipboard's
 /// bytes.
 fn data_bytes(view: &DataPackageView, format: &HSTRING) -> Result<Vec<u8>> {
-    let stream: IRandomAccessStream = view.GetDataAsync(format)?.join()?.cast()?;
+    stream_bytes(&view.GetDataAsync(format)?.join()?.cast()?)
+}
+
+/// The bitmap, which WinRT hands over encoded as a BMP file.
+fn bitmap_bytes(view: &DataPackageView) -> Result<Vec<u8>> {
+    let stream = view.GetBitmapAsync()?.join()?.OpenReadAsync()?.join()?;
+    stream_bytes(&stream.cast()?)
+}
+
+fn stream_bytes(stream: &IRandomAccessStream) -> Result<Vec<u8>> {
     let length = u32::try_from(stream.Size()?).map_err(|_| Error::from(E_OUTOFMEMORY))?;
     let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
     let loaded = reader.LoadAsync(length)?.join()?;
