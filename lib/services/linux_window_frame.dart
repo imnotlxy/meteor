@@ -25,6 +25,8 @@ class LinuxWindowFrameState {
 }
 
 /// Colors for the GtkHeaderBar, which GTK styles outside Flutter's theme.
+///
+/// Two are the same when GTK gets the same 8-bit colors for them.
 @immutable
 class LinuxHeaderBarColors {
   const LinuxHeaderBarColors({
@@ -42,14 +44,18 @@ class LinuxHeaderBarColors {
   @override
   bool operator ==(Object other) =>
       other is LinuxHeaderBarColors &&
-      other.background == background &&
-      other.foreground == foreground &&
-      other.secondaryForeground == secondaryForeground &&
+      other.background.toARGB32() == background.toARGB32() &&
+      other.foreground.toARGB32() == foreground.toARGB32() &&
+      other.secondaryForeground.toARGB32() == secondaryForeground.toARGB32() &&
       other.isDark == isDark;
 
   @override
-  int get hashCode =>
-      Object.hash(background, foreground, secondaryForeground, isDark);
+  int get hashCode => Object.hash(
+    background.toARGB32(),
+    foreground.toARGB32(),
+    secondaryForeground.toARGB32(),
+    isDark,
+  );
 }
 
 /// Talks to the GTK runner about the window's title bar on GNU/Linux.

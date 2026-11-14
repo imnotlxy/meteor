@@ -5,6 +5,7 @@ import 'package:meteor/pages/app_lock/app_lock_screen.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/snapshot_boundary.dart';
+import 'package:meteor/widgets/surface_color_probe.dart';
 
 /// Puts the lock screen in place of [child] while the app is locked.
 ///
@@ -35,6 +36,7 @@ class AppLockGate extends StatefulWidget {
 class _AppLockGateState extends State<AppLockGate>
     with SingleTickerProviderStateMixin {
   final _lockScreen = GlobalKey(debugLabel: 'AppLockGate');
+  final _app = GlobalKey(debugLabel: 'AppLockGate app');
   late final AnimationController _unlocking = AnimationController(vsync: this)
     ..addStatusListener(_onUnlockingStatusChanged);
   // In sequence rather than at once: the lock screen grows while it is
@@ -70,6 +72,7 @@ class _AppLockGateState extends State<AppLockGate>
 
   bool? _wasLocked;
   ui.Image? _leavingLockScreen;
+  Color? _appGround;
 
   @override
   void didChangeDependencies() {
@@ -96,9 +99,21 @@ class _AppLockGateState extends State<AppLockGate>
       return;
     }
     _leavingLockScreen = picture;
+    _appGround = _appTopSurfaceColor();
     _unlocking
       ..duration = duration
       ..forward(from: 0);
+  }
+
+  /// The app's own ground where it meets the window's top edge, such as the
+  /// frame around the panes of a wide layout, which carries on there while
+  /// the app is still smaller than the window.
+  Color? _appTopSurfaceColor() {
+    final app = _app.currentContext?.findRenderObject();
+    if (app is! RenderBox || !app.hasSize) {
+      return null;
+    }
+    return surfaceColorAt(app, Offset(app.size.width / 2, 0));
   }
 
   void _onUnlockingStatusChanged(AnimationStatus status) {
@@ -137,9 +152,10 @@ class _AppLockGateState extends State<AppLockGate>
               // uncovered meanwhile is its own background, not the black of
               // the window. Transparent otherwise, so it paints nothing.
               child: ColoredBox(
+                key: _app,
                 color: leavingLockScreen == null
                     ? Colors.transparent
-                    : Theme.of(context).colorScheme.surface,
+                    : _appGround ?? Theme.of(context).colorScheme.surface,
                 child: ScaleTransition(
                   scale: leavingLockScreen == null
                       ? kAlwaysCompleteAnimation

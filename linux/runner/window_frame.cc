@@ -186,8 +186,17 @@ void apply_colors(WindowFrame* frame) {
       "}",
       background, background, foreground, foreground, secondary_foreground);
   gtk_css_provider_load_from_data(frame->css_provider, css, -1, nullptr);
-  g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme",
-               frame->colors.dark, nullptr);
+
+  // GTK loads the theme again whenever the preference is set, even to the
+  // value it has, which would hold up colors that follow an animation.
+  GtkSettings* settings = gtk_settings_get_default();
+  gboolean prefers_dark = FALSE;
+  g_object_get(settings, "gtk-application-prefer-dark-theme", &prefers_dark,
+               nullptr);
+  if (!prefers_dark != !frame->colors.dark) {
+    g_object_set(settings, "gtk-application-prefer-dark-theme",
+                 frame->colors.dark, nullptr);
+  }
 }
 
 gboolean is_x11_display() {

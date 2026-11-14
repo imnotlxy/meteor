@@ -2,12 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/main.dart';
+import 'package:meteor/pages/app_lock/app_lock_gate.dart';
 import 'package:meteor/pages/app_lock/app_lock_screen.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/theme/app_fonts.dart';
-import 'package:meteor/widgets/linux_header_bar_sync.dart';
 
 import 'support/fake_app_lock.dart';
 import 'support/fake_native.dart';
@@ -54,10 +54,12 @@ void main() {
       pinIterations: testPinIterations,
     );
     await appLock.load();
+    final settings = createTestSettings();
+    await tester.runAsync(settings.load);
     await tester.pumpWidget(
       MainApp(
         dataDir: '/unused',
-        settings: createTestSettings(),
+        settings: settings,
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
         appLock: appLock,
       ),
@@ -89,9 +91,8 @@ void main() {
     expect(find.byType(LoginPage), findsOneWidget);
   });
 
-  testWidgets('a locked app does not dress the window for the room list', (
-    tester,
-  ) async {
+  testWidgets('the frame of the wide room list shows around the app as it '
+      'grows in after unlocking', (tester) async {
     tester.view
       ..physicalSize = const Size(1400, 900)
       ..devicePixelRatio = 1;
@@ -112,15 +113,29 @@ void main() {
     await pumpApp(tester);
     native.emit('session_restored', true);
     await tester.pumpAndSettle();
-    bool isRoomListRoot() => tester
-        .widget<LinuxHeaderBarSync>(find.byType(LinuxHeaderBarSync))
-        .isRoomListRoot;
+    final colorScheme = Theme.of(tester.element(find.byType(AppLockScreen)))
+        .colorScheme;
+    final aroundApp = find.descendant(
+      of: find.byType(AppLockGate),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is ColoredBox && widget.child is ScaleTransition,
+      ),
+    );
 
-    expect(isRoomListRoot(), isFalse);
+    for (final digit in _pin.split('')) {
+      await tester.tap(find.byKey(ValueKey('pin-key-$digit')));
+      await tester.pump();
+    }
+    await tester.pump(const Duration(milliseconds: 100));
 
-    await enter(tester, _pin);
+    expect(
+      tester.widget<ColoredBox>(aroundApp).color,
+      colorScheme.surfaceContainer,
+    );
 
-    expect(isRoomListRoot(), isTrue);
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<ColoredBox>(aroundApp).color, Colors.transparent);
   });
 
   testWidgets('the back button leaves a locked app instead of its pages', (

@@ -53,6 +53,7 @@ import 'package:meteor/services/app_lock/sign_out_everywhere.dart';
 import 'package:meteor/services/system_links.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
+import 'package:meteor/widgets/page_depth_observer.dart';
 import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/share_extension/main.dart' as share_extension;
@@ -699,10 +700,6 @@ class _MainAppState extends State<MainApp> {
                   isReady:
                       _settings.hasLoaded &&
                       _authState != AppAuthState.checking,
-                  isRoomListRoot:
-                      _authState == AppAuthState.authenticated &&
-                      !AppLockScope.of(context).isLocked,
-                  pageDepth: _pageDepthObserver.depth,
                   child: AppLockGate(
                     lockNavigatorKey: _lockNavigatorKey,
                     child: AppShortcuts(
