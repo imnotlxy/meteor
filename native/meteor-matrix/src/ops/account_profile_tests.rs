@@ -40,7 +40,7 @@ fn auth_metadata(base: &str, account_page: Option<&str>) -> Route {
 
 const AUTH: &str = "https://auth.localhost";
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_password_account_manages_itself_in_the_app() -> Result<(), HubError> {
     let (_app, account) = signed_in("profile_password_account").await;
 
@@ -52,7 +52,7 @@ async fn a_password_account_manages_itself_in_the_app() -> Result<(), HubError> 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_oauth_account_is_managed_on_the_page_its_server_names() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_oauth_page").await;
     make_oauth(&account);
@@ -70,7 +70,7 @@ async fn an_oauth_account_is_managed_on_the_page_its_server_names() -> Result<()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_oauth_account_without_a_page_has_nowhere_to_go() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_oauth_no_page").await;
     make_oauth(&account);
@@ -84,7 +84,7 @@ async fn an_oauth_account_without_a_page_has_nowhere_to_go() -> Result<(), HubEr
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_that_is_no_web_page_counts_as_no_page() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_oauth_bad_page").await;
     make_oauth(&account);
@@ -134,7 +134,7 @@ fn profile_answer(app: &App, profile: Value) {
     answer(app, "GET /_matrix/client/v3/profile/", Route::ok(profile));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_profile_is_read_once_and_kept_for_the_next_start() {
     let (app, account) = signed_in("profile_read").await;
     profile_answer(
@@ -154,7 +154,7 @@ async fn the_profile_is_read_once_and_kept_for_the_next_start() {
     assert_eq!(requests(&app, "/profile/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_read_keeps_the_known_profile() {
     let (app, account) = signed_in("profile_offline").await;
     profile_answer(
@@ -167,14 +167,14 @@ async fn a_failed_read_keeps_the_known_profile() {
     assert_eq!(shown(account_info(&account).await), shown(known));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_is_cached_before_a_read() {
     let (_app, account) = signed_in("profile_not_cached").await;
 
     assert!(cached_account_info(&account).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_avatar_is_uploaded_and_set() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_avatar").await;
     let uploaded = json!({ "content_uri": "mxc://localhost/new" });
@@ -213,7 +213,7 @@ async fn a_new_avatar_is_uploaded_and_set() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_empty_avatar_is_refused_before_it_is_uploaded() {
     let (app, account) = signed_in("profile_empty_avatar").await;
 
@@ -231,7 +231,7 @@ async fn an_empty_avatar_is_refused_before_it_is_uploaded() {
 }
 
 /// The test server speaks v1.11, from before the endpoint to delete a field.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_server_is_told_to_remove_the_avatar_with_an_empty_url() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_remove_avatar").await;
     answer(
@@ -268,7 +268,7 @@ fn password_challenge() -> Route {
     Route::with_status("401 Unauthorized", body)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_password_change_answers_the_servers_challenge() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_password").await;
     answer(&app, "/account/password", password_challenge());
@@ -284,7 +284,7 @@ async fn a_password_change_answers_the_servers_challenge() -> Result<(), HubErro
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_weak_password_is_told_as_invalid() {
     let (app, account) = signed_in("profile_weak_password").await;
     answer(&app, "/account/password", password_challenge());
@@ -303,7 +303,7 @@ async fn a_weak_password_is_told_as_invalid() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_oauth_account_does_not_try_to_change_its_password_here() {
     let (app, account) = signed_in("profile_oauth_password").await;
     make_oauth(&account);
@@ -317,7 +317,7 @@ async fn an_oauth_account_does_not_try_to_change_its_password_here() {
     assert!(requests(&app, "/account/password").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn deactivating_answers_the_challenge_too() -> Result<(), HubError> {
     let (app, account) = signed_in("profile_deactivate").await;
     answer(&app, "/account/deactivate", password_challenge());

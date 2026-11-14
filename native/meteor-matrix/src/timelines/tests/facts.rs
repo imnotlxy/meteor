@@ -54,7 +54,7 @@ fn levels(content: Value) -> Value {
 
 /// A focused timeline can show a room before it is known: what its power
 /// levels would allow is decided only once they arrive.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_end_of_a_poll_is_judged_once_the_power_levels_arrive() {
     let chat = Chat::start("poll-settles", false).await;
     chat.answer(|line, _| {
@@ -88,7 +88,7 @@ async fn an_end_of_a_poll_is_judged_once_the_power_levels_arrive() {
 }
 
 /// CVE-2025-59047 took clients down from a timeline's power level lookups.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_timeline_shows_messages_under_wild_power_levels() {
     let chat = Chat::start("wild-levels", false).await;
     let wild = json!({
@@ -110,7 +110,7 @@ async fn a_timeline_shows_messages_under_wild_power_levels() {
 }
 
 /// CVE-2025-66622 stalled accounts on a join rule that didn't read back.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_timeline_opens_on_a_room_with_a_custom_join_rule_and_a_bad_invite_beside_it() {
     let chat = Chat::start("custom-join-rule", false).await;
     let bad_invite = json!({
@@ -165,7 +165,7 @@ mod highlights {
             .collect()
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn mentions_of_others_highlight_and_own_messages_never_do() {
         let chat = Chat::start("highlights", false).await;
         let mut own = mentioning_alice(text("$own", "note to me", 3));
@@ -183,7 +183,7 @@ mod highlights {
         assert_eq!(highlighted(&chat, &target), ["hi me"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_room_mention_highlights_only_from_whoever_may_notify_the_room() {
         let chat = Chat::start("room_mention_highlights", false).await;
         let power = levels(json!({ "users": { BOB: 50 }, "notifications": { "room": 50 } }));
@@ -213,7 +213,7 @@ mod highlights {
         assert_eq!(senders, [BOB]);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_new_keyword_rule_highlights_loaded_messages() {
         let chat = Chat::start("keyword", false).await;
         chat.say(vec![text("$a", "a needle here", 1), text("$b", "hay", 2)])

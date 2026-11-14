@@ -23,7 +23,7 @@ use std::{
     io::Write,
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
 };
 
 const HOMESERVER: &str = "METEOR_TEST_HOMESERVER";
@@ -131,7 +131,7 @@ fn room(name: &str) -> ruma::OwnedRoomId {
     must(RoomId::parse(format!("!{name}:localhost")))
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_keys_reach_the_other_device_across_a_restart() {
     let alice_dir = scratch_dir("live-alice");
@@ -164,7 +164,7 @@ async fn live_keys_reach_the_other_device_across_a_restart() {
 }
 
 /// What the killed process runs.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "only runs as the other process of a test"]
 async fn live_child() {
     let Some(dir) = env::var_os(CHILD_DIR).map(PathBuf::from) else {
@@ -178,6 +178,11 @@ async fn live_child() {
     sync_until(&device, &dir, wanted).await;
 }
 
+fn finished(command: Command) -> std::process::ExitStatus {
+    let child = crate::testing::spawn(command, crate::testing::Streams::quiet());
+    must(must(child).wait())
+}
+
 fn child(dir: &Path, wanted: usize) -> Command {
     let mut child = Command::new(must(env::current_exe()));
     child
@@ -188,15 +193,14 @@ fn child(dir: &Path, wanted: usize) -> Command {
             "--nocapture",
         ])
         .env(CHILD_DIR, dir)
-        .env(CHILD_WANTS, wanted.to_string())
-        .stdout(Stdio::null());
+        .env(CHILD_WANTS, wanted.to_string());
     child
 }
 
 /// Points past the gap the crash matrix documents: the first save of a round
 /// holds a new Olm session, and the crash matrix on the fake server goes
 /// through each of the others.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_a_killed_process_takes_in_each_key_once() {
     const KEYS: usize = 2;
@@ -222,9 +226,11 @@ async fn live_a_killed_process_takes_in_each_key_once() {
             bob.send_room_key(alice_id.as_str(), &room(&name)).await;
         }
 
-        let status = must(child(&dir, KEYS).env("METEOR_CRASH_AT", point).status());
+        let mut killed = child(&dir, KEYS);
+        killed.env("METEOR_CRASH_AT", point);
+        let status = finished(killed);
         assert_eq!(status.signal(), Some(SIGKILL), "{point}: {status}");
-        let status = must(child(&dir, KEYS).status());
+        let status = finished(child(&dir, KEYS));
         assert!(status.success(), "{point}: {status}");
 
         let log = fs::read_to_string(dir.join(LOG)).unwrap_or_default();

@@ -96,7 +96,7 @@ async fn see_the_end_without_deleted_messages(
         .await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_arriving_after_the_newest_one_seen_stays_unread() {
     let chat = room_with("seen", messages(0..4), json!({}), fully_read("$0")).await;
     chat.open().await;
@@ -110,7 +110,7 @@ async fn a_message_arriving_after_the_newest_one_seen_stays_unread() {
     assert_eq!(read_markers(&chat), ["$2", "$3"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_read_marker_only_moves_to_events_placed_after_the_one_it_names() {
     let chat = room_with(
         "placed",
@@ -134,7 +134,7 @@ async fn the_read_marker_only_moves_to_events_placed_after_the_one_it_names() {
     assert_eq!(read_receipts(&chat), ["$95"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_that_cannot_be_placed_stays_unless_the_newest_message_was_seen() {
     let chat = room_with("unplaced", messages(80..101), json!({}), fully_read("$40")).await;
     chat.open().await;
@@ -162,7 +162,7 @@ fn failing_first_marker(chat: &Chat, status: &'static str) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_that_failed_is_sent_again_with_the_same_event_once_sync_recovers() {
     let chat = room_with("resent", messages(0..4), json!({}), fully_read("$0")).await;
     failing_first_marker(&chat, "503 Service Unavailable");
@@ -179,7 +179,7 @@ async fn a_read_marker_that_failed_is_sent_again_with_the_same_event_once_sync_r
     assert_eq!(read_receipts(&chat), ["$2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_the_server_turned_down_is_not_sent_again() {
     let chat = room_with("refused", messages(0..4), json!({}), fully_read("$0")).await;
     failing_first_marker(&chat, "400 Bad Request");
@@ -195,7 +195,7 @@ async fn a_read_marker_the_server_turned_down_is_not_sent_again() {
     assert_eq!(read_markers(&chat), ["$2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_a_room_forgets_what_failed_to_go_out() {
     let chat = room_with("left", messages(0..4), json!({}), fully_read("$0")).await;
     // Refused for good, so only forgetting it ends the wait below.
@@ -293,7 +293,7 @@ fn marked_unread() -> Value {
     json!({ "type": "m.marked_unread", "content": { "unread": true } })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_failed_to_go_out_does_after_a_restart() {
     let chat = room_with("restart-all", messages(0..4), json!({}), fully_read("$0")).await;
     let status = failing();
@@ -320,7 +320,7 @@ async fn what_failed_to_go_out_does_after_a_restart() {
     assert_eq!(read_receipts(&chat).len(), attempts + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_another_device_moved_past_stays_where_it_went() {
     let chat = room_with(
         "restart-passed",
@@ -346,7 +346,7 @@ async fn a_read_marker_another_device_moved_past_stays_where_it_went() {
     assert_eq!(stored_progress(&chat).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_the_server_already_has_does_not_go_out_again() {
     let chat = room_with(
         "restart-echoed",
@@ -371,7 +371,7 @@ async fn a_read_marker_the_server_already_has_does_not_go_out_again() {
     assert_eq!(stored_progress(&chat).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_no_event_stored_places_is_left_to_the_server() {
     let chat = room_with(
         "restart-unplaced",
@@ -394,7 +394,7 @@ async fn a_read_marker_no_event_stored_places_is_left_to_the_server() {
     assert_eq!(read_markers(&chat).last().map(String::as_str), Some("$2"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_of_the_whole_room_another_device_moved_past_stays_unsaid() {
     let chat = room_with("restart-room-read", messages(0..3), json!({}), vec![]).await;
     let status = failing();
@@ -412,7 +412,7 @@ async fn a_read_of_the_whole_room_another_device_moved_past_stays_unsaid() {
     assert_eq!(read_receipts(&chat).len(), attempts);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_restart_sends_again_only_what_had_not_gone_out() {
     let chat = room_with("restart-part", messages(0..4), json!({}), fully_read("$0")).await;
     failing_first_marker(&chat, "503 Service Unavailable");
@@ -432,7 +432,7 @@ async fn a_restart_sends_again_only_what_had_not_gone_out() {
     assert_eq!(read_receipts(&chat), ["$2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refusal_after_a_restart_ends_the_retries() {
     let chat = room_with(
         "restart-refused",
@@ -452,7 +452,7 @@ async fn a_refusal_after_a_restart_ends_the_retries() {
     assert_eq!(stored_progress(&chat).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_read_before_a_restart_is_pulled_back_by_what_is_seen_after_it() {
     let chat = room_with("restart-back", messages(0..4), json!({}), fully_read("$0")).await;
     let status = failing();
@@ -466,7 +466,7 @@ async fn nothing_read_before_a_restart_is_pulled_back_by_what_is_seen_after_it()
     assert_eq!(left.and_then(|row| row.fully_read), Some(id("$2")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_read_to_its_end_before_a_restart_settles_without_a_timeline() {
     let data = vec![marked_unread()];
     let chat = room_with("restart-settle", messages(0..4), json!({}), data).await;
@@ -498,7 +498,7 @@ fn additions_to(target: &str) -> Vec<Value> {
     vec![reaction, edit]
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_and_an_edit_after_the_last_message_leave_it_the_newest() {
     let mut events = messages(0..4);
     events.extend(additions_to("$3"));
@@ -518,7 +518,7 @@ async fn a_reaction_and_an_edit_after_the_last_message_leave_it_the_newest() {
     assert_eq!(position.local_read_echo, Some(id("$edit")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_settles_with_only_a_thread_open() {
     let data = vec![marked_unread()];
     let chat = room_with("thread-settle", messages(0..4), json!({}), data).await;
@@ -535,7 +535,7 @@ async fn a_room_settles_with_only_a_thread_open() {
     assert_eq!(unread_marks_written(&chat), [false]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_in_a_thread_leaves_the_last_message_the_newest() {
     let mut events = messages(0..4);
     let mut reply = text("$reply", "in a thread", 100);
@@ -555,7 +555,7 @@ async fn a_reply_in_a_thread_leaves_the_last_message_the_newest() {
     assert_eq!(unread_marks_written(&chat), [false]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_that_came_during_the_restart_stays_unread() {
     let data = vec![marked_unread()];
     let chat = room_with("restart-newer", messages(0..4), json!({}), data).await;
@@ -573,7 +573,7 @@ async fn a_message_that_came_during_the_restart_stays_unread() {
     assert_eq!(stored_progress(&chat).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn marking_a_room_unread_outlasts_the_read_that_waits() {
     let chat = room_with("mark-kept", messages(0..4), json!({}), vec![]).await;
     let status = failing();
@@ -593,7 +593,7 @@ async fn marking_a_room_unread_outlasts_the_read_that_waits() {
     assert_eq!(unread_marks_written(&chat), [true]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_going_out_after_a_restart_keeps_to_the_setting_of_that_moment() {
     let chat = room_with(
         "restart-private",
@@ -639,7 +639,7 @@ async fn body_marked(chat: &Chat) -> Option<String> {
         .and_then(|message| message["body"].as_str().map(str::to_owned))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_on_a_reaction_points_at_the_next_message() {
     let mut events = messages(0..2);
     events.push(reaction("$r", "$1", 3));
@@ -658,7 +658,7 @@ async fn a_read_marker_on_a_reaction_points_at_the_next_message() {
     assert!(matches!(focus, Ok(None)), "{focus:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_on_an_in_thread_reply_points_at_the_next_message_of_the_room() {
     let mut events = messages(0..2);
     events.push(in_thread(text("$t", "in thread", 3), "$1"));
@@ -670,7 +670,7 @@ async fn a_read_marker_on_an_in_thread_reply_points_at_the_next_message_of_the_r
     assert_eq!(body_marked(&chat).await.as_deref(), Some("message 2"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unloaded_in_thread_read_marker_opens_at_the_next_event_of_the_room() {
     let chat = room_with("unloaded", messages(50..52), json!({}), fully_read("$t")).await;
     chat.answer(|line, _| {
@@ -702,7 +702,7 @@ async fn an_unloaded_in_thread_read_marker_opens_at_the_next_event_of_the_room()
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_its_receipts_count_as_read_has_no_read_marker() {
     let chat = room_with(
         "all-read",
@@ -715,7 +715,7 @@ async fn a_room_its_receipts_count_as_read_has_no_read_marker() {
     assert_eq!(body_marked(&chat).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_read_marker_points_past_own_messages_at_the_oldest_unread_one() {
     let mut events = messages(0..2);
     events.push(event(
@@ -730,7 +730,7 @@ async fn the_read_marker_points_past_own_messages_at_the_oldest_unread_one() {
     assert_eq!(body_marked(&chat).await.as_deref(), Some("message 5"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_read_marker_stays_on_the_oldest_unread_message_when_a_page_loads_the_marked_one() {
     let chat = Chat::start("page-marker", false).await;
     let extensions = json!({
@@ -791,7 +791,7 @@ mod mentions {
         must(mentions).iter().map(ToString::to_string).collect()
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn lists_the_mentions_after_the_read_receipt_oldest_first() {
         let events = vec![
             mentioning_me(text("$read", "already read, me", 10)),
@@ -806,7 +806,7 @@ mod mentions {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn leaves_out_thread_replies_and_own_messages() {
         let mut own = mentioning_me(text("$own", "note to me", 12));
         own["sender"] = json!(ALICE);
@@ -819,7 +819,7 @@ mod mentions {
         assert_eq!(mentions(events, "own-mentions", "$root").await, ["$main"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn nothing_is_unread_after_reading_the_newest_message() {
         let events = vec![
             mentioning_me(text("$mention", "hi me", 10)),
@@ -828,7 +828,7 @@ mod mentions {
         assert!(mentions(events, "no-mentions", "$newest").await.is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn an_edit_adding_a_mention_leads_to_the_message_it_changed() {
         let events = vec![
             text("$original", "hello", 10),
@@ -847,7 +847,7 @@ mod mentions {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn leaves_out_edits_that_could_not_apply() {
         let mut someone_else = edit_of(text("$foreign_edit", "hello me", 13), "$original");
         someone_else["sender"] = json!("@third:localhost");
@@ -886,7 +886,7 @@ fn readers_of(chat: &Chat, target: &TimelineTarget, event_id: &str) -> Vec<Strin
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_coming_in_takes_its_senders_receipt_along() {
     let chat = Chat::start("receipt-follows-sender", false).await;
     chat.say(vec![
@@ -905,7 +905,7 @@ async fn a_message_coming_in_takes_its_senders_receipt_along() {
     assert!(readers_of(&chat, &target, "$2").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_arriving_with_its_message_shows_on_it() {
     let chat = Chat::start("receipt-with-message", false).await;
     chat.say(vec![text("$1", "one", 1)]).await;
@@ -921,7 +921,7 @@ async fn a_receipt_arriving_with_its_message_shows_on_it() {
     assert_eq!(readers_of(&chat, &target, "$2"), [BOB, READER]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_the_whole_room_takes_the_read_marker_out_of_the_open_timeline() {
     let chat = room_with("whole-read", messages(0..6), json!({}), fully_read("$2")).await;
     assert_eq!(body_marked(&chat).await.as_deref(), Some("message 3"));
@@ -940,7 +940,7 @@ async fn settled_body_marked(chat: &Chat) -> Option<String> {
     body_marked(chat).await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_whole_room_read_the_server_refused_brings_the_read_marker_back() {
     let chat = Chat::start("whole-read-refused", false).await;
     chat.say_with(messages(0..6), json!({}), fully_read("$2"))
@@ -963,7 +963,7 @@ async fn a_whole_room_read_the_server_refused_brings_the_read_marker_back() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_whole_room_read_going_out_again_takes_the_read_marker_away_for_good() {
     let chat = Chat::start("whole-read-resumed", false).await;
     chat.say_with(messages(0..6), json!({}), fully_read("$2"))
@@ -997,7 +997,7 @@ async fn a_whole_room_read_going_out_again_takes_the_read_marker_away_for_good()
     assert_eq!(body_marked(&chat).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_up_to_the_newest_message_clears_a_leftover_unstable_mark() {
     let mark = json!({ "type": "com.famedly.marked_unread", "content": { "unread": true } });
     let chat = room_with("unstable-mark", messages(0..2), json!({}), vec![mark]).await;
@@ -1126,24 +1126,24 @@ async fn reading_to_the_end_leaves_nothing_unread(name: &str, call: Vec<Value>, 
     assert_eq!(unread(&chat).await, (0, 0, 0), "after a restart");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_read_to_its_end_leaves_nothing_unread() {
     reading_to_the_end_leaves_nothing_unread("call-read", a_call_come_and_gone(10), false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_read_to_its_end_with_private_receipts_leaves_nothing_unread() {
     reading_to_the_end_leaves_nothing_unread("call-read-private", a_call_come_and_gone(10), true)
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_legacy_call_read_to_its_end_leaves_nothing_unread() {
     let call = a_legacy_call_come_and_gone(10);
     reading_to_the_end_leaves_nothing_unread("legacy-call-read", call, false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_a_call_adds_while_its_room_is_read_goes_with_seeing_it_again() {
     let mut events = messages(0..2);
     let mut call = a_call_come_and_gone(10);
@@ -1164,7 +1164,7 @@ async fn what_a_call_adds_while_its_room_is_read_goes_with_seeing_it_again() {
     assert_eq!(read_receipts(&chat), ["$joined", "$left"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_read_to_its_end_before_a_restart_settles_without_a_timeline() {
     let mut events = messages(0..2);
     events.extend(a_call_come_and_gone(10));
@@ -1187,7 +1187,7 @@ async fn a_call_read_to_its_end_before_a_restart_settles_without_a_timeline() {
     assert_eq!(unread(&chat).await, (0, 0, 0));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_after_a_call_stays_unread_when_the_call_was_seen() {
     let mut events = messages(0..2);
     events.extend(a_call_come_and_gone(10));
@@ -1251,18 +1251,18 @@ async fn reading_past_a_hidden_deleted_message_leaves_nothing_unread(name: &str,
     assert_eq!(unread(&chat).await, (0, 0, 0), "after a restart");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_after_a_hidden_deleted_message_is_read_from_the_message_before() {
     reading_past_a_hidden_deleted_message_leaves_nothing_unread("deleted-then-call", false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_after_a_hidden_deleted_message_is_read_with_private_receipts() {
     reading_past_a_hidden_deleted_message_leaves_nothing_unread("deleted-then-call-private", true)
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_deleted_message_that_shows_is_not_read_from_the_message_before() {
     let events = a_deleted_message_before_a_legacy_call();
     let chat = room_with("deleted-shown-then-call", events, json!({}), vec![]).await;
@@ -1274,7 +1274,7 @@ async fn a_deleted_message_that_shows_is_not_read_from_the_message_before() {
     assert_ne!(unread(&chat).await, (0, 0, 0));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_after_a_hidden_deleted_one_stays_unread() {
     let mut events = a_deleted_message_before_a_legacy_call();
     events.push(text("$after", "are you there?", 20));
@@ -1292,7 +1292,7 @@ async fn a_message_after_a_hidden_deleted_one_stays_unread() {
     assert_eq!(position.local_read_echo, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_arriving_after_a_hidden_deleted_one_was_read_past_stays_unread() {
     let events = a_deleted_message_before_a_legacy_call();
     let chat = room_with("deleted-read-then-message", events, json!({}), vec![]).await;

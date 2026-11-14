@@ -66,7 +66,7 @@ async fn stored_pos(device: &TestDevice) -> Option<String> {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_session_fetches_the_devices_of_tracked_users_again() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -81,7 +81,7 @@ async fn a_new_session_fetches_the_devices_of_tracked_users_again() {
     assert_eq!(server.requests.count("/keys/query"), queries + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_stored_position_leaves_tracked_users_alone() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -106,7 +106,7 @@ async fn a_stored_position_leaves_tracked_users_alone() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rejected_position_starts_over_with_dirty_users() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -131,7 +131,7 @@ async fn a_rejected_position_starts_over_with_dirty_users() {
     assert_eq!(server.requests.count("/keys/query"), queries + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_stored_position_the_server_keeps_failing_at_is_given_up_after_a_restart() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -168,7 +168,7 @@ async fn a_stored_position_the_server_keeps_failing_at_is_given_up_after_a_resta
     assert_eq!(server.requests.count("/keys/query"), queries + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_changed_device_list_is_fetched() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -187,7 +187,7 @@ async fn a_changed_device_list_is_fetched() {
     assert_eq!(server.requests.count("/keys/query"), queries + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_key_arrives_decrypted() {
     let server = TestServer::start().await;
     let (alice, bob) = two_devices(&server).await;
@@ -211,7 +211,7 @@ async fn a_room_key_arrives_decrypted() {
     assert_eq!(alice.room_key_count().await, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_to_device_token_comes_from_the_crypto_store_alone() {
     let server = TestServer::start().await;
     let (alice, bob) = two_devices(&server).await;
@@ -236,7 +236,7 @@ async fn the_to_device_token_comes_from_the_crypto_store_alone() {
     assert!(closed.is_ok(), "{closed:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_state_store_never_sees_the_to_device_token() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("token-in-state");
@@ -273,7 +273,7 @@ async fn the_state_store_never_sees_the_to_device_token() {
     assert!(read > 0, "the state store has no files");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn used_one_time_keys_are_replaced() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -318,7 +318,7 @@ fn revoked() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_loop_waits_for_the_server_and_ends_with_the_session() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -361,7 +361,7 @@ impl E2eeHost for WakeWatchingHost {
     async fn deliver(&self, _changes: E2eeChanges) {}
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn coming_back_from_an_outage_sends_what_waited_for_the_network() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -380,7 +380,7 @@ async fn coming_back_from_an_outage_sends_what_waited_for_the_network() {
     assert_eq!(host.woken_on_return.load(Ordering::Relaxed), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_is_waited_out_as_the_server_asks() {
     let server = TestServer::start().await;
     let (alice, _bob) = two_devices(&server).await;
@@ -457,7 +457,7 @@ async fn rounds_until(sync: &mut E2eeSync, settled: impl Future<Output = ()>) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_waiting_gets_the_key_a_long_poll_would_sit_on() {
     let server = TestServer::start().await;
     let (alice, bob) = two_devices(&server).await;
@@ -483,7 +483,7 @@ async fn someone_waiting_gets_the_key_a_long_poll_would_sit_on() {
     assert!(keys.is_ok_and(|keys| keys.len() == 1));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nobody_waits_for_a_connection_behind_another_process() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("catch-up-lease");
@@ -543,7 +543,7 @@ pub(super) fn rename_lease_table(dir: &std::path::Path, from: &str, to: &str) {
     assert!(renamed.is_ok(), "{renamed:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_lease_that_cannot_be_read_fails_the_round_and_the_next_one_starts_over() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("unreadable-lease-round");
@@ -590,7 +590,7 @@ fn damage_under_the_lease_is_told_as_damage() {
 
 /// Another process that took a turn while the answer was on its way, and left
 /// the to-device token alone, took in nothing the answer holds.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_batch_answered_after_another_process_took_a_turn_is_saved_by_a_new_machine() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("outrun-round");
@@ -621,7 +621,7 @@ async fn a_batch_answered_after_another_process_took_a_turn_is_saved_by_a_new_ma
 /// The long poll goes out without the lease, so a push process can take in
 /// the same to-device events meanwhile. The answer is dropped then, and the
 /// next request goes on from where that process left the token.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_answer_whose_events_another_process_took_in_meanwhile_is_dropped() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("taken-in-meanwhile");
@@ -669,7 +669,7 @@ async fn an_answer_whose_events_another_process_took_in_meanwhile_is_dropped() {
 /// A push process asks without the e2ee extension, so a dropped answer was
 /// the only one to tell of a device change and of keys used up. The position
 /// stays where it was, from which the server tells of them again.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn what_a_dropped_answer_told_of_devices_and_keys_comes_again() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("dropped-device-news");
@@ -712,7 +712,7 @@ async fn what_a_dropped_answer_told_of_devices_and_keys_comes_again() {
     assert_eq!(alice.room_key_count().await, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_keys_waiting_for_a_push_are_all_taken_in_on_a_connection_of_its_own() {
     let server = TestServer::start().await;
     let (alice, bob) = two_devices(&server).await;
@@ -729,7 +729,7 @@ async fn the_keys_waiting_for_a_push_are_all_taken_in_on_a_connection_of_its_own
     assert!(token.is_ok_and(|token| token.is_some()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_taken_in_for_a_push_do_not_come_again_to_the_main_connection() {
     let server = TestServer::start().await;
     let (alice, bob) = two_devices(&server).await;
@@ -748,7 +748,7 @@ async fn keys_taken_in_for_a_push_do_not_come_again_to_the_main_connection() {
 
 /// The write that fails is the one of the whole batch, after the one of the
 /// Olm session alone.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn keys_that_could_not_be_stored_do_not_keep_their_connection_busy() {
     let server = TestServer::start().await;
     let (alice, bob) = two_devices(&server).await;
@@ -775,7 +775,7 @@ async fn keys_that_could_not_be_stored_do_not_keep_their_connection_busy() {
     assert!(taken.is_ok(), "{taken:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn keys_answered_after_another_process_took_over_are_not_saved() {
     let server = TestServer::start().await;
     let dir = crate::testing::scratch_dir("outrun-push");
@@ -855,12 +855,12 @@ async fn a_new_olm_session_whose_write_fails(table: &str, knowing_bob: bool) {
     assert_eq!(alice.room_key_count().await, 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_new_olm_session_that_fails_to_be_written_is_taken_in_again() {
     a_new_olm_session_whose_write_fails("session", false).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_sender_device_that_fails_to_be_written_with_a_new_olm_session_is_taken_in_again() {
     a_new_olm_session_whose_write_fails("device", true).await;
 }

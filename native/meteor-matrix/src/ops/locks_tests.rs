@@ -34,7 +34,7 @@ fn a_turn_given_up_before_it_came_holds_nobody_back() {
     assert!(is_ready(&third));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_waiting_turn_goes_as_soon_as_the_one_before_ends() {
     let order = IssueOrder::default();
     let first = order.take_turn();

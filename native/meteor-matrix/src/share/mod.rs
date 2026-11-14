@@ -46,7 +46,7 @@ use std::{
     fs::File,
     future::Future,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -69,27 +69,17 @@ struct Session {
 
 type Sessions = HashMap<(PathBuf, String), Arc<Session>>;
 
-static SESSIONS: LazyLock<AsyncMutex<Sessions>> = LazyLock::new(AsyncMutex::default);
-/// Held shared by all that uses a session, so that [`close`] waits for it.
-static UNDER_WAY: LazyLock<RwLock<()>> = LazyLock::new(RwLock::default);
-/// Cancelled for as long as [`close`] waits, and new after it.
-static CLOSING: LazyLock<Mutex<CancellationToken>> = LazyLock::new(Mutex::default);
-static CANCELS: LazyLock<Mutex<HashMap<String, CancellationToken>>> = LazyLock::new(Mutex::default);
-
-fn cancels() -> std::sync::MutexGuard<'static, HashMap<String, CancellationToken>> {
-    CANCELS.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn closing() -> std::sync::MutexGuard<'static, CancellationToken> {
-    CLOSING.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Runs `work` on sessions [`close`] waits for, until it is done or the
-/// sessions close, which gives `None`.
-async fn until_closed<T>(work: impl Future<Output = T>) -> Option<T> {
-    let _under_way = UNDER_WAY.read().await;
-    let closing = closing().clone();
-    closing.run_until_cancelled(work).await
+/// The accounts a share process has open and what is under way on them. The
+/// process has one, which [`Shares::close`] lets go of all at once.
+#[derive(Default)]
+pub struct Shares {
+    sessions: AsyncMutex<Sessions>,
+    /// Held shared by all that uses a session, so that [`Shares::close`]
+    /// waits for it.
+    under_way: RwLock<()>,
+    /// Cancelled for as long as [`Shares::close`] waits, and new after it.
+    closing: Mutex<CancellationToken>,
+    cancels: Mutex<HashMap<String, CancellationToken>>,
 }
 
 fn needs_sign_in() -> HubError {
@@ -194,19 +184,38 @@ impl Session {
     }
 }
 
-async fn session(
-    app_dir: &Path,
-    account_id: &str,
-    cancel: &CancellationToken,
-) -> HubResult<Arc<Session>> {
-    let key = (app_dir.to_path_buf(), account_id.to_owned());
-    let mut sessions = SESSIONS.lock().await;
-    if let Some(open) = sessions.get(&key) {
-        return Ok(open.clone());
+impl Shares {
+    fn cancels(&self) -> MutexGuard<'_, HashMap<String, CancellationToken>> {
+        self.cancels.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    let opened = Arc::new(Session::open(app_dir, account_id, cancel).await?);
-    sessions.insert(key, opened.clone());
-    Ok(opened)
+
+    fn closing(&self) -> MutexGuard<'_, CancellationToken> {
+        self.closing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Runs `work` on sessions [`Shares::close`] waits for, until it is done
+    /// or the sessions close, which gives `None`.
+    async fn until_closed<T>(&self, work: impl Future<Output = T>) -> Option<T> {
+        let _under_way = self.under_way.read().await;
+        let closing = self.closing().clone();
+        closing.run_until_cancelled(work).await
+    }
+
+    async fn session(
+        &self,
+        app_dir: &Path,
+        account_id: &str,
+        cancel: &CancellationToken,
+    ) -> HubResult<Arc<Session>> {
+        let key = (app_dir.to_path_buf(), account_id.to_owned());
+        let mut sessions = self.sessions.lock().await;
+        if let Some(open) = sessions.get(&key) {
+            return Ok(open.clone());
+        }
+        let opened = Arc::new(Session::open(app_dir, account_id, cancel).await?);
+        sessions.insert(key, opened.clone());
+        Ok(opened)
+    }
 }
 
 /// The accounts to share as, the one the app shows first.
@@ -257,7 +266,7 @@ async fn rooms_of_app(
 
 /// The rooms of an account as they were last stored, without asking anyone:
 /// by an earlier share if one got the whole list, else by the app.
-/// [`refresh_rooms`] brings what the server has now.
+/// [`Shares::refresh_rooms`] brings what the server has now.
 pub async fn rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareRoomsData> {
     let (_held, dir) = account_dir(app_dir, account_id).await?;
     let stored = dir.session_store().read().ok_or_else(needs_sign_in)?;
@@ -285,87 +294,107 @@ pub async fn rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareRoomsData
     })
 }
 
-/// Asks the server for the account's rooms and returns the list as it is
-/// now, for an account the app never synced as for any other. Fails without
-/// the server; what [`rooms`] gives stays as it was then. [`close`] ends it
-/// with [`ErrorCode::Cancelled`].
-pub async fn refresh_rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareRoomsData> {
-    let _under_way = UNDER_WAY.read().await;
-    let cancel = closing().child_token();
-    let session = session(app_dir, account_id, &cancel).await?;
-    let rules = RoomRules::new(
-        settings_of(Some(app_dir)).hide_unknown_events(),
-        draft_wording,
-    );
-    match session.refresh_rooms(rules, &cancel).await {
-        Ok(rooms) => Ok(ShareRoomsData {
-            state: ShareRoomsState::Stored,
-            rooms,
-        }),
-        Err(RefreshError::Cancelled) => Err(cancelled()),
-        Err(RefreshError::Net(error)) => Err(send::net_failure(&error)),
-        Err(RefreshError::RoomsUnchecked) => Err(HubError::new(
-            ErrorCode::Network,
-            "The server did not tell which rooms are joined",
-        )),
-        Err(RefreshError::Store(error)) => Err(failure(error)),
+impl Shares {
+    /// Asks the server for the account's rooms and returns the list as it is
+    /// now, for an account the app never synced as for any other. Fails
+    /// without the server; what [`rooms`] gives stays as it was then.
+    /// [`Shares::close`] ends it with [`ErrorCode::Cancelled`].
+    pub async fn refresh_rooms(
+        &self,
+        app_dir: &Path,
+        account_id: &str,
+    ) -> HubResult<ShareRoomsData> {
+        let _under_way = self.under_way.read().await;
+        let cancel = self.closing().child_token();
+        let session = self.session(app_dir, account_id, &cancel).await?;
+        let rules = RoomRules::new(
+            settings_of(Some(app_dir)).hide_unknown_events(),
+            draft_wording,
+        );
+        match session.refresh_rooms(rules, &cancel).await {
+            Ok(rooms) => Ok(ShareRoomsData {
+                state: ShareRoomsState::Stored,
+                rooms,
+            }),
+            Err(RefreshError::Cancelled) => Err(cancelled()),
+            Err(RefreshError::Net(error)) => Err(send::net_failure(&error)),
+            Err(RefreshError::RoomsUnchecked) => Err(HubError::new(
+                ErrorCode::Network,
+                "The server did not tell which rooms are joined",
+            )),
+            Err(RefreshError::Store(error)) => Err(failure(error)),
+        }
     }
-}
 
-/// The file of an avatar's thumbnail, `None` if it can't be had.
-pub async fn avatar(app_dir: &Path, account_id: &str, url: &str) -> HubResult<Option<PathBuf>> {
-    let fetching = async {
-        let session = session(app_dir, account_id, &CancellationToken::new()).await?;
-        let reach = AvatarReach::beside_the_app();
-        Ok(cached_avatar(&session.net, app_dir, url, reach).await)
-    };
-    until_closed(fetching).await.unwrap_or(Ok(None))
-}
-
-/// Sends what was shared and returns once all of it is through, or with what
-/// stopped it. Messages that went out before that stay sent, and calling this
-/// again with the same `share_id` sends the rest. [`cancel`] ends it with
-/// [`ErrorCode::Cancelled`], and so does [`close`]. Either way nothing staged
-/// stays behind.
-pub async fn send(app_dir: &Path, request: ShareRequest, progress: Progress) -> HubResult<()> {
-    let _under_way = UNDER_WAY.read().await;
-    let cancel = closing().child_token();
-    cancels().insert(request.share_id.clone(), cancel.clone());
-    let sent = send_until(app_dir, &request, progress, &cancel).await;
-    cancels().remove(&request.share_id);
-    sent
-}
-
-async fn send_until(
-    app_dir: &Path,
-    request: &ShareRequest,
-    progress: Progress,
-    cancel: &CancellationToken,
-) -> HubResult<()> {
-    let session = session(app_dir, &request.account_id, cancel).await?;
-    let scratch = Scratch::open(app_dir).await.map_err(failure)?;
-    let delivering = session.deliver(&scratch, request, progress);
-    let delivered = cancel.run_until_cancelled(delivering).await;
-    scratch.remove().await;
-    delivered.unwrap_or_else(|| Err(cancelled()))
-}
-
-/// Stops the share of this id, if one is under way.
-pub fn cancel(share_id: &str) {
-    if let Some(cancel) = cancels().get(share_id) {
-        cancel.cancel();
+    /// The file of an avatar's thumbnail, `None` if it can't be had.
+    pub async fn avatar(
+        &self,
+        app_dir: &Path,
+        account_id: &str,
+        url: &str,
+    ) -> HubResult<Option<PathBuf>> {
+        let fetching = async {
+            let session = self
+                .session(app_dir, account_id, &CancellationToken::new())
+                .await?;
+            let reach = AvatarReach::beside_the_app();
+            Ok(cached_avatar(&session.net, app_dir, url, reach).await)
+        };
+        self.until_closed(fetching).await.unwrap_or(Ok(None))
     }
-}
 
-/// Stops what is under way and lets go of every account. The process can end
-/// after this without leaving a lease behind, and without anything of it
-/// still talking to the server or writing.
-pub async fn close() {
-    closing().cancel();
-    let _none_under_way = UNDER_WAY.write().await;
-    let sessions = std::mem::take(&mut *SESSIONS.lock().await);
-    for session in sessions.into_values() {
-        session.close().await;
+    /// Sends what was shared and returns once all of it is through, or with
+    /// what stopped it. Messages that went out before that stay sent, and
+    /// calling this again with the same `share_id` sends the rest.
+    /// [`Shares::cancel`] ends it with [`ErrorCode::Cancelled`], and so does
+    /// [`Shares::close`]. Either way nothing staged stays behind.
+    pub async fn send(
+        &self,
+        app_dir: &Path,
+        request: ShareRequest,
+        progress: Progress,
+    ) -> HubResult<()> {
+        let _under_way = self.under_way.read().await;
+        let cancel = self.closing().child_token();
+        self.cancels()
+            .insert(request.share_id.clone(), cancel.clone());
+        let sent = self.send_until(app_dir, &request, progress, &cancel).await;
+        self.cancels().remove(&request.share_id);
+        sent
     }
-    *closing() = CancellationToken::new();
+
+    async fn send_until(
+        &self,
+        app_dir: &Path,
+        request: &ShareRequest,
+        progress: Progress,
+        cancel: &CancellationToken,
+    ) -> HubResult<()> {
+        let session = self.session(app_dir, &request.account_id, cancel).await?;
+        let scratch = Scratch::open(app_dir).await.map_err(failure)?;
+        let delivering = session.deliver(&scratch, request, progress);
+        let delivered = cancel.run_until_cancelled(delivering).await;
+        scratch.remove().await;
+        delivered.unwrap_or_else(|| Err(cancelled()))
+    }
+
+    /// Stops the share of this id, if one is under way.
+    pub fn cancel(&self, share_id: &str) {
+        if let Some(cancel) = self.cancels().get(share_id) {
+            cancel.cancel();
+        }
+    }
+
+    /// Stops what is under way and lets go of every account. The process can
+    /// end after this without leaving a lease behind, and without anything of
+    /// it still talking to the server or writing.
+    pub async fn close(&self) {
+        self.closing().cancel();
+        let _none_under_way = self.under_way.write().await;
+        let sessions = std::mem::take(&mut *self.sessions.lock().await);
+        for session in sessions.into_values() {
+            session.close().await;
+        }
+        *self.closing() = CancellationToken::new();
+    }
 }

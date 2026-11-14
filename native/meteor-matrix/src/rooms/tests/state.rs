@@ -31,7 +31,7 @@ async fn named_room(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_complete_answer_without_the_name_clears_it() -> TestResult {
     let fixture = named_room("whole-clears").await?;
     fixture.sync_room(ROOM, joined_room(Vec::new())).await?;
@@ -41,7 +41,7 @@ async fn a_complete_answer_without_the_name_clears_it() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_update_without_the_name_leaves_it() -> TestResult {
     let fixture = named_room("changes-keep").await?;
     fixture
@@ -53,7 +53,7 @@ async fn an_update_without_the_name_leaves_it() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn silence_on_encryption_never_turns_it_off() -> TestResult {
     let fixture = named_room("encryption-sticky").await?;
     fixture.sync_room(ROOM, joined_room(Vec::new())).await?;
@@ -67,7 +67,7 @@ async fn silence_on_encryption_never_turns_it_off() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn new_power_levels_reach_the_members_stored_earlier() -> TestResult {
     let fixture = Fixture::new("member-power").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -82,7 +82,7 @@ async fn new_power_levels_reach_the_members_stored_earlier() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_name_coming_back_replaces_the_absence() -> TestResult {
     let fixture = named_room("name-returns").await?;
     fixture.sync_room(ROOM, joined_room(Vec::new())).await?;
@@ -96,7 +96,7 @@ async fn a_name_coming_back_replaces_the_absence() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_absence_survives_a_restart() -> TestResult {
     let fixture = named_room("absence-restart").await?;
     fixture.sync_room(ROOM, joined_room(Vec::new())).await?;
@@ -105,7 +105,7 @@ async fn the_absence_survives_a_restart() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn silence_on_members_removes_none() -> TestResult {
     let fixture = named_room("members-stay").await?;
     let entry = json!({
@@ -126,7 +126,7 @@ async fn silence_on_members_removes_none() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn own_membership_follows_the_own_member_event() -> TestResult {
     let fixture = Fixture::new("own-membership").await?;
     let entry = json!({
@@ -142,7 +142,7 @@ async fn own_membership_follows_the_own_member_event() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_knock_seen_through_stripped_state_stays_a_knock() -> TestResult {
     let fixture = Fixture::new("stripped-knock").await?;
     let entry = json!({
@@ -163,7 +163,7 @@ async fn a_knock_seen_through_stripped_state_stays_a_knock() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_of_encrypted_rooms_are_tracked() -> TestResult {
     let fixture = Fixture::new("tracked").await?;
     let outcome = fixture.sync_room(ROOM, named("Name")).await?;
@@ -180,7 +180,7 @@ async fn members_of_encrypted_rooms_are_tracked() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_of_plain_rooms_are_not_tracked() -> TestResult {
     let fixture = Fixture::new("untracked").await?;
     let outcome = fixture.sync_room(ROOM, joined_room(Vec::new())).await?;
@@ -205,7 +205,7 @@ async fn timeline_events(
     Ok(events.into_iter().flatten().collect())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_is_stored_once_however_often_it_comes() -> TestResult {
     let fixture = Fixture::new("dedupe").await?;
     fixture
@@ -223,7 +223,7 @@ async fn an_event_is_stored_once_however_often_it_comes() -> TestResult {
 /// One bad room must not stop the response, and with it the whole account,
 /// from being stored: the response would come back the same way forever
 /// (CVE-2025-66622).
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_of_malformed_stripped_state_does_not_hold_up_the_others() -> TestResult {
     let fixture = Fixture::new("malformed-invite").await?;
     let bad_invite = json!({
@@ -251,7 +251,7 @@ async fn an_invite_of_malformed_stripped_state_does_not_hold_up_the_others() -> 
 
 /// Power levels past what a room version allows must not get in the way of
 /// working out the room (CVE-2025-59047).
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn power_levels_out_of_range_leave_the_room_working() -> TestResult {
     let fixture = Fixture::new("wild-power-levels").await?;
     let mut entry = joined_room(Vec::new());
@@ -276,7 +276,7 @@ async fn power_levels_out_of_range_leave_the_room_working() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_event_coming_again_stays_where_it_was() -> TestResult {
     let fixture = Fixture::new("repeated-older").await?;
     fixture

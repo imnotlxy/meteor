@@ -247,7 +247,7 @@ fn refused() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_backup_on_the_server_without_a_local_key_is_a_missing_key() {
     let server = TestServer::start().await;
     let account = Account::new(&server, ALICE, "ALICE").await;
@@ -256,7 +256,7 @@ async fn a_backup_on_the_server_without_a_local_key_is_a_missing_key() {
     assert_eq!(account.backup_state().await, KeyBackupStateData::MissingKey);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn no_backup_on_the_server_is_not_set_up() {
     let server = TestServer::start().await;
     let account = Account::new(&server, ALICE, "ALICE").await;
@@ -264,7 +264,7 @@ async fn no_backup_on_the_server_is_not_set_up() {
     assert_eq!(account.backup_state().await, KeyBackupStateData::NotSetUp);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_check_never_claims_there_is_no_backup() {
     let server = TestServer::start().await;
     let account = Account::new(&server, ALICE, "ALICE").await;
@@ -273,7 +273,7 @@ async fn a_failed_check_never_claims_there_is_no_backup() {
     assert_eq!(account.backup_state().await, KeyBackupStateData::Unknown);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_refresh_does_not_trust_the_last_answer() {
     let server = TestServer::start().await;
     let account = Account::new(&server, ALICE, "ALICE").await;
@@ -290,7 +290,7 @@ async fn a_failed_refresh_does_not_trust_the_last_answer() {
     assert!(!account.security.run_backup_check_if_due().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reporting_the_state_twice_asks_the_server_once() {
     let server = TestServer::start().await;
     let account = Account::new(&server, ALICE, "ALICE").await;
@@ -302,7 +302,7 @@ async fn reporting_the_state_twice_asks_the_server_once() {
     assert_eq!(server.requests.count(BACKUP_VERSION), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_created_backup_carries_signatures_that_verify() {
     let server = TestServer::start().await;
     let account = Account::new(&server, ALICE, "ALICE").await;
@@ -358,7 +358,7 @@ async fn push_key_to_first(second: &Account, key: &BackupDecryptionKey) -> Value
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_pushed_by_an_unverified_device_is_ignored() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -376,7 +376,7 @@ async fn a_key_pushed_by_an_unverified_device_is_ignored() {
     assert_eq!(first.backup_state().await, KeyBackupStateData::MissingKey);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_pushed_by_a_verified_device_opens_the_backup() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -396,7 +396,7 @@ async fn a_key_pushed_by_a_verified_device_opens_the_backup() {
     assert!(chances.has_changed().unwrap_or_default());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pushed_key_of_another_backup_is_dropped() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -442,7 +442,7 @@ async fn verified_second_device(server: &TestServer, first: &Account) -> Account
     second
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_without_the_key_asks_the_other_devices_for_it() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -456,7 +456,7 @@ async fn a_device_without_the_key_asks_the_other_devices_for_it() {
     assert!(secret_requests(&server) > 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_nobody_signed_does_not_ask() {
     let server = TestServer::start().await;
     let _first = Account::new(&server, ALICE, "FIRST").await;
@@ -471,7 +471,7 @@ async fn a_device_that_nobody_signed_does_not_ask() {
     assert_eq!(secret_requests(&server), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_signature_from_an_identity_not_trusted_here_does_not_count() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -502,7 +502,7 @@ async fn following_own_verification<T>(account: &Account, steps: impl Future<Out
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_from_before_the_identity_was_trusted_does_not_take_the_trust_back() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -541,7 +541,7 @@ async fn until_a_secret_is_asked_for(account: &Account) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_trusts_its_identity_before_it_is_signed_asks_once_it_is() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -559,7 +559,7 @@ async fn a_device_that_trusts_its_identity_before_it_is_signed_asks_once_it_is()
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_signed_before_it_trusts_its_identity_asks_once_it_does() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -594,7 +594,7 @@ async fn a_device_signed_before_it_trusts_its_identity_asks_once_it_does() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_request_is_made_again_when_sync_recovers() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -612,7 +612,7 @@ async fn a_failed_request_is_made_again_when_sync_recovers() {
     assert!(!second.security.run_backup_check_if_due().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_request_is_made_again_when_the_user_refreshes() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -628,7 +628,7 @@ async fn a_failed_request_is_made_again_when_the_user_refreshes() {
     assert!(secret_requests(&server) > 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_left_without_the_key_asks_again_when_it_restarts() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -737,7 +737,7 @@ async fn gap_seen(account: &Account) {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_finished_flow_is_gone_from_the_machine_without_waiting_for_sync() {
     let (_server, bob) = asked_to_verify().await;
     bob.security
@@ -788,7 +788,7 @@ pub(super) fn start_from_alice() -> AnyMessageLikeEvent {
 
 /// The start goes in while the machine is taking in events, and on this
 /// thread the other task gets as far as it can before that.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_start_of_the_other_side_keeps_ours_from_going_out() {
     let (server, bob) = asked_to_verify().await;
     for step in [
@@ -835,7 +835,7 @@ async fn a_start_of_the_other_side_keeps_ours_from_going_out() {
 
 /// No sync round is there to wake the sending: a quiet server answers one
 /// only after its long poll.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_second_request_wakes_the_sending_of_the_cancels() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -853,7 +853,7 @@ async fn a_second_request_wakes_the_sending_of_the_cancels() {
     assert!(wake.notified().now_or_never().is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_step_found_in_a_gap_reaches_the_flow() {
     let (server, bob) = asked_to_verify().await;
     server.state().failures.push((
@@ -871,7 +871,7 @@ async fn a_step_found_in_a_gap_reaches_the_flow() {
     assert!(server.requests.has(GAP_START));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_pages_back_to_the_start_of_the_flow() {
     let (server, bob) = asked_to_verify().await;
     server.state().failures.push((
@@ -891,7 +891,7 @@ async fn a_gap_pages_back_to_the_start_of_the_flow() {
     assert_eq!(server.requests.count("/messages"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_that_can_not_be_read_ends_the_flow_and_releases_the_room() {
     let (server, bob) = asked_to_verify().await;
     server.state().failures.push(("/messages", refused()));
@@ -901,7 +901,7 @@ async fn a_gap_that_can_not_be_read_ends_the_flow_and_releases_the_room() {
     until_room_released(&bob).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_after_the_flow_ended_is_left_alone() {
     let (server, bob) = asked_to_verify().await;
     bob.security
@@ -918,7 +918,7 @@ async fn a_gap_after_the_flow_ended_is_left_alone() {
     assert_eq!(server.requests.count("/messages"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_whose_room_key_comes_later_is_opened_then() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -969,7 +969,7 @@ async fn a_request_whose_room_key_comes_later_is_opened_then() {
     assert!(opened.is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_seen_twice_is_taken_in_once() {
     let (server, bob) = asked_to_verify().await;
     let keys_queried = server.requests.count("/keys/query");
@@ -1075,7 +1075,7 @@ fn has(warnings: &[IdentityWarningData], kind: IdentityWarningKindData) -> bool 
     warnings.len() == 1 && warnings[0].kind == kind && warnings[0].user_id == BOB
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_opened_room_lists_a_change_that_happened_before_and_pinning_clears_it() {
     let contacts = Contacts::new().await;
     contacts.bob_resets().await;
@@ -1092,7 +1092,7 @@ async fn an_opened_room_lists_a_change_that_happened_before_and_pinning_clears_i
     assert!(contacts.warnings().await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_change_while_the_room_is_shown_is_published() {
     let contacts = Contacts::new().await;
     contacts.shown().await;
@@ -1105,7 +1105,7 @@ async fn a_change_while_the_room_is_shown_is_published() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_verified_contact_resetting_warns_until_the_verification_is_withdrawn() {
     let contacts = Contacts::new().await;
     contacts
@@ -1123,7 +1123,7 @@ async fn a_verified_contact_resetting_warns_until_the_verification_is_withdrawn(
     contacts.until_warnings(<[_]>::is_empty).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn verifying_the_changed_identity_again_clears_the_warning() {
     let contacts = Contacts::new().await;
     contacts.bob_resets().await;
@@ -1138,7 +1138,7 @@ async fn verifying_the_changed_identity_again_clears_the_warning() {
     contacts.until_warnings(<[_]>::is_empty).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_who_left_is_not_warned_about_until_they_rejoin() {
     let contacts = Contacts::new().await;
     contacts.bob_resets().await;
@@ -1155,7 +1155,7 @@ async fn a_member_who_left_is_not_warned_about_until_they_rejoin() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_a_shown_room_is_followed() {
     let contacts = Contacts::new().await;
     contacts.bob_resets().await;
@@ -1174,7 +1174,7 @@ async fn only_a_shown_room_is_followed() {
     assert!(!contacts.warnings().await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_second_view_of_a_shown_room_leaves_its_list_alone() {
     let contacts = Contacts::new().await;
     contacts.bob_resets().await;
@@ -1190,7 +1190,7 @@ async fn a_second_view_of_a_shown_room_leaves_its_list_alone() {
     drop(contacts.server);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn showing_a_room_again_drops_the_list_of_the_last_visit() {
     let contacts = Contacts::new().await;
     contacts.bob_resets().await;
@@ -1383,7 +1383,7 @@ fn uploaded_session(server: &TestServer, session_id: &str) -> Value {
     body["rooms"][room().as_str()]["sessions"][session_id].clone()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_from_before_the_known_part_of_a_session_gets_the_backed_up_copy() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1395,7 +1395,7 @@ async fn a_message_from_before_the_known_part_of_a_session_gets_the_backed_up_co
     assert_eq!(copy.first_known_index().await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_earliest_message_of_a_batch_decides_about_its_key() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1420,7 +1420,7 @@ async fn the_earliest_message_of_a_batch_decides_about_its_key() {
     assert_eq!(copy.first_known_index().await, 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_batch_refused_after_another_process_took_over_is_saved_without_asking_again() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1477,7 +1477,7 @@ fn uploaded_to_version(server: &TestServer, version: &str, session_id: &str) -> 
 }
 
 /// The answer of the replaced backup says nothing of what the new one holds.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_that_arrives_from_a_backup_replaced_meanwhile_is_uploaded_to_the_new_one() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1502,7 +1502,7 @@ async fn a_key_that_arrives_from_a_backup_replaced_meanwhile_is_uploaded_to_the_
     assert!(uploaded_to_version(&server, "2", &copy.session_id));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_keys_of_a_big_room_are_told_of_batch_by_batch() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1530,7 +1530,7 @@ async fn the_keys_of_a_big_room_are_told_of_batch_by_batch() {
 /// The answer is far more than what waits between reading, parsing and
 /// importing, so the reading would stop for good if nothing let go of the
 /// batches once the import gives up.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_store_error_partway_through_a_big_room_keeps_the_batches_before_it() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1581,7 +1581,7 @@ async fn a_store_error_partway_through_a_big_room_keeps_the_batches_before_it() 
     assert_eq!(server.requests.count(ROOM_KEYS) - asked_before, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_that_failed_to_download_is_asked_for_when_the_connection_is_back() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1608,7 +1608,7 @@ async fn a_key_that_failed_to_download_is_asked_for_when_the_connection_is_back(
     assert_eq!(copy.first_known_index().await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_within_the_known_part_of_a_session_costs_no_request() {
     let server = TestServer::start().await;
     let copy = LaterCopy::new(&server).await;
@@ -1659,7 +1659,7 @@ async fn finding_the_backup_replaced(
     assert!(uploaded.is_err(), "{uploaded:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_key_of_a_replaced_backup_does_not_stop_the_device_from_asking() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -1703,7 +1703,7 @@ async fn the_key_of_a_replaced_backup_does_not_stop_the_device_from_asking() {
     assert!(keys.is_ok_and(|keys| keys.backup_version.as_deref() == Some("2")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_stored_key_that_opens_the_new_version_needs_nobody_to_answer() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -1720,7 +1720,7 @@ async fn a_stored_key_that_opens_the_new_version_needs_nobody_to_answer() {
 
 /// The queue asks through the same requests, so that this goes for its
 /// queries as well.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_query_of_own_keys_gets_the_status_looked_at() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "FIRST").await;
@@ -1764,7 +1764,7 @@ fn no_such_state() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unreadable_encryption_state_sends_nothing() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "FIRST").await;
@@ -1779,7 +1779,7 @@ async fn unreadable_encryption_state_sends_nothing() {
     assert_eq!(server.requests.count(SENT_MESSAGE), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_known_encrypted_room_stays_encrypted_when_the_server_forgets() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "FIRST").await;
@@ -1798,7 +1798,7 @@ async fn a_known_encrypted_room_stays_encrypted_when_the_server_forgets() {
     assert_eq!(server.requests.count(SENT_MESSAGE), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_encryption_gets_its_message_as_it_is() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "FIRST").await;
@@ -1818,7 +1818,7 @@ async fn a_room_without_encryption_gets_its_message_as_it_is() {
     assert_eq!(server.requests.count(SENT_MESSAGE), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn every_room_and_user_changed_before_the_reader_comes_by_reaches_it() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "FIRST").await;

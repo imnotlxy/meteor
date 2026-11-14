@@ -8,7 +8,14 @@ Run them with [nextest](https://nexte.st) from the repository root:
 cargo nextest run --workspace
 ```
 
-Never use plain `cargo test`: `hub` and `meteor-matrix` keep process-wide state, so tests are only isolated when each runs in its own process, as nextest runs them. Nextest skips doctests; run those with `cargo test --workspace --doc`.
+Never use plain `cargo test`: nextest kills a test that runs past 30s and keeps tests that share a resource apart (`.config/nextest.toml`). Nextest skips doctests; run those with `cargo test --workspace --doc`.
+
+Tests still pass when they run together in one process. What a test sets that code reads from process state (pauses, clocks, stand-ins, counters, the hub's Dart port) lives in a scope of the test's runtime, which production builds compile to plain statics or nothing:
+
+- Async tests in `hub` and `meteor-matrix` are `#[tokio::test(crate = "crate::testing::scoped")]` (`meteor_net::testing::scoped` in hub). The runtime enters its own scope on every thread it runs; a plain `#[test]` thread gets one of its own.
+- State for tests is a `Default` type taken with `scope::part::<T>()` in place of a static.
+- A thread the code starts for itself enters the scope of the thread that started it (`scope::current()` there, `scope::enter` on the new one): the writer of a store (feature `test-scope` of `meteor-store`), the hub thread, which tests each have one of, and the thread of a push.
+- Child processes start with `meteor_net::testing::spawn`, which takes their standard streams as `Streams`, not from the `Command`. A plain `Command::spawn` lets the child hold, until it execs, every descriptor of the process, including the file lock of an account another test just closed.
 
 Failures are never retried. Results by test name are in `target/nextest/default/junit.xml`. To chase a flaky test, `just stress` repeats the tests matching a [filter](https://nexte.st/docs/filtersets/) under full CPU load (needs cargo-nextest 0.9.103 or newer):
 

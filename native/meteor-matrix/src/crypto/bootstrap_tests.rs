@@ -13,7 +13,7 @@ async fn bootstrapped(device: &TestDevice, auth: Option<AuthData>) -> Result<(),
         .await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_without_an_identity_gets_one_and_its_device_is_signed() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -47,7 +47,7 @@ async fn an_account_without_an_identity_gets_one_and_its_device_is_signed() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_existing_identity_is_left_alone() {
     let server = TestServer::start().await;
     let first = TestDevice::new(&server, ALICE, "FIRST").await;
@@ -66,7 +66,7 @@ async fn an_existing_identity_is_left_alone() {
     assert_eq!(server.requests.count("/keys/device_signing/upload"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_asking_for_auth_is_told_apart_and_the_keys_survive_for_the_retry() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -113,7 +113,7 @@ async fn with_keys_up(server: &TestServer, device: &str) -> TestDevice {
     device
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_signature_upload_is_finished_by_the_next_try() {
     let server = TestServer::start().await;
     let alice = with_keys_up(&server, "ALICE").await;
@@ -141,7 +141,7 @@ async fn a_refused_signature_upload_is_finished_by_the_next_try() {
     assert_eq!(server.requests.count(SIGNING_KEYS), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn failures_in_a_successful_answer_count_as_not_signed() {
     let server = TestServer::start().await;
     let alice = with_keys_up(&server, "ALICE").await;
@@ -166,7 +166,7 @@ async fn failures_in_a_successful_answer_count_as_not_signed() {
     assert!(server.state().is_cross_signed(ALICE, "ALICE"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_signed_device_has_nothing_left_to_finish() {
     let server = TestServer::start().await;
     let alice = with_keys_up(&server, "ALICE").await;
@@ -193,7 +193,7 @@ async fn a_signed_device_has_nothing_left_to_finish() {
 
 /// This device has no private keys of the identity on the server. Signing it
 /// is for verification to do.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_of_another_device_is_neither_replaced_nor_signed_with() {
     let server = TestServer::start().await;
     let first = with_keys_up(&server, "FIRST").await;
@@ -219,7 +219,7 @@ async fn an_identity_of_another_device_is_neither_replaced_nor_signed_with() {
 
 /// Both made an identity and the other device got there first. The machine
 /// drops the private keys of the one that lost once it sees the winner.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_that_lost_the_race_stays_off_the_server() {
     let server = TestServer::start().await;
     let loser = with_keys_up(&server, "LOSER").await;
@@ -248,7 +248,7 @@ async fn an_identity_that_lost_the_race_stays_off_the_server() {
 /// With a self-signing key it can't accept, the machine keeps its own private
 /// keys, so nothing but comparing the master keys stops it from signing for an
 /// identity it isn't part of.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn private_keys_that_do_not_match_the_server_sign_nothing() {
     let server = TestServer::start().await;
     let loser = with_keys_up(&server, "LOSER").await;

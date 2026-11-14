@@ -114,7 +114,7 @@ fn find<'a>(members: &'a [RoomMemberData], user_id: &str) -> &'a RoomMemberData 
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_member_list_carries_each_members_actions() {
     let (app, account) = moderation_room("member_actions", 75).await;
     let Ok(data) = room_members(&account, ROOM).await else {
@@ -141,7 +141,7 @@ async fn the_member_list_carries_each_members_actions() {
     drop(app);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_notification_level_decides_who_may_mention_the_room() {
     let can_notify_room = |data: HubResult<RoomMembersData>| match data {
         Ok(data) => data.can_notify_room,
@@ -160,7 +160,7 @@ async fn the_room_notification_level_decides_who_may_mention_the_room() {
     assert!(!can_notify_room(room_members(&account, ROOM).await));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_list_puts_the_user_first_then_goes_by_role_membership_and_name() {
     let (_app, account) = moderation_room("member_order", 0).await;
     let Ok(data) = room_members(&account, ROOM).await else {
@@ -170,7 +170,7 @@ async fn the_list_puts_the_user_first_then_goes_by_role_membership_and_name() {
     assert_eq!(order, [ALICE, ADMIN, MODERATOR, MEMBER, SPAMMER]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_without_a_name_goes_by_the_localpart() {
     let (_app, account) = moderation_room("member_localpart", 0).await;
     let Ok(data) = room_members(&account, ROOM).await else {
@@ -179,7 +179,7 @@ async fn a_member_without_a_name_goes_by_the_localpart() {
     assert_eq!(find(&data.members, MEMBER).display_name, "member");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_members_of_a_room_not_joined_are_refused() {
     let app = App::start("members_not_joined").await;
     let account = app.login("alice").await;
@@ -189,7 +189,7 @@ async fn the_members_of_a_room_not_joined_are_refused() {
     assert_eq!(error.code, ErrorCode::Forbidden);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn moderation_sends_the_trimmed_reason() {
     let (app, account) = moderation_room("trimmed_reason", 100).await;
     let kicked = kick_room_member(&account, ROOM, MEMBER, Some("  off topic ".to_owned())).await;
@@ -208,7 +208,7 @@ async fn moderation_sends_the_trimmed_reason() {
     assert_eq!(body_of(&app, "/unban"), json!({ "user_id": SPAMMER }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_kick_shows_at_once_through_the_reloaded_members() {
     let (app, account) = moderation_room("kick_reloads", 100).await;
     assert!(room_members(&account, ROOM).await.is_ok());
@@ -228,7 +228,7 @@ async fn a_kick_shows_at_once_through_the_reloaded_members() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn actions_beyond_the_power_level_are_refused_before_any_request() {
     let (app, account) = moderation_room("refused_before", 25).await;
     let kick = refused(kick_room_member(&account, ROOM, MODERATOR, None).await);
@@ -241,7 +241,7 @@ async fn actions_beyond_the_power_level_are_refused_before_any_request() {
     assert_eq!(writes(&app), Vec::<String>::new());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn moderation_finds_out_who_is_in_the_room_first() {
     let app = App::start("moderation_fresh_members").await;
     let account = app.login("alice").await;
@@ -260,7 +260,7 @@ async fn moderation_finds_out_who_is_in_the_room_first() {
     assert!(unbanned.is_ok(), "{unbanned:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refusal_by_the_server_is_forbidden_too() {
     let (app, account) = moderation_room("server_refusal", 100).await;
     let forbidden = Route::with_status(
@@ -272,7 +272,7 @@ async fn a_refusal_by_the_server_is_forbidden_too() {
     assert_eq!(error.code, ErrorCode::Forbidden);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_level_change_rewrites_only_the_target_of_what_the_server_holds() {
     let (app, account) = moderation_room("level_rewrites", 100).await;
     let mut newest = levels(100);
@@ -284,7 +284,7 @@ async fn a_level_change_rewrites_only_the_target_of_what_the_server_holds() {
     assert_eq!(body_of(&app, LEVELS), newest);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_default_level_takes_the_user_off_the_list() {
     let (app, account) = moderation_room("level_default", 100).await;
     server_levels(&app, levels(100));
@@ -293,7 +293,7 @@ async fn the_default_level_takes_the_user_off_the_list() {
     assert_eq!(body_of(&app, LEVELS)["users"].get(MODERATOR), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_level_change_shows_when_it_returns() {
     let (app, account) = moderation_room("level_shows", 100).await;
     server_levels(&app, levels(100));
@@ -305,7 +305,7 @@ async fn a_level_change_shows_when_it_returns() {
     assert_eq!(find(&data.members, MEMBER).power_level, Some(50));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_server_power_levels_decide_what_is_allowed() {
     let (app, account) = moderation_room("server_decides", 100).await;
     server_levels(&app, levels(10));
@@ -314,7 +314,7 @@ async fn the_server_power_levels_decide_what_is_allowed() {
     assert_eq!(writes(&app), Vec::<String>::new());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_power_levels_writes_the_defaults_out() {
     let app = App::start("levels_written_out").await;
     let account = app.login("alice").await;
@@ -337,7 +337,7 @@ async fn a_room_without_power_levels_writes_the_defaults_out() {
     assert_eq!(written["users"][MEMBER], json!(50));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_level_of_a_banned_member_may_be_changed() {
     let (app, account) = moderation_room("banned_level", 100).await;
     server_levels(&app, levels(100));
@@ -345,7 +345,7 @@ async fn the_level_of_a_banned_member_may_be_changed() {
     assert!(changed.is_ok(), "{changed:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_level_may_be_lowered_but_not_raised() {
     let (app, account) = moderation_room("own_level", 75).await;
     server_levels(&app, levels(75));
@@ -357,14 +357,14 @@ async fn the_own_level_may_be_lowered_but_not_raised() {
     assert_eq!(raised.code, ErrorCode::Forbidden);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn out_of_range_levels_are_invalid() {
     let (_app, account) = moderation_room("level_range", 100).await;
     let error = refused(set_room_member_power_level(&account, ROOM, MEMBER, i64::MAX).await);
     assert_eq!(error.code, ErrorCode::Invalid);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn changes_of_one_room_take_turns_on_the_server_copy() {
     let (app, account) = moderation_room("level_turns", 100).await;
     let held = app.server.requests.hold("PUT");
@@ -412,7 +412,7 @@ async fn settings_with(test: &str, content: Value) -> meteor_dto::RoomPowerLevel
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn state_events_without_their_own_entry_follow_the_state_default() {
     let settings = settings_with(
         "threshold_state_default",
@@ -430,7 +430,7 @@ async fn state_events_without_their_own_entry_follow_the_state_default() {
     assert!(settings.can_change);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn message_overrides_decide_the_level_for_sending_messages() {
     let settings = settings_with(
         "threshold_messages",
@@ -444,7 +444,7 @@ async fn message_overrides_decide_the_level_for_sending_messages() {
     assert_eq!(level_of(&settings, Action::SendMessages), (80, false));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn creators_of_v12_rooms_may_change_every_threshold() {
     let app = App::start("threshold_creator").await;
     let account = app.login("alice").await;
@@ -470,7 +470,7 @@ async fn creators_of_v12_rooms_may_change_every_threshold() {
     assert_eq!(level_of(&settings, Action::Ban), (150, true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_threshold_change_rewrites_only_its_own_entry() {
     let (app, account) = moderation_room("threshold_rewrites", 100).await;
     server_levels(&app, levels(100));
@@ -481,7 +481,7 @@ async fn a_threshold_change_rewrites_only_its_own_entry() {
     assert_eq!(body_of(&app, LEVELS), expected);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_notification_threshold_sits_under_notifications() {
     let (app, account) = moderation_room("threshold_notifications", 100).await;
     server_levels(&app, levels(100));
@@ -490,7 +490,7 @@ async fn the_room_notification_threshold_sits_under_notifications() {
     assert_eq!(body_of(&app, LEVELS)["notifications"]["room"], json!(60));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sending_messages_also_moves_existing_message_overrides() {
     let (app, account) = moderation_room("threshold_overrides", 100).await;
     let mut content = levels(100);
@@ -504,7 +504,7 @@ async fn sending_messages_also_moves_existing_message_overrides() {
     assert_eq!(written["events"].get("m.room.message"), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_state_default_change_keeps_the_listed_state_events_where_they_were() {
     let (app, account) = moderation_room("threshold_state_keeps", 100).await;
     server_levels(&app, levels(100));
@@ -517,7 +517,7 @@ async fn the_state_default_change_keeps_the_listed_state_events_where_they_were(
     assert_eq!(written["events"]["m.room.name"], json!(50));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn thresholds_beyond_the_own_level_are_refused_before_any_request() {
     let (app, account) = moderation_room("threshold_refused", 60).await;
     server_levels(&app, levels(60));
@@ -533,7 +533,7 @@ async fn thresholds_beyond_the_own_level_are_refused_before_any_request() {
     assert_eq!(writes(&app), Vec::<String>::new());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn stored_members_resolve_without_requests_and_only_missing_ones_are_fetched() {
     let (app, account) = moderation_room("profiles_missing", 0).await;
     let stranger = "@stranger:localhost";
@@ -574,7 +574,7 @@ async fn stored_members_resolve_without_requests_and_only_missing_ones_are_fetch
     assert_eq!(fetched.count(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_fetch_is_reported_for_a_later_retry() {
     let (app, account) = moderation_room("profiles_failed", 0).await;
     let stranger = "@stranger:localhost";
@@ -591,7 +591,7 @@ async fn a_failed_fetch_is_reported_for_a_later_retry() {
     assert_eq!(found.failed_user_ids, [stranger]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_change_of_members_waits_for_what_is_being_prepared() {
     let app = App::start("a_change_of_members_waits_for_what_is_being_prepared").await;
     let account = app.login("alice").await;
@@ -760,7 +760,7 @@ fn creators_of_v12_rooms_outrank_everyone_and_keep_their_level() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_holds_a_removal_back_but_a_failing_server_is_not_asked_twice() {
     let (app, account) = moderation_room("removal-under-trouble", 100).await;
     let limited = json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 1 });
@@ -805,7 +805,7 @@ async fn senders_named(account: &Arc<Account>, search: &str) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_senders_offered_are_the_people_of_the_rooms_whoever_spoke_last_first() {
     let (app, account) = moderation_room("senders_offered", 0).await;
     let said = json!({
@@ -827,7 +827,7 @@ async fn the_senders_offered_are_the_people_of_the_rooms_whoever_spoke_last_firs
     assert!(senders_named(&account, "nobody").await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sender_without_a_membership_comes_with_the_room_to_look_them_up_in() {
     let (app, account) = moderation_room("senders_unloaded", 0).await;
     let said = json!({
@@ -865,7 +865,7 @@ async fn a_sender_without_a_membership_comes_with_the_room_to_look_them_up_in() 
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_user_is_a_sender_offered_without_any_room() {
     let app = App::start("senders_alone").await;
     let account = app.login("alice").await;

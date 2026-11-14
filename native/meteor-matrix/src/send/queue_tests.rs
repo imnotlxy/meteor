@@ -154,7 +154,7 @@ impl Fixture {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_acts_on_a_queued_message_waits_and_then_gets_its_event() {
     let fixture = Fixture::new("queue-dependent").await;
     let parent = fixture.message("hi").await;
@@ -186,7 +186,7 @@ async fn what_acts_on_a_queued_message_waits_and_then_gets_its_event() {
     assert_eq!(request.content["m.relates_to"]["event_id"], "$parent");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_of_a_queued_message_keeps_its_content_free_of_relations() {
     let fixture = Fixture::new("queue-dependent-redaction").await;
     let parent = fixture.message("hi").await;
@@ -205,7 +205,7 @@ async fn a_redaction_of_a_queued_message_keeps_its_content_free_of_relations() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn discarding_a_message_takes_along_what_acts_on_it() {
     let fixture = Fixture::new("queue-discard-children").await;
     let parent = fixture.message("hi").await;
@@ -218,7 +218,7 @@ async fn discarding_a_message_takes_along_what_acts_on_it() {
     assert!(fixture.row(&reaction).await.is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_on_its_way_when_discarded_is_redacted_once_it_arrives() {
     let fixture = Fixture::new("queue-discard-in-flight").await;
     let parent = fixture.message("hi").await;
@@ -242,7 +242,7 @@ async fn a_message_on_its_way_when_discarded_is_redacted_once_it_arrives() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_on_its_way_when_discarded_leaves_nothing_if_it_fails() {
     let fixture = Fixture::new("queue-discard-failed").await;
     let parent = fixture.message("hi").await;
@@ -255,7 +255,7 @@ async fn a_message_on_its_way_when_discarded_leaves_nothing_if_it_fails() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sent_message_taken_back_gets_redacted() {
     let fixture = Fixture::new("queue-discard-sent").await;
     let parent = fixture.message("hi").await;
@@ -273,7 +273,7 @@ async fn a_sent_message_taken_back_gets_redacted() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn retrying_puts_a_failed_message_back_at_its_place() {
     let fixture = Fixture::new("queue-retry").await;
     let first = fixture.message("first").await;
@@ -291,7 +291,7 @@ async fn retrying_puts_a_failed_message_back_at_its_place() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn retrying_or_discarding_what_is_gone_says_so() {
     let fixture = Fixture::new("queue-gone").await;
     let txn_id: OwnedTransactionId = "gone".into();
@@ -300,7 +300,7 @@ async fn retrying_or_discarding_what_is_gone_says_so() {
     assert!(!must(fixture.queue.discard(&txn_id).await));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_echoes_show_what_is_queued_and_not_what_was_taken_back() {
     let fixture = Fixture::new("queue-echoes").await;
     let shown = fixture.message("shown").await;
@@ -314,7 +314,7 @@ async fn the_echoes_show_what_is_queued_and_not_what_was_taken_back() {
     assert_eq!(echoes[0].content, json!({ "body": "shown" }) as Value);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_the_user_waits_for_ends_with_the_outcome_of_its_row() {
     let fixture = Fixture::new("queue-outcome").await;
     let mut updates = fixture.queue.subscribe();
@@ -327,7 +327,7 @@ async fn what_the_user_waits_for_ends_with_the_outcome_of_its_row() {
     assert_eq!(outcome, SendOutcome::Sent(owned_event_id!("$sent")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_paused_room_shows_until_its_last_row_goes_on() {
     let fixture = Fixture::new("queue-paused").await;
     fixture.message("hi").await;
@@ -347,7 +347,7 @@ async fn a_paused_room_shows_until_its_last_row_goes_on() {
     assert!(!fixture.queue.is_paused(room()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_waits_for_the_server_starts_again_only_after_a_wake() {
     let fixture = Fixture::new("queue-waiting").await;
     let txn_id = fixture.message("hi").await;
@@ -360,7 +360,7 @@ async fn what_waits_for_the_server_starts_again_only_after_a_wake() {
     assert_eq!(fixture.claimed(Lane::Messages).await.txn_id, txn_id);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_row_isnt_woken_by_its_own_enqueue() {
     let fixture = Fixture::new("queue-waiting-own-enqueue").await;
 
@@ -369,7 +369,7 @@ async fn a_row_isnt_woken_by_its_own_enqueue() {
     assert!(fixture.queue.is_paused(room()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_row_isnt_woken_by_its_own_retry() {
     let fixture = Fixture::new("queue-waiting-own-retry").await;
     let txn_id = fixture.message("hi").await;
@@ -383,7 +383,7 @@ async fn a_row_isnt_woken_by_its_own_retry() {
     assert!(fixture.queue.is_paused(room()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_row_wakes_what_waited_before() {
     let fixture = Fixture::new("queue-waiting-new-row").await;
     fixture.message("hi").await;
@@ -395,7 +395,7 @@ async fn a_new_row_wakes_what_waited_before() {
     assert!(!fixture.queue.is_paused(room()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_retry_wakes_what_waited_before() {
     let fixture = Fixture::new("queue-waiting-retry").await;
     let txn_id = fixture.message("hi").await;
@@ -416,7 +416,7 @@ async fn a_retry_wakes_what_waited_before() {
     assert!(!fixture.queue.is_paused(room()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_removal_that_didnt_start_is_just_called_off() {
     let fixture = Fixture::new("queue-removal-called-off").await;
     let removal = fixture.removal().await;
@@ -427,7 +427,7 @@ async fn a_removal_that_didnt_start_is_just_called_off() {
     assert!(fixture.claim(Lane::Aggregations).await.is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_removal_waiting_for_the_server_is_just_called_off() {
     let fixture = Fixture::new("queue-removal-waiting-called-off").await;
     let removal = fixture.removal().await;
@@ -441,7 +441,7 @@ async fn a_removal_waiting_for_the_server_is_just_called_off() {
     assert!(fixture.claim(Lane::Aggregations).await.is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_removal_on_its_way_gets_its_reaction_put_back_after_it() {
     let fixture = Fixture::new("queue-removal-on-its-way").await;
     let removal = fixture.removal().await;
@@ -456,7 +456,7 @@ async fn a_removal_on_its_way_gets_its_reaction_put_back_after_it() {
     assert_eq!(reaction.kind, SendKind::Reaction);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_row_taken_back_while_waiting_leaves_nothing_waiting() {
     let fixture = Fixture::new("queue-waiting-discard").await;
     let txn_id = fixture.message("hi").await;
@@ -469,7 +469,7 @@ async fn a_row_taken_back_while_waiting_leaves_nothing_waiting() {
     assert_eq!(*fixture.queue.subscribe_to_waiting_rows().borrow(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn taking_back_a_sent_row_keeps_the_row_if_its_redaction_cant_be_written() {
     let fixture = Fixture::new("queue-discard-atomic").await;
     let mut updates = fixture.queue.subscribe();
@@ -494,7 +494,7 @@ async fn taking_back_a_sent_row_keeps_the_row_if_its_redaction_cant_be_written()
 /// refresh writes the row anew and then looks for the rooms that replaced it,
 /// where it finds one it can't read. The message is queued all the same, and
 /// the row is left as it was rather than half done.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_row_that_fails_to_refresh_stays_as_it_was_and_the_message_still_queues() {
     let fixture = Fixture::new("send-queue-row-fails").await;
     let mut row = new_room(room().to_owned());

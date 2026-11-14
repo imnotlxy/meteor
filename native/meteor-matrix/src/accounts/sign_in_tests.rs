@@ -30,7 +30,7 @@ fn accounts_on_disk(app: &App) -> usize {
     layout::account_dirs(&app.dir).len()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_login_stores_the_account_and_brings_it_to_the_front() {
     let app = App::start("login-stores").await;
     let account = app.login("alice").await;
@@ -47,7 +47,7 @@ async fn a_login_stores_the_account_and_brings_it_to_the_front() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_turned_down_password_leaves_nothing_behind() {
     let app = App::start("wrong-password").await;
     let mut login = app.password_login("alice");
@@ -57,7 +57,7 @@ async fn a_turned_down_password_leaves_nothing_behind() {
     assert_eq!(accounts_on_disk(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_login_reaching_another_user_than_asked_for_is_undone_on_the_server() {
     let app = App::start("wrong-account").await;
     let mut login = app.password_login("alice");
@@ -89,7 +89,7 @@ async fn in_line_for_moves(installing: Pin<&mut impl Future<Output = HubResult<(
     assert!(futures_util::poll!(installing).is_pending());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_browser_login_finding_a_switch_finished_ahead_of_it_stays_out() {
     let app = App::start("browser-behind-switch").await;
     let account = app.login("alice").await;
@@ -110,7 +110,7 @@ async fn a_browser_login_finding_a_switch_finished_ahead_of_it_stays_out() {
     assert!(layout::account_dirs(&app.dir).contains(account.dir()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_browser_login_finding_a_logout_finished_ahead_of_it_stays_out() {
     let app = App::start("browser-behind-logout").await;
     app.login("alice").await;
@@ -133,7 +133,7 @@ async fn a_browser_login_finding_a_logout_finished_ahead_of_it_stays_out() {
     assert_eq!(accounts_on_disk(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_browser_login_with_nothing_ahead_of_it_is_taken_up() {
     let app = App::start("browser-in-time").await;
     app.login("alice").await;
@@ -150,7 +150,7 @@ async fn a_browser_login_with_nothing_ahead_of_it_is_taken_up() {
     assert_eq!(card.user_id.as_deref(), Some("@bob:localhost"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn logging_in_to_an_account_signed_in_here_is_refused_and_leaves_it_running() {
     let app = App::start("account-exists").await;
     let account = app.login("alice").await;
@@ -162,7 +162,7 @@ async fn logging_in_to_an_account_signed_in_here_is_refused_and_leaves_it_runnin
     assert_eq!(app.server.state().logouts, ["DEVICE2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_login_issued_before_another_one_went_in_front_is_turned_down() {
     let app = App::start("replaced-session").await;
     let issued = app.issued();
@@ -174,7 +174,7 @@ async fn a_login_issued_before_another_one_went_in_front_is_turned_down() {
     assert!(!app.server.requests.has("bob"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_tells_the_server_and_removes_the_account() {
     let app = App::start("logout").await;
     app.login("alice").await;
@@ -186,7 +186,7 @@ async fn a_logout_tells_the_server_and_removes_the_account() {
     assert!(app.manager.foreground().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_leaves_nothing_of_the_account_on_disk() {
     let app = App::start("logout-disk").await;
     let account = app.login("alice").await;
@@ -198,7 +198,7 @@ async fn a_logout_leaves_nothing_of_the_account_on_disk() {
     assert!(!folder.exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_during_the_opening_of_the_search_index_leaves_nothing_on_disk() {
     let app = App::start("logout-opening").await;
     let opening = pause::arm(OPENING_THE_INDEX);
@@ -217,7 +217,7 @@ async fn a_logout_during_the_opening_of_the_search_index_leaves_nothing_on_disk(
     assert!(!folder.exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refresh_answered_after_a_logout_leaves_nothing_on_disk() {
     let (app, access_token) = app_with_a_refresh_token("logout-refresh").await;
     let held = HeldAnswers::default();
@@ -243,7 +243,7 @@ async fn a_refresh_answered_after_a_logout_leaves_nothing_on_disk() {
     assert!(!folder.exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_waits_for_the_chat_backgrounds_being_created() {
     let app = App::start("logout-backgrounds").await;
     let account = app.login("alice").await;
@@ -267,7 +267,7 @@ async fn a_logout_waits_for_the_chat_backgrounds_being_created() {
     assert!(!folder.exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_the_server_never_hears_of_still_signs_out_here() {
     let app = App::start("logout-offline").await;
     app.login("alice").await;
@@ -349,7 +349,7 @@ fn session_requests(app: &App) -> Vec<&'static str> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_on_an_expired_token_refreshes_and_removes_the_device() {
     let (app, access_token) = app_with_a_refresh_token("logout-expired").await;
     let fresh_token = format!("{access_token}-fresh");
@@ -373,7 +373,7 @@ async fn a_logout_on_an_expired_token_refreshes_and_removes_the_device() {
 
 /// A notification being handled can hold the refresh lock when the logout
 /// needs it: the account has to be there still once its turn comes.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_takes_its_turn_at_the_refresh_lock_of_another_process() {
     let (app, access_token) = app_with_a_refresh_token("logout-refresh-turn").await;
     let store = app.foreground().dir().store();
@@ -388,7 +388,7 @@ async fn a_logout_takes_its_turn_at_the_refresh_lock_of_another_process() {
     assert_eq!(accounts_on_disk(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_whose_refresh_is_refused_still_signs_out_here() {
     let (app, _) = app_with_a_refresh_token("logout-refresh-refused").await;
     let refused = Route::with_status(
@@ -405,7 +405,7 @@ async fn a_logout_whose_refresh_is_refused_still_signs_out_here() {
     assert_eq!(app.heard.named("logged_out").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_on_a_lost_connection_signs_out_here_at_once() {
     let app = App::start("logout-unreachable").await;
     app.login("alice").await;
@@ -422,7 +422,7 @@ async fn a_logout_on_a_lost_connection_signs_out_here_at_once() {
     assert_eq!(app.heard.named("logged_out").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_logout_waits_out_a_rate_limit_to_reach_the_server() {
     let app = App::start("logout-rate-limited").await;
     app.login("alice").await;
@@ -440,7 +440,7 @@ async fn a_logout_waits_out_a_rate_limit_to_reach_the_server() {
 
 /// Queued work and everything else that could reach the server has to be
 /// over when it hears of the logout, with the account still there to refresh.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_server_hears_nothing_but_the_logout_once_the_account_is_leaving() {
     let app = Arc::new(App::start("logout-alone").await);
     let account = app.login("alice").await;
@@ -491,7 +491,7 @@ async fn the_server_hears_nothing_but_the_logout_once_the_account_is_leaving() {
 
 /// The answer to the refresh comes in after the logout looked for the token
 /// to revoke: the one to end is the one it stored.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_oauth_logout_revokes_the_token_of_a_refresh_under_way() {
     let (app, access_token) = app_with_tokens("logout-oauth-refresh", |stored| {
         stored.session = StoredAuthSession::OAuth {
@@ -556,7 +556,7 @@ async fn an_oauth_logout_revokes_the_token_of_a_refresh_under_way() {
     assert_eq!(accounts_on_disk(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_repeated_logout_leaves_the_next_login_alone() {
     let app = App::start("logout-twice").await;
     app.login("alice").await;
@@ -570,7 +570,7 @@ async fn a_repeated_logout_leaves_the_next_login_alone() {
     assert_eq!(accounts_on_disk(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sign_out_goes_on_with_the_account_that_is_left() {
     let app = App::start("sign-out-continues").await;
     let alice = app.login("alice").await;
@@ -594,7 +594,7 @@ fn contains_file(dir: &Path, name: &str) -> bool {
         .any(|entry| entry.file_name() == name || contains_file(&entry.path(), name))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn signing_in_again_keeps_the_stores_of_the_account_it_replaces() {
     let app = App::start("sign-in-again").await;
     let old_dir = app.login("alice").await.dir().clone();
@@ -616,7 +616,7 @@ async fn signing_in_again_keeps_the_stores_of_the_account_it_replaces() {
     assert!(contains_file(account.dir().path(), "keep-me"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn signing_in_again_takes_over_from_an_account_still_waiting_for_its_store() {
     let app = App::start_under("sign-in-over-waiting", SyncPolicy::AllOnline).await;
     let old_dir = app.login("alice").await.dir().clone();
@@ -670,7 +670,7 @@ fn signing_in_again_as_alice(app: &App) -> PasswordLogin {
     login
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn signing_in_again_to_an_account_removed_meanwhile_does_not_bring_it_back() {
     let (app, waiting) = app_with_alice_waiting_for_sign_in("sign-in-again-removed").await;
     let bob = app.foreground();
@@ -694,7 +694,7 @@ async fn signing_in_again_to_an_account_removed_meanwhile_does_not_bring_it_back
     assert_eq!(app.server.state().logouts, ["DEVICE3"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn removing_an_account_whose_start_is_opening_its_state_store_leaves_nothing_of_it() {
     let app = App::start("remove-while-opening").await;
     let alice = app.login("alice").await.dir().clone();
@@ -718,7 +718,7 @@ async fn removing_an_account_whose_start_is_opening_its_state_store_leaves_nothi
     assert_eq!(layout::account_dirs(&app.dir), [bob.dir().clone()]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn signing_in_again_brings_back_the_account_that_waits_for_it() {
     let (app, waiting) = app_with_alice_waiting_for_sign_in("sign-in-again-waiting").await;
 
@@ -759,7 +759,7 @@ impl AccountRuntime for FailingRestore {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_login_that_cannot_start_leaves_nothing_and_ends_on_the_server() {
     let app = App::with_runtime(
         "failed-start",
@@ -780,7 +780,7 @@ async fn a_login_that_cannot_start_leaves_nothing_and_ends_on_the_server() {
     assert_eq!(app.server.state().logouts, ["DEVICE1"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_comes_back_after_a_restart() {
     let app = App::start("login-restored").await;
     let account = app.login("alice").await;

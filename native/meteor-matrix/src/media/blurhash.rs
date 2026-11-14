@@ -86,7 +86,7 @@ mod tests {
         assert_eq!(encode_image_blurhash(b"not an image"), None);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn hands_back_the_same_buffer_it_hashed() {
         let bytes = b"not an image".to_vec();
         let buffer = bytes.as_ptr();

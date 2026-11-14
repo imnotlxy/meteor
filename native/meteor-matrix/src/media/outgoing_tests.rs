@@ -63,7 +63,7 @@ fn expect(staged: Result<Recipe, HubError>) -> Recipe {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_is_copied_and_named_by_its_type() {
     let rig = Rig::start("stage-file").await;
     let picked = rig.path("picked");
@@ -91,7 +91,7 @@ async fn a_file_is_copied_and_named_by_its_type() {
     assert_eq!(std::fs::read(copy).ok().as_deref(), Some(&b"12345"[..]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_caption_is_the_body_and_the_file_name_moves_aside() {
     let rig = Rig::start("stage-caption").await;
     let picked = rig.path("picked");
@@ -105,7 +105,7 @@ async fn a_caption_is_the_body_and_the_file_name_moves_aside() {
     assert_eq!(recipe.message()["filename"], "report.pdf");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_the_place_in_the_room_adds_lands_in_the_message() {
     let rig = Rig::start("stage-frame").await;
     let picked = rig.path("picked");
@@ -126,7 +126,7 @@ async fn what_the_place_in_the_room_adds_lands_in_the_message() {
     assert_eq!(recipe.message()["m.mentions"], json!({}));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_file_stays_where_it_is_and_says_what_it_is() {
     let rig = Rig::start("stage-large").await;
     let picked = rig.path("picked");
@@ -147,7 +147,7 @@ async fn a_large_file_stays_where_it_is_and_says_what_it_is() {
 
 /// The app deletes a shared file's copy once it is queued, so however large
 /// it is, the outbox keeps its own.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_temporary_file_is_copied_into_the_outbox() {
     let rig = Rig::start("stage-temporary").await;
     let picked = rig.path("shared");
@@ -171,7 +171,7 @@ async fn a_large_temporary_file_is_copied_into_the_outbox() {
     assert_eq!(kept.ok().map(|kept| kept.len()), Some(LARGE_FILE_BYTES));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_that_differs_from_what_was_shown_is_refused() {
     let rig = Rig::start("stage-differs").await;
     let picked = rig.path("picked");
@@ -186,7 +186,7 @@ async fn a_file_that_differs_from_what_was_shown_is_refused() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_empty_file_is_refused() {
     let rig = Rig::start("stage-empty").await;
     let picked = rig.path("picked");
@@ -198,7 +198,7 @@ async fn an_empty_file_is_refused() {
     assert!(staged.is_err());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_over_the_upload_limit_is_refused_and_leaves_nothing() {
     let rig = Rig::start("stage-limit").await;
     rig.server.set_max_upload_size(4);
@@ -220,7 +220,7 @@ async fn a_file_over_the_upload_limit_is_refused_and_leaves_nothing() {
     assert_eq!(left, 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_server_is_asked_for_its_limit_where_it_keeps_it() {
     let rig = Rig::start("stage-limit-legacy").await;
     rig.server.speak_only_legacy_media();
@@ -238,7 +238,7 @@ async fn an_older_server_is_asked_for_its_limit_where_it_keeps_it() {
     assert_eq!(rig.server.count("/media/v3/config"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_keeps_its_limit_to_itself_gets_the_file() {
     let rig = Rig::start("stage-no-limit").await;
     let picked = rig.path("picked");
@@ -253,7 +253,7 @@ async fn a_server_that_keeps_its_limit_to_itself_gets_the_file() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_photo_over_the_upload_limit_goes_out_once_compressed_below_it() {
     let rig = Rig::start("stage-photo").await;
     rig.server.set_max_upload_size(500_000);
@@ -277,7 +277,7 @@ async fn a_photo_over_the_upload_limit_goes_out_once_compressed_below_it() {
     assert!(recipe.message()["info"]["xyz.amorgan.blurhash"].is_string());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_photo_still_over_the_upload_limit_once_compressed_is_not_queued() {
     let rig = Rig::start("stage-photo-large").await;
     rig.server.set_max_upload_size(1_000);
@@ -298,7 +298,7 @@ async fn a_photo_still_over_the_upload_limit_once_compressed_is_not_queued() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_spoiler_says_so_and_gives_no_preview_away() {
     let rig = Rig::start("stage-spoiler").await;
     let mut image = image_attachment();
@@ -325,7 +325,7 @@ async fn a_spoiler_says_so_and_gives_no_preview_away() {
     assert!(recipe.message().get("filename").is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_voice_message_says_so_and_outlives_its_recording() {
     let rig = Rig::start("stage-voice").await;
     let recording = rig.path("recording.ogg");
@@ -352,7 +352,7 @@ async fn a_voice_message_says_so_and_outlives_its_recording() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_video_without_a_usable_thumbnail_goes_without_one() {
     let rig = Rig::start("stage-video").await;
     let picked = rig.path("clip.mp4");
@@ -401,7 +401,7 @@ async fn refusal_of(rig: &Rig, photo: AttachmentBytes, send_original: bool) -> O
     staged.err().map(|error| error.code)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_photo_past_what_can_be_processed_waits_for_the_switch_to_the_original() {
     let rig = Rig::start("stage-past-processing").await;
     rig.server.set_max_upload_size(1 << 45);
@@ -411,7 +411,7 @@ async fn a_photo_past_what_can_be_processed_waits_for_the_switch_to_the_original
     assert_eq!(refused, Some(ErrorCode::MetadataNotRemovable));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_photo_past_what_can_be_processed_and_the_upload_limit_is_too_large_either_way() {
     let rig = Rig::start("stage-past-limit").await;
     rig.server.set_max_upload_size(1 << 20);
@@ -422,7 +422,7 @@ async fn a_photo_past_what_can_be_processed_and_the_upload_limit_is_too_large_ei
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_that_is_no_image_is_refused() {
     let rig = Rig::start("stage-no-image").await;
     let picked = rig.path("notes.jpg");

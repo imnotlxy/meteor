@@ -60,7 +60,7 @@ fn entry(reply: &str) -> ActionEntry {
     ActionEntry::new(room_id(), Some(reply.to_owned()), None)
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn before_the_import_presses_wait_for_the_app_that_does_it() {
     let gone = stopped_in_room("notify-inbox-import").await;
     gone.remove_state_database();
@@ -74,7 +74,7 @@ async fn before_the_import_presses_wait_for_the_app_that_does_it() {
     assert!(!gone.state_database().exists());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_account_open_elsewhere_gets_the_presses_when_it_next_runs() {
     let gone = stopped_in_room("notify-inbox-elsewhere").await;
     let lock = gone.account.lock();
@@ -96,7 +96,7 @@ async fn an_account_open_elsewhere_gets_the_presses_when_it_next_runs() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_owner_of_the_account_takes_in_what_another_process_saved() {
     let (app, account) = app_in_room("notify-inbox-owner", Vec::new()).await;
 
@@ -112,7 +112,7 @@ async fn the_owner_of_the_account_takes_in_what_another_process_saved() {
 
 /// What a crash leaves between handing a press on and removing it, seen from
 /// both sides of the message going out.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_press_taken_in_twice_is_sent_once() {
     let (app, account) = app_in_room("notify-inbox-once", Vec::new()).await;
     let Some(session) = account.session() else {
@@ -136,7 +136,7 @@ async fn a_press_taken_in_twice_is_sent_once() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_reply_the_server_can_not_be_reached_for_goes_out_later() {
     let gone = stopped_in_room("notify-inbox-offline").await;
     let cut_off = Route::hang_up();
@@ -156,7 +156,7 @@ async fn a_reply_the_server_can_not_be_reached_for_goes_out_later() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ending_a_press_leaves_the_reply_to_the_queue() {
     let gone = stopped_in_room("notify-inbox-cancel").await;
     let sending = gone.server.requests.hold("/send/");
@@ -182,7 +182,7 @@ async fn the_platform_ending_a_press_leaves_the_reply_to_the_queue() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_reply_to_a_room_of_the_past_is_not_sent_and_not_kept() {
     let gone = stopped_in_room("notify-inbox-refused").await;
     let scope = gone.scope();
@@ -199,7 +199,7 @@ fn pending_position(read: Option<meteor_store::PendingReadRow>) -> Option<OwnedE
     read.and_then(|read| read.event_id)
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_older_press_leaves_a_newer_read_as_it_is() {
     let (app, account) = app_in_room(
         "notify-inbox-read-order",
@@ -227,7 +227,7 @@ async fn an_older_press_leaves_a_newer_read_as_it_is() {
     assert_eq!(position, Some(owned_event_id!("$pushed")));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_reply_in_an_encrypted_room_goes_out_encrypted() {
     let app = App::start("notify-inbox-encrypted").await;
     let account = app.login("alice").await;

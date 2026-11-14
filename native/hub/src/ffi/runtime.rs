@@ -18,22 +18,44 @@ use futures_util::future::BoxFuture;
 use meteor_dto::{AccountId, ErrorCode, HubError};
 use meteor_net::RetryWatch;
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(feature = "headless")]
 use std::sync::{Arc, OnceLock};
-use std::sync::{LazyLock, Mutex};
 use tokio::runtime::{Builder, Handle};
 use tokio_util::sync::CancellationToken;
 
 const TAG_COMMAND_RESULT: i32 = 0;
 const TAG_EVENT: i32 = 1;
 
-static RUNTIME: Mutex<Option<Handle>> = Mutex::new(None);
-static DART_PORT: Mutex<Option<Isolate>> = Mutex::new(None);
-static PORT_GENERATION: AtomicU32 = AtomicU32::new(0);
-/// Takes the place of the Dart port in `meteor-headless`.
-#[cfg(feature = "headless")]
-static LISTENER: OnceLock<Arc<dyn super::headless::Listener>> = OnceLock::new();
+/// The hub thread, where the hub's answers and events go, and the commands
+/// that answer there: one in the process, and one per test in tests, so that
+/// tests in one process each have their own port and record of what was
+/// posted, and what they spawn on the hub thread finds them.
+#[derive(Default)]
+struct Shell {
+    runtime: Mutex<Option<Handle>>,
+    dart_port: Mutex<Option<Isolate>>,
+    port_generation: AtomicU32,
+    /// Takes the place of the Dart port in `meteor-headless`.
+    #[cfg(feature = "headless")]
+    listener: OnceLock<Arc<dyn super::headless::Listener>>,
+    running_commands: Mutex<HashMap<u64, Reachable>>,
+    /// Every event posted so far, for tests to see what Dart would be told.
+    #[cfg(test)]
+    posted_events: Mutex<Vec<(String, String, Option<String>)>>,
+}
+
+#[cfg(not(test))]
+fn shell() -> &'static Shell {
+    static SHELL: std::sync::LazyLock<Shell> = std::sync::LazyLock::new(Shell::default);
+    &SHELL
+}
+
+#[cfg(test)]
+fn shell() -> std::sync::Arc<Shell> {
+    meteor_net::testing::scope::part()
+}
 
 /// Payload of a successful command: an optional JSON document plus optional
 /// raw bytes (for media), handed to Dart without an extra copy.
@@ -84,7 +106,7 @@ impl CommandOutput {
 /// `post_cobject` must be `NativeApi.postCObject` obtained from Dart.
 pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) -> u32 {
     unsafe { store_dart_post_cobject(post_cobject) };
-    lock_ignoring_poison(&DART_PORT).replace(Isolate::new(port));
+    lock_ignoring_poison(&shell().dart_port).replace(Isolate::new(port));
     ensure_runtime();
     let generation = next_port_generation();
     cancel_commands_owned_before(generation);
@@ -92,13 +114,13 @@ pub unsafe fn initialize(post_cobject: DartPostCObjectFnType, port: i64) -> u32 
 }
 
 fn next_port_generation() -> u32 {
-    PORT_GENERATION.fetch_add(1, Ordering::Relaxed) + 1
+    shell().port_generation.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// The generation of the isolate listening now. Read it synchronously where
 /// a command is issued, like the session.
 pub(super) fn port_generation() -> u32 {
-    PORT_GENERATION.load(Ordering::Relaxed)
+    shell().port_generation.load(Ordering::Relaxed)
 }
 
 tokio::task_local! {
@@ -121,7 +143,7 @@ pub(crate) fn issuing_port_generation() -> Option<u32> {
 /// `listener`.
 #[cfg(feature = "headless")]
 pub(super) fn start_with_listener(listener: Arc<dyn super::headless::Listener>) -> Option<Handle> {
-    LISTENER.set(listener).ok()?;
+    shell().listener.set(listener).ok()?;
     ensure_runtime();
     handle()
 }
@@ -129,34 +151,49 @@ pub(super) fn start_with_listener(listener: Arc<dyn super::headless::Listener>) 
 /// Resolves once whoever reads the events can take more of them.
 #[cfg(feature = "headless")]
 pub(super) fn room_for_events() -> BoxFuture<'static, ()> {
-    match LISTENER.get() {
+    match shell().listener.get() {
         Some(listener) => listener.room(),
         None => Box::pin(std::future::ready(())),
     }
 }
 
 fn ensure_runtime() {
-    let mut runtime = lock_ignoring_poison(&RUNTIME);
+    let shell = shell();
+    let mut runtime = lock_ignoring_poison(&shell.runtime);
     if runtime.is_none() {
         *runtime = start_hub_runtime();
     }
 }
 
 /// Starts a current-thread runtime on its own hub thread, running until the
-/// process ends.
+/// process ends. In tests its threads are in the scope of the test that
+/// started it.
 fn start_hub_runtime() -> Option<Handle> {
-    let runtime = Builder::new_current_thread().enable_all().build().ok()?;
+    let mut builder = Builder::new_current_thread();
+    builder.enable_all();
+    #[cfg(test)]
+    let scope = meteor_net::testing::scope::current();
+    #[cfg(test)]
+    builder.on_thread_start({
+        let scope = scope.clone();
+        move || meteor_net::testing::scope::enter(&scope)
+    });
+    let runtime = builder.build().ok()?;
     let handle = runtime.handle().clone();
     std::thread::Builder::new()
         .name("meteor-hub".to_owned())
-        .spawn(move || runtime.block_on(std::future::pending::<()>()))
+        .spawn(move || {
+            #[cfg(test)]
+            meteor_net::testing::scope::enter(&scope);
+            runtime.block_on(std::future::pending::<()>())
+        })
         .ok()?;
     Some(handle)
 }
 
 /// Handle of the hub runtime, if it has been started by `meteor_init`.
 pub(crate) fn handle() -> Option<Handle> {
-    lock_ignoring_poison(&RUNTIME).clone()
+    lock_ignoring_poison(&shell().runtime).clone()
 }
 
 /// What Dart can reach of a running command, by the id of its request.
@@ -167,8 +204,6 @@ struct Reachable {
     /// is the only one that can end it.
     owning_port: Option<u32>,
 }
-
-static RUNNING_COMMANDS: LazyLock<Mutex<HashMap<u64, Reachable>>> = LazyLock::new(Mutex::default);
 
 /// A command from being issued to being answered.
 pub(super) struct RunningCommand {
@@ -190,7 +225,7 @@ impl RunningCommand {
             retries: retries.clone(),
             owning_port: ends_with_its_isolate.then(port_generation),
         };
-        lock_ignoring_poison(&RUNNING_COMMANDS).insert(request_id, reachable);
+        lock_ignoring_poison(&shell().running_commands).insert(request_id, reachable);
         Self {
             request_id,
             cancelled,
@@ -220,24 +255,24 @@ impl RunningCommand {
 
 impl Drop for RunningCommand {
     fn drop(&mut self) {
-        lock_ignoring_poison(&RUNNING_COMMANDS).remove(&self.request_id);
+        lock_ignoring_poison(&shell().running_commands).remove(&self.request_id);
     }
 }
 
 pub(super) fn cancel_command(request_id: u64) {
-    if let Some(command) = lock_ignoring_poison(&RUNNING_COMMANDS).get(&request_id) {
+    if let Some(command) = lock_ignoring_poison(&shell().running_commands).get(&request_id) {
         command.cancelled.cancel();
     }
 }
 
 pub(super) fn retry_command_now(request_id: u64) {
-    if let Some(command) = lock_ignoring_poison(&RUNNING_COMMANDS).get(&request_id) {
+    if let Some(command) = lock_ignoring_poison(&shell().running_commands).get(&request_id) {
         command.retries.try_now();
     }
 }
 
 fn cancel_commands_owned_before(port: u32) {
-    for command in lock_ignoring_poison(&RUNNING_COMMANDS).values() {
+    for command in lock_ignoring_poison(&shell().running_commands).values() {
         if command.owning_port.is_some_and(|owner| owner < port) {
             command.cancelled.cancel();
         }
@@ -290,14 +325,10 @@ pub(super) fn post_command_result(request_id: u64, result: Result<CommandOutput,
     ]);
 }
 
-/// Every event posted so far, for tests to see what Dart would be told.
-#[cfg(test)]
-static POSTED_EVENTS: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
-
 /// The accounts and payloads of the `name` events posted so far.
 #[cfg(test)]
 pub(crate) fn posted_events_for_tests(name: &str) -> Vec<(Option<String>, serde_json::Value)> {
-    lock_ignoring_poison(&POSTED_EVENTS)
+    lock_ignoring_poison(&shell().posted_events)
         .iter()
         .filter(|(posted, _, _)| posted == name)
         .filter_map(|(_, json, account)| Some((account.clone(), serde_json::from_str(json).ok()?)))
@@ -307,9 +338,13 @@ pub(crate) fn posted_events_for_tests(name: &str) -> Vec<(Option<String>, serde_
 pub(super) fn post_event(name: &str, json: String, account: Option<&AccountId>) {
     let account = account.map(|account| account.as_str().to_owned());
     #[cfg(test)]
-    lock_ignoring_poison(&POSTED_EVENTS).push((name.to_owned(), json.clone(), account.clone()));
+    lock_ignoring_poison(&shell().posted_events).push((
+        name.to_owned(),
+        json.clone(),
+        account.clone(),
+    ));
     #[cfg(feature = "headless")]
-    if let Some(listener) = LISTENER.get() {
+    if let Some(listener) = shell().listener.get() {
         listener.event(name, json, account);
         return;
     }
@@ -322,7 +357,8 @@ pub(super) fn post_event(name: &str, json: String, account: Option<&AccountId>) 
 }
 
 fn post(fields: Vec<DartCObject>) {
-    let port = lock_ignoring_poison(&DART_PORT);
+    let shell = shell();
+    let port = lock_ignoring_poison(&shell.dart_port);
     if let Some(port) = port.as_ref() {
         port.post(fields);
     }
@@ -340,10 +376,10 @@ mod tests {
     use allo_isolate::ffi::{DartCObjectType, DartPort};
     use meteor_net::NetError;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicI64};
+    use std::sync::atomic::AtomicBool;
 
     fn is_registered(request_id: u64) -> bool {
-        lock_ignoring_poison(&RUNNING_COMMANDS).contains_key(&request_id)
+        lock_ignoring_poison(&shell().running_commands).contains_key(&request_id)
     }
 
     fn is_cancelled(running: &RunningCommand) -> bool {
@@ -386,7 +422,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "meteor_net::testing::scoped")]
     async fn a_command_cancelled_as_it_finishes_answers_once_and_is_forgotten() {
         let running = RunningCommand::register(84, true);
 
@@ -403,7 +439,7 @@ mod tests {
         retry_command_now(84);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "meteor_net::testing::scoped")]
     async fn a_command_can_be_told_to_try_now_by_its_id() {
         let running = RunningCommand::register(85, false);
         let retries = running.retries();
@@ -413,7 +449,7 @@ mod tests {
         retries.next_attempt_wanted().await;
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "meteor_net::testing::scoped")]
     async fn a_cancelled_command_ends_and_says_so() {
         let running = RunningCommand::register(71, false);
 
@@ -428,7 +464,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "meteor_net::testing::scoped")]
     async fn a_finished_command_is_forgotten() {
         let running = RunningCommand::register(72, false);
 
@@ -437,7 +473,7 @@ mod tests {
             .await;
 
         assert!(answer.is_ok());
-        assert!(!lock_ignoring_poison(&RUNNING_COMMANDS).contains_key(&72));
+        assert!(!lock_ignoring_poison(&shell().running_commands).contains_key(&72));
         cancel_command(72);
     }
 
@@ -445,26 +481,73 @@ mod tests {
     fn a_command_that_never_ran_is_forgotten() {
         drop(RunningCommand::register(73, false));
 
-        assert!(!lock_ignoring_poison(&RUNNING_COMMANDS).contains_key(&73));
+        assert!(!lock_ignoring_poison(&shell().running_commands).contains_key(&73));
     }
 
-    static LAST_PORT_POSTED_TO: AtomicI64 = AtomicI64::new(0);
-    static LAST_ACCOUNT_FIELD: Mutex<Option<Option<String>>> = Mutex::new(None);
+    /// What [`record_port`] was handed in the test's scope: the callback
+    /// runs on whichever thread posts, which is in the scope of the test
+    /// that had it post.
+    #[derive(Default)]
+    struct Deliveries {
+        made: Mutex<Vec<Delivery>>,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct Delivery {
+        port: DartPort,
+        /// The second field of a command result.
+        request_id: Option<i64>,
+        account: Option<Option<String>>,
+    }
+
+    fn deliveries() -> Arc<Deliveries> {
+        meteor_net::testing::scope::part()
+    }
+
+    fn last_delivery() -> Option<Delivery> {
+        lock_ignoring_poison(&deliveries().made).last().cloned()
+    }
+
+    /// The answer to `request_id` handed to a port so far.
+    fn answer_to(request_id: i64) -> Option<DartPort> {
+        lock_ignoring_poison(&deliveries().made)
+            .iter()
+            .find(|delivery| delivery.request_id == Some(request_id))
+            .map(|delivery| delivery.port)
+    }
 
     unsafe extern "C" fn record_port(port: DartPort, message: *mut DartCObject) -> bool {
-        LAST_PORT_POSTED_TO.store(port, Ordering::SeqCst);
-        *lock_ignoring_poison(&LAST_ACCOUNT_FIELD) = unsafe { account_field(message) };
+        let delivery = Delivery {
+            port,
+            request_id: unsafe { request_id_field(message) },
+            account: unsafe { account_field(message) },
+        };
+        lock_ignoring_poison(&deliveries().made).push(delivery);
         true
+    }
+
+    unsafe fn field(message: *mut DartCObject, index: usize) -> Option<&'static DartCObject> {
+        let fields = unsafe { (*message).value.as_array };
+        (index < fields.length as usize).then(|| unsafe { &**fields.values.add(index) })
+    }
+
+    /// The request id of a command result, `None` for an event.
+    unsafe fn request_id_field(message: *mut DartCObject) -> Option<i64> {
+        let tag = unsafe { field(message, 0) }?;
+        let is_result = matches!(tag.ty, DartCObjectType::DartInt32)
+            && unsafe { tag.value.as_int32 } == TAG_COMMAND_RESULT;
+        let id = unsafe { field(message, 1) }?;
+        if is_result && matches!(id.ty, DartCObjectType::DartInt64) {
+            Some(unsafe { id.value.as_int64 })
+        } else {
+            None
+        }
     }
 
     /// The fourth field of a message: `None` if it has none, `Some(None)` if
     /// that field is null.
     unsafe fn account_field(message: *mut DartCObject) -> Option<Option<String>> {
-        let fields = unsafe { (*message).value.as_array };
-        if fields.length < 4 {
-            return None;
-        }
-        let field = unsafe { &**fields.values.add(3) };
+        let field = unsafe { field(message, 3) }?;
         Some(match field.ty {
             DartCObjectType::DartString => {
                 let text = unsafe { std::ffi::CStr::from_ptr(field.value.as_string) };
@@ -474,18 +557,97 @@ mod tests {
         })
     }
 
+    /// Issues `request_id` as Dart does, with `command` as what it runs, and
+    /// returns a receiver that hears when its task on the hub thread has
+    /// answered.
+    fn issue_on_hub(
+        request_id: u64,
+        ends_with_its_isolate: bool,
+        command: impl Future<Output = Result<CommandOutput, HubError>> + Send + 'static,
+    ) -> std::sync::mpsc::Receiver<()> {
+        let running = RunningCommand::register(request_id, ends_with_its_isolate);
+        let (done, finished) = std::sync::mpsc::channel();
+        spawn_command(request_id, async move {
+            let result = running.until_cancelled(command).await;
+            post_command_result(request_id, result);
+            let _ = done.send(());
+        });
+        finished
+    }
+
+    #[test]
+    fn a_command_answers_on_the_port_of_its_test_and_is_forgotten_there() {
+        unsafe { initialize(record_port, 7) };
+
+        let finished = issue_on_hub(91, false, async { Ok(CommandOutput::default()) });
+
+        assert!(finished.recv().is_ok());
+        assert_eq!(answer_to(91), Some(7));
+        assert!(!is_registered(91));
+    }
+
+    #[test]
+    fn a_hot_restart_ends_a_page_command_on_the_hub_thread_and_it_answers_the_new_port() {
+        unsafe { initialize(record_port, 1) };
+        let finished = issue_on_hub(92, true, std::future::pending());
+
+        unsafe { initialize(record_port, 2) };
+
+        assert!(finished.recv().is_ok());
+        assert_eq!(answer_to(92), Some(2));
+        assert!(!is_registered(92));
+    }
+
+    #[test]
+    fn what_another_test_has_posted_is_not_seen_here() {
+        unsafe { initialize(record_port, 1) };
+        let other = std::thread::spawn(|| {
+            unsafe { initialize(record_port, 99) };
+            post_event("session_restored", "true".to_owned(), None);
+            last_delivery().map(|delivery| delivery.port)
+        })
+        .join();
+        assert_eq!(other.ok().flatten(), Some(99));
+
+        post_event("session_restored", "true".to_owned(), None);
+
+        let ports: Vec<_> = lock_ignoring_poison(&deliveries().made)
+            .iter()
+            .map(|delivery| delivery.port)
+            .collect();
+        assert_eq!(ports, [1]);
+    }
+
+    #[test]
+    fn tests_each_have_a_hub_thread_of_their_own() {
+        unsafe { initialize(record_port, 1) };
+        let own = handle().map(|handle| handle.id());
+        let other = std::thread::spawn(|| {
+            unsafe { initialize(record_port, 1) };
+            handle().map(|handle| handle.id())
+        })
+        .join();
+
+        assert!(own.is_some());
+        assert!(matches!(other, Ok(Some(_))));
+        assert_ne!(other.ok().flatten(), own);
+    }
+
     #[test]
     fn an_event_carries_its_account_as_the_fourth_field_on_the_wire() {
         unsafe { initialize(record_port, 1) };
 
         post_event("sync_state", "{}".to_owned(), Some(&AccountId::new("k3j9")));
         assert_eq!(
-            *lock_ignoring_poison(&LAST_ACCOUNT_FIELD),
+            last_delivery().and_then(|delivery| delivery.account),
             Some(Some("k3j9".to_owned()))
         );
 
         post_event("session_restored", "true".to_owned(), None);
-        assert_eq!(*lock_ignoring_poison(&LAST_ACCOUNT_FIELD), Some(None));
+        assert_eq!(
+            last_delivery().and_then(|delivery| delivery.account),
+            Some(None)
+        );
     }
 
     #[test]
@@ -503,7 +665,7 @@ mod tests {
 
         assert!(second > first);
         post_event("session_restored", "true".to_owned(), None);
-        assert_eq!(LAST_PORT_POSTED_TO.load(Ordering::SeqCst), 2);
+        assert_eq!(last_delivery().map(|delivery| delivery.port), Some(2));
         assert!(release.send(()).is_ok());
     }
 

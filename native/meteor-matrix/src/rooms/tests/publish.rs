@@ -29,7 +29,7 @@ fn hold_next_read(fixture: &Fixture) -> HeldRead {
     HeldRead { has_read, release }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_old_read_finishing_last_does_not_bring_the_old_row_back() -> TestResult {
     let fixture = Fixture::new("stale-read").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -58,7 +58,7 @@ async fn an_old_read_finishing_last_does_not_bring_the_old_row_back() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_old_read_finishing_last_does_not_bring_a_forgotten_room_back() -> TestResult {
     let fixture = Fixture::new("stale-removed").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -81,7 +81,7 @@ async fn an_old_read_finishing_last_does_not_bring_a_forgotten_room_back() -> Te
 
 /// Only what the later read covers gives way, and the rest of the old one is
 /// news with a revision of its own, after the one that went out first.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_old_read_still_brings_the_rooms_no_later_read_covers() -> TestResult {
     let fixture = Fixture::new("stale-partly").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -115,7 +115,7 @@ async fn an_old_read_still_brings_the_rooms_no_later_read_covers() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_order_of_the_commits_stands_for_a_room_new_to_the_list() -> TestResult {
     let fixture = Fixture::new("stale-new").await?;
     let held = hold_next_read(&fixture);

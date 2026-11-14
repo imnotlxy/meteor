@@ -102,7 +102,7 @@ fn assert_incoming_call(data: &PushNotificationData) {
     assert_eq!(ringing, Some((EVENT, BOB)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_ringing_shows_in_a_process_of_its_own() {
     let room = call_room(vec![bobs_membership()], vec![bobs_ring(now())]);
 
@@ -116,7 +116,7 @@ async fn a_call_ringing_shows_in_a_process_of_its_own() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_whose_caller_hung_up_shows_nothing() {
     let room = call_room(Vec::new(), vec![bobs_ring(now())]);
 
@@ -125,7 +125,7 @@ async fn a_call_whose_caller_hung_up_shows_nothing() {
     assert_status(&data, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_that_rang_out_shows_nothing() {
     let room = call_room(vec![bobs_membership()], vec![bobs_ring(now() - 90_000)]);
 
@@ -134,7 +134,7 @@ async fn a_call_that_rang_out_shows_nothing() {
     assert_status(&data, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_declined_or_answered_elsewhere_shows_nothing() {
     let declined = call_room(
         vec![bobs_membership()],
@@ -155,7 +155,7 @@ async fn a_call_declined_or_answered_elsewhere_shows_nothing() {
 
 /// Element Call mentions the room for every call, which Bob may not
 /// notify here: only Alice's push rules tell whether it shows.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_nobody_may_ring_alice_for_shows_when_her_push_rules_notify() {
     let in_room_bob_may_not_notify = || {
         let mut ring = bobs_ring(now());
@@ -200,7 +200,7 @@ async fn pushed_in_session(test: &str, room: Value) -> PushNotificationData {
     .await
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_running_session_shows_a_call_only_while_it_rings() {
     let ringing = call_room(vec![bobs_membership()], vec![bobs_ring(now())]);
     let ring = bobs_ring(now());
@@ -218,7 +218,7 @@ async fn the_running_session_shows_a_call_only_while_it_rings() {
 
 /// The app sits in the background with its sync behind: the push comes
 /// first, and what the session has stored knows nothing of the call yet.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_call_rings_in_a_running_session_whose_sync_is_behind() {
     let app = App::start("notify-session-call-behind").await;
     let account = app.login("alice").await;
@@ -301,7 +301,7 @@ fn at(millis: u64) -> MilliSecondsSinceUnixEpoch {
 /// Nothing the session stored tells of such a ring, which then is left to
 /// ring for as long as it says itself: known from the push, with a server
 /// that can't be asked again and a sync that never comes.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_ring_ahead_of_sync_is_watched_until_it_rings_out() {
     let start = now();
     let rings_out = at(start + 90_000);
@@ -323,7 +323,7 @@ async fn a_ring_ahead_of_sync_is_watched_until_it_rings_out() {
 
 /// The user answers at once, with sync still behind: the server is asked,
 /// and a caller it shows in the call is not taken for one that hung up.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_ring_ahead_of_sync_is_answered_while_the_server_shows_the_caller() {
     let ring = bobs_ring(now());
     let (app, account) = rung_ahead_of_sync("notify-answer-session-behind", &ring).await;
@@ -341,7 +341,7 @@ async fn a_ring_ahead_of_sync_is_answered_while_the_server_shows_the_caller() {
     assert_eq!(silence, Some(Silence::Answered));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_ring_ahead_of_sync_is_not_answered_once_the_server_shows_the_caller_gone() {
     let ring = bobs_ring(now());
     let (app, account) = rung_ahead_of_sync("notify-answer-session-behind-gone", &ring).await;
@@ -358,7 +358,7 @@ async fn a_ring_ahead_of_sync_is_not_answered_once_the_server_shows_the_caller_g
 
 /// The notification is not among the stored events when the user declines
 /// it, and still is the one that was declined.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_ring_ahead_of_sync_is_watched_until_it_is_declined_here() {
     let (app, account) =
         rung_ahead_of_sync("notify-decline-session-behind", &bobs_ring(now())).await;
@@ -371,7 +371,7 @@ async fn a_ring_ahead_of_sync_is_watched_until_it_is_declined_here() {
 }
 
 /// A sync cut short brings how the call ended and not the notification.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_ring_ahead_of_sync_is_watched_until_sync_tells_that_the_caller_left() {
     let ring = bobs_ring(now());
     let (app, account) = rung_ahead_of_sync("notify-left-session-behind", &ring).await;
@@ -413,7 +413,7 @@ async fn asking_the_server(
 
 /// A watch that starts with nothing kept of the ring asks the server for
 /// the event, which the platform calling it off ends.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_watch_asking_the_server_for_the_event_ends_when_called_off() {
     let held = HeldAnswers::default();
     let event = Route::ok(bobs_ring(now())).held_by(&held);
@@ -427,7 +427,7 @@ async fn a_watch_asking_the_server_for_the_event_ends_when_called_off() {
 }
 
 /// As does its look at the room, which leaves nothing behind.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_watch_asking_the_server_for_the_room_ends_when_called_off() {
     let looking = pause::arm("notify.look_beside_session");
     let event = Route::ok(bobs_ring(now()));
@@ -442,7 +442,7 @@ async fn a_watch_asking_the_server_for_the_room_ends_when_called_off() {
 }
 
 /// Such a watch goes on with a ring the server shows ringing.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_watch_asking_the_server_follows_a_ring_it_shows() {
     let start = now();
     let mut waits = test_clock::stop_at(at(start));
@@ -480,7 +480,7 @@ fn bob_left_after(ring: &Value) -> Value {
     event
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_process_of_its_own_watches_a_ring_until_the_caller_hangs_up() {
     let gone = signed_in_and_gone("notify-watch-caller-left").await;
     let ring = bobs_ring(now());
@@ -510,7 +510,7 @@ async fn a_process_of_its_own_watches_a_ring_until_the_caller_hangs_up() {
 
 /// Two calls ring for the account at once: each is followed on its own,
 /// and the second stops ringing while the first still rings.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_second_call_is_watched_while_the_first_still_rings() {
     const OTHER_ROOM: &str = "!other:localhost";
     const OTHER_EVENT: &str = "$other-ring";
@@ -564,7 +564,7 @@ async fn a_second_call_is_watched_while_the_first_still_rings() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_watch_ends_when_the_platform_calls_it_off() {
     let gone = signed_in_and_gone("notify-watch-called-off").await;
     let ring = bobs_ring(now());
@@ -584,7 +584,7 @@ async fn a_ring_watch_ends_when_the_platform_calls_it_off() {
     assert_eq!(silence, None);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_running_session_watches_a_ring_until_another_device_declines_it() {
     let app = App::start("notify-watch-session-declined").await;
     let account = app.login("alice").await;

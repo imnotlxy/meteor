@@ -427,9 +427,11 @@ pub(super) async fn leave_alone(wait: Duration) {
 #[cfg(test)]
 pub(super) mod stand_in {
     use super::{Duration, Mutex, PoisonError};
+    use crate::testing::scope;
     use tokio::sync::{mpsc, oneshot};
 
-    static RESTS: Mutex<Option<mpsc::UnboundedSender<Rest>>> = Mutex::new(None);
+    #[derive(Default)]
+    struct Rests(Mutex<Option<mpsc::UnboundedSender<Rest>>>);
 
     /// A wait that goes on until this ends or is dropped.
     pub(in super::super) struct Rest {
@@ -445,12 +447,16 @@ pub(super) mod stand_in {
 
     pub(in super::super) fn rests() -> mpsc::UnboundedReceiver<Rest> {
         let (sender, rests) = mpsc::unbounded_channel();
-        *RESTS.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
+        *scope::part::<Rests>()
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(sender);
         rests
     }
 
     pub(super) fn rest(wait: Duration) -> Option<oneshot::Receiver<()>> {
-        let rests = RESTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let rests = scope::part::<Rests>();
+        let rests = rests.0.lock().unwrap_or_else(PoisonError::into_inner);
         let (over, ended) = oneshot::channel();
         rests.as_ref()?.send(Rest { wait, over }).ok()?;
         Some(ended)

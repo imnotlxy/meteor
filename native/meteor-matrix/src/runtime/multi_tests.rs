@@ -11,7 +11,7 @@ use crate::accounts::AccountRuntime;
 use crate::accounts::{Account, PasswordLogin, SyncPolicy};
 use crate::crypto::pause::{self, Pause};
 use crate::crypto::test_server::{ALICE, BOB, TestDevice, TestServer, lease_as_another_process};
-use crate::ops::{TEST_HEARTBEAT, set_own_presence};
+use crate::ops::{TestHeartbeat, set_own_presence};
 use meteor_dto::{AccountId, AccountSummaryData, AccountUnreadData, ErrorCode};
 use meteor_net::testing::{HeldAnswers, LateRequests, Route};
 use meteor_sync::{E2EE_CONNECTION, ROOMS_CONNECTION};
@@ -237,7 +237,7 @@ fn phones_keep_only_the_account_in_front_online_and_desktops_all() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn two_accounts_sync_at_once_and_keep_to_their_own_rooms() {
     let two = two_accounts("both-sync", SyncPolicy::AllOnline).await;
 
@@ -253,7 +253,7 @@ async fn two_accounts_sync_at_once_and_keep_to_their_own_rooms() {
     assert!(!two.was_listed(&two.bob, "!of-alice:localhost"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_backfill_of_the_account_in_front_goes_first_after_a_switch_too() {
     let two = two_accounts("switch-backfill", SyncPolicy::AllOnline).await;
     let turns = two.bob.backfill_turns();
@@ -265,7 +265,7 @@ async fn the_backfill_of_the_account_in_front_goes_first_after_a_switch_too() {
     assert_eq!(turns.foreground_account().as_ref(), Some(two.alice.id()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn accounts_opened_at_a_start_share_the_turns_of_the_backfill() {
     let two = two_accounts("restored-backfill", SyncPolicy::AllOnline).await;
     let (alice, bob) = (two.alice.id().clone(), two.bob.id().clone());
@@ -281,7 +281,7 @@ async fn accounts_opened_at_a_start_share_the_turns_of_the_backfill() {
     assert!(Arc::ptr_eq(&alice.backfill_turns(), &bob.backfill_turns()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_switch_stops_no_account_and_tells_the_list_of_the_one_it_brings_up() {
     let two = two_accounts("switch-keeps-sync", SyncPolicy::AllOnline).await;
     push_rooms(
@@ -305,7 +305,7 @@ async fn a_switch_stops_no_account_and_tells_the_list_of_the_one_it_brings_up() 
     two.until_listed(&two.bob, "!later:localhost").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_in_the_background_that_loses_its_session_takes_nothing_else_with_it() {
     let two = two_accounts("background-session-over", SyncPolicy::AllOnline).await;
     two.switch_to(two.bob.id()).await;
@@ -342,7 +342,7 @@ async fn an_account_in_the_background_that_loses_its_session_takes_nothing_else_
     two.until_listed(&two.bob, "!later:localhost").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_in_the_background_says_what_waits_in_it() {
     let two = two_accounts("background-unread", SyncPolicy::AllOnline).await;
     let (app_server, alice) = (&two.app.server, &two.alice);
@@ -353,7 +353,7 @@ async fn an_account_in_the_background_says_what_waits_in_it() {
     assert_eq!(two.summary_of(alice.id()).await.unread.unread_count, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_total_that_stays_the_same_is_told_once() {
     let two = two_accounts("unread-once", SyncPolicy::AllOnline).await;
     let total = |unread_count| AccountUnreadData {
@@ -370,7 +370,7 @@ async fn a_total_that_stays_the_same_is_told_once() {
     assert_eq!(sevens.count(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hot_restart_tells_the_totals_dart_forgot() {
     let two = two_accounts("unread-hot-restart", SyncPolicy::AllOnline).await;
     let (app_server, alice) = (&two.app.server, &two.alice);
@@ -389,7 +389,7 @@ async fn a_hot_restart_tells_the_totals_dart_forgot() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_account_left_behind_stops_and_finds_everything_when_back() {
     let (two, late) = alice_left_with_a_late_request("phone-switch").await;
     assert!(!two.alice.is_running());
@@ -415,7 +415,7 @@ async fn on_a_phone_the_account_left_behind_stops_and_finds_everything_when_back
 /// Her server answers what alice asked before she stopped, after she
 /// stopped, and nobody hears it: she has to come back from where she saved
 /// her positions, and gets the room and the key of its message once more.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_what_the_server_answered_after_the_account_left_comes_again_when_back() {
     let connections = [ROOMS_CONNECTION, E2EE_CONNECTION];
     let (two, caught_up, late) =
@@ -461,7 +461,7 @@ async fn on_a_phone_what_the_server_answered_after_the_account_left_comes_again_
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_switcher_shows_what_waited_when_the_account_stopped() {
     let two = two_accounts("phone-unread", SyncPolicy::ForegroundOnly).await;
     two.switch_to(two.alice.id()).await;
@@ -475,7 +475,7 @@ async fn on_a_phone_the_switcher_shows_what_waited_when_the_account_stopped() {
     assert_eq!(two.summary_of(alice.id()).await.unread.unread_count, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_account_behind_keeps_its_profile_for_the_switcher_before_it_leaves() {
     let two = two_accounts("phone-profile", SyncPolicy::ForegroundOnly).await;
     assert_eq!(two.summary_of(two.alice.id()).await.display_name, None);
@@ -532,7 +532,7 @@ impl TwoAccounts {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_a_profile_that_stays_rate_limited_does_not_keep_the_account_behind() {
     let two = two_accounts("phone-profile-limited", SyncPolicy::ForegroundOnly).await;
     let limited = Route::with_status(
@@ -589,7 +589,7 @@ impl TwoAccounts {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_avatar_that_hangs_does_not_keep_the_account_behind_once_sync_is_lost() {
     let two = two_accounts("phone-avatar-hangs", SyncPolicy::ForegroundOnly).await;
     serve_profile(&two.app.server, "Alice");
@@ -610,7 +610,7 @@ async fn on_a_phone_an_avatar_that_hangs_does_not_keep_the_account_behind_once_s
     two.alice_left_without_the_held_avatar(&held).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_avatar_that_hangs_is_given_up_for_sync_lost_and_back_before_anyone_looked() {
     let two = two_accounts("phone-avatar-hangs-unseen", SyncPolicy::ForegroundOnly).await;
     serve_profile(&two.app.server, "Alice");
@@ -637,7 +637,7 @@ async fn on_a_phone_an_avatar_that_hangs_is_given_up_for_sync_lost_and_back_befo
     two.alice_left_without_the_held_avatar(&held).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_a_change_that_failed_to_come_is_fetched_once_at_the_next_start() {
     let two = two_accounts("phone-profile-stale", SyncPolicy::ForegroundOnly).await;
     serve_profile(&two.app.server, "Alice");
@@ -674,7 +674,7 @@ async fn on_a_phone_a_change_that_failed_to_come_is_fetched_once_at_the_next_sta
     assert_eq!(profile_requests(&two.app.server), fetched + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_a_change_coming_in_as_the_account_leaves_is_kept_for_the_next_start() {
     let two = two_accounts("phone-profile-late-change", SyncPolicy::ForegroundOnly).await;
     serve_profile(&two.app.server, "Alice");
@@ -733,7 +733,7 @@ fn has_room(account: &Account, room: &str) -> bool {
     rows.iter().any(|row| row.room_id == room)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_coming_back_fetches_the_rooms_of_the_account_behind_and_stops() {
     let two = two_accounts("phone-catch-up", SyncPolicy::ForegroundOnly).await;
     assert!(two.app.manager.account(two.alice.id()).is_none());
@@ -764,7 +764,7 @@ async fn on_a_phone_coming_back_fetches_the_rooms_of_the_account_behind_and_stop
     assert!(has_room(&two.app.foreground(), "!while-away:localhost"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_signing_in_to_another_account_lets_the_one_now_behind_catch_up() {
     let policy = SyncPolicy::ForegroundOnly;
     let two = bob_just_logged_in("phone-catch-up-login", policy, cut_off_e2ee).await;
@@ -784,7 +784,7 @@ async fn on_a_phone_signing_in_to_another_account_lets_the_one_now_behind_catch_
     assert!(two.app.manager.account(two.alice.id()).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_account_behind_stops_only_with_its_to_device_messages_taken_in() {
     let two = two_accounts("phone-catch-up-keys", SyncPolicy::ForegroundOnly).await;
     let session = std::fs::read(two.alice.dir().path().join("meteor_session.json"));
@@ -818,7 +818,7 @@ async fn on_a_phone_the_account_behind_stops_only_with_its_to_device_messages_ta
     assert!(two.app.server.state().inbox(ALICE, device).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_account_behind_stays_until_its_room_list_is_in() {
     let (two, late) = alice_left_with_a_late_request("phone-catch-up-rooms").await;
     let room_list = HeldAnswers::default();
@@ -863,7 +863,7 @@ async fn on_a_phone_the_account_behind_stays_until_its_room_list_is_in() {
 
 const MANY_ROOMS: u32 = 150;
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_account_behind_stays_until_the_end_of_a_long_room_list() {
     let two = two_accounts("phone-catch-up-long-list", SyncPolicy::ForegroundOnly).await;
     let last_window = HeldAnswers::default();
@@ -1024,7 +1024,7 @@ async fn until_alice_says_the_secret(two: &TwoAccounts) {
     two.app.heard.until(said).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_account_behind_stops_only_with_its_messages_read_with_their_keys() {
     let two = two_accounts("phone-catch-up-timelines", SyncPolicy::ForegroundOnly).await;
     let writer = TestDevice::new(&two.app.server, BOB, "BOBDEVICE").await;
@@ -1052,7 +1052,7 @@ async fn on_a_phone_the_account_behind_stops_only_with_its_messages_read_with_th
     assert!(says_the_secret(&two.app.heard.all(), two.alice.id()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_a_key_ahead_of_the_commit_of_its_message_has_it_read_at_once() {
     let two = two_accounts("phone-catch-up-key-first", SyncPolicy::ForegroundOnly).await;
     let writer = TestDevice::new(&two.app.server, BOB, "BOBDEVICE").await;
@@ -1074,7 +1074,7 @@ async fn on_a_phone_a_key_ahead_of_the_commit_of_its_message_has_it_read_at_once
     assert!(two.app.manager.account(two.alice.id()).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_account_still_reading_its_messages_can_be_brought_to_the_front() {
     let two = two_accounts("phone-catch-up-reading", SyncPolicy::ForegroundOnly).await;
     push_rooms(
@@ -1097,7 +1097,7 @@ async fn on_a_phone_an_account_still_reading_its_messages_can_be_brought_to_the_
     assert!(behind.is_running());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn winding_down_waits_for_the_timelines_to_take_what_was_stored() {
     let app = App::start("wind-down-timelines").await;
     let alice = app.login("alice").await;
@@ -1126,7 +1126,7 @@ async fn winding_down_waits_for_the_timelines_to_take_what_was_stored() {
     assert!(says_the_secret(&app.heard.all(), alice.id()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn winding_down_as_the_list_turns_out_longer_connects_again_to_fetch_the_rest() {
     let app = App::start("wind-down-longer-list").await;
     let alice = app.login("alice").await;
@@ -1148,7 +1148,7 @@ async fn winding_down_as_the_list_turns_out_longer_connects_again_to_fetch_the_r
     assert_eq!(asked_for.last(), Some(&u64::from(MANY_ROOMS - 1)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_list_that_starts_over_after_a_failure_is_whole_only_once_it_grew_back() {
     let app = App::start("list-starts-over").await;
     let alice = app.login("alice").await;
@@ -1169,7 +1169,7 @@ async fn a_room_list_that_starts_over_after_a_failure_is_whole_only_once_it_grew
     session.sync.until_whole_list().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_card_counts_what_the_catch_up_brought_without_being_told() {
     let two = two_accounts("phone-catch-up-unread", SyncPolicy::ForegroundOnly).await;
     let mut room = joined_room(ALICE);
@@ -1189,7 +1189,7 @@ async fn on_a_phone_the_card_counts_what_the_catch_up_brought_without_being_told
     assert_eq!(two.summary_of(two.alice.id()).await.unread.unread_count, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_account_brought_to_the_front_while_catching_up_syncs_on() {
     let two = two_accounts("phone-catch-up-front", SyncPolicy::ForegroundOnly).await;
     cut_off_e2ee(&two.app.server);
@@ -1225,7 +1225,7 @@ async fn on_a_phone_an_account_brought_to_the_front_while_catching_up_syncs_on()
     assert!(!started_over, "{:?}", &state.syncs[rounds..]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_a_catch_up_cut_short_goes_on_from_its_position_at_the_next_start() {
     let two = two_accounts("phone-catch-up-cut", SyncPolicy::ForegroundOnly).await;
     let (alice, bob) = (two.alice.id().clone(), two.bob.id().clone());
@@ -1272,7 +1272,7 @@ async fn started_on((server, dir): (TestServer, crate::testing::ScratchDir)) -> 
     App::under(SyncPolicy::AllOnline, server, dir, runtime, ender).await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_whose_crypto_store_another_process_keeps_waits_behind_the_others() {
     let two = two_accounts("store-kept", SyncPolicy::AllOnline).await;
     let (alice, bob) = (two.alice.id().clone(), two.bob.id().clone());
@@ -1319,10 +1319,10 @@ async fn report_presence(account: &Account) {
 }
 
 fn beat_often() {
-    assert!(TEST_HEARTBEAT.set(Duration::from_millis(50)).is_ok());
+    TestHeartbeat::set(Duration::from_millis(50));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_only_the_account_in_front_repeats_its_presence() {
     beat_often();
     let two = two_accounts("beats-on-a-phone", SyncPolicy::ForegroundOnly).await;
@@ -1339,7 +1339,7 @@ async fn on_a_phone_only_the_account_in_front_repeats_its_presence() {
     assert_eq!(presence_sent_to(&two.other), of_bob);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_desktop_the_account_behind_repeats_its_presence_too() {
     beat_often();
     let two = two_accounts("beats-on-a-desktop", SyncPolicy::AllOnline).await;

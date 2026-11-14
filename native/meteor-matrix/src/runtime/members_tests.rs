@@ -74,7 +74,7 @@ fn from(sender: &str, mut event: Value) -> Value {
     event
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_name_in_required_state_keeps_the_room_key() {
     let (app, session) = room_with_a_key("name-in-state").await;
     let renamed = member(BOB, "join", Some("Robert"));
@@ -82,7 +82,7 @@ async fn a_new_name_in_required_state_keeps_the_room_key() {
     assert!(key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_name_in_the_timeline_keeps_the_room_key() {
     let (app, session) = room_with_a_key("name-in-timeline").await;
     let renamed = member(BOB, "join", Some("Robert"));
@@ -90,7 +90,7 @@ async fn a_new_name_in_the_timeline_keeps_the_room_key() {
     assert!(key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_accepted_invite_keeps_the_room_key_as_the_recipients_stay() {
     let (app, session) = room_with_a_key("accepted-invite").await;
     let invited = member(CAROL, "invite", None);
@@ -101,7 +101,7 @@ async fn an_accepted_invite_keeps_the_room_key_as_the_recipients_stay() {
     assert!(key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_leaving_ends_the_room_key() {
     let (app, session) = room_with_a_key("leaving").await;
     let left = from(BOB, member(BOB, "leave", None));
@@ -109,7 +109,7 @@ async fn a_member_leaving_ends_the_room_key() {
     assert!(!key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_kicked_by_the_user_ends_the_room_key() {
     let (app, session) = room_with_a_key("kicked").await;
     let kicked = from(ALICE, member(BOB, "leave", None));
@@ -117,7 +117,7 @@ async fn a_member_kicked_by_the_user_ends_the_room_key() {
     assert!(!key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_banned_ends_the_room_key() {
     let (app, session) = room_with_a_key("banned").await;
     let banned = from(ALICE, member(BOB, "ban", None));
@@ -125,7 +125,7 @@ async fn a_member_banned_ends_the_room_key() {
     assert!(!key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_joining_ends_the_room_key() {
     let (app, session) = room_with_a_key("joining").await;
     let joined = from(CAROL, member(CAROL, "join", None));
@@ -133,7 +133,7 @@ async fn someone_joining_ends_the_room_key() {
     assert!(!key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_invited_ends_the_room_key() {
     let (app, session) = room_with_a_key("inviting").await;
     let invited = member(CAROL, "invite", None);
@@ -143,7 +143,7 @@ async fn someone_invited_ends_the_room_key() {
 
 /// A timeline event reaches the store as well, or the member coming back
 /// would look like one who never left.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn coming_back_after_leaving_in_the_timeline_ends_the_next_room_key() {
     let (app, session) = room_with_a_key("coming-back").await;
     let left = from(BOB, member(BOB, "leave", None));
@@ -156,7 +156,7 @@ async fn coming_back_after_leaving_in_the_timeline_ends_the_next_room_key() {
     assert!(!key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_the_sync_brings_up_are_tracked_before_it_is_stored() {
     let (app, session) = room_with_a_key("tracking").await;
     let tracked = session.crypto.machine().tracked_users().await;
@@ -217,7 +217,7 @@ fn message() -> Value {
     })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_leave_in_the_state_keeps_them_gone() {
     let (app, session) = room_with_a_key("stale-leave").await;
     reload_overtaken_by(&app, &session, state_update(vec![gone("leave")])).await;
@@ -228,7 +228,7 @@ async fn an_answer_older_than_a_leave_in_the_state_keeps_them_gone() {
     assert_recipients(&session, &[ALICE]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_ban_in_the_timeline_keeps_them_gone() {
     let (app, session) = room_with_a_key("stale-ban").await;
     reload_overtaken_by(&app, &session, timeline_update(gone("ban"), "join")).await;
@@ -258,7 +258,7 @@ async fn assert_recipients(session: &Session, expected: &[&str]) {
     assert_eq!(active, expected);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_overtaken_answer_still_counts_for_the_members_sync_left_alone() {
     let (app, session) = room_with_a_key("stale-others").await;
     let stale = vec![
@@ -301,7 +301,7 @@ async fn active_after_being_overtaken_by(name: &str, membership: &str) -> BTreeS
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn who_is_active_goes_by_sync_for_a_member_it_moved_on() {
     let bob = owned_user_id!("@bob:localhost");
     let joined = active_after_being_overtaken_by("active-joined", "join").await;
@@ -310,7 +310,7 @@ async fn who_is_active_goes_by_sync_for_a_member_it_moved_on() {
     assert!(!banned.contains(&bob), "{banned:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_while_asking_leaves_the_members_incomplete() {
     let (app, session) = room_with_a_key("stale-gap").await;
     let gap = json!({ ROOM: {
@@ -327,7 +327,7 @@ async fn a_gap_while_asking_leaves_the_members_incomplete() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_nothing_overtook_makes_the_members_complete() {
     let (app, session) = room_with_a_key("complete").await;
     let members = vec![
@@ -342,7 +342,7 @@ async fn an_answer_nothing_overtook_makes_the_members_complete() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_full_reload_that_finds_the_same_members_keeps_the_room_key() {
     let (app, session) = room_with_a_key("reload-same").await;
     let members = vec![
@@ -353,7 +353,7 @@ async fn a_full_reload_that_finds_the_same_members_keeps_the_room_key() {
     assert!(key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_full_reload_that_finds_someone_gone_ends_the_room_key() {
     let (app, session) = room_with_a_key("reload-gone").await;
     let members = vec![member(ALICE, "join", None), member(BOB, "leave", None)];
@@ -361,7 +361,7 @@ async fn a_full_reload_that_finds_someone_gone_ends_the_room_key() {
     assert!(!key_is_in_use(&session).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_full_reload_that_finds_someone_unseen_ends_the_room_key() {
     let (app, session) = room_with_a_key("reload-unseen").await;
     let members = vec![
@@ -388,7 +388,7 @@ fn someone_coming_and_going_within_a_response_counts() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_asked_for_before_a_change_do_not_pass_for_complete() {
     let (_app, session) = room_with_a_key("members-outdated-in-flight").await;
     let room = room_id!("!room:localhost");
@@ -481,7 +481,7 @@ async fn arrived_in_answer(session: &Session, members: Vec<Value>) -> BTreeSet<O
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn loading_the_members_tells_only_of_those_the_store_had_otherwise() {
     let (app, session) = room_with_a_key("arrived-on-load").await;
     let members = vec![
@@ -498,7 +498,7 @@ async fn loading_the_members_tells_only_of_those_the_store_had_otherwise() {
 
 /// The next reload finds who gets the key unchanged, so it can't be left to
 /// what comes after the members went in.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reload_stopped_right_after_storing_the_members_ends_the_room_key() {
     let (app, session) = room_with_a_key("stopped-reload").await;
     let members = vec![

@@ -239,7 +239,7 @@ async fn shortcodes(account: &Account, room: &str) -> Vec<String> {
 
 /// Once the server answered, a failed request still lists its packs, while a
 /// successful one without them clears them.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn packs_fetched_once_stay_while_the_server_fails() {
     let (app, account) = signed_in("packs_offline").await;
     joined(&app, &[ROOM]).await;
@@ -262,7 +262,7 @@ async fn packs_fetched_once_stay_while_the_server_fails() {
 }
 
 /// The next run of the app has only what the last one stored to go by.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn packs_fetched_before_show_on_an_offline_start() {
     let (app, account) = signed_in("packs_cold_start").await;
     joined(&app, &[ROOM]).await;
@@ -325,7 +325,7 @@ fn redaction_of(event_id: &str) -> Value {
 
 /// Nobody asks for the packs again after the edit, so sync alone has to leave
 /// the store as the next run needs it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pack_edit_sync_brought_shows_on_an_offline_start() {
     let (app, _account) =
         with_packs_fetched("packs_edit_cold", vec![pack_event("cats", "cat")]).await;
@@ -338,7 +338,7 @@ async fn a_pack_edit_sync_brought_shows_on_an_offline_start() {
     assert_eq!(shortcodes(&app.foreground(), ROOM).await, ["lion"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pack_redaction_sync_brought_shows_on_an_offline_start() {
     let packs = vec![pack_event("cats", "cat"), pack_event("dogs", "dog")];
     let (app, _account) = with_packs_fetched("packs_redaction_cold", packs).await;
@@ -350,7 +350,7 @@ async fn a_pack_redaction_sync_brought_shows_on_an_offline_start() {
 }
 
 /// The memory of what the server said goes along with the store.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_reload_after_a_sync_change_shows_the_change() {
     let (app, account) =
         with_packs_fetched("packs_edit_warm", vec![pack_event("cats", "cat")]).await;
@@ -361,7 +361,7 @@ async fn a_failed_reload_after_a_sync_change_shows_the_change() {
     assert_eq!(shortcodes(&account, ROOM).await, ["lion"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_after_a_restart_still_tells_the_pickers() {
     let (app, _account) =
         with_packs_fetched("packs_redaction_told", vec![pack_event("cats", "cat")]).await;
@@ -372,7 +372,7 @@ async fn a_redaction_after_a_restart_still_tells_the_pickers() {
     assert_eq!(app.heard.named("image_packs_changed"), [json!(ROOM)]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_tells_the_pickers_only_of_packs_fetched() {
     let (app, _account) = with_packs_fetched("packs_gap", vec![pack_event("cats", "cat")]).await;
     joined(&app, &[OTHER]).await;
@@ -383,7 +383,7 @@ async fn a_gap_tells_the_pickers_only_of_packs_fetched() {
     assert_eq!(app.heard.named("image_packs_changed"), [json!(ROOM)]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_room_pack_state_changes_the_packs() {
     let (app, _account) =
         with_packs_fetched("packs_other_events", vec![pack_event("cats", "cat")]).await;
@@ -412,7 +412,7 @@ async fn only_room_pack_state_changes_the_packs() {
 /// An answer on its way when sync took a change in was true before it: it must
 /// not bring back what the change took away, even for a room whose packs nobody
 /// fetched before, and whoever shows them asks anew.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_overtaken_by_sync_leaves_the_store_alone() {
     let (app, account) = signed_in("packs_overtaken").await;
     joined(&app, &[ROOM]).await;
@@ -438,7 +438,7 @@ async fn an_answer_overtaken_by_sync_leaves_the_store_alone() {
 /// The packs come from one sliding sync request of their own that asks for
 /// nothing but pack state: every pack of the open room, and only the enabled
 /// pack of another room.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn room_packs_are_asked_for_on_a_connection_of_their_own() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_connection").await;
     joined(&app, &[ROOM, OTHER]).await;
@@ -496,7 +496,7 @@ async fn room_packs_are_asked_for_on_a_connection_of_their_own() -> Result<(), H
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_uploaded_image_without_a_type_is_saved_as_what_it_was_uploaded_as()
 -> Result<(), HubError> {
     let (app, account) = signed_in("packs_upload_type").await;
@@ -520,7 +520,7 @@ async fn an_uploaded_image_without_a_type_is_saved_as_what_it_was_uploaded_as()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_image_without_a_shortcode_is_refused_before_it_is_uploaded() {
     let (app, account) = signed_in("packs_no_shortcode").await;
 
@@ -581,7 +581,7 @@ fn pack_saves(app: &App) -> usize {
     saves.count()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_picture_goes_into_the_pack_as_a_readable_copy() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_encrypted_copy").await;
     let source = served_encrypted(&app, "secret", &picture());
@@ -605,7 +605,7 @@ async fn an_encrypted_picture_goes_into_the_pack_as_a_readable_copy() -> Result<
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_picture_added_again_is_not_uploaded_again() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_encrypted_twice").await;
     let source = served_encrypted(&app, "secret", &picture());
@@ -627,7 +627,7 @@ async fn an_encrypted_picture_added_again_is_not_uploaded_again() -> Result<(), 
 }
 
 /// What sync has not brought yet is still found before the pack is saved.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_encrypted_elsewhere").await;
     let source = served_encrypted(&app, "secret", &picture());
@@ -650,7 +650,7 @@ async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), HubE
 }
 
 /// Sync has not brought the pack the first one saved.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_added_again_right_away_is_not_uploaded_again() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_encrypted_unsynced").await;
     let source = served_encrypted(&app, "secret", &picture());
@@ -664,7 +664,7 @@ async fn a_picture_added_again_right_away_is_not_uploaded_again() -> Result<(), 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_added_twice_at_once_is_uploaded_once() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_encrypted_at_once").await;
     let source = served_encrypted(&app, "secret", &picture());
@@ -681,7 +681,7 @@ async fn a_picture_added_twice_at_once_is_uploaded_once() -> Result<(), HubError
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_that_cannot_be_told_free_of_metadata_is_not_uploaded() {
     let (app, account) = signed_in("packs_encrypted_unreadable").await;
     let source = served_encrypted(&app, "secret", b"no picture this app can read");
@@ -694,7 +694,7 @@ async fn a_picture_that_cannot_be_told_free_of_metadata_is_not_uploaded() {
     assert_eq!(pack_saves(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_readable_picture_is_added_as_it_is_and_only_once() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_plain_once").await;
 
@@ -710,7 +710,7 @@ async fn a_readable_picture_is_added_as_it_is_and_only_once() -> Result<(), HubE
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_named_like_another_gets_a_shortcode_of_its_own() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_shortcode_taken").await;
 
@@ -725,7 +725,7 @@ async fn a_picture_named_like_another_gets_a_shortcode_of_its_own() -> Result<()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_without_a_shortcode_is_refused_before_it_is_fetched() {
     let (app, account) = signed_in("packs_message_no_shortcode").await;
     let source = served_encrypted(&app, "secret", &picture());
@@ -743,7 +743,7 @@ async fn a_picture_without_a_shortcode_is_refused_before_it_is_fetched() {
 /// The acceptance of the account pack listener: what another device does to
 /// the account's own pack, or to which room packs count everywhere, reloads
 /// every picker.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn another_devices_pack_change_shows_without_a_restart() {
     use super::super::account_testing::account_data_arrives;
     let (app, _account) = signed_in("packs_account_live").await;
@@ -760,7 +760,7 @@ async fn another_devices_pack_change_shows_without_a_restart() {
 /// The acceptance of the room pack listener, end to end: a pack that arrives
 /// in a room's timeline tells that room, and the reload asks the server anew
 /// rather than answering from what it asked before.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_pack_edit_shows_without_a_restart() {
     let (app, account) = signed_in("packs_room_live").await;
     joined(&app, &[ROOM]).await;
@@ -784,7 +784,7 @@ async fn a_room_pack_edit_shows_without_a_restart() {
     assert_eq!(shortcodes(&account, ROOM).await, ["lion"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_pack_edit_keeps_what_the_server_had() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_edit_keeps").await;
     let content = json!({"images": {"old": {"url": "mxc://localhost/old"}}, "other": 1});
@@ -806,7 +806,7 @@ async fn an_account_pack_edit_keeps_what_the_server_had() -> Result<(), HubError
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn enabling_a_room_pack_keeps_the_others() -> Result<(), HubError> {
     let (app, account) = signed_in("packs_enable").await;
     joined(&app, &[ROOM]).await;

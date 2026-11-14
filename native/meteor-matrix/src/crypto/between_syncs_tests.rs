@@ -140,7 +140,7 @@ fn olm_message_keys(inbox: &[Value], sender: &str) -> Vec<(String, u64)> {
 /// Bob meanwhile waits for that sync to be saved, which fails: done with the
 /// machine of that sync, it would be encrypted again with the same message
 /// keys once the session is loaded anew, and Bob could only read the first.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn nothing_is_encrypted_with_a_session_a_sync_moves_on_until_it_is_saved() {
     let server = TestServer::start().await;
     let dir = scratch_dir("between-syncs-olm");
@@ -338,12 +338,12 @@ async fn new_keys_reach_the_server_only_once_saved(unsaved: Unsaved) {
     assert!(waited, "{unsaved:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn new_keys_of_a_sync_whose_save_fails_never_reach_the_server() {
     new_keys_reach_the_server_only_once_saved(Unsaved::WriteFails).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn new_keys_of_a_sync_gone_before_its_save_never_reach_the_server() {
     new_keys_reach_the_server_only_once_saved(Unsaved::Dropped).await;
 }

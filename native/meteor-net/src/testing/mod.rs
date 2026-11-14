@@ -3,12 +3,15 @@
 
 mod device_grant;
 mod rendezvous;
+pub mod scope;
+pub mod scoped;
 mod scratch;
 #[cfg(test)]
 mod scratch_tests;
 mod server;
 #[cfg(test)]
 mod server_tests;
+mod spawn;
 mod tls;
 #[cfg(unix)]
 mod umask;
@@ -20,6 +23,7 @@ pub use server::{
     Asked, HeldAnswers, LateRequests, Requests, Route, headed_server, plain_http_server,
     read_request, scripted_server,
 };
+pub use spawn::{Stream, Streams, spawn};
 pub use tls::https_front;
 #[cfg(test)]
 pub(crate) use tls::test_root;

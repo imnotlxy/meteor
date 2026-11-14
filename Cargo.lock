@@ -2685,6 +2685,7 @@ name = "meteor-store"
 version = "0.1.0"
 dependencies = [
  "meteor-faults",
+ "meteor-net",
  "ruma",
  "rusqlite",
  "serde_json",

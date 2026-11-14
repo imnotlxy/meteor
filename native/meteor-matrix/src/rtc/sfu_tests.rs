@@ -102,7 +102,7 @@ fn stable_transports(list: Value) -> Route {
     Route::ok(json!({ "transports": list }))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn transports_come_from_the_unstable_path_first() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -117,7 +117,7 @@ async fn transports_come_from_the_unstable_path_first() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn transports_come_from_the_stable_path_when_the_unstable_one_is_unknown() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -154,7 +154,7 @@ async fn transports_come_from_the_stable_path_when_the_unstable_one_is_unknown()
 
 /// As on a Synapse without MatrixRTC, which lists no transports at the stable
 /// path and has the JWT service in its `.well-known`.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_listed_transports_well_known_names_the_jwt_service() -> TestResult {
     let fixture = Fixture::new().await;
     let service = format!("{}/jwt", fixture.server.url);
@@ -182,7 +182,7 @@ async fn without_listed_transports_well_known_names_the_jwt_service() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn well_known_of_the_homeserver_stands_in_for_the_one_of_the_server_name() -> TestResult {
     let fixture = Fixture::new().await;
     let service = format!("{}/jwt", fixture.server.url);
@@ -211,7 +211,7 @@ async fn well_known_of_the_homeserver_stands_in_for_the_one_of_the_server_name()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_with_no_transport_anywhere_has_none() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -231,7 +231,7 @@ async fn a_server_with_no_transport_anywhere_has_none() -> TestResult {
 }
 
 /// Being offline is no answer that there is no transport.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failure_to_list_transports_is_no_absence_of_them() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -249,7 +249,7 @@ async fn a_failure_to_list_transports_is_no_absence_of_them() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_homeserver_hands_out_the_token_for_its_sfu() -> TestResult {
     let fixture = Fixture::new().await;
     let token = hashed_jwt();
@@ -279,7 +279,7 @@ async fn the_homeserver_hands_out_the_token_for_its_sfu() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_stable_get_token_answers_where_the_unstable_one_is_unknown() -> TestResult {
     let fixture = Fixture::new().await;
     let token = hashed_jwt();
@@ -309,7 +309,7 @@ async fn the_stable_get_token_answers_where_the_unstable_one_is_unknown() -> Tes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_token_for_a_remote_sfu_names_its_server() -> TestResult {
     let fixture = Fixture::new().await;
     let token = hashed_jwt();
@@ -330,7 +330,7 @@ async fn a_token_for_a_remote_sfu_names_its_server() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refusal_is_no_reason_to_try_the_stable_path() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -354,7 +354,7 @@ async fn a_refusal_is_no_reason_to_try_the_stable_path() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_homeserver_without_get_token_has_no_tokens() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| line.contains("/get_token").then(unrecognized));
@@ -367,7 +367,7 @@ async fn a_homeserver_without_get_token_has_no_tokens() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_token_that_is_no_jwt_is_told_apart() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -383,7 +383,7 @@ async fn a_token_that_is_no_jwt_is_told_apart() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_publisher_gets_its_token_from_the_jwt_service_for_an_openid_token() -> TestResult {
     let fixture = Fixture::new().await;
     let token = jwt(
@@ -422,7 +422,7 @@ async fn a_publisher_gets_its_token_from_the_jwt_service_for_an_openid_token() -
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_subscriber_gets_its_token_from_the_jwt_service_by_member() -> TestResult {
     let fixture = Fixture::new().await;
     let token = hashed_jwt();
@@ -465,7 +465,7 @@ fn leave<'a>(transport: &'a LiveKitTransport) -> DelayedLeave<'a> {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_homeserver_takes_the_delayed_leave() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -497,7 +497,7 @@ async fn the_homeserver_takes_the_delayed_leave() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_homeserver_without_delegation_leaves_the_restarts_to_the_client() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| line.contains("/delegate_delayed_leave").then(unrecognized));
@@ -510,7 +510,7 @@ async fn a_homeserver_without_delegation_leaves_the_restarts_to_the_client() -> 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_jwt_service_takes_the_delayed_leave_with_a_token_request() -> TestResult {
     let fixture = Fixture::new().await;
     let token = jwt("@alice:localhost:ALICE", &livekit_room_name(ROOM, SLOT));
@@ -540,7 +540,7 @@ async fn the_jwt_service_takes_the_delayed_leave_with_a_token_request() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_jwt_service_from_before_delegation_calls_it_bad_json() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -566,7 +566,7 @@ async fn a_jwt_service_from_before_delegation_calls_it_bad_json() -> TestResult 
 
 /// A JWT service gets the user's OpenID token, which nobody on the way may
 /// read, so a plain HTTP one elsewhere than this machine gets none.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_jwt_service_over_plain_http_gets_no_openid_token() -> TestResult {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| line.contains(OPENID).then(openid));
@@ -592,7 +592,7 @@ async fn a_jwt_service_over_plain_http_gets_no_openid_token() -> TestResult {
 
 /// `.well-known` names the JWT service, so it is not taken from wherever a
 /// redirect points: the same server under another name is another host.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn well_known_is_not_taken_from_another_host() -> TestResult {
     let fixture = Fixture::new().await;
     let elsewhere = fixture.server.url.replacen("127.0.0.1", "localhost", 1);
@@ -623,7 +623,7 @@ async fn well_known_is_not_taken_from_another_host() -> TestResult {
 
 /// The `.well-known` of the server name often only names the homeserver,
 /// whose own file has the transports.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn well_known_of_the_server_name_without_transports_leads_on_to_the_homeserver() -> TestResult
 {
     let fixture = Fixture::new().await;
@@ -654,7 +654,7 @@ async fn well_known_of_the_server_name_without_transports_leads_on_to_the_homese
 
 /// A server that drops the path it answered at, as when it is rolled back,
 /// is asked at the others again rather than taken to have none.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_remembered_path_the_server_no_longer_knows_is_found_again() -> TestResult {
     let fixture = Fixture::new().await;
     let stable_only = |line: &str, _: &Value| {

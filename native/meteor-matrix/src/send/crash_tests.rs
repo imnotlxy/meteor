@@ -35,7 +35,7 @@ use std::{
     io::Write,
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus},
     sync::Arc,
 };
 use tokio::sync::broadcast::error::RecvError;
@@ -196,7 +196,7 @@ async fn change_its_mind(messages: &RoomMessages, dir: &Path) {
 }
 
 /// What the child process runs: the account as the app runs it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "the workload of the crash tests, run by them in a child process"]
 async fn send_crash_workload() {
     let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
@@ -288,14 +288,17 @@ fn child(dir: &Path, url: &str, stage: &str) -> Command {
         ])
         .env(DIR, dir)
         .env(URL, url)
-        .env(STAGE, stage)
-        .stdout(Stdio::null());
+        .env(STAGE, stage);
     child
 }
 
-async fn finished(mut command: Command) -> ExitStatus {
+async fn finished(command: Command) -> ExitStatus {
+    let mut child = must(crate::testing::spawn(
+        command,
+        crate::testing::Streams::quiet(),
+    ));
     must(must(
-        tokio::task::spawn_blocking(move || command.status()).await,
+        tokio::task::spawn_blocking(move || child.wait()).await,
     ))
 }
 
@@ -734,7 +737,7 @@ fn each_send_point_has_its_test() {
     assert_eq!(declared, covered);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
     let server = TestServer::start().await;
     server.state().sync_waits_as_asked = true;
@@ -769,7 +772,7 @@ async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
     assert_eq!(server.requests.count("/receipt/m.read/"), 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_before_read_progress_goes_out_sends_it_on_the_next_start() {
     let server = TestServer::start().await;
     server.state().sync_waits_as_asked = true;
@@ -807,7 +810,7 @@ async fn a_crash_before_read_progress_goes_out_sends_it_on_the_next_start() {
 
 /// The server took it all in, and the store says it has yet to hear: what the
 /// next sync echoes is what tells them apart.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_read_progress_went_out_sends_nothing_again() {
     let server = TestServer::start().await;
     server.state().sync_waits_as_asked = true;
@@ -856,49 +859,49 @@ async fn a_crash_after_read_progress_went_out_sends_nothing_again() {
     assert_eq!(server.requests.count("/receipt/m.read/"), 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_queueing_loses_nothing() {
     every_kill_at("send.enqueue.after").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_sharing_a_key_leaves_every_message_readable() {
     every_kill_at("send.key_share.after").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_before_the_put_sends_once() {
     assert_eq!(every_kill_at("send.put.before").await, 0);
 }
 
 /// The transaction goes out again here, encrypted anew for the message, and
 /// the server's answer for the first one has to be enough.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_the_put_sends_the_same_transaction_again() {
     assert!(every_kill_at("send.put.after").await > 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_before_marking_sends_the_same_transaction_again() {
     assert!(every_kill_at("send.sent.before").await > 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_marking_sends_nothing_again() {
     assert_eq!(every_kill_at("send.sent.after").await, 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_before_the_put_with_both_lanes_at_work_loses_and_doubles_nothing() {
     every_kill_during(OVERLAPPING_WORK, "send.put.before").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_the_put_with_both_lanes_at_work_loses_and_doubles_nothing() {
     every_kill_during(OVERLAPPING_WORK, "send.put.after").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_crash_after_marking_with_both_lanes_at_work_loses_and_doubles_nothing() {
     every_kill_during(OVERLAPPING_WORK, "send.sent.after").await;
 }
@@ -906,7 +909,7 @@ async fn a_crash_after_marking_with_both_lanes_at_work_loses_and_doubles_nothing
 macro_rules! every_kill_of_a_change_of_mind {
     ($($name:ident: $point:literal, $after_setup:literal, $share:expr;)+) => {
         $(
-            #[tokio::test(flavor = "multi_thread")]
+            #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
             async fn $name() {
                 every_kill_of_a_change_of_mind($point, $after_setup, $share).await;
             }

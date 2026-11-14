@@ -130,7 +130,7 @@ async fn hanging_approval(
     (wait, held)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reset_the_homeserver_needs_no_authentication_for_finishes_at_once() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -144,7 +144,7 @@ async fn a_reset_the_homeserver_needs_no_authentication_for_finishes_at_once() {
     assert!(account.is_complete().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_backup_is_deleted_and_new_cross_signing_keys_replace_the_old_ones() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -159,7 +159,7 @@ async fn the_backup_is_deleted_and_new_cross_signing_keys_replace_the_old_ones()
     assert_eq!(master_keys(&server).len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rejected_password_can_be_entered_again() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -192,7 +192,7 @@ async fn a_rejected_password_can_be_entered_again() {
     assert_eq!(last["session"], "uiaa-session");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancelled_password_prompt_leaves_nothing_to_submit() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -208,7 +208,7 @@ async fn a_cancelled_password_prompt_leaves_nothing_to_submit() {
     assert_eq!(error_code(result), ErrorCode::NotFound);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_homeserver_asking_for_more_than_a_password_is_not_supported() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -226,7 +226,7 @@ async fn a_homeserver_asking_for_more_than_a_password_is_not_supported() {
     assert_eq!(error_code(result), ErrorCode::Unsupported);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_lost_at_the_password_prompt_are_replaced_before_the_password_is_sent() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -252,7 +252,7 @@ async fn keys_lost_at_the_password_prompt_are_replaced_before_the_password_is_se
     assert!(account.is_complete().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_lost_by_the_time_the_upload_is_approved_start_the_reset_over() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -278,7 +278,7 @@ async fn keys_lost_by_the_time_the_upload_is_approved_start_the_reset_over() {
     assert!(account.is_complete().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_approval_in_the_browser_completes_the_challenged_session() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -300,7 +300,7 @@ async fn an_approval_in_the_browser_completes_the_challenged_session() {
     assert_eq!(sent[1]["master_key"], sent[3]["master_key"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_password_reset_has_no_approval_to_wait_for_and_the_other_way_around() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -318,7 +318,7 @@ async fn a_password_reset_has_no_approval_to_wait_for_and_the_other_way_around()
     assert_eq!(error_code(result), ErrorCode::Invalid);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_does_not_wait_for_a_hanging_request() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -329,7 +329,7 @@ async fn cancelling_does_not_wait_for_a_hanging_request() {
     assert_eq!(step(finished(wait).await), IdentityResetStep::Cancelled);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn returning_from_the_browser_replaces_a_hanging_request() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -341,7 +341,7 @@ async fn returning_from_the_browser_replaces_a_hanging_request() {
     assert_eq!(step(finished(wait).await), IdentityResetStep::Done);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_dropped_connection_waits_for_the_user_instead_of_failing() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -360,7 +360,7 @@ async fn a_dropped_connection_waits_for_the_user_instead_of_failing() {
     assert_eq!(uploads(&server).len(), sent_before + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_an_attempt_without_an_answer_keeps_waiting() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -381,7 +381,7 @@ async fn only_an_attempt_without_an_answer_keeps_waiting() {
     assert_eq!(error_code(again), ErrorCode::NotFound);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_lost_while_waiting_for_the_approval_start_the_reset_over() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -395,7 +395,7 @@ async fn keys_lost_while_waiting_for_the_approval_start_the_reset_over() {
     assert!(account.is_complete().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ended_account_abandons_the_wait_for_the_approval() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -458,7 +458,7 @@ async fn holds_the_identity_on_the_server(account: &Account) -> bool {
     account.is_complete().await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reset_waits_for_the_answer_to_the_password_of_the_one_before() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -492,7 +492,7 @@ async fn a_reset_waits_for_the_answer_to_the_password_of_the_one_before() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_password_on_its_way_finishes_a_reset_cancelled_meanwhile() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -511,7 +511,7 @@ async fn a_password_on_its_way_finishes_a_reset_cancelled_meanwhile() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reset_waits_for_a_recovery_in_flight() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -535,7 +535,7 @@ async fn a_reset_waits_for_a_recovery_in_flight() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reset_waits_for_a_new_recovery_key_in_flight() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -559,7 +559,7 @@ async fn a_reset_waits_for_a_new_recovery_key_in_flight() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn enabling_recovery_waits_for_a_reset_in_flight() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -583,7 +583,7 @@ async fn enabling_recovery_waits_for_a_reset_in_flight() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn recovering_waits_for_a_request_for_the_approval() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -604,7 +604,7 @@ async fn recovering_waits_for_a_request_for_the_approval() {
     assert!(account.is_complete().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn starting_over_waits_for_recovery_being_enabled() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -633,7 +633,7 @@ async fn starting_over_waits_for_recovery_being_enabled() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_keys_of_another_identity_do_not_pass_for_those_of_the_new_one() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -673,7 +673,7 @@ async fn the_keys_of_another_identity_do_not_pass_for_those_of_the_new_one() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_lost_while_an_upload_without_authentication_is_on_its_way_are_replaced() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -784,7 +784,7 @@ async fn taken_in(late: &LateRequests) {
     late.until_taken_in().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_the_homeserver_took_after_the_next_reset_began_is_taken_up_again() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -806,7 +806,7 @@ async fn an_identity_the_homeserver_took_after_the_next_reset_began_is_taken_up_
     assert_eq!(kept(&account).await, 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_is_taken_up_over_the_one_a_reset_made_since_the_homeserver_told_of_it() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -821,7 +821,7 @@ async fn an_identity_is_taken_up_over_the_one_a_reset_made_since_the_homeserver_
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reset_goes_on_after_an_earlier_identity_was_taken_up() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -845,7 +845,7 @@ async fn a_reset_goes_on_after_an_earlier_identity_was_taken_up() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_the_homeserver_took_after_a_later_one_is_taken_up_again() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -869,7 +869,7 @@ async fn an_identity_the_homeserver_took_after_a_later_one_is_taken_up_again() {
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_the_homeserver_took_after_one_from_elsewhere_is_taken_up_again() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -890,7 +890,7 @@ async fn an_identity_the_homeserver_took_after_one_from_elsewhere_is_taken_up_ag
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_replaced_elsewhere_while_it_is_taken_up_is_left_alone() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -910,7 +910,7 @@ async fn an_identity_replaced_elsewhere_while_it_is_taken_up_is_left_alone() {
     assert!(matches!(status.has_changed(), Ok(false)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_stays_kept_while_the_homeserver_has_the_one_it_was_to_replace() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -927,7 +927,7 @@ async fn an_identity_stays_kept_while_the_homeserver_has_the_one_it_was_to_repla
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_running_account_takes_up_a_kept_identity_once_a_key_query_tells_of_it() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -951,7 +951,7 @@ async fn a_running_account_takes_up_a_kept_identity_once_a_key_query_tells_of_it
     assert!(holds_the_identity_on_the_server(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_asks_for_its_identity_at_the_start_while_any_is_kept() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1007,7 +1007,7 @@ async fn keeps_the_identity_last_uploaded(server: &TestServer, account: &Account
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_query_answered_while_an_identity_is_made_waits_until_it_is_kept() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1030,7 +1030,7 @@ async fn a_key_query_answered_while_an_identity_is_made_waits_until_it_is_kept()
     assert!(keeps_the_identity_last_uploaded(&server, &account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_this_device_does_not_hold_is_neither_kept_nor_uploaded() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1052,7 +1052,7 @@ async fn an_identity_this_device_does_not_hold_is_neither_kept_nor_uploaded() {
     assert_eq!(kept(&account).await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_lease_is_free_while_an_identity_taken_up_with_its_signature_is_asked_for() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1101,7 +1101,7 @@ fn refused_signatures() -> Route {
     }}}}))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_signature_the_homeserver_refuses_fails_taking_up_an_identity() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1123,7 +1123,7 @@ async fn a_signature_the_homeserver_refuses_fails_taking_up_an_identity() {
     assert_eq!(asked(&server, KEY_QUERY), asked_before);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_signature_is_sent_again_only_after_a_key_query_made_for_something_else() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1151,7 +1151,7 @@ async fn a_refused_signature_is_sent_again_only_after_a_key_query_made_for_somet
     assert!(!signed_by_own_identity(&account).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_served_without_its_signatures_is_asked_for_once_for_each_key_query() {
     let server = TestServer::start().await;
     let account = alice(&server).await;
@@ -1179,7 +1179,7 @@ async fn an_identity_served_without_its_signatures_is_asked_for_once_for_each_ke
     assert!(settled.is_err(), "{settled:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_is_kept_only_for_an_upload_of_all_three_of_its_keys() {
     let server = TestServer::start().await;
     let account = alice(&server).await;

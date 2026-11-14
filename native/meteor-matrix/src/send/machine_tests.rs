@@ -98,17 +98,17 @@ async fn second_finds_the_key_of_the_first(name: &str, first: Sender, second: Se
     assert!(decrypts(&bob, &chat.event(&second)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_verification_during_the_key_of_a_message_shares_it() {
     second_finds_the_key_of_the_first("send-key-queue", Sender::Queue, Sender::Machine).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_during_the_key_of_a_verification_shares_it() {
     second_finds_the_key_of_the_first("send-key-machine", Sender::Machine, Sender::Queue).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_steps_of_a_verification_arrive_in_order() {
     let chat = Chat::in_room("send-machine-order", true).await;
     let bob = chat.bob().await;
@@ -129,7 +129,7 @@ async fn the_steps_of_a_verification_arrive_in_order() {
     assert!(decrypts(&bob, &chat.event(&first)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_verification_in_a_new_direct_room_reaches_the_invited() {
     let chat = Chat::in_room("send-machine-invited", true).await;
     let bob = chat.bob().await;
@@ -174,7 +174,7 @@ async fn bob_got_the_request(chat: &Chat, bob: &TestDevice) {
     assert_eq!(request["content"]["msgtype"], "m.key.verification.request");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_verification_gets_past_a_server_error_on_its_request() {
     let chat = Chat::in_room("send-machine-5xx", true).await;
     let bob = verifiable_bob(&chat).await;
@@ -192,7 +192,7 @@ async fn a_verification_gets_past_a_server_error_on_its_request() {
     assert_eq!(tries[0], tries[1], "the transaction has to stay the same");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_verification_gets_past_a_server_error_on_its_key() {
     let chat = Chat::in_room("send-machine-key-5xx", true).await;
     let bob = verifiable_bob(&chat).await;
@@ -206,7 +206,7 @@ async fn a_verification_gets_past_a_server_error_on_its_key() {
     assert_eq!(tries, 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_on_the_key_of_a_verification_is_waited_out() {
     let chat = Chat::in_room("send-machine-key-429", true).await;
     let bob = chat.bob().await;
@@ -218,7 +218,7 @@ async fn a_rate_limit_on_the_key_of_a_verification_is_waited_out() {
     assert!(decrypts(&bob, &chat.event(&step)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_on_a_verification_holds_back_the_queue_too() {
     let chat = Chat::in_room("send-machine-429", false).await;
     chat.app
@@ -287,7 +287,7 @@ impl KeyInTheAir {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_gone_on_the_server_gets_no_key_from_then_on() {
     let room = KeyInTheAir::with_the_server_changed_to("send-view-members", |chat| {
         chat.server_members(vec![member(ALICE, "join", None), member(BOB, "join", None)]);
@@ -308,7 +308,7 @@ async fn someone_gone_on_the_server_gets_no_key_from_then_on() {
     assert!(!decrypts(&room.carol, &chat.event(&after)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_visibility_the_store_has_not_heard_of_leaves_every_event_readable() {
     let room = KeyInTheAir::with_the_server_changed_to("send-view-visibility", |chat| {
         let key = (

@@ -220,17 +220,17 @@ async fn the_device_let_in_is_verified_from_the_start(new_shows: bool) {
     home.sessions.until_open(0).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_let_in_by_showing_a_code_is_verified_from_the_start() {
     the_device_let_in_is_verified_from_the_start(true).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_let_in_by_scanning_a_code_is_verified_from_the_start() {
     the_device_let_in_is_verified_from_the_start(false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancelled_attempt_leaves_nothing_behind() {
     let home = Home::start().await;
     let new = home.app("qr-cancelled").await;
@@ -246,7 +246,7 @@ async fn a_cancelled_attempt_leaves_nothing_behind() {
     assert_eq!(accounts_on_disk(&new), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_attempt_takes_the_place_of_the_one_before() {
     let home = Home::start().await;
     let new = home.app("qr-replaced").await;
@@ -265,7 +265,7 @@ async fn a_new_attempt_takes_the_place_of_the_one_before() {
     assert_eq!(home.sessions.open(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_on_the_new_device_tells_the_one_that_waits() {
     let home = Home::start().await;
     let (existing, account) = home.signed_in_app().await;
@@ -297,7 +297,7 @@ async fn cancelling_on_the_new_device_tells_the_one_that_waits() {
     assert_eq!(accounts_on_disk(&new), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_whose_server_has_no_device_codes_offers_no_way_in() {
     let home = Home::with(FakeDeviceGrant::of(ALICE).without_device_codes()).await;
     let (_existing, account) = home.signed_in_app().await;
@@ -307,7 +307,7 @@ async fn an_account_whose_server_has_no_device_codes_offers_no_way_in() {
     assert_eq!(support, Ok(QrGrantSupport::default()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_whose_homeserver_keeps_no_sessions_lets_no_device_in_by_qr_code() {
     let home = Home::keeping_sessions(FakeDeviceGrant::of(ALICE), false).await;
     let (_existing, account) = home.signed_in_app().await;
@@ -317,7 +317,7 @@ async fn an_account_whose_homeserver_keeps_no_sessions_lets_no_device_in_by_qr_c
     assert_eq!(support, Ok(QrGrantSupport::default()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_whose_homeserver_could_not_say_keeps_the_way_in_by_qr_code() {
     let home = Home::answering_for_sessions(FakeDeviceGrant::of(ALICE), false, unavailable).await;
     let (_existing, account) = home.signed_in_app().await;
@@ -338,7 +338,7 @@ fn unavailable() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn showing_a_code_tells_a_homeserver_that_could_not_say_from_one_without_sessions() {
     let failing = Home::answering_for_sessions(FakeDeviceGrant::of(ALICE), false, unavailable);
     let (existing, account) = failing.await.signed_in_app().await;

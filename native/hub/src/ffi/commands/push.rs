@@ -32,11 +32,20 @@ fn run_to_end<T: Send + 'static>(task: impl Future<Output = T> + Send + 'static)
         });
         return receiver.recv().ok();
     }
+    #[cfg(test)]
+    let scope = meteor_net::testing::scope::current();
     let worker = std::thread::Builder::new()
         .name("meteor-push".to_owned())
         .stack_size(STACK_OF_A_PUSH)
         .spawn(move || {
-            let single_use = Builder::new_current_thread().enable_all().build().ok()?;
+            let mut single_use = Builder::new_current_thread();
+            single_use.enable_all();
+            #[cfg(test)]
+            {
+                meteor_net::testing::scope::enter(&scope);
+                single_use.on_thread_start(move || meteor_net::testing::scope::enter(&scope));
+            }
+            let single_use = single_use.build().ok()?;
             let result = single_use.block_on(task);
             single_use.shutdown_background();
             Some(result)

@@ -112,7 +112,7 @@ fn assert_status(data: &PushNotificationData, status: PushNotificationStatus) {
     assert!(data.status == status, "{found:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_process_of_its_own_resolves_the_push_with_one_sync() {
     let gone = signed_in_and_gone("notify-plain").await;
     let room = room_with(vec![message(EVENT, BOB, "hello")]);
@@ -133,7 +133,7 @@ async fn a_process_of_its_own_resolves_the_push_with_one_sync() {
     assert_eq!(gone.account.card().unread.unread_count, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_push_needs_no_state_database_and_leaves_none_behind() {
     let gone = signed_in_and_gone("notify-no-state").await;
     gone.remove_state_database();
@@ -149,7 +149,7 @@ async fn a_push_needs_no_state_database_and_leaves_none_behind() {
     assert!(!gone.state_database().exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_older_than_the_sync_comes_from_the_server_with_its_sender() {
     let gone = signed_in_and_gone("notify-old-event").await;
     let members = vec![member(ALICE, "join", Some("Alice"))];
@@ -171,7 +171,7 @@ async fn an_event_older_than_the_sync_comes_from_the_server_with_its_sender() {
     assert_eq!(data.sender_name.as_deref(), Some("Old Bob"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_the_server_does_not_have_is_not_found() {
     let gone = signed_in_and_gone("notify-gone-event").await;
     gone.server.state().rooms_api = Some(Box::new(|line, _| {
@@ -187,7 +187,7 @@ async fn an_event_the_server_does_not_have_is_not_found() {
     assert_eq!(gone.account.card().unread.unread_count, 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_shows_who_invited() {
     let gone = signed_in_and_gone("notify-invite").await;
     let invite = json!({
@@ -213,7 +213,7 @@ async fn an_invite_shows_who_invited() {
     assert!(data.is_noisy);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_event_shows_nothing() {
     let gone = signed_in_and_gone("notify-redacted").await;
     let mut event = message(EVENT, BOB, "gone");
@@ -227,7 +227,7 @@ async fn a_redacted_event_shows_nothing() {
     assert_status(&gone.fetch().await, PushNotificationStatus::Redacted);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_of_an_ignored_user_shows_nothing() {
     let gone = signed_in_and_gone("notify-ignored").await;
     let mut response = push_response(room_with(vec![message(EVENT, BOB, "psst")]));
@@ -240,7 +240,7 @@ async fn a_message_of_an_ignored_user_shows_nothing() {
     assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_rules_of_the_account_decide_what_notifies_and_how() {
     let gone = signed_in_and_gone("notify-rules").await;
     let mention = message(EVENT, BOB, "hi");
@@ -267,7 +267,7 @@ async fn the_rules_of_the_account_decide_what_notifies_and_how() {
     assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_type_the_settings_hide_shows_nothing() {
     let gone = signed_in_and_gone("notify-hidden").await;
     let written = std::fs::write(
@@ -286,7 +286,7 @@ async fn a_message_type_the_settings_hide_shows_nothing() {
     assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failing_sync_fails_the_push() {
     let gone = signed_in_and_gone("notify-failed").await;
     let answer = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
@@ -296,7 +296,7 @@ async fn a_failing_sync_fails_the_push() {
     assert!(!gone.account.path().join(VIEW_DATABASE).exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_push_for_an_account_that_is_gone_shows_nothing() {
     let gone = signed_in_and_gone("notify-other-account").await;
     let scope = NotificationScope {
@@ -309,7 +309,7 @@ async fn a_push_for_an_account_that_is_gone_shows_nothing() {
     assert_status(&data, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn malformed_ids_fail_the_push() {
     let gone = signed_in_and_gone("notify-malformed").await;
 
@@ -427,7 +427,7 @@ fn own_device(account: &Account) -> OwnedDeviceId {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_waiting_on_the_server_is_taken_in_for_the_push() {
     let (gone, device) = device_up_and_gone("notify-key").await;
     let sender = Sender::of(&gone).await;
@@ -447,7 +447,7 @@ async fn a_key_waiting_on_the_server_is_taken_in_for_the_push() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_message_whose_key_never_comes_still_notifies() {
     let (gone, _) = device_up_and_gone("notify-no-key").await;
     let sender = Sender::of(&gone).await;
@@ -466,7 +466,7 @@ async fn a_message_whose_key_never_comes_still_notifies() {
 /// The store's other user, standing for a main app in another process: it
 /// holds the lease round after round, and the key it gets is the one a push
 /// looks for.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_the_main_app_saves_under_its_lease_reaches_the_push() {
     let (gone, device) = device_up_and_gone("notify-main-holds").await;
     let sender = Sender::of(&gone).await;
@@ -520,7 +520,7 @@ async fn a_key_the_main_app_saves_under_its_lease_reaches_the_push() {
     main.close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pushes_of_one_account_at_the_same_time_take_turns() {
     let gone = signed_in_and_gone("notify-turns").await;
     for _ in 0..2 {
@@ -550,7 +550,7 @@ fn scope_of_app(app: &App, account: &Account) -> NotificationScope {
     scope_of(&app.dir, account.dir())
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_running_session_resolves_its_own_pushes() {
     let (app, account) = app_in_room("notify-session", vec![message(EVENT, BOB, "known")]).await;
     let running = account.clone();
@@ -576,7 +576,7 @@ async fn the_running_session_resolves_its_own_pushes() {
     assert_eq!(app.server.requests.count("/event/"), 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_session_asks_the_server_for_an_event_sync_has_not_brought() {
     let (app, account) = app_in_room("notify-session-fetch", Vec::new()).await;
     app.server.state().rooms_api = Some(Box::new(|line, _| {
@@ -597,7 +597,7 @@ async fn the_session_asks_the_server_for_an_event_sync_has_not_brought() {
     assert_eq!(body_of(&data), Some("just sent"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_room_the_session_does_not_know_is_not_found() {
     let (app, account) = app_in_room("notify-session-unknown", Vec::new()).await;
     let running = account.clone();
@@ -637,7 +637,7 @@ async fn reply_in_running_app(app: &App, account: &Arc<Account>) -> ActionOutcom
     .await
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_reply_goes_through_the_running_session_and_reads_the_room() {
     let (app, account) = app_in_room("notify-reply", vec![message(EVENT, BOB, "there?")]).await;
 
@@ -657,7 +657,7 @@ async fn a_reply_goes_through_the_running_session_and_reads_the_room() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_private_receipt_setting_keeps_the_receipt_private() {
     let (app, account) = app_in_room("notify-private", vec![message(EVENT, BOB, "psst")]).await;
     account.settings().set_send_read_receipts(false);
@@ -681,7 +681,7 @@ async fn the_private_receipt_setting_keeps_the_receipt_private() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_action_for_an_account_that_is_gone_gives_up_on_the_reply() {
     let gone = signed_in_and_gone("notify-action-gone").await;
     let scope = NotificationScope {
@@ -702,7 +702,7 @@ async fn an_action_for_an_account_that_is_gone_gives_up_on_the_reply() {
     assert_eq!(outcome, ActionOutcome::ReplyNotSent);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_malformed_room_id_gives_up_on_the_reply() {
     let gone = signed_in_and_gone("notify-action-malformed").await;
 
@@ -741,7 +741,7 @@ async fn stopped_in_room(test: &str) -> Stopped {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_process_of_its_own_sends_the_reply_through_the_queue() {
     let gone = stopped_in_room("notify-standalone-reply").await;
 
@@ -781,7 +781,7 @@ async fn pending_read_of(gone: &Stopped) -> Option<meteor_store::PendingReadRow>
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_read_the_server_refused_stays_stored_for_the_app() {
     let gone = stopped_in_room("notify-durable-read").await;
     let refusal = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
@@ -808,7 +808,7 @@ async fn a_read_the_server_refused_stays_stored_for_the_app() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_app_starting_up_takes_over_from_an_action_and_sends_its_reply() {
     let gone = stopped_in_room("notify-call-off").await;
     let sending = gone.server.requests.hold("/send/");
@@ -847,7 +847,7 @@ async fn the_app_starting_up_takes_over_from_an_action_and_sends_its_reply() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_the_session_gets_while_the_push_waits_decrypts_it() {
     let (app, account) = app_in_room("notify-session-key", Vec::new()).await;
     if let Some(session) = account.session() {

@@ -19,7 +19,7 @@ async fn opening(tasks: AccountTasks, path: &Path, opened: OpenedIndex) -> bool 
         .is_some_and(|result| result.is_ok())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_end_of_the_account_waits_for_an_opening_nobody_waits_for_any_more() {
     let dir = scratch_dir("search-index");
     let path = dir.join("index");
@@ -47,7 +47,7 @@ async fn the_end_of_the_account_waits_for_an_opening_nobody_waits_for_any_more()
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_reaches_an_index_someone_still_holds() {
     let dir = scratch_dir("search-index");
     let path = dir.join("index");
@@ -68,7 +68,7 @@ async fn closing_reaches_an_index_someone_still_holds() {
     drop(held);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ended_account_opens_no_index() {
     let dir = scratch_dir("search-index");
     let path = dir.join("index");

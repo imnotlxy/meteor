@@ -106,7 +106,7 @@ fn writing_keeps_the_fields_it_does_not_change() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn previews_show_everywhere_without_account_data() -> TestResult {
     let fixture = Fixture::new("media_previews_default").await?;
     fixture.sync_room(ROOM, room_with_rule("public")).await?;
@@ -117,7 +117,7 @@ async fn previews_show_everywhere_without_account_data() -> TestResult {
 
 /// Element X counts every rule that keeps strangers out as private; a room
 /// whose rule is unknown counts as public, as in Element.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn private_shows_previews_only_where_strangers_cannot_join() -> TestResult {
     let fixture = Fixture::new("media_previews_private").await?;
     let rooms = [
@@ -153,7 +153,7 @@ async fn private_shows_previews_only_where_strangers_cannot_join() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_change_of_the_join_rule_shows_in_the_row() -> TestResult {
     let fixture = Fixture::new("media_previews_join_rule").await?;
     fixture
@@ -175,7 +175,7 @@ async fn a_change_of_the_join_rule_shows_in_the_row() -> TestResult {
 
 /// Element X reads the stable type first; the unstable one then says
 /// nothing.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_stable_type_settles_it_once_there_is_one() -> TestResult {
     let fixture = Fixture::new("media_previews_stable").await?;
     fixture.sync_room(ROOM, room_with_rule("invite")).await?;
@@ -195,7 +195,7 @@ async fn the_stable_type_settles_it_once_there_is_one() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn room_account_data_overrides_the_account_for_its_room() -> TestResult {
     let fixture = Fixture::new("media_previews_room").await?;
     let other = "!other:localhost";
@@ -215,7 +215,7 @@ async fn room_account_data_overrides_the_account_for_its_room() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_list_shows_no_thumbnail_of_others_hidden_media() -> TestResult {
     let fixture = Fixture::new("media_previews_thumbnail").await?;
     let own_room = "!own:localhost";
@@ -240,7 +240,7 @@ async fn the_room_list_shows_no_thumbnail_of_others_hidden_media() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hiding_invite_avatars_leaves_invites_without_one() -> TestResult {
     let fixture = Fixture::new("media_previews_invite_avatars").await?;
     let invite = "!invite:localhost";
@@ -320,7 +320,7 @@ fn invited_with_avatar() -> Value {
     ] })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_overrides_the_accounts_invite_avatars_both_ways() -> TestResult {
     let fixture = Fixture::new("media_previews_invite_avatar_room").await?;
     let hidden_here = "!hidden:localhost";
@@ -375,7 +375,7 @@ async fn known_avatar(
 }
 
 /// Spaces list invites from the store too, apart from the room list.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_space_lists_an_invite_without_the_avatar_the_settings_hide() -> TestResult {
     let fixture = Fixture::new("media_previews_space_invite").await?;
     let invite = "!invite:localhost";

@@ -130,7 +130,7 @@ fn unwrapped<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn permissions_follow_each_state_event_level() {
     let (app, account) = room_with(
         "permissions_follow_each_state_event_level",
@@ -145,7 +145,7 @@ async fn permissions_follow_each_state_event_level() {
     assert!(!permissions.can_edit_topic);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_details_tell_both_display_names() {
     let (app, account) = admin_room("the_details_tell_both_display_names", vec![]).await;
     answer(&app, "/capabilities", server_error());
@@ -190,7 +190,7 @@ fn alice() -> Value {
     member(ALICE, "join", Some("Alice"))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_details_name_the_partner_of_a_direct_chat() {
     let test = "the_details_name_the_partner_of_a_direct_chat";
     let members = vec![alice(), member(BOB, "join", Some("Bob"))];
@@ -200,7 +200,7 @@ async fn the_details_name_the_partner_of_a_direct_chat() {
     assert_eq!(found, partner(BOB, true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_not_marked_as_direct_has_no_partner() {
     let (app, account) = admin_room("a_room_not_marked_as_direct_has_no_partner", vec![]).await;
     answer(&app, "/capabilities", server_error());
@@ -208,7 +208,7 @@ async fn a_room_not_marked_as_direct_has_no_partner() {
     assert_eq!(details(&app, &account).await.direct_partner, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invited_partner_is_in_the_direct_chat() {
     let test = "an_invited_partner_is_in_the_direct_chat";
     let members = vec![alice(), member(BOB, "invite", None)];
@@ -218,7 +218,7 @@ async fn an_invited_partner_is_in_the_direct_chat() {
     assert_eq!(found, partner(BOB, true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_partner_who_left_is_no_longer_in_the_direct_chat() {
     let test = "a_partner_who_left_is_no_longer_in_the_direct_chat";
     let members = vec![alice(), member(BOB, "leave", None)];
@@ -228,7 +228,7 @@ async fn a_partner_who_left_is_no_longer_in_the_direct_chat() {
     assert_eq!(found, partner(BOB, false));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_partner_is_in_the_direct_chat_before_their_member_event_is_known() {
     let test = "a_partner_is_in_the_direct_chat_before_their_member_event_is_known";
 
@@ -237,7 +237,7 @@ async fn a_partner_is_in_the_direct_chat_before_their_member_event_is_known() {
     assert_eq!(found, partner(BOB, true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_partner_the_counts_leave_no_room_for_is_not_in_the_direct_chat() {
     let test = "a_partner_the_counts_leave_no_room_for_is_not_in_the_direct_chat";
 
@@ -246,7 +246,7 @@ async fn a_partner_the_counts_leave_no_room_for_is_not_in_the_direct_chat() {
     assert_eq!(found, partner(BOB, false));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_direct_chat_somebody_else_joined_has_no_partner() {
     let test = "a_direct_chat_somebody_else_joined_has_no_partner";
     let bob = member(BOB, "join", Some("Bob"));
@@ -257,7 +257,7 @@ async fn a_direct_chat_somebody_else_joined_has_no_partner() {
     assert_eq!(found, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn somebody_else_counts_before_their_member_event_is_known() {
     let test = "somebody_else_counts_before_their_member_event_is_known";
     let members = vec![alice(), member(BOB, "join", Some("Bob"))];
@@ -267,7 +267,7 @@ async fn somebody_else_counts_before_their_member_event_is_known() {
     assert_eq!(found, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_direct_chat_with_several_people_has_no_partner() {
     let test = "a_direct_chat_with_several_people_has_no_partner";
     let members = vec![alice(), member(BOB, "join", Some("Bob"))];
@@ -276,7 +276,7 @@ async fn a_direct_chat_with_several_people_has_no_partner() {
     assert_eq!(direct_partner(test, members, 2, direct).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_direct_chat_marked_with_somebody_not_in_it_has_no_partner() {
     let test = "a_direct_chat_marked_with_somebody_not_in_it_has_no_partner";
     let members = vec![alice(), member(BOB, "join", Some("Bob"))];
@@ -286,7 +286,7 @@ async fn a_direct_chat_marked_with_somebody_not_in_it_has_no_partner() {
     assert_eq!(found, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_with_oneself_has_no_partner() {
     let test = "a_chat_with_oneself_has_no_partner";
 
@@ -295,7 +295,7 @@ async fn a_chat_with_oneself_has_no_partner() {
     assert_eq!(found, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_without_a_profile_still_has_details() {
     let (app, account) = admin_room("an_account_without_a_profile_still_has_details", vec![]).await;
     answer(&app, "/profile/", not_found());
@@ -306,7 +306,7 @@ async fn an_account_without_a_profile_still_has_details() {
     assert_eq!(details.my_global_display_name, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn renaming_sends_the_trimmed_name_and_shows_at_once() {
     let (app, account) =
         admin_room("renaming_sends_the_trimmed_name_and_shows_at_once", vec![]).await;
@@ -323,7 +323,7 @@ async fn renaming_sends_the_trimmed_name_and_shows_at_once() {
     assert_eq!(details.explicit_name.as_deref(), Some("Lounge"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cleared_name_falls_back_to_the_members() {
     let name = state_event("m.room.name", "", json!({ "name": "Lounge" }));
     let (app, account) = admin_room("a_cleared_name_falls_back_to_the_members", vec![name]).await;
@@ -337,7 +337,7 @@ async fn a_cleared_name_falls_back_to_the_members() {
     assert_eq!(details.name, "Bob");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn topics_are_set_and_cleared() {
     let (app, account) = admin_room("topics_are_set_and_cleared", vec![]).await;
 
@@ -350,7 +350,7 @@ async fn topics_are_set_and_cleared() {
     assert_eq!(details(&app, &account).await.topic, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn avatars_are_uploaded_then_set_and_removed() {
     let (app, account) = admin_room("avatars_are_uploaded_then_set_and_removed", vec![]).await;
     let uploaded = json!({ "content_uri": "mxc://localhost/avatar" });
@@ -384,7 +384,7 @@ fn avatar_bytes() -> Vec<u8> {
     Route::ok(json!("the picture")).body
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_avatar_is_the_thumbnail_of_the_side_for_its_size_and_comes_from_the_cache_after_that()
  {
     let (app, account) = room_with("room-avatar-thumbnail", vec![]).await;
@@ -401,7 +401,7 @@ async fn a_room_avatar_is_the_thumbnail_of_the_side_for_its_size_and_comes_from_
     assert!(fetched[0].0.contains("height=64"), "{fetched:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_avatar_the_server_cannot_thumbnail_is_the_file_itself() {
     let (app, account) = room_with("room-avatar-file", vec![]).await;
     answer(&app, "/thumbnail/", not_found());
@@ -412,7 +412,7 @@ async fn a_room_avatar_the_server_cannot_thumbnail_is_the_file_itself() {
     assert_eq!(avatar, Ok(Some(avatar_bytes())));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_an_avatar_asks_the_server_for_nothing() {
     let (app, account) = room_with("room-avatar-none", vec![]).await;
 
@@ -421,7 +421,7 @@ async fn a_room_without_an_avatar_asks_the_server_for_nothing() {
     assert!(requests(&app, "/media/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_avatar_of_a_room_the_account_never_saw_is_not_fetched() {
     let (app, account) = room_with("room-avatar-unknown", vec![]).await;
 
@@ -431,7 +431,7 @@ async fn the_avatar_of_a_room_the_account_never_saw_is_not_fetched() {
     assert!(requests(&app, "/media/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn changes_beyond_the_power_level_are_refused_before_any_request() {
     let (app, account) = room_with(
         "changes_beyond_the_power_level_are_refused_before_any_request",
@@ -454,7 +454,7 @@ async fn changes_beyond_the_power_level_are_refused_before_any_request() {
     assert!(requests(&app, "/directory/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refusal_by_the_server_is_forbidden_too() {
     let (app, account) = admin_room("a_refusal_by_the_server_is_forbidden_too", vec![]).await;
     answer(&app, "/state/m.room.name", forbidden());
@@ -467,7 +467,7 @@ async fn a_refusal_by_the_server_is_forbidden_too() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_nickname_keeps_the_rest_of_the_member_event() {
     let mine = json!({
         "membership": "join",
@@ -493,7 +493,7 @@ async fn a_nickname_keeps_the_rest_of_the_member_event() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_empty_nickname_goes_back_to_the_account_name() {
     let (app, account) = room_with("an_empty_nickname_goes_back_to_the_account_name", vec![]).await;
     answer_details(&app);
@@ -507,7 +507,7 @@ async fn an_empty_nickname_goes_back_to_the_account_name() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_without_a_name_leaves_the_nickname_out() {
     let (app, account) =
         room_with("an_account_without_a_name_leaves_the_nickname_out", vec![]).await;
@@ -547,7 +547,7 @@ fn values_a_server_made_up_map_to_known_variants() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn settings_read_the_synced_state_and_the_directory() {
     let join_rules = state_event(
         "m.room.join_rules",
@@ -601,7 +601,7 @@ async fn settings_read_the_synced_state_and_the_directory() {
     assert_eq!(settings.alias_server_name, "localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unreachable_directory_leaves_the_rest_readable() {
     let (app, account) =
         admin_room("an_unreachable_directory_leaves_the_rest_readable", vec![]).await;
@@ -624,7 +624,7 @@ async fn unsettled_room(test: &str) -> (App, Arc<Account>) {
     (app, account)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_unconfirmed_by_sync_is_asked_from_the_homeserver() {
     let (app, account) =
         unsettled_room("encryption_unconfirmed_by_sync_is_asked_from_the_homeserver").await;
@@ -635,7 +635,7 @@ async fn encryption_unconfirmed_by_sync_is_asked_from_the_homeserver() {
     assert_eq!(security(&account).await.is_encrypted, Some(true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_the_encryption_state_is_not_encrypted() {
     let (app, account) =
         unsettled_room("a_room_without_the_encryption_state_is_not_encrypted").await;
@@ -645,7 +645,7 @@ async fn a_room_without_the_encryption_state_is_not_encrypted() {
     assert_eq!(security(&account).await.is_encrypted, Some(false));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unconfirmed_encryption_stays_unknown_when_the_homeserver_cannot_tell() {
     let (app, account) =
         unsettled_room("unconfirmed_encryption_stays_unknown_when_the_homeserver_cannot_tell")
@@ -679,7 +679,7 @@ fn encryption_asked(app: &App) -> usize {
     app.server.requests.count("/state/m.room.encryption")
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_sync_did_not_tell_is_listed_as_unknown_until_the_homeserver_tells() {
     let (app, account) = unsettled_room("encryption_sync_did_not_tell_is_listed_as_unknown").await;
     let unknown = listed_room(&app, |row| row["isEncryptionKnown"] == false).await;
@@ -694,7 +694,7 @@ async fn encryption_sync_did_not_tell_is_listed_as_unknown_until_the_homeserver_
     assert_eq!(encryption_asked(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_the_homeserver_has_no_state_of_is_none() {
     let (app, account) = unsettled_room("encryption_the_homeserver_has_no_state_of").await;
     answer(&app, "/state/m.room.encryption", not_found());
@@ -705,7 +705,7 @@ async fn encryption_the_homeserver_has_no_state_of_is_none() {
     assert_eq!(known["isEncrypted"], false);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_the_homeserver_could_not_tell_stays_unknown() {
     let (app, account) = unsettled_room("encryption_the_homeserver_could_not_tell").await;
     answer(&app, "/state/m.room.encryption", server_error());
@@ -718,7 +718,7 @@ async fn encryption_the_homeserver_could_not_tell_stays_unknown() {
     assert_eq!(encryption_asked(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_sync_told_is_not_asked_of_the_homeserver() {
     let (app, account) = admin_room("encryption_sync_told_is_not_asked", vec![]).await;
 
@@ -728,7 +728,7 @@ async fn encryption_sync_told_is_not_asked_of_the_homeserver() {
     assert_eq!(encryption_asked(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn join_rules_and_history_visibility_are_sent_as_state() {
     let (app, account) = admin_room(
         "join_rules_and_history_visibility_are_sent_as_state",
@@ -762,7 +762,7 @@ async fn join_rules_and_history_visibility_are_sent_as_state() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_is_enabled_with_megolm() {
     let (app, account) = admin_room("encryption_is_enabled_with_megolm", vec![]).await;
 
@@ -775,7 +775,7 @@ async fn encryption_is_enabled_with_megolm() {
     assert_eq!(security(&account).await.is_encrypted, Some(true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn publishing_sets_the_directory_visibility() {
     let (app, account) = admin_room("publishing_sets_the_directory_visibility", vec![]).await;
     answer(&app, "/directory/list/room/", Route::ok(json!({})));
@@ -798,7 +798,7 @@ fn added_alias_routes(app: &App) {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_first_address_becomes_the_main_one() {
     let (app, account) = admin_room("the_first_address_becomes_the_main_one", vec![]).await;
     added_alias_routes(&app);
@@ -814,7 +814,7 @@ async fn the_first_address_becomes_the_main_one() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_add_and_remove_addresses_the_room_does_not_name() {
     let (app, account) = room_with(
         "members_add_and_remove_addresses_the_room_does_not_name",
@@ -836,7 +836,7 @@ async fn members_add_and_remove_addresses_the_room_does_not_name() {
     assert!(requests(&app, "/state/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn removing_an_address_reports_whether_the_homeserver_deleted_it() {
     let (app, account) = admin_room(
         "removing_an_address_reports_whether_the_homeserver_deleted_it",
@@ -864,7 +864,7 @@ async fn removing_an_address_reports_whether_the_homeserver_deleted_it() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_main_address_leaves_the_new_address_added() {
     let (app, account) =
         admin_room("a_failed_main_address_leaves_the_new_address_added", vec![]).await;
@@ -877,7 +877,7 @@ async fn a_failed_main_address_leaves_the_new_address_added() {
     assert_eq!(added.main_address_error, Some(ErrorCode::Forbidden));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_address_already_leading_here_counts_as_added() {
     let (app, account) = room_with(
         "an_address_already_leading_here_counts_as_added",
@@ -897,7 +897,7 @@ async fn an_address_already_leading_here_counts_as_added() {
     assert!(requests(&app, "PUT /_matrix/client/v3/directory/room/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_taken_address_is_reported_without_claiming_it() {
     let (app, account) =
         admin_room("a_taken_address_is_reported_without_claiming_it", vec![]).await;
@@ -915,7 +915,7 @@ async fn a_taken_address_is_reported_without_claiming_it() {
     assert!(requests(&app, "/state/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_address_with_spaces_or_colons_is_refused() {
     let (app, account) = admin_room("an_address_with_spaces_or_colons_is_refused", vec![]).await;
 
@@ -929,7 +929,7 @@ async fn an_address_with_spaces_or_colons_is_refused() {
     assert!(requests(&app, "/directory/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn removing_the_main_address_clears_it_before_deleting_it() {
     let addresses = state_event(
         "m.room.canonical_alias",
@@ -966,7 +966,7 @@ async fn removing_the_main_address_clears_it_before_deleting_it() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_main_address_leaves_the_alternatives() {
     let addresses = state_event(
         "m.room.canonical_alias",
@@ -991,7 +991,7 @@ async fn a_new_main_address_leaves_the_alternatives() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn typing_tells_the_server_how_long_it_lasts() {
     let (app, account) = room_with("typing_tells_the_server_how_long_it_lasts", vec![]).await;
     answer(&app, "/typing/", Route::ok(json!({})));
@@ -1009,7 +1009,7 @@ async fn typing_tells_the_server_how_long_it_lasts() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_notice_from_an_ended_session_is_not_sent() {
     let (app, account) = room_with("a_notice_from_an_ended_session_is_not_sent", vec![]).await;
     account.tasks().token().cancel();
@@ -1033,7 +1033,7 @@ fn tombstone(replacement: &str) -> Value {
     event
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn joining_the_successor_goes_through_the_upgrader_server() {
     let (app, account) = room_with(
         "joining_the_successor_goes_through_the_upgrader_server",
@@ -1049,7 +1049,7 @@ async fn joining_the_successor_goes_through_the_upgrader_server() {
     assert!(sent[0].0.contains("via=elsewhere.example"), "{}", sent[0].0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_successor_the_user_is_in_is_not_joined_again() {
     let (app, account) = room_with(
         "a_successor_the_user_is_in_is_not_joined_again",
@@ -1065,7 +1065,7 @@ async fn a_successor_the_user_is_in_is_not_joined_again() {
     assert!(requests(&app, "/join/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_was_not_replaced_has_no_successor_to_join() {
     let (app, account) = room_with(
         "a_room_that_was_not_replaced_has_no_successor_to_join",
@@ -1156,7 +1156,7 @@ async fn until_details_changed(app: &App, account: &Account, seen: usize) {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_admin_is_offered_the_server_default_and_upgrades_to_it() {
     let (app, account) = room_with(
         "an_admin_is_offered_the_server_default_and_upgrades_to_it",
@@ -1187,7 +1187,7 @@ async fn an_admin_is_offered_the_server_default_and_upgrades_to_it() {
     assert_eq!(bodies(&app, "/upgrade"), [json!({ "new_version": "11" })]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn details_show_while_the_server_has_yet_to_name_its_versions() {
     let (app, account) = room_with(
         "details_show_while_the_server_has_yet_to_name_its_versions",
@@ -1212,7 +1212,7 @@ async fn details_show_while_the_server_has_yet_to_name_its_versions() {
     assert_eq!(requests(&app, "/capabilities").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn one_answer_of_the_server_serves_the_session() {
     let (app, account) = room_with(
         "one_answer_of_the_server_serves_the_session",
@@ -1234,7 +1234,7 @@ async fn one_answer_of_the_server_serves_the_session() {
     assert_eq!(requests(&app, "/capabilities").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_question_is_asked_again_by_the_next_details() {
     let (app, account) = room_with(
         "a_failed_question_is_asked_again_by_the_next_details",
@@ -1260,7 +1260,7 @@ async fn a_failed_question_is_asked_again_by_the_next_details() {
     assert_eq!(details_changes(&app), seen + 1, "a failure tells nobody");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn details_asking_together_share_a_question_that_fails() {
     let (app, account) = room_with(
         "details_asking_together_share_a_question_that_fails",
@@ -1282,7 +1282,7 @@ async fn details_asking_together_share_a_question_that_fails() {
     assert_eq!(requests(&app, "/capabilities").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_upgrade_goes_by_what_the_server_says_now() {
     let (app, account) = room_with(
         "an_upgrade_goes_by_what_the_server_says_now",
@@ -1313,7 +1313,7 @@ async fn an_upgrade_goes_by_what_the_server_says_now() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_who_may_not_send_the_tombstone_is_offered_no_upgrade() {
     let (app, account) = room_with(
         "a_member_who_may_not_send_the_tombstone_is_offered_no_upgrade",
@@ -1333,7 +1333,7 @@ async fn a_member_who_may_not_send_the_tombstone_is_offered_no_upgrade() {
     assert!(requests(&app, "/upgrade").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_replaced_room_offers_no_further_upgrade() {
     let (app, account) = room_with(
         "a_replaced_room_offers_no_further_upgrade",

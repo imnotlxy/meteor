@@ -123,7 +123,7 @@ fn bodies_reaching(chat: &Chat, room_id: &RoomId) -> usize {
         .count()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_is_held_back_from_a_verified_member_with_a_new_identity() {
     let (chat, _phone) = verified_bob_reset("send-identity-held").await;
     let deliveries = chat.app.server.requests.count(KEY_DELIVERY);
@@ -135,7 +135,7 @@ async fn a_message_is_held_back_from_a_verified_member_with_a_new_identity() {
     assert_eq!(chat.app.server.requests.count(ENCRYPTED_EVENT), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_timeline_says_whose_identity_held_the_message_back() {
     let (chat, _phone) = verified_bob_reset("send-identity-echo").await;
     let mut updates = chat.session.send.subscribe();
@@ -163,7 +163,7 @@ async fn the_timeline_says_whose_identity_held_the_message_back() {
     assert_eq!(users[0].display_name, "Bob");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn withdrawing_the_verification_lets_the_held_back_messages_go_in_order() {
     let (chat, phone) = verified_bob_reset("send-identity-withdrawn").await;
     let mut updates = chat.session.send.subscribe();
@@ -192,7 +192,7 @@ async fn withdrawing_the_verification_lets_the_held_back_messages_go_in_order() 
     assert_eq!(bodies, [first.as_str(), second.as_str()]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn verifying_the_new_identity_lets_the_held_back_message_go_on_retry() {
     let (chat, phone) = verified_bob_reset("send-identity-reverified").await;
     let mut updates = chat.session.send.subscribe();
@@ -212,7 +212,7 @@ async fn verifying_the_new_identity_lets_the_held_back_message_go_on_retry() {
 
 /// An edit has no bubble of its own: the timeline shows its failure on the
 /// message it edits, which is where it is retried.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_held_back_edit_goes_out_on_retry_once_the_verification_is_withdrawn() {
     let chat = Chat::in_room("send-identity-edit", true).await;
     bob_with_identity(&chat).await;
@@ -253,7 +253,7 @@ async fn a_held_back_edit_goes_out_on_retry_once_the_verification_is_withdrawn()
     assert_eq!(read["content"]["m.new_content"]["body"], "after");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_held_back_message_can_be_discarded() {
     let (chat, _phone) = verified_bob_reset("send-identity-discarded").await;
     let mut updates = chat.session.send.subscribe();
@@ -267,7 +267,7 @@ async fn a_held_back_message_can_be_discarded() {
     assert_eq!(bodies_reaching(&chat, chat_room()), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_identity_of_someone_never_verified_holds_nothing_back() {
     let chat = Chat::in_room("send-identity-unverified", true).await;
     bob_with_identity(&chat).await;
@@ -279,7 +279,7 @@ async fn a_new_identity_of_someone_never_verified_holds_nothing_back() {
     assert!(decrypts(&phone, &chat.event(&event_id)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_the_changed_member_goes_on_sending() {
     let (chat, _phone) = verified_bob_reset("send-identity-other-room").await;
     let other = room_id!("!other:localhost");
@@ -309,7 +309,7 @@ async fn a_room_without_the_changed_member_goes_on_sending() {
 /// picks who gets the room key, and a session with his new device set up
 /// right after, as another room's message does. The query has to wait for
 /// the key to be shared, or the key would reach the new device unchecked.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_identity_arriving_while_the_key_is_shared_waits_for_it() {
     let chat = Chat::in_room("send-identity-race", true).await;
     bob_with_identity(&chat).await;
@@ -364,7 +364,7 @@ async fn verification_with(chat: &Chat, user: &str) -> Result<String, HubError> 
 
 /// Verifying Bob again is the other way out of what holds messages back, so
 /// its steps have to reach his new identity, and only they.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_new_identity_can_be_verified_while_messages_to_it_are_held_back() {
     let (chat, phone) = verified_bob_reset("send-identity-verify-steps").await;
     chat.encrypted_on_the_server();
@@ -390,7 +390,7 @@ async fn the_new_identity_can_be_verified_while_messages_to_it_are_held_back() {
 }
 
 /// Verifying someone else in the room is no way past Bob's new identity.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn verifying_another_member_holds_back_from_a_new_identity_all_the_same() {
     let (chat, phone) = verified_bob_reset("send-identity-verify-other").await;
     let carol = TestDevice::new(&chat.app.server, CAROL, "CAROL").await;

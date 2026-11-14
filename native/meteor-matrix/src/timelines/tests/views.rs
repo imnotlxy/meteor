@@ -30,7 +30,7 @@ fn message_ids(chat: &Chat, target: &TimelineTarget) -> HashMap<String, String> 
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_open_timeline_follows_the_setting_and_keeps_its_message_ids() {
     let chat = Chat::start("refilter", false).await;
     let weather = event(
@@ -85,7 +85,7 @@ fn in_thread(mut event: Value, root: &str) -> Value {
     event
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_concurrent_forwards_pagination_loads_the_next_page() {
     let chat = Chat::start("forwards", false).await;
     let (asking, mut asked) = mpsc::unbounded_channel();
@@ -121,7 +121,7 @@ async fn a_concurrent_forwards_pagination_loads_the_next_page() {
     chat.until_bodies(&target, &["Focused", "After"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_a_focused_timeline_ends_its_forwards_paginations() {
     let chat = Chat::start("closing-paging", false).await;
     let (asking, mut asked) = mpsc::unbounded_channel();
@@ -156,7 +156,7 @@ async fn closing_a_focused_timeline_ends_its_forwards_paginations() {
     assert!(chat.account.timelines().current(&target.key()).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_concurrent_load_of_the_past_waits_for_the_one_in_flight() {
     let chat = Chat::start("back-waits", false).await;
     chat.deliver(json!({
@@ -191,7 +191,7 @@ async fn a_concurrent_load_of_the_past_waits_for_the_one_in_flight() {
     assert_eq!(chat.bodies(&target), ["b", "c"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn focusing_a_reply_of_a_thread_opens_the_thread_around_it() {
     let chat = Chat::start("focus-thread", false).await;
     chat.answer(|line, _| {
@@ -211,7 +211,7 @@ async fn focusing_a_reply_of_a_thread_opens_the_thread_around_it() {
     assert!(chat.account.timelines().current(&target.key()).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_focused_thread_timeline_stays_on_the_thread() {
     let chat = Chat::start("focus-in-thread", false).await;
     chat.answer(|line, _| {
@@ -235,7 +235,7 @@ async fn a_focused_thread_timeline_stays_on_the_thread() {
 
 /// Commands run on a thread of the default size, whose stack is all that the
 /// deepest of them gets, and debug builds take the most of it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn opening_a_focused_timeline_fits_the_stack_of_the_hub_thread() {
     const DEFAULT_THREAD_STACK: usize = 2 << 20;
     let chat = Chat::start("focus-stack", false).await;
@@ -288,7 +288,7 @@ fn redacted_copy(mut event: Value) -> Value {
     event
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_reaches_a_focused_timeline_with_no_live_one_open() {
     let chat = Chat::start("copy-focused", false).await;
     let focused = text("$focused", "Focused", 100);
@@ -309,7 +309,7 @@ async fn a_redacted_copy_reaches_a_focused_timeline_with_no_live_one_open() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_reaches_a_thread_timeline_with_no_live_one_open() {
     let chat = Chat::start("copy-thread", false).await;
     let reply = in_thread(text("$reply", "Reply", 2), "$root");
@@ -327,7 +327,7 @@ async fn a_redacted_copy_reaches_a_thread_timeline_with_no_live_one_open() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_fetched_by_id_reaches_the_timeline_showing_the_event() {
     let chat = Chat::start("copy-fetched", false).await;
     let reply = in_thread(text("$reply", "Reply", 2), "$root");
@@ -348,7 +348,7 @@ async fn a_redacted_copy_fetched_by_id_reaches_the_timeline_showing_the_event() 
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_in_a_page_of_history_reaches_what_is_shown_after_the_gap() {
     let chat = Chat::start("copy-gap", false).await;
     let newest = text("$e", "e", 5);
@@ -374,7 +374,7 @@ async fn a_redacted_copy_in_a_page_of_history_reaches_what_is_shown_after_the_ga
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_removes_a_timeline_and_its_snapshot() {
     let chat = Chat::start("closing", false).await;
     chat.say(vec![text("$root", "Root", 1)]).await;
@@ -387,7 +387,7 @@ async fn closing_removes_a_timeline_and_its_snapshot() {
     assert!(chat.account.timelines().current(&thread.key()).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_finishing_after_its_timeline_closed_does_not_reopen_it() {
     let chat = Chat::start("late-page", false).await;
     chat.deliver(json!({
@@ -419,7 +419,7 @@ async fn a_page_finishing_after_its_timeline_closed_does_not_reopen_it() {
     assert!(chat.account.timelines().current(&target.key()).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_leave_command_takes_down_the_rooms_timelines() {
     let chat = Chat::start("timeline-leave-command", false).await;
     chat.say(vec![text("$a", "a", 1)]).await;
@@ -438,7 +438,7 @@ async fn the_leave_command_takes_down_the_rooms_timelines() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_room_has_its_identities_followed_while_a_view_shows_it() {
     let chat = Chat::start("identities-shown", true).await;
     let security = chat.session.security.clone();
@@ -454,14 +454,14 @@ async fn an_encrypted_room_has_its_identities_followed_while_a_view_shows_it() {
     assert!(chat.account.timelines().current(&target.key()).is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_in_the_clear_has_no_identities_to_follow() {
     let chat = Chat::start("identities-clear", false).await;
     let target = chat.open().await;
     assert!(!chat.session.security.follows_identities_of(&target.room_id));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_alone_does_not_follow_identities() {
     let chat = Chat::start("identities-thread", true).await;
     let thread = thread_of("$root");
@@ -469,7 +469,7 @@ async fn a_thread_alone_does_not_follow_identities() {
     assert!(!chat.session.security.follows_identities_of(&thread.room_id));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_close_that_overtook_its_open_leaves_nothing_followed() {
     let chat = Chat::start("identities-overtaken", true).await;
     let target = TimelineTarget::room(room());
@@ -478,7 +478,7 @@ async fn a_close_that_overtook_its_open_leaves_nothing_followed() {
     assert!(!chat.session.security.follows_identities_of(&target.room_id));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_root_shows_its_summary_in_the_room_and_none_in_the_thread() {
     let chat = Chat::start("thread-summary-view", false).await;
     chat.say(vec![
@@ -520,7 +520,7 @@ fn summary_says(shown: &[Value], replies: u32) -> bool {
         .is_some_and(|root| root["threadSummary"]["numReplies"] == replies)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn stored_replies_a_summary_may_have_counted_do_not_count_twice() {
     let chat = Chat::start("thread-summary-count", false).await;
     answering_as_of(&chat, 2, in_thread(text("$b", "b", 3), "$root"));
@@ -540,7 +540,7 @@ async fn stored_replies_a_summary_may_have_counted_do_not_count_twice() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_summary_nothing_can_bound_yet_keeps_its_count() {
     let chat = Chat::start("thread-summary-unstored", false).await;
     chat.say(vec![
@@ -589,7 +589,7 @@ fn root_counting_until(count: u32, latest: Value) -> Value {
     root
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_after_part_of_a_counted_thread_was_stored_adds_to_the_count() {
     let chat = Chat::start("thread-partly-stored", false).await;
     let stored = in_thread(text("$e", "e", 6), "$root");
@@ -605,7 +605,7 @@ async fn a_reply_after_part_of_a_counted_thread_was_stored_adds_to_the_count() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn replies_that_came_while_no_timeline_was_open_count_once() {
     let chat = Chat::start("thread-stale-root", false).await;
     let newest = in_thread(text("$g", "g", 8), "$root");
@@ -623,7 +623,7 @@ async fn replies_that_came_while_no_timeline_was_open_count_once() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn older_replies_paged_in_later_were_counted_already() {
     let chat = Chat::start("thread-backfill", false).await;
     let latest = in_thread(text("$c", "c", 4), "$root");
@@ -639,7 +639,7 @@ async fn older_replies_paged_in_later_were_counted_already() {
     assert!(summary_says(&chat.shown(&target), 3));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn redacting_a_counted_reply_takes_it_off_the_count() {
     let chat = Chat::start("thread-redacted", false).await;
     let replies: Vec<Value> = (0..5)
@@ -658,7 +658,7 @@ async fn redacting_a_counted_reply_takes_it_off_the_count() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_redacted_before_the_server_counted_is_not_taken_off_again() {
     let chat = Chat::start("thread-redacted-before", false).await;
     let replies: Vec<Value> = (0..3)
@@ -677,7 +677,7 @@ async fn a_reply_redacted_before_the_server_counted_is_not_taken_off_again() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_before_any_timeline_opened_comes_off_the_count_it_followed() {
     let chat = Chat::start("thread-redacted-closed", false).await;
     let replies: Vec<Value> = (0..2)
@@ -694,7 +694,7 @@ async fn a_redaction_before_any_timeline_opened_comes_off_the_count_it_followed(
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_with_all_its_replies_redacted_shows_no_summary() {
     let chat = Chat::start("thread-emptied", false).await;
     let reply = in_thread(text("$a", "a", 2), "$root");
@@ -714,7 +714,7 @@ async fn a_thread_with_all_its_replies_redacted_shows_no_summary() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_count_the_server_could_not_bound_is_asked_about_at_the_next_reply() {
     let chat = Chat::start("thread-bound-later", false).await;
     let asked = Arc::new(AtomicUsize::new(0));
@@ -747,7 +747,7 @@ async fn a_count_the_server_could_not_bound_is_asked_about_at_the_next_reply() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_landing_between_the_count_and_its_bound_counts_once() {
     let chat = Chat::start("thread-bound-race", false).await;
     let (first, second, landed) = (
@@ -775,7 +775,7 @@ async fn a_reply_landing_between_the_count_and_its_bound_counts_once() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_that_never_goes_quiet_is_counted_all_the_same() {
     let chat = Chat::start("thread-bound-busy", false).await;
     let newest = AtomicUsize::new(10);
@@ -808,7 +808,7 @@ async fn a_thread_that_never_goes_quiet_is_counted_all_the_same() {
     assert_eq!(chat.requests_with("/relations/").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_latest_reply_known_by_its_id_alone_bounds_the_count_of_its_answer() {
     let chat = Chat::start("thread-bound-id", false).await;
     let mut named = root_counting(3);
@@ -880,7 +880,7 @@ fn counting_from(chat: &Chat, count: &Arc<AtomicUsize>, held: &HeldAnswers) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_after_the_server_counted_comes_off_its_count() {
     let chat = Chat::start("thread-redacted-stated", false).await;
     let (count, held) = (Arc::new(AtomicUsize::new(3)), HeldAnswers::default());
@@ -895,7 +895,7 @@ async fn a_redaction_after_the_server_counted_comes_off_its_count() {
     assert!(summary_says(&chat.shown(&target), 2));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_after_the_replies_were_listed_comes_off_them() {
     let chat = Chat::start("thread-redacted-listed", false).await;
     let held = HeldAnswers::default();
@@ -913,7 +913,7 @@ async fn a_redaction_after_the_replies_were_listed_comes_off_them() {
     redacting_during_an_answer(&chat, &held, || ()).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_count_with_no_time_of_its_answer_takes_off_no_redaction_twice() {
     let chat = Chat::start("thread-redacted-untimed", false).await;
     let (count, held) = (Arc::new(AtomicUsize::new(2)), HeldAnswers::default());
@@ -933,7 +933,7 @@ async fn a_count_with_no_time_of_its_answer_takes_off_no_redaction_twice() {
     assert_eq!(chat.requests_with("/event/").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_from_long_ago_that_reached_the_server_late_comes_off() {
     let chat = Chat::start("thread-redacted-federated", false).await;
     let count = Arc::new(AtomicUsize::new(4));
@@ -964,7 +964,7 @@ async fn a_redaction_from_long_ago_that_reached_the_server_late_comes_off() {
     assert!(summary_says(&chat.shown(&target), 3));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_redacted_by_its_copy_and_then_by_an_event_comes_off_once() {
     let chat = Chat::start("thread-redacted-twice", false).await;
     let newest = in_thread(text("$d", "d", 5), "$root");
@@ -995,7 +995,7 @@ async fn a_reply_redacted_by_its_copy_and_then_by_an_event_comes_off_once() {
     assert_eq!(chat.requests_with("/event/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limited_count_is_asked_again_when_the_server_said() {
     let chat = Chat::start("thread-bound-rate-limited", false).await;
     let asked = AtomicUsize::new(0);
@@ -1023,7 +1023,7 @@ async fn a_rate_limited_count_is_asked_again_when_the_server_said() {
     assert_eq!(chat.requests_with("/event/").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_newest_threads_are_asked_about_first() {
     let chat = Chat::start("thread-bound-order", false).await;
     let root = |id: &str, ts: u64| {
@@ -1044,7 +1044,7 @@ async fn the_newest_threads_are_asked_about_first() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_slow_to_answer_holds_up_no_other() {
     let chat = Chat::start("thread-bound-side-by-side", false).await;
     let held = HeldAnswers::default();
@@ -1084,7 +1084,7 @@ async fn a_thread_slow_to_answer_holds_up_no_other() {
     held.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_root_short_of_what_a_summary_needs_still_shows() {
     let chat = Chat::start("thread-summary-short", false).await;
     let mut root = root_counting(2);
@@ -1100,7 +1100,7 @@ async fn a_root_short_of_what_a_summary_needs_still_shows() {
     assert!(summary_says(&chat.shown(&target), 2));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_a_room_takes_down_its_timelines_and_a_return_starts_anew() {
     let chat = Chat::start("timeline-forget-room", false).await;
     chat.say(vec![text("$a", "a", 1)]).await;
@@ -1188,7 +1188,7 @@ mod retention {
 /// The commit of what a view already read from the store comes after it
 /// opened: of a batch longer than a view opens on, the part it did not show
 /// is older than all it shows.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_view_opened_before_the_commit_of_what_it_shows_keeps_the_order() {
     let chat = Chat::start("view-before-commit", false).await;
     let batch: Vec<Value> = (0..600)
@@ -1222,7 +1222,7 @@ async fn a_view_opened_before_the_commit_of_what_it_shows_keeps_the_order() {
 /// Two commits, of which sync wrote the second before the first got here. The
 /// view opened on the second alone, so nothing of the first is in it to tell
 /// where that belongs.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_view_opened_on_a_later_batch_keeps_a_commit_from_before_it_out() {
     let chat = Chat::start("view-before-older-commit", false).await;
     let older: Vec<Value> = (0..50)

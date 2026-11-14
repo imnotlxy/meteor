@@ -8,7 +8,7 @@ workspace = true
 
 [features]
 # The scripted homeserver and scratch directories other crates' tests build on.
-testing = ["dep:libc", "dep:tempfile", "dep:tokio-rustls"]
+testing = ["dep:libc", "dep:tempfile", "dep:tokio-rustls", "tokio/rt-multi-thread", "tokio/test-util"]
 
 [dependencies]
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs"], optional = true }

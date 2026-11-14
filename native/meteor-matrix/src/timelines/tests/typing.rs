@@ -45,7 +45,7 @@ fn typing(chat: &Chat, room: &RoomId) -> Vec<String> {
     users.into_iter().map(|user| user.user_id).collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_listener_follows_every_room_and_ignores_own_typing() {
     let chat = with_bob_typing("typing-rooms").await;
 
@@ -55,7 +55,7 @@ async fn the_listener_follows_every_room_and_ignores_own_typing() {
     assert_eq!(names[0].display_name, "Bob");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_a_room_clears_only_its_list() {
     let chat = with_bob_typing("typing-left").await;
 
@@ -70,7 +70,7 @@ async fn leaving_a_room_clears_only_its_list() {
     assert_eq!(typing(&chat, &other), [BOB]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn connecting_again_clears_every_list() {
     let chat = with_bob_typing("typing-connecting").await;
 

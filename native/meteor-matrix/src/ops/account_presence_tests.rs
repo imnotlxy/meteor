@@ -158,7 +158,7 @@ async fn batches_heard(app: &App, users: usize) -> Vec<Vec<(String, String)>> {
 
 /// The acceptance of the batch worker: a room's worth of lookups reaches the
 /// member list as one event, and what is known stays known without asking.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn lookups_reach_the_ui_in_one_batch() -> Result<(), HubError> {
     let (app, account) = signed_in("presence_batch").await;
     answer(&app, "/presence/@bob", answered_presence("online"));
@@ -191,7 +191,7 @@ async fn lookups_reach_the_ui_in_one_batch() -> Result<(), HubError> {
 
 /// A lookup outlives the switch to another account: what it finds out is of
 /// the account that ended, and the new one neither shows nor keeps it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn presence_of_the_last_account_does_not_reach_the_next() -> Result<(), HubError> {
     let (app, alice) = signed_in("presence_switch").await;
     let ended = session(&alice);
@@ -222,7 +222,7 @@ fn put_presence_bodies(app: &App) -> Vec<serde_json::Value> {
 
 /// Sharing turned off stays off: until Dart says what to report, a beat must
 /// not bring the user online.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_beat_says_nothing_before_the_app_reported_presence() {
     let (app, account) = signed_in("presence_unreported").await;
 
@@ -231,7 +231,7 @@ async fn a_beat_says_nothing_before_the_app_reported_presence() {
     assert!(put_presence_bodies(&app).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_beat_repeats_what_the_app_reported() -> Result<(), HubError> {
     let (app, account) = signed_in("presence_repeats").await;
     answer(&app, "/presence/", answered_presence("online"));
@@ -252,7 +252,7 @@ async fn a_beat_repeats_what_the_app_reported() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn offline_is_said_once_and_not_repeated() -> Result<(), HubError> {
     let (app, account) = signed_in("presence_offline").await;
     answer(&app, "/presence/", answered_presence("online"));
@@ -266,7 +266,7 @@ async fn offline_is_said_once_and_not_repeated() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_status_message_survives_setting_presence() -> Result<(), HubError> {
     let (app, account) = signed_in("presence_status").await;
     let status = Route::ok(json!({ "presence": "online", "status_msg": " Lunch " }));
@@ -282,7 +282,7 @@ async fn the_status_message_survives_setting_presence() -> Result<(), HubError> 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unsupported_presence_is_refused() {
     let (app, account) = signed_in("presence_unsupported").await;
 
@@ -312,7 +312,7 @@ async fn periods_pass(periods: u32) {
     tokio::time::sleep(OWN_PRESENCE_HEARTBEAT * periods + OWN_PRESENCE_HEARTBEAT / 2).await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn the_heartbeat_beats_once_a_period_while_syncing() {
     let (_syncing, wanted) = watch::channel(true);
     let (beats, _task) = counted_heartbeat(wanted);
@@ -324,7 +324,7 @@ async fn the_heartbeat_beats_once_a_period_while_syncing() {
     assert_eq!(beats.load(Ordering::SeqCst), 3);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn the_heartbeat_stops_with_sync_and_comes_back_with_it() {
     let (syncing, wanted) = watch::channel(true);
     let (beats, _task) = counted_heartbeat(wanted);
@@ -340,7 +340,7 @@ async fn the_heartbeat_stops_with_sync_and_comes_back_with_it() {
     assert_eq!(beats.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn the_heartbeat_ends_with_the_sync_control() {
     let (syncing, wanted) = watch::channel(true);
     let (_beats, task) = counted_heartbeat(wanted);

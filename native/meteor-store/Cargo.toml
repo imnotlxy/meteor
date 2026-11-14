@@ -9,9 +9,12 @@ workspace = true
 [features]
 # Lets tests hold a change to a number of statements and rows instead of a time.
 query-stats = ["rusqlite/trace"]
+# Puts the writer thread of a store in the test scope of whoever opened it.
+test-scope = ["dep:meteor-net"]
 
 [dependencies]
 meteor-faults = { path = "../meteor-faults" }
+meteor-net = { path = "../meteor-net", features = ["testing"], optional = true }
 ruma = { workspace = true }
 rusqlite = { workspace = true, features = ["cache", "fallible_uint", "functions"] }
 serde_json = { workspace = true, features = ["raw_value"] }

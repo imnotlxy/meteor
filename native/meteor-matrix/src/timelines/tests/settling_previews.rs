@@ -91,7 +91,7 @@ fn after_a_gap(events: Vec<Value>) -> Value {
     json!({ "timeline": events, "prev_batch": "t1", "limited": true })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn redacting_the_only_stored_message_brings_back_the_one_before_it() {
     let chat = Chat::start("redacted-newest", false).await;
     chat.answer(older_page(vec![text("$older", "older", 1)]));
@@ -104,7 +104,7 @@ async fn redacting_the_only_stored_message_brings_back_the_one_before_it() {
     until_row_says(&chat, ROOM, "older").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_of_something_not_stored_fetches_it() {
     let chat = Chat::start("orphan-edit", false).await;
     chat.app.sync_rooms(json!({})).await;
@@ -119,7 +119,7 @@ async fn an_edit_of_something_not_stored_fetches_it() {
     until_row(&chat, ROOM, shows_edit_of_original).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_with_nothing_visible_after_it_looks_behind_it() {
     let chat = Chat::start("invisible-after-gap", false).await;
     chat.app.sync_rooms(json!({})).await;
@@ -131,7 +131,7 @@ async fn a_gap_with_nothing_visible_after_it_looks_behind_it() {
     until_row_says(&chat, ROOM, "missed").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hiding_what_the_row_shows_looks_for_what_came_before() {
     let chat = Chat::start("hidden-newest", false).await;
     chat.answer(older_page(vec![text("$older", "older", 1)]));
@@ -145,7 +145,7 @@ async fn hiding_what_the_row_shows_looks_for_what_came_before() {
     until_row_says(&chat, ROOM, "older").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_row_keeps_what_it_showed_until_history_answers() {
     let chat = Chat::start("kept-while-walking", false).await;
     let unknown = json!({ "msgtype": "com.example.unknown", "body": "strange" });
@@ -165,7 +165,7 @@ async fn the_row_keeps_what_it_showed_until_history_answers() {
     until_row_says(&chat, ROOM, "older").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_proven_empty_clears_what_the_row_kept() {
     let chat = Chat::start("kept-then-empty", false).await;
     let unknown = json!({ "msgtype": "com.example.unknown", "body": "strange" });
@@ -179,7 +179,7 @@ async fn history_proven_empty_clears_what_the_row_kept() {
     until_row(&chat, ROOM, |row| row["lastMessage"].is_null()).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failing_history_leaves_what_the_row_kept() {
     let chat = Chat::start("kept-on-failure", false).await;
     let unknown = json!({ "msgtype": "com.example.unknown", "body": "strange" });
@@ -201,7 +201,7 @@ async fn a_failing_history_leaves_what_the_row_kept() {
     assert_eq!(row["lastMessage"]["eventId"], "$new", "{row}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_from_the_server_is_decrypted_with_a_key_at_hand() {
     let chat = Chat::start("encrypted-original", true).await;
     let bob = Writer::new(&chat).await;
@@ -224,7 +224,7 @@ fn plain(body: &str) -> Value {
     json!({ "msgtype": "m.text", "body": body })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_shows_its_history_while_another_is_still_waiting_for_its_own() {
     let chat = Chat::start("rooms-apart", true).await;
     let bob = Writer::new(&chat).await;

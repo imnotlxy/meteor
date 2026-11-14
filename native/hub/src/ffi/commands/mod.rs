@@ -183,7 +183,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "meteor_net::testing::scoped")]
     async fn a_command_no_domain_answers_to_fails_with_a_typed_code() {
         let call = Call {
             name: "no_such_command",

@@ -32,7 +32,7 @@ fn written(app: &crate::runtime::testing::App) -> Vec<Value> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn another_devices_change_shows_without_a_restart() {
     let (app, _account) = signed_in("ignored_live_update").await;
 
@@ -55,7 +55,7 @@ fn text_from(sender: &str, event_id: &str, body: &str) -> Value {
     })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_the_last_sender_brings_the_preview_from_older_history() {
     let (app, _account) = signed_in("ignored_preview_history").await;
     let room = "!yard:localhost";
@@ -88,7 +88,7 @@ async fn ignoring_the_last_sender_brings_the_preview_from_older_history() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_never_set_is_empty() -> Result<(), HubError> {
     let (app, account) = signed_in("ignored_never_set").await;
 
@@ -97,7 +97,7 @@ async fn a_list_never_set_is_empty() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_adds_to_what_the_server_has_and_keeps_the_rest() -> Result<(), HubError> {
     let (app, account) = signed_in("ignored_adds").await;
     let mut content = list(&[CAROL]);
@@ -116,7 +116,7 @@ async fn ignoring_adds_to_what_the_server_has_and_keeps_the_rest() -> Result<(),
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unignoring_takes_the_user_off() -> Result<(), HubError> {
     let (app, account) = signed_in("ignored_removes").await;
     let content = list(&[BOB, CAROL]);
@@ -131,7 +131,7 @@ async fn unignoring_takes_the_user_off() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_account_cannot_be_ignored() {
     let (app, account) = signed_in("ignored_self").await;
 
@@ -145,7 +145,7 @@ async fn the_own_account_cannot_be_ignored() {
 }
 
 /// Writing what could not be read would wipe the list on the server.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_that_cannot_be_read_is_not_overwritten() {
     let (app, account) = signed_in("ignored_unreadable").await;
     answer(&app, IGNORED_USER_LIST, server_error());

@@ -45,7 +45,7 @@ fn read_receipt_of(event_id: &str) -> Value {
     } } } })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_first_history_with_no_receipt_counts_what_the_server_sent() -> TestResult {
     let fixture = with_a_first_history("first-history").await?;
     assert_eq!(fixture.counts(ROOM)?, (3, 1));
@@ -54,7 +54,7 @@ async fn a_first_history_with_no_receipt_counts_what_the_server_sent() -> TestRe
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn account_data_coming_along_counts_a_first_history_all_the_same() -> TestResult {
     let fixture = Fixture::new("first-response").await?;
     let history = vec![text("$a", "one"), text("$b", "two")];
@@ -71,7 +71,7 @@ async fn account_data_coming_along_counts_a_first_history_all_the_same() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_comes_after_a_first_history_counts() -> TestResult {
     let fixture = with_a_first_history("after-first-history").await?;
     fixture
@@ -84,7 +84,7 @@ async fn what_comes_after_a_first_history_counts() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_first_history_with_its_receipt_counts_what_came_after_that() -> TestResult {
     let fixture = Fixture::new("first-history-receipt").await?;
     let history = vec![text("$a", "one"), text("$b", "two"), text("$c", "three")];
@@ -98,7 +98,7 @@ async fn a_first_history_with_its_receipt_counts_what_came_after_that() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_outside_of_a_first_history_starts_it_the_same() -> TestResult {
     let fixture = Fixture::new("first-history-old-receipt").await?;
     let history = vec![text("$a", "one"), text("$b", "two")];
@@ -117,7 +117,7 @@ async fn a_receipt_outside_of_a_first_history_starts_it_the_same() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_of_the_user_in_a_first_history_reads_what_came_before() -> TestResult {
     let fixture = Fixture::new("first-history-own").await?;
     let history = vec![
@@ -130,7 +130,7 @@ async fn a_message_of_the_user_in_a_first_history_reads_what_came_before() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn more_of_a_first_history_coming_later_changes_nothing() -> TestResult {
     let fixture = with_a_first_history("wider-window").await?;
     fixture
@@ -148,7 +148,7 @@ async fn more_of_a_first_history_coming_later_changes_nothing() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_start_of_the_count_survives_a_restart() -> TestResult {
     let fixture = with_a_first_history("first-history-restart").await?;
     fixture
@@ -164,7 +164,7 @@ async fn the_start_of_the_count_survives_a_restart() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_joined_from_an_invite_starts_its_history_the_same() -> TestResult {
     let fixture = Fixture::new("first-history-invite").await?;
     let invite = json!({ "initial": true, "invite_state": [{
@@ -181,14 +181,14 @@ async fn a_room_joined_from_an_invite_starts_its_history_the_same() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn with_no_history_at_first_all_that_comes_is_unread() -> TestResult {
     let fixture = with_three_messages("no-receipt").await?;
     assert_eq!(fixture.counts(ROOM)?, (3, 0));
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_what_comes_after_the_receipt_is_unread() -> TestResult {
     let fixture = with_three_messages("after-receipt").await?;
     fixture.receipt(ROOM, "$b", json!({ "ts": 1 })).await?;
@@ -201,7 +201,7 @@ async fn only_what_comes_after_the_receipt_is_unread() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_for_an_older_event_takes_nothing_back() -> TestResult {
     let fixture = with_three_messages("older-receipt").await?;
     fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
@@ -210,7 +210,7 @@ async fn a_receipt_for_an_older_event_takes_nothing_back() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_for_an_event_yet_to_arrive_counts_when_it_does() -> TestResult {
     let fixture = with_three_messages("receipt-first").await?;
     fixture.receipt(ROOM, "$later", json!({ "ts": 1 })).await?;
@@ -222,7 +222,7 @@ async fn a_receipt_for_an_event_yet_to_arrive_counts_when_it_does() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_private_receipt_reads_as_well() -> TestResult {
     let fixture = with_three_messages("private-receipt").await?;
     fixture
@@ -235,7 +235,7 @@ async fn a_private_receipt_reads_as_well() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_receipts_of_others_read_nothing() -> TestResult {
     let fixture = with_three_messages("others-receipt").await?;
     fixture
@@ -248,7 +248,7 @@ async fn the_receipts_of_others_read_nothing() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_inside_a_thread_leaves_the_room_unread() -> TestResult {
     let fixture = with_three_messages("thread-receipt").await?;
     fixture
@@ -258,7 +258,7 @@ async fn a_receipt_inside_a_thread_leaves_the_room_unread() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_for_the_main_timeline_reads_it() -> TestResult {
     let fixture = with_three_messages("main-receipt").await?;
     fixture
@@ -268,7 +268,7 @@ async fn a_receipt_for_the_main_timeline_reads_it() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_own_message_reads_what_came_before() -> TestResult {
     let fixture = with_three_messages("own-message").await?;
     fixture
@@ -281,7 +281,7 @@ async fn an_own_message_reads_what_came_before() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn messages_in_threads_do_not_count() -> TestResult {
     let fixture = Fixture::new("threads").await?;
     fixture
@@ -294,7 +294,7 @@ async fn messages_in_threads_do_not_count() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_and_reactions_leave_no_unread_message() -> TestResult {
     let fixture = Fixture::new("edits").await?;
     fixture
@@ -320,7 +320,7 @@ async fn edits_and_reactions_leave_no_unread_message() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_taken_back_stays_notified_of_until_read() -> TestResult {
     let fixture = with_three_messages("redacted").await?;
     fixture
@@ -337,7 +337,7 @@ async fn a_message_taken_back_stays_notified_of_until_read() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_reply_taken_back_stays_out_of_the_room_counts() -> TestResult {
     let fixture = with_three_messages("redacted-reply").await?;
     fixture
@@ -352,7 +352,7 @@ async fn a_thread_reply_taken_back_stays_out_of_the_room_counts() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn events_repeated_after_a_reconnect_count_once() -> TestResult {
     let fixture = with_three_messages("repeated").await?;
     fixture
@@ -362,7 +362,7 @@ async fn events_repeated_after_a_reconnect_count_once() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_counts_survive_a_restart() -> TestResult {
     let fixture = with_three_messages("restart").await?;
     fixture.receipt(ROOM, "$a", json!({ "ts": 1 })).await?;
@@ -371,7 +371,7 @@ async fn the_counts_survive_a_restart() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_ignored_counts_for_nothing_until_no_longer_ignored() -> TestResult {
     let fixture = with_three_messages("ignored").await?;
     fixture
@@ -388,7 +388,7 @@ async fn someone_ignored_counts_for_nothing_until_no_longer_ignored() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_name_of_the_user_reaches_messages_stored_earlier() -> TestResult {
     let fixture = Fixture::new("member-renamed").await?;
     fixture
@@ -423,7 +423,7 @@ fn rules_only_notifying_one_to_one_rooms() -> Value {
     json!({ "global": ruleset })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_change_in_the_member_count_reaches_messages_stored_earlier() -> TestResult {
     let fixture = with_three_messages("member-count").await?;
     fixture
@@ -457,7 +457,7 @@ fn rules_muting(room: &str) -> Value {
     json!({ "global": ruleset })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn new_push_rules_reach_messages_stored_earlier() -> TestResult {
     let fixture = with_three_messages("push-rules").await?;
     assert_eq!(
@@ -482,7 +482,7 @@ async fn new_push_rules_reach_messages_stored_earlier() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_mention_counts_as_one_only_from_whoever_may_notify_the_room() -> TestResult {
     let fixture = Fixture::new("room-mention").await?;
     let mut room = joined_room(Vec::new());
@@ -515,7 +515,7 @@ async fn a_room_mention_counts_as_one_only_from_whoever_may_notify_the_room() ->
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_late_decryption_counts_the_mention_it_reveals() -> TestResult {
     let fixture = Fixture::new("late-mention").await?;
     fixture
@@ -544,7 +544,7 @@ async fn a_late_decryption_counts_the_mention_it_reveals() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_late_decryption_drops_what_turns_out_not_to_notify() -> TestResult {
     let fixture = Fixture::new("late-no-notify").await?;
     fixture.joined(ROOM, vec![encrypted("$secret")]).await?;
@@ -561,7 +561,7 @@ async fn a_late_decryption_drops_what_turns_out_not_to_notify() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_undecrypted_reaction_is_not_unread() -> TestResult {
     let fixture = Fixture::new("undecrypted-reaction").await?;
     fixture
@@ -594,7 +594,7 @@ async fn an_undecrypted_reaction_is_not_unread() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_locally_counts_at_once() -> TestResult {
     let fixture = with_three_messages("local-read").await?;
     fixture
@@ -609,7 +609,7 @@ async fn reading_locally_counts_at_once() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_echo_of_the_receipt_ends_the_local_read() -> TestResult {
     let fixture = with_three_messages("echo").await?;
     let room = room_id(ROOM);
@@ -624,7 +624,7 @@ async fn the_echo_of_the_receipt_ends_the_local_read() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_newer_receipt_passes_the_local_read() -> TestResult {
     let fixture = with_three_messages("passed-echo").await?;
     let room = room_id(ROOM);
@@ -638,7 +638,7 @@ async fn a_newer_receipt_passes_the_local_read() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_that_never_went_out_gives_the_counts_back() -> TestResult {
     let fixture = with_three_messages("failed-receipt").await?;
     let room = room_id(ROOM);
@@ -651,7 +651,7 @@ async fn a_receipt_that_never_went_out_gives_the_counts_back() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_newer_read_replaces_what_waits_and_knows_the_echo_before_both() -> TestResult {
     let fixture = with_three_messages("newer-read").await?;
     let room = room_id(ROOM);
@@ -674,7 +674,7 @@ async fn a_newer_read_replaces_what_waits_and_knows_the_echo_before_both() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_with_nothing_unread_leaves_nothing_to_tell() -> TestResult {
     let fixture = with_three_messages("nothing-to-tell").await?;
     let room = room_id(ROOM);
@@ -687,7 +687,7 @@ async fn a_room_with_nothing_unread_leaves_nothing_to_tell() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_by_the_stored_receipt_stays_read_after_a_restart() -> TestResult {
     let fixture = with_three_messages("stale-count").await?;
     fixture.receipt(ROOM, "$c", json!({ "ts": 1 })).await?;
@@ -696,7 +696,7 @@ async fn a_read_by_the_stored_receipt_stays_read_after_a_restart() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mark_is_kept_apart_from_the_counts() -> TestResult {
     let fixture = with_three_messages("mark").await?;
     fixture
@@ -707,7 +707,7 @@ async fn a_mark_is_kept_apart_from_the_counts() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unstable_mark_counts_until_a_stable_flag_settles_it() -> TestResult {
     let fixture = with_three_messages("unstable-mark").await?;
     fixture
@@ -721,7 +721,7 @@ async fn an_unstable_mark_counts_until_a_stable_flag_settles_it() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unstable_mark_next_to_a_stable_flag_is_found() -> TestResult {
     let fixture = with_three_messages("unstable-found").await?;
     fixture
@@ -740,7 +740,7 @@ async fn an_unstable_mark_next_to_a_stable_flag_is_found() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cleared_unstable_mark_is_not_cleared_again() -> TestResult {
     let fixture = with_three_messages("unstable-clear").await?;
     fixture
@@ -773,7 +773,7 @@ fn mention(id: &str) -> Value {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unread_mentions_list_the_counted_messages_oldest_first() -> TestResult {
     let fixture = Fixture::new("mentions").await?;
     fixture
@@ -794,7 +794,7 @@ async fn unread_mentions_list_the_counted_messages_oldest_first() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_adding_a_mention_lists_the_message_it_changed() -> TestResult {
     let fixture = Fixture::new("mention-edit").await?;
     let mut edit = edit_by(BOB, "$edit", "$a", "hey");
@@ -809,7 +809,7 @@ async fn an_edit_adding_a_mention_lists_the_message_it_changed() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_foreign_edit_lists_no_mention() -> TestResult {
     let fixture = Fixture::new("mention-foreign").await?;
     let mut edit = edit_by("@mallory:localhost", "$edit", "$a", "hey");
@@ -822,7 +822,7 @@ async fn a_foreign_edit_lists_no_mention() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn mentions_in_threads_and_taken_back_are_not_listed() -> TestResult {
     let fixture = Fixture::new("mention-hidden").await?;
     let mut threaded = in_thread("$reply", "$root", "hey");
@@ -855,7 +855,7 @@ async fn with_a_mention_taken_back(name: &str) -> Result<Fixture, Box<dyn std::e
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mention_taken_back_stays_counted_until_read() -> TestResult {
     let fixture = with_a_mention_taken_back("mention-gone").await?;
     assert_eq!(fixture.counts(ROOM)?, (2, 1));
@@ -869,7 +869,7 @@ async fn a_mention_taken_back_stays_counted_until_read() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mention_taken_back_survives_a_recount_after_a_restart() -> TestResult {
     let fixture = with_a_mention_taken_back("mention-gone-restart")
         .await?
@@ -882,7 +882,7 @@ async fn a_mention_taken_back_survives_a_recount_after_a_restart() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mention_taken_back_in_the_batch_it_came_in_counts() -> TestResult {
     let fixture = Fixture::new("mention-gone-at-once").await?;
     fixture
@@ -892,7 +892,7 @@ async fn a_mention_taken_back_in_the_batch_it_came_in_counts() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mention_reaching_the_store_after_its_redaction_counts() -> TestResult {
     let fixture = Fixture::new("mention-after-redaction").await?;
     fixture
@@ -902,7 +902,7 @@ async fn a_mention_reaching_the_store_after_its_redaction_counts() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mention_a_redacted_copy_replaces_stays_counted() -> TestResult {
     let fixture = Fixture::new("mention-copy").await?;
     fixture.joined(ROOM, vec![mention("$gone")]).await?;
@@ -919,7 +919,7 @@ async fn a_mention_a_redacted_copy_replaces_stays_counted() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_decrypted_mention_taken_back_stays_counted() -> TestResult {
     let fixture = Fixture::new("mention-decrypted-gone").await?;
     fixture.joined(ROOM, vec![encrypted("$secret")]).await?;
@@ -942,7 +942,7 @@ async fn a_decrypted_mention_taken_back_stays_counted() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mention_read_before_it_was_taken_back_stays_read() -> TestResult {
     let fixture = Fixture::new("mention-read-gone").await?;
     fixture
@@ -958,7 +958,7 @@ async fn a_mention_read_before_it_was_taken_back_stays_read() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn refreshing_a_room_that_is_settled_changes_nothing() -> TestResult {
     let fixture = with_three_messages("idempotent").await?;
     let before = fixture.model.snapshot().revision;
@@ -970,7 +970,7 @@ async fn refreshing_a_room_that_is_settled_changes_nothing() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn power_levels_decide_who_can_notify_the_room() -> TestResult {
     let fixture = Fixture::new("room-mention").await?;
     let mut entry = joined_room(Vec::new());
@@ -1011,7 +1011,7 @@ async fn power_levels_decide_who_can_notify_the_room() -> TestResult {
 
 /// Adding to the counts is only a shortcut: with everything that can come in
 /// behind what is counted, it has to end where counting from nothing ends.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn adding_to_the_counts_ends_where_a_recount_does() -> TestResult {
     let fixture = Fixture::new("incremental").await?;
     fixture
@@ -1047,7 +1047,7 @@ async fn adding_to_the_counts_ends_where_a_recount_does() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_echo_settles_when_a_message_comes_in() -> TestResult {
     let fixture = with_three_messages("echo-then-message").await?;
     fixture
@@ -1067,7 +1067,7 @@ async fn an_echo_settles_when_a_message_comes_in() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_read_marker_stays_with_a_message_of_the_user_coming_in() -> TestResult {
     let fixture = with_three_messages("own-message-marker").await?;
     fixture
@@ -1082,7 +1082,7 @@ async fn the_read_marker_stays_with_a_message_of_the_user_coming_in() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_change_of_the_power_levels_reaches_messages_stored_earlier() -> TestResult {
     let fixture = Fixture::new("power-recount").await?;
     let mut room_mention = text("$a", "@room look");
@@ -1101,7 +1101,7 @@ async fn a_change_of_the_power_levels_reaches_messages_stored_earlier() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_change_of_the_member_count_reaches_messages_stored_earlier() -> TestResult {
     let fixture = Fixture::new("count-recount").await?;
     fixture
@@ -1156,7 +1156,7 @@ async fn members_answer(fixture: &Fixture) -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_notifies_with_the_own_member_unknown() -> TestResult {
     let fixture = with_own_member_unknown("own-unknown").await?;
     fixture
@@ -1175,7 +1175,7 @@ async fn nothing_notifies_with_the_own_member_unknown() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_member_in_the_timeline_tells_the_rules_nothing() -> TestResult {
     let fixture = with_own_member_unknown("own-in-timeline").await?;
     let join = member(ME, "join", Some("Me"));
@@ -1186,7 +1186,7 @@ async fn the_own_member_in_the_timeline_tells_the_rules_nothing() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_loaded_start_the_count_from_there() -> TestResult {
     let fixture = with_own_member_unknown("own-from-members").await?;
     members_answer(&fixture).await?;
@@ -1199,7 +1199,7 @@ async fn members_loaded_start_the_count_from_there() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_member_in_the_required_state_counts_what_comes_with_it() -> TestResult {
     let fixture = with_own_member_unknown("own-from-state").await?;
     let answer = json!({
@@ -1211,7 +1211,7 @@ async fn the_own_member_in_the_required_state_counts_what_comes_with_it() -> Tes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_recount_leaves_what_arrived_unjudged_silent() -> TestResult {
     let fixture = with_own_member_unknown("own-unknown-recount").await?;
     members_answer(&fixture).await?;
@@ -1226,7 +1226,7 @@ async fn a_recount_leaves_what_arrived_unjudged_silent() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_receipt_does_not_make_what_arrived_unjudged_notify() -> TestResult {
     let fixture = with_own_member_unknown("own-unknown-receipt").await?;
     fixture
@@ -1241,7 +1241,7 @@ async fn a_receipt_does_not_make_what_arrived_unjudged_notify() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn joining_again_needs_the_own_member_again() -> TestResult {
     let fixture = with_own_member_unknown("own-rejoin").await?;
     members_answer(&fixture).await?;

@@ -86,7 +86,7 @@ fn opening_a_room_again_makes_it_the_latest() {
     assert!(!subscribed.contains(&opened_room(1)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn opening_a_room_reaches_the_server_and_fetches_its_members() {
     let app = App::start("opening-a-room").await;
     let account = app.login("alice").await;

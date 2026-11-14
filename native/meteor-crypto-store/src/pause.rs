@@ -9,12 +9,16 @@ pub(crate) use armed::{arm, before_write};
 
 #[cfg(test)]
 mod armed {
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::{cell::RefCell, sync::Arc};
     use tokio::sync::Semaphore;
 
-    static ARMED: Mutex<Option<Arc<Pause>>> = Mutex::new(None);
+    // Per thread, so a test stops only its own writes: those of a test on a
+    // runtime of one thread run on the thread of the test.
+    thread_local! {
+        static ARMED: RefCell<Option<Arc<Pause>>> = const { RefCell::new(None) };
+    }
 
-    /// Stops the next write of the process.
+    /// Stops the next write of the thread.
     pub(crate) struct Pause {
         arrived: Semaphore,
         released: Semaphore,
@@ -36,12 +40,12 @@ mod armed {
             arrived: Semaphore::new(0),
             released: Semaphore::new(0),
         });
-        *ARMED.lock().unwrap_or_else(PoisonError::into_inner) = Some(pause.clone());
+        ARMED.set(Some(pause.clone()));
         pause
     }
 
     pub(crate) async fn before_write() {
-        let armed = ARMED.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let armed = ARMED.take();
         if let Some(pause) = armed {
             pause.arrived.add_permits(1);
             let released = pause.released.acquire().await;

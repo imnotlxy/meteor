@@ -105,7 +105,7 @@ fn refuse_receipt(app: &App) {
     app.server.state().failures.push(("/receipt/", route));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_sends_a_receipt_for_the_newest_event_of_the_main_timeline() {
     let threaded = json!({ "rel_type": "m.thread", "event_id": "$first" });
     let (app, account) = room_with(
@@ -127,7 +127,7 @@ async fn reading_sends_a_receipt_for_the_newest_event_of_the_main_timeline() {
     assert_eq!(sent[0].1["thread_id"], "main");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn private_receipts_are_sent_when_the_user_says_so() {
     let (app, account) = room_with(
         "private_receipts_are_sent_when_the_user_says_so",
@@ -142,7 +142,7 @@ async fn private_receipts_are_sent_when_the_user_says_so() {
     assert!(receipts(&app)[0].0.contains("/receipt/m.read.private/"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_the_user_sent_needs_no_receipt() {
     let (app, account) = room_with(
         "an_event_the_user_sent_needs_no_receipt",
@@ -156,7 +156,7 @@ async fn an_event_the_user_sent_needs_no_receipt() {
     assert!(receipts(&app).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_counts_at_once_and_a_refused_receipt_gives_the_messages_back() {
     let (app, account) = room_with(
         "reading_counts_at_once_and_a_refused_receipt_gives_the_messages_back",
@@ -196,7 +196,7 @@ async fn reading_counts_at_once_and_a_refused_receipt_gives_the_messages_back() 
 
 /// Turns are what keep the older failure off the newer echo, so this holds
 /// the first request until the second one is waiting behind it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_failure_does_not_clear_the_echo_of_a_newer_read() {
     let (app, account) = room_with(
         "an_older_failure_does_not_clear_the_echo_of_a_newer_read",
@@ -234,7 +234,7 @@ async fn an_older_failure_does_not_clear_the_echo_of_a_newer_read() {
     assert_eq!(unread_of(&account), Some(0));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_receipt_keeps_the_echo_that_stood_before_it() {
     let (app, account) = room_with(
         "a_failed_receipt_keeps_the_echo_that_stood_before_it",
@@ -253,7 +253,7 @@ async fn a_failed_receipt_keeps_the_echo_that_stood_before_it() {
     assert_eq!(unread_of(&account), Some(1));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_receipt_goes_out_again_when_sync_recovers() {
     let (app, account) = room_with(
         "a_failed_receipt_goes_out_again_when_sync_recovers",
@@ -270,7 +270,7 @@ async fn a_failed_receipt_goes_out_again_when_sync_recovers() {
     assert_eq!(unread_of(&account), Some(0));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_resent_receipt_names_what_was_read_not_what_came_since() {
     let (app, account) = room_with(
         "a_resent_receipt_names_what_was_read_not_what_came_since",
@@ -289,7 +289,7 @@ async fn a_resent_receipt_names_what_was_read_not_what_came_since() {
     assert_eq!(unread_of(&account), Some(1));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_resent_receipt_keeps_the_type_it_was_read_with() {
     let (app, account) = room_with(
         "a_resent_receipt_keeps_the_type_it_was_read_with",
@@ -310,7 +310,7 @@ async fn a_resent_receipt_keeps_the_type_it_was_read_with() {
     assert!(sent[0].0.contains("/receipt/m.read.private/"), "{sent:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_read_clears_the_mark_once_it_gets_through() {
     let (app, account) = room_with(
         "a_failed_read_clears_the_mark_once_it_gets_through",
@@ -328,7 +328,7 @@ async fn a_failed_read_clears_the_mark_once_it_gets_through() {
     assert!(stored.is_ok_and(|mark| !mark.marked));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mark_set_after_a_failed_read_stays() {
     let (app, account) = room_with(
         "a_mark_set_after_a_failed_read_stays",
@@ -347,7 +347,7 @@ async fn a_mark_set_after_a_failed_read_stays() {
     assert!(stored.is_ok_and(|mark| mark.marked));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mark_set_while_a_failed_read_goes_out_again_stays() {
     let (app, account) = room_with(
         "a_mark_set_while_a_failed_read_goes_out_again_stays",
@@ -385,7 +385,7 @@ async fn a_mark_set_while_a_failed_read_goes_out_again_stays() {
     assert!(stored.is_ok_and(|mark| mark.marked));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_left_since_is_not_sent_a_receipt() {
     let (app, account) = room_with(
         "a_room_left_since_is_not_sent_a_receipt",
@@ -404,7 +404,7 @@ async fn a_room_left_since_is_not_sent_a_receipt() {
     assert_eq!(waiting_read(&account).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn marking_shows_at_once_and_reading_clears_it() {
     let (app, account) = room_with(
         "marking_shows_at_once_and_reading_clears_it",
@@ -432,7 +432,7 @@ async fn marking_shows_at_once_and_reading_clears_it() {
     assert_eq!(flags, [&json!({"unread": true}), &json!({"unread": false})]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_an_unmarked_room_writes_no_mark() {
     let (app, account) = room_with(
         "reading_an_unmarked_room_writes_no_mark",
@@ -451,7 +451,7 @@ async fn reading_an_unmarked_room_writes_no_mark() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_mark_is_retried_though_the_receipt_got_through() {
     let (app, account) = room_with(
         "a_failed_mark_is_retried_though_the_receipt_got_through",
@@ -474,7 +474,7 @@ async fn a_failed_mark_is_retried_though_the_receipt_got_through() {
     assert!(waiting_read(&account).await.is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn marks_of_another_account_stay_apart() {
     let app = App::start("marks_of_another_account_stay_apart").await;
     let account = app.login("alice").await;
@@ -513,7 +513,7 @@ async fn serve_counting(
         .await;
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn retries_wait_for_the_interval_unless_sync_recovered() {
     let (count, requests) = retries_counted();
     let cancel = CancellationToken::new();
@@ -545,7 +545,7 @@ async fn retries_wait_for_the_interval_unless_sync_recovered() {
     assert!(worker.await.is_ok());
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn nothing_failed_leaves_the_interval_unused() {
     let requests = Arc::new(RetryRequests::default());
     let cancel = CancellationToken::new();
@@ -611,7 +611,7 @@ async fn read_by_notification(account: &Account, id: &str) -> Result<(), HubErro
     read_up_to(account, &session_of_test(account), &room_id(), event(id)).await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_button_of_a_notification_moves_both_markers_up_to_its_event() {
     let (app, account) = room_with(
         "the_button_of_a_notification_moves_both_markers_up_to_its_event",
@@ -629,7 +629,7 @@ async fn the_button_of_a_notification_moves_both_markers_up_to_its_event() {
     assert_eq!(waiting_read(&account).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_notification_for_an_event_sync_has_not_brought_still_reaches_the_server() {
     let (app, account) = room_with(
         "a_notification_for_an_event_sync_has_not_brought_still_reaches_the_server",
@@ -644,7 +644,7 @@ async fn a_notification_for_an_event_sync_has_not_brought_still_reaches_the_serv
     assert_eq!(echo_of(&account).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_notification_older_than_what_was_read_leaves_the_markers_alone() {
     let (app, account) = room_with(
         "a_notification_older_than_what_was_read_leaves_the_markers_alone",
@@ -660,7 +660,7 @@ async fn a_notification_older_than_what_was_read_leaves_the_markers_alone() {
     assert_eq!(echo_of(&account).await, Some(event("$second")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_notification_read_stays_stored_and_the_messages_come_back() {
     let (app, account) = room_with(
         "a_refused_notification_read_stays_stored_and_the_messages_come_back",

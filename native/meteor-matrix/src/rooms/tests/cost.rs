@@ -56,7 +56,7 @@ macro_rules! cost_of {
     }};
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_costs_the_same_among_many_rooms() -> TestResult {
     let few = with_rooms("few-rooms", 3).await?;
     let many = with_rooms("many-rooms", MANY_ROOMS).await?;
@@ -68,7 +68,7 @@ async fn a_message_costs_the_same_among_many_rooms() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_membership_change_looks_up_the_rooms_it_reaches_by_their_links() -> TestResult {
     let few = with_rooms("few-moves", 3).await?;
     let many = with_rooms("many-moves", MANY_ROOMS).await?;
@@ -80,7 +80,7 @@ async fn a_membership_change_looks_up_the_rooms_it_reaches_by_their_links() -> T
 }
 
 /// Servers send account data again on reconnecting.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn account_data_coming_again_costs_no_recount_of_every_room() -> TestResult {
     let few = with_rooms("few-repeats", 3).await?;
     let many = with_rooms("many-repeats", MANY_ROOMS).await?;
@@ -93,7 +93,7 @@ async fn account_data_coming_again_costs_no_recount_of_every_room() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_costs_the_same_behind_a_long_unread_stretch() -> TestResult {
     let short = with_unread("short-unread", SHORT_UNREAD).await?;
     let long = with_unread("long-unread", LONG_UNREAD).await?;
@@ -107,7 +107,7 @@ async fn a_message_costs_the_same_behind_a_long_unread_stretch() -> TestResult {
 
 /// A recount takes every unread event, but in pages: asking for them one by
 /// one would take a statement each.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_recount_reads_events_in_pages() -> TestResult {
     let fixture = with_unread("recount-pages", LONG_UNREAD).await?;
     let rooms = BTreeSet::from([room_id(ROOM)]);
@@ -151,7 +151,7 @@ async fn add_thread_receipts(fixture: &Fixture, count: usize) -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn thread_receipts_cost_a_recount_nothing() -> TestResult {
     let without = with_rooms("no-receipts", 0).await?;
     let with = with_rooms("many-receipts", 0).await?;
@@ -164,7 +164,7 @@ async fn thread_receipts_cost_a_recount_nothing() -> TestResult {
 }
 
 /// The user's place in a thread says nothing of the main timeline.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_receipt_of_the_user_takes_no_recount() -> TestResult {
     let short = with_unread("thread-short", SHORT_UNREAD).await?;
     let long = with_unread("thread-long", LONG_UNREAD).await?;
@@ -175,7 +175,7 @@ async fn a_thread_receipt_of_the_user_takes_no_recount() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_cost_of_a_recount_ends_at_the_read_marker() -> TestResult {
     let short = with_unread("read-short", SHORT_UNREAD).await?;
     let long = with_unread("read-long", LONG_UNREAD).await?;
@@ -235,12 +235,16 @@ async fn place_page(fixture: &Fixture, page: usize) -> Result<(), Box<dyn std::e
 
 /// The backfill of a long history goes on from its oldest gap, which it
 /// finds by token, without reading the chunks it placed before.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_of_history_costs_the_same_however_much_came_before() -> TestResult {
     let few = with_history_pages("few-history-pages", 2).await?;
     let many = with_history_pages("many-history-pages", 300).await?;
     let after_few = cost_of!(place_page(&few, 2).await?);
     let after_many = cost_of!(place_page(&many, 300).await?);
+    assert_ne!(
+        after_few.statements, 0,
+        "the writer's statements are counted"
+    );
     assert_eq!(after_few, after_many);
     Ok(())
 }

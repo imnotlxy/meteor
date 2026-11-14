@@ -169,7 +169,7 @@ fn messages_of(chat: &Chat) -> Vec<Value> {
     sent.map(|event| event.content).collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_reaches_the_room_with_the_address_the_server_gave_it() {
     let chat = Chat::in_room("attach-plain", false).await;
 
@@ -187,7 +187,7 @@ async fn a_file_reaches_the_room_with_the_address_the_server_gave_it() {
     assert!(outbox(&chat).is_empty(), "{:?}", outbox(&chat));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_another_device_receives_opens_the_file_in_an_encrypted_room() {
     let chat = Chat::in_room("attach-encrypted", true).await;
     let bob = chat.bob().await;
@@ -216,7 +216,7 @@ async fn what_another_device_receives_opens_the_file_in_an_encrypted_room() {
     assert_eq!(plain, b"the report");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_spoiler_keeps_its_keys_all_the_way_to_the_room() {
     let chat = Chat::in_room("attach-spoiler", false).await;
     let attachment = image_attachment(Some(Some("birds".to_owned())));
@@ -239,7 +239,7 @@ async fn a_spoiler_keeps_its_keys_all_the_way_to_the_room() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_voice_message_is_sent_after_its_recording_is_deleted() {
     let chat = Chat::in_room("attach-voice", false).await;
     let recording = chat.app.dir.join("recording.ogg");
@@ -265,7 +265,7 @@ async fn a_voice_message_is_sent_after_its_recording_is_deleted() {
     assert_eq!(messages_of(&chat)[0]["org.matrix.msc3245.voice"], json!({}));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_small_file_keeps_its_place_among_the_messages() {
     let chat = Chat::in_room("attach-order", false).await;
     let held = chat.app.server.requests.hold("/media/v3/upload");
@@ -288,7 +288,7 @@ async fn a_small_file_keeps_its_place_among_the_messages() {
     assert_eq!(sent[1]["body"], "about the report");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_file_holds_up_nothing_behind_it() {
     let chat = Chat::in_room("attach-large", false).await;
     let held = chat.app.server.requests.hold("/media/v3/upload");
@@ -309,7 +309,7 @@ async fn a_large_file_holds_up_nothing_behind_it() {
     assert_eq!(sent[1]["filename"], "large.bin");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_upload_fails_its_message_and_a_retry_sends_it_once() {
     let chat = Chat::in_room("attach-retry", false).await;
     chat.app
@@ -334,7 +334,7 @@ async fn a_refused_upload_fails_its_message_and_a_retry_sends_it_once() {
     until_phase(&chat, &transaction, TransferPhase::Completed).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancelled_upload_sends_nothing_and_can_go_again_as_a_new_message() {
     let chat = Chat::in_room("attach-cancel", false).await;
     let held = chat.app.server.requests.hold("/media/v3/upload");
@@ -368,7 +368,7 @@ async fn a_cancelled_upload_sends_nothing_and_can_go_again_as_a_new_message() {
     assert_eq!(messages_of(&chat).len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_while_the_message_is_sent_redacts_it_and_offers_no_resend() {
     let chat = Chat::in_room("attach-late-cancel", false).await;
     let held = chat.app.server.requests.hold("/send/m.room.message");
@@ -395,7 +395,7 @@ async fn cancelling_while_the_message_is_sent_redacts_it_and_offers_no_resend() 
     assert_eq!(messages_of(&chat).len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_upload_the_last_run_left_goes_out_on_the_next() {
     let chat = Chat::in_room("attach-restart", true).await;
     let held = chat.app.server.requests.hold("/media/v3/upload");
@@ -417,7 +417,7 @@ async fn an_upload_the_last_run_left_goes_out_on_the_next() {
     until_phase(&chat, &transaction, TransferPhase::Completed).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_upload_is_still_failed_after_a_restart_and_a_retry_sends_it() {
     let chat = Chat::in_room("attach-failed-restart", false).await;
     chat.app
@@ -446,7 +446,7 @@ async fn a_failed_upload_is_still_failed_after_a_restart_and_a_retry_sends_it() 
     assert!(outbox(&chat).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_upload_can_be_cancelled_after_a_restart_and_go_again_as_a_new_message() {
     let chat = Chat::in_room("attach-failed-cancel", false).await;
     chat.app
@@ -474,7 +474,7 @@ async fn a_failed_upload_can_be_cancelled_after_a_restart_and_go_again_as_a_new_
     assert_eq!(messages_of(&chat).len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_whose_file_went_up_keeps_its_transfer_over_a_restart() {
     let chat = Chat::in_room("attach-uploaded-restart", false).await;
     let held = chat.app.server.requests.hold("/send/m.room.message");
@@ -497,7 +497,7 @@ async fn a_message_whose_file_went_up_keeps_its_transfer_over_a_restart() {
     assert!(outbox(&chat).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_refused_after_its_upload_can_go_again_after_a_restart() {
     let chat = Chat::in_room("attach-refused-restart", false).await;
     chat.app
@@ -552,7 +552,7 @@ async fn catch_up(chat: &Chat) {
     assert!(caught_up.is_ok(), "{caught_up:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn losing_track_of_the_queue_before_a_file_is_in_it_costs_the_file_nothing() {
     let chat = Chat::in_room("attach-lagged-staged", false).await;
     let staged = pause::arm("send.upload.staged");
@@ -584,7 +584,7 @@ async fn losing_track_of_the_queue_before_a_file_is_in_it_costs_the_file_nothing
     assert!(outbox(&chat).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_upload_that_left_the_queue_unseen_before_it_finished_can_go_again() {
     let chat = Chat::in_room("attach-gone-uploading", false).await;
     let held = chat.app.server.requests.hold("/media/v3/upload");
@@ -616,7 +616,7 @@ async fn an_upload_that_left_the_queue_unseen_before_it_finished_can_go_again() 
     assert_eq!(messages_of(&chat).len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_that_left_the_queue_unseen_on_its_way_out_counts_as_sent() {
     let chat = Chat::in_room("attach-gone-sending", false).await;
     let held = chat.app.server.requests.hold("/send/m.room.message");
@@ -637,7 +637,7 @@ async fn a_message_that_left_the_queue_unseen_on_its_way_out_counts_as_sent() {
     assert!(outbox(&chat).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_transfer_brought_back_by_a_restart_still_follows_the_queue() {
     let chat = Chat::in_room("attach-gone-restored", false).await;
     let held = chat.app.server.requests.hold("/send/m.room.message");
@@ -654,7 +654,7 @@ async fn a_transfer_brought_back_by_a_restart_still_follows_the_queue() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_message_that_left_the_queue_unseen_is_not_offered_again() {
     let chat = Chat::in_room("attach-gone-failed", false).await;
     chat.app
@@ -713,7 +713,7 @@ fn only_a_message_yet_to_go_needs_its_attachment() {
     assert_eq!(of(SendKind::Message, SendStage::Queued, message), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_session_clears_what_a_crash_left_of_images_and_keeps_what_is_whole() {
     let chat = Chat::in_room("images-leftovers", false).await;
     let transaction = queued(&chat, picked(&chat, b"the report")).await;
@@ -738,7 +738,7 @@ async fn a_new_session_clears_what_a_crash_left_of_images_and_keeps_what_is_whol
     assert_eq!(names, ["cat"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_of_a_file_wait_for_the_room_to_be_known_as_encrypted() {
     let chat = Chat::in_room("attach-wait", false).await;
     let encryption = state_event(
@@ -781,7 +781,7 @@ async fn keys_of_a_file_wait_for_the_room_to_be_known_as_encrypted() {
     assert_eq!(events[0].event_type, "m.room.encrypted");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sticker_says_what_kind_of_image_the_cache_holds_of_it() {
     let chat = Chat::in_room("attach-sticker", false).await;
     let image = chat

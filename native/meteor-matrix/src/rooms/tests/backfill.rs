@@ -119,7 +119,7 @@ async fn needing_backfill(name: &str) -> Result<Fixture, Box<dyn std::error::Err
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_backfilled_behind_a_first_history_counts_nothing() -> TestResult {
     let fixture = needing_backfill("backfill-keeps-unread").await?;
     assert_eq!(fixture.counts(ROOM)?, (1, 0));
@@ -140,7 +140,7 @@ async fn history_backfilled_behind_a_first_history_counts_nothing() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_before_a_gap_stays_shown_with_nothing_newer_to_show() -> TestResult {
     let fixture = Fixture::new("kept").await?;
     fixture.joined(ROOM, vec![text("$a", "shown")]).await?;
@@ -152,7 +152,7 @@ async fn a_message_before_a_gap_stays_shown_with_nothing_newer_to_show() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_preview_by_someone_now_ignored_is_not_kept() -> TestResult {
     let fixture = Fixture::new("kept-ignored").await?;
     fixture
@@ -171,7 +171,7 @@ async fn a_preview_by_someone_now_ignored_is_not_kept() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_preview_does_not_come_back_with_the_next_emptying() -> TestResult {
     let fixture = Fixture::new("kept-redacted").await?;
     fixture.joined(ROOM, vec![text("$a", "shown")]).await?;
@@ -185,7 +185,7 @@ async fn a_redacted_preview_does_not_come_back_with_the_next_emptying() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_of_hidden_events_leaves_the_preview_in_place() -> TestResult {
     let fixture = Fixture::new("hidden-page").await?;
     fixture.joined(ROOM, vec![text("$a", "shown")]).await?;
@@ -196,7 +196,7 @@ async fn a_page_of_hidden_events_leaves_the_preview_in_place() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn recovering_fetches_past_pages_of_hidden_events() -> TestResult {
     let fixture = needing_backfill("past-hidden").await?;
     let history = FakeHistory {
@@ -221,7 +221,7 @@ async fn recovering_fetches_past_pages_of_hidden_events() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_history_without_messages_ends_the_kept_preview() -> TestResult {
     let fixture = Fixture::new("no-messages").await?;
     fixture.joined(ROOM, vec![text("$a", "shown")]).await?;
@@ -242,7 +242,7 @@ async fn a_history_without_messages_ends_the_kept_preview() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_recovery_is_handed_back_and_resumes_where_it_stopped() -> TestResult {
     let fixture = needing_backfill("failed").await?;
     let first = FakeHistory {
@@ -269,7 +269,7 @@ async fn a_failed_recovery_is_handed_back_and_resumes_where_it_stopped() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_room_is_not_asked_again_by_itself() -> TestResult {
     let fixture = needing_backfill("no-retry").await?;
     let history = FakeHistory::default();
@@ -279,7 +279,7 @@ async fn a_failed_room_is_not_asked_again_by_itself() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_needing_backfill_still_does_after_a_restart() -> TestResult {
     let fixture = needing_backfill("restart").await?;
     let fixture = fixture.reopened().await?;
@@ -290,7 +290,7 @@ async fn a_room_needing_backfill_still_does_after_a_restart() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_arriving_settles_the_preview_without_asking_the_server() -> TestResult {
     let fixture = needing_backfill("settled").await?;
     fixture
@@ -301,7 +301,7 @@ async fn a_message_arriving_settles_the_preview_without_asking_the_server() -> T
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn accounts_keep_their_previews_apart() -> TestResult {
     let first = Fixture::new("account-a").await?;
     let second = Fixture::new("account-b").await?;
@@ -314,7 +314,7 @@ async fn accounts_keep_their_previews_apart() -> TestResult {
 
 /// An answer of nothing but a gap has nothing to show, and still says that
 /// what is stored no longer is all there is.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_alone_opens_a_settled_room_up_to_history_again() -> TestResult {
     let fixture = Fixture::new("gap-alone").await?;
     fixture.joined(ROOM, vec![hidden("$a")]).await?;
@@ -326,7 +326,7 @@ async fn a_gap_alone_opens_a_settled_room_up_to_history_again() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_gets_its_text_once_its_original_is_fetched() -> TestResult {
     let fixture = Fixture::new("orphan-fetched").await?;
     fixture
@@ -356,7 +356,7 @@ async fn an_edit_gets_its_text_once_its_original_is_fetched() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_fetched_original_puts_a_forged_edit_in_its_place() -> TestResult {
     let fixture = Fixture::new("orphan-forged").await?;
     fixture
@@ -371,7 +371,7 @@ async fn a_fetched_original_puts_a_forged_edit_in_its_place() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_with_another_event_is_no_original() -> TestResult {
     let fixture = Fixture::new("orphan-wrong-id").await?;
     fixture
@@ -387,7 +387,7 @@ async fn an_answer_with_another_event_is_no_original() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_the_server_does_not_have_is_asked_for_once() -> TestResult {
     let fixture = Fixture::new("orphan-missing").await?;
     fixture
@@ -415,7 +415,7 @@ async fn an_original_the_server_does_not_have_is_asked_for_once() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_out_of_reach_leaves_the_original_to_be_asked_for_again() -> TestResult {
     let fixture = Fixture::new("orphan-offline").await?;
     fixture
@@ -440,7 +440,7 @@ async fn a_server_out_of_reach_leaves_the_original_to_be_asked_for_again() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_still_finds_an_original_the_server_would_not_hand_out_by_id() -> TestResult {
     let fixture = Fixture::new("orphan-gap").await?;
     fixture
@@ -460,7 +460,7 @@ async fn history_still_finds_an_original_the_server_would_not_hand_out_by_id() -
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_newer_message_takes_over_from_a_waiting_edit() -> TestResult {
     let fixture = Fixture::new("orphan-superseded").await?;
     fixture
@@ -475,7 +475,7 @@ async fn a_newer_message_takes_over_from_a_waiting_edit() -> TestResult {
 }
 
 /// A copy from history has what a redaction left, and the plaintext goes.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_from_history_takes_the_place_of_what_was_decrypted() -> TestResult {
     let fixture = Fixture::new("redacted-in-history").await?;
     fixture
@@ -599,7 +599,7 @@ async fn status_of_any_room(fixture: &Fixture) -> Result<(), StoreError> {
         .await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_a_few_rooms_ask_for_history_at_a_time() -> TestResult {
     let fixture = Fixture::new("backfills-at-a-time").await?;
     let mut rooms = Vec::new();
@@ -634,7 +634,7 @@ async fn only_a_few_rooms_ask_for_history_at_a_time() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_wanted_again_while_busy_gets_another_walk_after_this_one() -> TestResult {
     let fixture = needing_backfill("backfill-again").await?;
     let history = GatedHistory::failing(1);
@@ -668,7 +668,7 @@ async fn reacted_before_the_stored_history(
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_shows_once_the_own_message_it_is_to_is_fetched() -> TestResult {
     let fixture = reacted_before_the_stored_history("reaction-fetched").await?;
     assert_eq!(fixture.preview_event(ROOM)?.as_deref(), Some("$latest"));
@@ -699,7 +699,7 @@ async fn a_reaction_shows_once_the_own_message_it_is_to_is_fetched() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_fetched_message_of_someone_else_leaves_its_reaction_out() -> TestResult {
     let fixture = reacted_before_the_stored_history("reaction-not-mine").await?;
     let history = FakeHistory {
@@ -713,7 +713,7 @@ async fn a_fetched_message_of_someone_else_leaves_its_reaction_out() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reacted_message_the_server_does_not_have_is_asked_for_once() -> TestResult {
     let fixture = reacted_before_the_stored_history("reaction-missing").await?;
     let history = FakeHistory {
@@ -741,7 +741,7 @@ async fn a_reacted_message_the_server_does_not_have_is_asked_for_once() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_reaction_shows_when_the_newest_is_to_a_message_nobody_has() -> TestResult {
     let fixture = Fixture::new("reaction-missing-older").await?;
     fixture
@@ -765,7 +765,7 @@ async fn an_older_reaction_shows_when_the_newest_is_to_a_message_nobody_has() ->
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_to_a_message_taken_back_before_the_latest_one_gives_way() -> TestResult {
     let fixture = Fixture::new("reaction-to-redacted-earlier").await?;
     fixture
@@ -784,7 +784,7 @@ async fn a_reaction_to_a_message_taken_back_before_the_latest_one_gives_way() ->
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_out_of_reach_leaves_the_reacted_message_to_be_asked_for_again() -> TestResult {
     let fixture = reacted_before_the_stored_history("reaction-offline").await?;
     let offline = FakeHistory::default();
@@ -797,7 +797,7 @@ async fn a_server_out_of_reach_leaves_the_reacted_message_to_be_asked_for_again(
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_newer_message_does_not_wait_for_a_reacted_message() -> TestResult {
     let fixture = reacted_before_the_stored_history("reaction-superseded").await?;
     fixture
@@ -808,7 +808,7 @@ async fn a_newer_message_does_not_wait_for_a_reacted_message() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reacted_message_known_to_be_taken_back_is_not_asked_for() -> TestResult {
     let fixture = Fixture::new("reaction-to-redacted").await?;
     fixture

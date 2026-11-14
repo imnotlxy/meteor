@@ -244,7 +244,7 @@ async fn timeline(device: &TestDevice, room_id: &RoomId) -> Vec<Value> {
 
 /// The reader's device doesn't exist yet when the sender first looks the
 /// reader up, so joining is the one thing left to tell of it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_a_member_who_logs_in_after_the_invite_reads_what_is_sent_once_joined() {
     let sender_dir = scratch_dir("send-live-late-sender");
@@ -276,7 +276,7 @@ async fn live_a_member_who_logs_in_after_the_invite_reads_what_is_sent_once_join
     assert_eq!(read["content"]["body"], "after the join");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_a_room_gets_what_is_sent_before_and_after_its_first_sync() {
     let reader_dir = scratch_dir("send-live-reader");
@@ -353,7 +353,7 @@ async fn live_a_room_gets_what_is_sent_before_and_after_its_first_sync() {
 
 /// Servers keep one reaction per key and refuse a second one, which is what a
 /// reaction put back has to stay clear of.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_a_reaction_toggled_quickly_ends_up_as_wanted() {
     let reader_dir = scratch_dir("send-live-toggle-reader");
@@ -435,7 +435,7 @@ async fn a_reaction_sent(session: &Session) {
 /// another: with the first of them held before it goes out, another one gets
 /// through. On a server that limits how fast an account may send, most of
 /// them are turned away at first. Each has to arrive once all the same.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_a_backlog_of_reactions_in_one_room_arrives_once_each() {
     const KEYS: [&str; 12] = [

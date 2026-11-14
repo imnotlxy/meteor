@@ -194,7 +194,7 @@ fn a_reply_quotes_what_the_page_holds_and_nothing_older() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_world_readable_room_previews_its_recent_history() {
     let (app, account) = signed_in("a_world_readable_room_previews_its_recent_history").await;
     answer(&app, "/summary", summary(true, json!({})));
@@ -229,7 +229,7 @@ async fn a_world_readable_room_previews_its_recent_history() {
     assert!(line.contains("dir=b"), "{line}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_is_not_world_readable_shows_no_history_and_is_not_asked_for_it() {
     let (app, account) = signed_in("a_room_that_is_not_world_readable_shows_no_history").await;
     answer(&app, "/summary", summary(false, json!({})));
@@ -243,7 +243,7 @@ async fn a_room_that_is_not_world_readable_shows_no_history_and_is_not_asked_for
     assert_eq!(requests(&app, "/messages"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_room_shows_no_history_even_when_world_readable() {
     let (app, account) = signed_in("an_encrypted_room_shows_no_history").await;
     let encrypted = json!({ "encryption": "m.megolm.v1.aes-sha2" });
@@ -255,7 +255,7 @@ async fn an_encrypted_room_shows_no_history_even_when_world_readable() {
     assert_eq!(requests(&app, "/messages"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_summaries_previews_nothing_without_failing() {
     let (app, account) = signed_in("a_server_without_summaries_previews_nothing").await;
 
@@ -268,7 +268,7 @@ async fn a_server_without_summaries_previews_nothing_without_failing() {
     assert_eq!(requests(&app, "/messages"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_history_the_server_refuses_is_left_out_without_failing() {
     let (app, account) = signed_in("a_history_the_server_refuses_is_left_out").await;
     for (status, errcode) in [
@@ -288,7 +288,7 @@ async fn a_history_the_server_refuses_is_left_out_without_failing() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lost_connection_is_a_failure_rather_than_a_room_without_history() {
     let (app, account) = signed_in("a_lost_connection_is_a_failure").await;
     answer(&app, "/summary", summary(true, json!({})));

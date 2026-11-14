@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::sync::Notify;
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn summaries_carry_the_unread_mark_in_camel_case() -> TestResult {
     let fixture = Fixture::new("camel-case").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -25,7 +25,7 @@ async fn summaries_carry_the_unread_mark_in_camel_case() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_room_has_a_row_and_an_update_touches_only_its_own() -> TestResult {
     let fixture = Fixture::new("revisions").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -57,7 +57,7 @@ async fn a_new_room_has_a_row_and_an_update_touches_only_its_own() -> TestResult
 }
 
 /// The app keeps the rows it decoded by their revision alone.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn rows_that_change_together_each_have_a_revision_of_their_own() -> TestResult {
     let fixture = Fixture::new("own-revisions").await?;
     let mut changes = fixture.model.subscribe();
@@ -77,7 +77,7 @@ async fn rows_that_change_together_each_have_a_revision_of_their_own() -> TestRe
 }
 
 /// The app reads only the rows that changed since the revision it holds.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reader_learns_which_rows_changed_and_which_left_since_its_revision() -> TestResult {
     let fixture = Fixture::new("read-since").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -128,7 +128,7 @@ async fn a_reader_learns_which_rows_changed_and_which_left_since_its_revision() 
 
 /// A reader at a revision this list never had, or whose changes it no
 /// longer keeps, may hold anything, so it reads the whole list.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_revision_the_list_does_not_know_reads_the_whole_list() -> TestResult {
     let fixture = Fixture::new("read-whole").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -151,7 +151,7 @@ async fn a_revision_the_list_does_not_know_reads_the_whole_list() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_response_that_changes_no_row_makes_no_revision() -> TestResult {
     let fixture = Fixture::new("no-revision").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -163,7 +163,7 @@ async fn a_response_that_changes_no_row_makes_no_revision() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn account_data_for_a_room_never_seen_makes_no_row() -> TestResult {
     let fixture = Fixture::new("extension-only").await?;
     fixture
@@ -181,7 +181,7 @@ async fn account_data_for_a_room_never_seen_makes_no_row() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn tags_reach_the_row() -> TestResult {
     let fixture = Fixture::new("tags").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -201,7 +201,7 @@ async fn tags_reach_the_row() -> TestResult {
 
 /// Another device moving a room between the favourites and the rooms of low
 /// priority reaches the row, which the list sorts by, as a change of it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_priority_changed_elsewhere_changes_the_row() -> TestResult {
     let fixture = Fixture::new("priority").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -227,7 +227,7 @@ async fn a_priority_changed_elsewhere_changes_the_row() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_direct_chat_names_its_partner_before_its_members_are_loaded() -> TestResult {
     let fixture = Fixture::new("direct").await?;
     let entry = json!({
@@ -252,7 +252,7 @@ async fn a_direct_chat_names_its_partner_before_its_members_are_loaded() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_draft_shows_once_the_room_is_refreshed() -> TestResult {
     let fixture = Fixture::new("draft").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -303,7 +303,7 @@ fn upgraded_from(predecessor: &str) -> serde_json::Value {
 
 const NEW_ROOM: &str = "!new:localhost";
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_tombstoned_room_links_to_its_successor_and_stays_listed() -> TestResult {
     let fixture = Fixture::new("tombstone").await?;
     fixture.sync_room(ROOM, successor(NEW_ROOM)).await?;
@@ -313,7 +313,7 @@ async fn a_tombstoned_room_links_to_its_successor_and_stays_listed() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_upgrades_has_no_links() -> TestResult {
     let fixture = Fixture::new("no-upgrade").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -323,7 +323,7 @@ async fn a_room_without_upgrades_has_no_links() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_successor_links_back_through_its_creator_server() -> TestResult {
     let fixture = Fixture::new("predecessor").await?;
     fixture.sync_room(NEW_ROOM, upgraded_from(ROOM)).await?;
@@ -333,7 +333,7 @@ async fn a_successor_links_back_through_its_creator_server() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn joining_the_successor_outdates_the_old_room() -> TestResult {
     let fixture = Fixture::new("outdated").await?;
     fixture.sync_room(ROOM, successor(NEW_ROOM)).await?;
@@ -344,7 +344,7 @@ async fn joining_the_successor_outdates_the_old_room() -> TestResult {
 }
 
 /// The new room need not say where it came from.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn joining_a_successor_that_does_not_link_back_outdates_the_old_room() -> TestResult {
     let fixture = Fixture::new("outdated-one-way").await?;
     fixture.sync_room(ROOM, successor(NEW_ROOM)).await?;
@@ -354,7 +354,7 @@ async fn joining_a_successor_that_does_not_link_back_outdates_the_old_room() -> 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_number_of_members_reaches_a_name_made_of_them() -> TestResult {
     let fixture = Fixture::new("name-by-count").await?;
     let entry = json!({
@@ -372,7 +372,7 @@ async fn the_number_of_members_reaches_a_name_made_of_them() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_an_invite_to_the_successor_leaves_the_old_room_in_charge() -> TestResult {
     let fixture = Fixture::new("invited-successor").await?;
     fixture.sync_room(ROOM, successor(NEW_ROOM)).await?;
@@ -391,7 +391,7 @@ async fn only_an_invite_to_the_successor_leaves_the_old_room_in_charge() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn links_leading_in_a_circle_count_as_not_there() -> TestResult {
     let fixture = Fixture::new("circle").await?;
     fixture.sync_room(ROOM, successor(NEW_ROOM)).await?;
@@ -412,7 +412,7 @@ async fn upgraded_twice(name: &str) -> Result<Fixture, Box<dyn std::error::Error
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_link_closing_a_circle_reaches_every_room_of_the_circle() -> TestResult {
     let fixture = upgraded_twice("long-circle").await?;
     assert_eq!(fixture.row(ROOM)?["successor"]["roomId"], json!(NEW_ROOM));
@@ -427,7 +427,7 @@ async fn a_link_closing_a_circle_reaches_every_room_of_the_circle() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn forgetting_a_room_of_a_circle_gives_the_others_their_links_back() -> TestResult {
     let fixture = upgraded_twice("forget-in-circle").await?;
     fixture.sync_room(THIRD_ROOM, successor(ROOM)).await?;
@@ -440,7 +440,7 @@ async fn forgetting_a_room_of_a_circle_gives_the_others_their_links_back() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_link_going_away_gives_the_rooms_behind_it_theirs_back() -> TestResult {
     let fixture = upgraded_twice("link-gone").await?;
     fixture.sync_room(THIRD_ROOM, successor(ROOM)).await?;
@@ -455,7 +455,7 @@ async fn a_link_going_away_gives_the_rooms_behind_it_theirs_back() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_pointing_at_itself_has_no_successor() -> TestResult {
     let fixture = Fixture::new("self-link").await?;
     fixture.sync_room(ROOM, successor(ROOM)).await?;
@@ -463,7 +463,7 @@ async fn a_room_pointing_at_itself_has_no_successor() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_forgotten_room_leaves_the_list_and_the_store() -> TestResult {
     let fixture = Fixture::new("forget").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -473,7 +473,7 @@ async fn a_forgotten_room_leaves_the_list_and_the_store() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_rows_come_back_after_a_restart() -> TestResult {
     let fixture = Fixture::new("restart").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -483,7 +483,7 @@ async fn the_rows_come_back_after_a_restart() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_clear_issued_during_a_mark_reaches_the_server_after_it() -> TestResult {
     let writes = Arc::new(UnreadMarkWrites::default());
     let sent = Arc::new(Mutex::new(Vec::new()));
@@ -526,7 +526,7 @@ async fn a_clear_issued_during_a_mark_reaches_the_server_after_it() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_write_that_waited_its_turn_sends_the_latest_wish() -> TestResult {
     let writes = Arc::new(UnreadMarkWrites::default());
     let sent = Arc::new(Mutex::new(Vec::new()));
@@ -577,7 +577,7 @@ async fn a_write_that_waited_its_turn_sends_the_latest_wish() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_mark_still_counts_as_possibly_on_the_server() -> TestResult {
     let writes = UnreadMarkWrites::default();
     let failed: Result<(), ()> = writes.run(true, |_| async { Err(()) }).await;
@@ -638,7 +638,7 @@ fn a_mark_only_ever_sets_the_stable_flag() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_accepted_write_shows_without_waiting_for_sync() -> TestResult {
     let fixture = Fixture::new("accepted").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -656,7 +656,7 @@ async fn an_accepted_write_shows_without_waiting_for_sync() -> TestResult {
 }
 
 /// Sharing from other apps offers only rooms the user may write in.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_row_tells_whether_the_user_may_send_messages() -> TestResult {
     let fixture = Fixture::new("may-send").await?;
     fixture.joined(ROOM, Vec::new()).await?;
@@ -694,7 +694,7 @@ fn power_levels(content: serde_json::Value) -> serde_json::Value {
     state_event("m.room.power_levels", "", content)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn who_may_send_messages_follows_the_rules_of_the_room_version() -> TestResult {
     let restricted = json!({ "events_default": 100, "users": { BOB: 100 } });
     let cases = [

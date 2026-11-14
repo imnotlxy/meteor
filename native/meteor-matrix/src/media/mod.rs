@@ -13,7 +13,7 @@ mod fetch;
 pub(crate) use fetch::{IDLE_TIMEOUT, NO_TIMEOUT};
 mod files;
 #[cfg(test)]
-mod heap_peak;
+pub(crate) mod heap_peak;
 mod image_metadata;
 mod images;
 mod imported;

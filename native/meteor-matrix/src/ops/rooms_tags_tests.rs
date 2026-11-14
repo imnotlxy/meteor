@@ -308,7 +308,7 @@ async fn interrupted_of(account: &Account, previous_name: &str) -> Option<Vec<St
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pinning_makes_a_favourite_and_ends_low_priority() {
     let (app, account) = tagged_room(
         "pinning_makes_a_favourite_and_ends_low_priority",
@@ -326,7 +326,7 @@ async fn pinning_makes_a_favourite_and_ends_low_priority() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pinning_a_favourite_again_keeps_its_place_among_them() {
     let (app, account) = tagged_room(
         "pinning_a_favourite_again_keeps_its_place_among_them",
@@ -344,7 +344,7 @@ async fn pinning_a_favourite_again_keeps_its_place_among_them() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unpinning_shows_before_sync_brings_it_back() {
     let (app, account) = tagged_room(
         "unpinning_shows_before_sync_brings_it_back",
@@ -359,7 +359,7 @@ async fn unpinning_shows_before_sync_brings_it_back() {
     assert!(stored(&account, ROOM).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn low_priority_ends_a_favourite_and_keeps_the_rest() {
     let (app, account) = tagged_room(
         "low_priority_ends_a_favourite_and_keeps_the_rest",
@@ -377,7 +377,7 @@ async fn low_priority_ends_a_favourite_and_keeps_the_rest() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn low_priority_again_keeps_the_fields_of_its_tag() {
     let (app, account) = tagged_room(
         "low_priority_again_keeps_the_fields_of_its_tag",
@@ -395,7 +395,7 @@ async fn low_priority_again_keeps_the_fields_of_its_tag() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn normal_priority_takes_off_both_tags() {
     let (app, account) = tagged_room(
         "normal_priority_takes_off_both_tags",
@@ -416,7 +416,7 @@ async fn normal_priority_takes_off_both_tags() {
 /// The new tag goes on first, so a room whose old tag the server refuses to
 /// take off is left with both, which reads as a favourite rather than as
 /// neither, and writing the priority again finishes it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_priority_change_stopped_half_way_leaves_both_tags() {
     let (app, account) = tagged_room(
         "a_priority_change_stopped_half_way_leaves_both_tags",
@@ -446,7 +446,7 @@ async fn a_priority_change_stopped_half_way_leaves_both_tags() {
     assert_eq!(on_server(&app, ROOM), ["m.lowpriority"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_tag_write_leaves_the_store_as_it_was() {
     let (app, account) = tagged_room(
         "a_refused_tag_write_leaves_the_store_as_it_was",
@@ -464,7 +464,7 @@ async fn a_refused_tag_write_leaves_the_store_as_it_was() {
     assert_eq!(stored(&account, ROOM).await.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reorder_changes_only_the_order_of_favourites() {
     let room_tags = json!({
         "m.favourite": {"order": 0.5, "x.colour": "teal"},
@@ -498,7 +498,7 @@ async fn a_reorder_changes_only_the_order_of_favourites() {
     assert!(on_server(&app, OTHER).is_empty(), "no favourite any more");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_order_out_of_range_writes_nothing() {
     let (app, account) = tagged_room(
         "an_order_out_of_range_writes_nothing",
@@ -528,7 +528,7 @@ async fn an_order_out_of_range_writes_nothing() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn taking_a_room_out_right_after_adding_it_reaches_the_server() {
     let (app, account) = tagged_room(
         "taking_a_room_out_right_after_adding_it_reaches_the_server",
@@ -545,7 +545,7 @@ async fn taking_a_room_out_right_after_adding_it_reaches_the_server() {
     assert!(on_server(&app, ROOM).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn folder_edits_go_by_what_the_server_holds() {
     let (app, account) = tagged_room("folder_edits_go_by_what_the_server_holds", json!({})).await;
     let elsewhere = tags(json!({"u.Work": {"order": 0.5}}));
@@ -557,7 +557,7 @@ async fn folder_edits_go_by_what_the_server_holds() {
     assert!(on_server(&app, ROOM).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn renaming_twice_before_sync_echoes_moves_the_tag_both_times() {
     let (app, account) = tagged_room(
         "renaming_twice_before_sync_echoes_moves_the_tag_both_times",
@@ -578,7 +578,7 @@ async fn renaming_twice_before_sync_echoes_moves_the_tag_both_times() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_tag_removed_elsewhere_after_it_was_saved_here_goes() {
     let (app, account) = tagged_room(
         "a_tag_removed_elsewhere_after_it_was_saved_here_goes",
@@ -596,7 +596,7 @@ async fn a_tag_removed_elsewhere_after_it_was_saved_here_goes() {
     assert_eq!(stored(&account, ROOM).await, tags(json!({})));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_edit_leaves_the_rooms_it_does_not_name_alone() {
     let (app, account) = tagged_room(
         "a_member_edit_leaves_the_rooms_it_does_not_name_alone",
@@ -610,7 +610,7 @@ async fn a_member_edit_leaves_the_rooms_it_does_not_name_alone() {
     assert_eq!(on_server(&app, ROOM), ["u.Work"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn saving_under_the_name_of_another_folder_writes_nothing() {
     let (app, account) = tagged_room(
         "saving_under_the_name_of_another_folder_writes_nothing",
@@ -627,7 +627,7 @@ async fn saving_under_the_name_of_another_folder_writes_nothing() {
     assert_eq!(on_server(&app, ROOM), ["u.Job", "u.Work"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_folder_this_session_just_named_is_taken_before_sync_echoes_it() {
     let (_app, account) = tagged_room(
         "a_folder_this_session_just_named_is_taken_before_sync_echoes_it",
@@ -646,7 +646,7 @@ async fn a_folder_this_session_just_named_is_taken_before_sync_echoes_it() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_folder_only_a_space_holds_is_no_name_taken() {
     let (app, account) =
         tagged_room("a_folder_only_a_space_holds_is_no_name_taken", json!({})).await;
@@ -667,7 +667,7 @@ async fn a_folder_only_a_space_holds_is_no_name_taken() {
     assert_eq!(saved, Ok(()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_left_meanwhile_does_not_fail_the_save() {
     let (app, account) =
         tagged_room("a_room_left_meanwhile_does_not_fail_the_save", json!({})).await;
@@ -680,7 +680,7 @@ async fn a_room_left_meanwhile_does_not_fail_the_save() {
     assert!(on_server(&app, "!left:localhost").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rename_that_failed_everywhere_leaves_nothing_to_carry_on() {
     let (app, account) = tagged_room(
         "a_rename_that_failed_everywhere_leaves_nothing_to_carry_on",
@@ -696,7 +696,7 @@ async fn a_rename_that_failed_everywhere_leaves_nothing_to_carry_on() {
     assert_eq!(on_server(&app, ROOM), ["u.Work"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn saving_again_carries_on_with_an_interrupted_rename() {
     let (app, account) = tagged_room(
         "saving_again_carries_on_with_an_interrupted_rename",
@@ -726,7 +726,7 @@ async fn saving_again_carries_on_with_an_interrupted_rename() {
     assert_eq!(interrupted_of(&account, "Work").await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn deleting_a_folder_ends_its_interrupted_rename() {
     let (app, account) = tagged_room(
         "deleting_a_folder_ends_its_interrupted_rename",
@@ -747,7 +747,7 @@ async fn deleting_a_folder_ends_its_interrupted_rename() {
     assert_eq!(interrupted_of(&account, "Work").await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn deleting_a_folder_right_after_saving_it_reaches_the_server() {
     let (app, account) = tagged_room(
         "deleting_a_folder_right_after_saving_it_reaches_the_server",
@@ -791,7 +791,7 @@ fn editing_folders(account: &Arc<Account>, room: &'static str) -> JoinHandle<Res
     tokio::spawn(async move { set_room_folders(&account, room, &names(&["Work"]), &[]).await })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_the_server_keeps_failing_holds_back_no_edit_of_another() {
     let (app, account) = tagged_room(
         "a_room_the_server_keeps_failing_holds_back_no_edit_of_another",
@@ -814,7 +814,7 @@ async fn a_room_the_server_keeps_failing_holds_back_no_edit_of_another() {
     stuck.abort();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_given_up_on_lets_go_of_its_room() {
     let (app, account) = tagged_room("an_edit_given_up_on_lets_go_of_its_room", json!({})).await;
     let failing = keep_failing(&app, ROOM);
@@ -829,7 +829,7 @@ async fn an_edit_given_up_on_lets_go_of_its_room() {
     assert_eq!(on_server(&app, ROOM), ["u.Work"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_save_given_up_on_leaves_what_saving_again_carries_on_with() {
     let (app, account) = tagged_room(
         "a_save_given_up_on_leaves_what_saving_again_carries_on_with",
@@ -869,7 +869,7 @@ async fn a_save_given_up_on_leaves_what_saving_again_carries_on_with() {
     assert_eq!(interrupted_of(&account, "Work").await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_tag_write_outlasts_a_failing_server() {
     let (app, account) = tagged_room(
         "a_tag_write_outlasts_a_failing_server",
@@ -894,7 +894,7 @@ fn server_tags(app: &App, room: &str) -> Value {
     Value::Object(state.tags.get(room).cloned().unwrap_or_default())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_priority_goes_by_the_tags_on_the_server() {
     let (app, account) = tagged_room("a_priority_goes_by_the_tags_on_the_server", json!({})).await;
     let elsewhere = tags(json!({"m.favourite": {"order": 0.5}, "m.lowpriority": {"order": 0.3}}));
@@ -909,7 +909,7 @@ async fn a_priority_goes_by_the_tags_on_the_server() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pinning_keeps_the_place_another_device_gave_the_favourite() {
     let (app, account) = tagged_room(
         "pinning_keeps_the_place_another_device_gave_the_favourite",
@@ -928,7 +928,7 @@ async fn pinning_keeps_the_place_another_device_gave_the_favourite() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reorder_leaves_a_favourite_ended_elsewhere_ended() {
     let (app, account) = tagged_room(
         "a_reorder_leaves_a_favourite_ended_elsewhere_ended",
@@ -991,7 +991,7 @@ async fn until_waiting_for_room(account: &Account, waiting: &JoinHandle<Result<(
 /// A reorder whose write the server keeps failing still wants the favourite
 /// tag. Lowering the room meanwhile waits for it, so that the reorder can't
 /// put the tag back once lowering has taken it off.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn lowering_waits_for_a_reorder_under_way() {
     let (app, account) = tagged_room(
         "lowering_waits_for_a_reorder_under_way",
@@ -1019,7 +1019,7 @@ async fn lowering_waits_for_a_reorder_under_way() {
 
 /// Lowering that has put on its tag but not yet taken off the favourite one
 /// holds the room, so a reorder waits and then finds no favourite to order.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reorder_waits_for_lowering_under_way() {
     let (app, account) = tagged_room(
         "a_reorder_waits_for_lowering_under_way",

@@ -286,19 +286,19 @@ async fn media_decrypts(setup: &str) {
     peer.next(|event| event["event"] == "left").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn element_call_in_matrix_2_0_mode_and_meteor_decrypt_each_others_media() {
     media_decrypts("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn element_call_in_compatibility_mode_and_meteor_decrypt_each_others_media() {
     media_decrypts("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_and_meteor_decrypt_each_others_media() {
     media_decrypts("legacy").await;
@@ -472,19 +472,19 @@ async fn controller_follows_the_session(setup: &str) {
     peer.next(|event| event["event"] == "left").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_and_element_call_in_matrix_2_0_mode_see_each_others_media() {
     controller_follows_the_session("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_and_element_call_in_compatibility_mode_see_each_others_media() {
     controller_follows_the_session("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_and_element_call_without_matrix_rtc_see_each_others_media() {
     controller_follows_the_session("legacy").await;
@@ -565,21 +565,21 @@ async fn controller_starts_a_call_in_an_encrypted_direct_chat(setup: &str) {
     peer.next(|event| event["event"] == "left").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_starts_a_call_in_an_encrypted_direct_chat_for_element_call_in_matrix_2_0_mode()
  {
     controller_starts_a_call_in_an_encrypted_direct_chat("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_starts_a_call_in_an_encrypted_direct_chat_for_element_call_in_compatibility_mode()
  {
     controller_starts_a_call_in_an_encrypted_direct_chat("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_starts_a_call_in_an_encrypted_direct_chat_for_element_call_without_matrix_rtc()
  {
@@ -756,26 +756,26 @@ async fn plaintext_media_is_not_played(setup: &str, joins: ProbeJoins) {
     peer.next(|event| event["event"] == "left").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn unencrypted_media_of_a_member_without_a_key_is_not_played_in_matrix_2_0_mode() {
     plaintext_media_is_not_played("matrix_2_0", ProbeJoins::First).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn unencrypted_media_of_a_member_without_a_key_is_not_played_in_compatibility_mode() {
     plaintext_media_is_not_played("compatibility", ProbeJoins::First).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn unencrypted_media_of_a_member_joining_later_without_a_key_is_not_played_in_matrix_2_0_mode()
  {
     plaintext_media_is_not_played("matrix_2_0", ProbeJoins::Later).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn unencrypted_media_of_a_member_joining_later_without_a_key_is_not_played_in_compatibility_mode()
  {
@@ -835,13 +835,13 @@ async fn media_plays_once_a_late_key_arrives(setup: &str) {
     peer.next(|event| event["event"] == "left").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn media_of_element_call_in_matrix_2_0_mode_plays_once_its_late_key_arrives() {
     media_plays_once_a_late_key_arrives("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn media_of_element_call_in_compatibility_mode_plays_once_its_late_key_arrives() {
     media_plays_once_a_late_key_arrives("compatibility").await;
@@ -972,13 +972,13 @@ async fn connected_again_after(outage: SfuOutage) {
     assert_eq!(failed.len(), failed_before, "{failed:?}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_connects_again_to_a_restarted_sfu() {
     connected_again_after(SfuOutage::Restart).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc and the Flutter peer"]
 async fn the_call_media_controller_connects_again_once_a_stopped_sfu_is_back() {
     connected_again_after(SfuOutage::Stop).await;

@@ -83,7 +83,7 @@ fn queued_hello() -> SendUpdate {
     SendUpdate::Echo(local_echo_of_hello())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_shows_at_once_and_stays_one_row_when_it_comes_back() {
     let chat = Chat::start("timeline-send-echo", false).await;
     let target_view = chat.open().await;
@@ -106,7 +106,7 @@ async fn a_message_shows_at_once_and_stays_one_row_when_it_comes_back() {
 
 /// Reconnecting brings the room's state along with what was sent meanwhile,
 /// and new state projects every item again.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_coming_back_along_with_new_state_stays_one_row() {
     let chat = Chat::start("timeline-send-echo-with-state", false).await;
     let target_view = chat.open().await;
@@ -129,7 +129,7 @@ async fn a_message_coming_back_along_with_new_state_stays_one_row() {
     assert_eq!(unique_ids(&shown), shown.len(), "{shown:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_went_out_before_the_room_opened_shows_when_it_does() {
     let chat = Chat::start("timeline-send-before-open", false).await;
     send_hello(&chat, &target()).await;
@@ -143,7 +143,7 @@ async fn what_went_out_before_the_room_opened_shows_when_it_does() {
     chat.until_shown(&target_view, has_hello).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_to_a_thread_shows_in_the_thread_alone() {
     let chat = Chat::start("timeline-send-thread", false).await;
     chat.say(vec![text("$root", "root", 1)]).await;
@@ -170,7 +170,7 @@ async fn a_message_to_a_thread_shows_in_the_thread_alone() {
     assert!(!has_hello(&chat.shown(&thread)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_paused_queue_shows_its_messages_as_waiting_until_it_goes_on() {
     let chat = Chat::start("timeline-send-paused", false).await;
     let target_view = chat.open().await;
@@ -199,7 +199,7 @@ async fn a_paused_queue_shows_its_messages_as_waiting_until_it_goes_on() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_behind_a_failed_one_shows_as_waiting_until_that_one_is_dealt_with() {
     let chat = Chat::start("timeline-send-behind-failed", false).await;
     let target_view = chat.open().await;
@@ -248,7 +248,7 @@ async fn a_message_behind_a_failed_one_shows_as_waiting_until_that_one_is_dealt_
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_reaction_holds_no_message_back() {
     let chat = Chat::start("timeline-send-failed-reaction", false).await;
     let target_view = chat.open().await;
@@ -272,7 +272,7 @@ async fn a_failed_reaction_holds_no_message_back() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_large_file_holds_no_text_back() {
     let chat = Chat::start("timeline-send-failed-large-file", false).await;
     let target_view = chat.open().await;
@@ -296,7 +296,7 @@ async fn a_failed_large_file_holds_no_text_back() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_file_goes_on_uploading_behind_a_failed_text() {
     let chat = Chat::start("timeline-send-large-behind-failed", false).await;
     let target_view = chat.open().await;
@@ -325,7 +325,7 @@ async fn a_large_file_goes_on_uploading_behind_a_failed_text() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failure_holds_back_only_what_stands_behind_it() {
     let chat = Chat::start("timeline-send-failure-behind", false).await;
     let target_view = chat.open().await;
@@ -356,7 +356,7 @@ fn hello_rows(shown: &[Value]) -> Vec<&Value> {
 
 /// Pins fetch what they miss, which takes the event in far from where it
 /// belongs: the view only gets to it through the gap in front of it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_loaded_ahead_of_its_place_shows_throughout_and_lands_there() {
     let chat = Chat::start("timeline-send-loaded-ahead", false).await;
     chat.say(vec![text("$1", "before", 1)]).await;
@@ -440,7 +440,7 @@ async fn a_message_loaded_ahead_of_its_place_shows_throughout_and_lands_there() 
     assert_eq!(chat.bodies(&target_view)[..3], ["before", "hello", "after"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_row_that_left_unseen_goes_when_the_queue_is_read_again() {
     let chat = Chat::start("timeline-send-lost-update", false).await;
     let target_view = chat.open().await;
@@ -454,7 +454,7 @@ async fn a_row_that_left_unseen_goes_when_the_queue_is_read_again() {
     assert!(!has_hello(&chat.shown(&target_view)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_a_limited_batch_skipped_stays_until_a_page_brings_it() {
     let chat = Chat::start("timeline-send-limited", false).await;
     chat.say(vec![text("$1", "before", 1)]).await;
@@ -500,7 +500,7 @@ fn party_shortcode(shown: &[Value]) -> Option<&Value> {
         .get("shortcode")
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_image_reaction_keeps_its_name_from_the_echo_to_its_event() {
     let chat = Chat::start("timeline-send-shortcode", false).await;
     chat.say(vec![text("$1", "party?", 1)]).await;
@@ -540,7 +540,7 @@ fn failed_change_of_first(shown: &[Value]) -> Option<&Value> {
         .filter(|change| !change.is_null())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_edit_shows_on_its_message_until_it_is_retried() {
     let chat = Chat::start("timeline-send-failed-edit", false).await;
     chat.say(vec![text("$1", "before", 1)]).await;

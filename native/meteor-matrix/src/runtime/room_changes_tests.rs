@@ -44,7 +44,7 @@ fn told(app: &App, room: &str) -> usize {
     told.iter().filter(|told| *told == room).count()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_rooms_whose_state_changed_need_reloading() {
     let app = two_rooms("only_rooms_whose_state_changed_need_reloading").await;
     let renamed = state_event("m.room.name", "", json!({ "name": "Lounge" }));
@@ -59,7 +59,7 @@ async fn only_rooms_whose_state_changed_need_reloading() {
     assert_eq!(told(&app, OTHER), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_alone_reloads_its_room() {
     let app = two_rooms("a_redaction_alone_reloads_its_room").await;
     let redaction = json!({
@@ -77,7 +77,7 @@ async fn a_redaction_alone_reloads_its_room() {
     until_told(&app, ROOM, 2).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_the_user_left_is_not_reloaded() {
     let app = two_rooms("a_room_the_user_left_is_not_reloaded").await;
     let left = member(ALICE, "leave", None);

@@ -158,7 +158,7 @@ mod on_the_account {
 
     /// The account ended with the use still to be written, and whoever holds
     /// on to it gets to know.
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_use_on_an_ended_account_saves_nothing() {
         let (app, account) = signed_in("emoji_ended").await;
         let bob = app.login("bob").await;
@@ -173,7 +173,7 @@ mod on_the_account {
 
     /// Ending the account drops the writer where it waits, so nothing is
     /// written after the end and the edit lock is nobody's.
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_writer_stops_when_its_account_ends() -> Result<(), HubError> {
         let (app, account) = signed_in("emoji_writer_stops").await;
         let running = session(&account);
@@ -188,7 +188,7 @@ mod on_the_account {
         Ok(())
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_use_is_written_to_both_types_merged_like_element_web() -> Result<(), HubError> {
         let (app, account) = signed_in("emoji_both_types").await;
         let stable = json!({
@@ -221,7 +221,7 @@ mod on_the_account {
 
     /// Element Web has stopped writing the legacy type; an account that never
     /// had it does not get it.
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_legacy_type_is_only_kept_up_to_date_where_it_exists() -> Result<(), HubError> {
         let (app, account) = signed_in("emoji_legacy").await;
 
@@ -238,7 +238,7 @@ mod on_the_account {
 
     /// The acceptance of the listener: another device's change reaches the
     /// picker, whichever of the two types it came in.
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn another_devices_use_shows_without_a_restart() {
         let (app, _account) = signed_in("emoji_live_update").await;
         let stable = json!({
@@ -261,7 +261,7 @@ mod on_the_account {
 
     /// Both in one batch make one change: the merge of the two, not a list
     /// that shows one of them for a moment.
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn both_types_in_one_batch_tell_their_merge() {
         let (app, _account) = signed_in("emoji_one_batch").await;
         let stable = json!({

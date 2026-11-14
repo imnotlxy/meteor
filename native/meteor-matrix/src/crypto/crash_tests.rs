@@ -24,7 +24,7 @@ use std::{
     io::Write,
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus},
 };
 
 const DIR: &str = "METEOR_CRYPTO_CRASH_DIR";
@@ -79,7 +79,7 @@ fn log_changes(dir: &Path, changes: &E2eeChanges) {
 
 /// What the child process runs. It does as the real runtime does: rounds, with
 /// the outgoing requests they bring up sent in between.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "the workload of the crash tests, run by them in a child process"]
 async fn crash_workload() {
     let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
@@ -125,14 +125,17 @@ fn child(dir: &Path, url: &str, stage: Stage) -> Command {
         ])
         .env(DIR, dir)
         .env(URL, url)
-        .env(STAGE, stage.name())
-        .stdout(Stdio::null());
+        .env(STAGE, stage.name());
     child
 }
 
-async fn finished(mut command: Command) -> ExitStatus {
+async fn finished(command: Command) -> ExitStatus {
+    let mut child = must(crate::testing::spawn(
+        command,
+        crate::testing::Streams::quiet(),
+    ));
     must(must(
-        tokio::task::spawn_blocking(move || command.status()).await,
+        tokio::task::spawn_blocking(move || child.wait()).await,
     ))
 }
 
@@ -366,7 +369,7 @@ async fn every_kill_of(stage: Stage, share: Share) {
 macro_rules! every_kill_of {
     ($($name:ident: $stage:expr, $share:expr;)+) => {
         $(
-            #[tokio::test(flavor = "multi_thread")]
+            #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
             async fn $name() {
                 every_kill_of($stage, $share).await;
             }

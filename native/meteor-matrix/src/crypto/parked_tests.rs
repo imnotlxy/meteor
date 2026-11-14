@@ -70,7 +70,7 @@ async fn round(device: &TestDevice) -> Vec<ProcessedToDeviceEvent> {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_the_notification_process_took_in_come_with_the_apps_next_round_once() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -85,7 +85,7 @@ async fn keys_the_notification_process_took_in_come_with_the_apps_next_round_onc
     assert_eq!(key_indices(&round(&bob.device).await), Vec::<u8>::new());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn kept_keys_come_before_those_of_the_round_that_takes_them() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -97,7 +97,7 @@ async fn kept_keys_come_before_those_of_the_round_that_takes_them() {
     assert_eq!(key_indices(&round(&bob.device).await), [1, 2]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn of_keys_under_the_same_index_only_the_latest_is_kept() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;

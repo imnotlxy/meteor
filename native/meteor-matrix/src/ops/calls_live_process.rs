@@ -288,7 +288,7 @@ impl Drop for MeteorInACall {
 
 /// The body of [`MeteorInACall`]: joins the call and stays in it until its
 /// stdin closes or it is killed.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "only runs as the other process of a test"]
 async fn meteor_in_a_call() {
     let var = |name| match std::env::var(name) {

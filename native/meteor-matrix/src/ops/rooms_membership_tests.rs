@@ -81,7 +81,7 @@ fn heard_membership(app: &App, room: &str) -> Vec<Value> {
     about_room.map(|data| data["membership"].clone()).collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_names_the_user_to_the_server() {
     let (app, account) = in_room("invite").await;
 
@@ -91,7 +91,7 @@ async fn an_invite_names_the_user_to_the_server() {
     assert_eq!(requests(&app, "/invite")[0]["user_id"], "@carol:localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nobody_invites_to_a_room_they_are_not_in() {
     let (app, account) = invited("invite-not-joined", false).await;
 
@@ -101,7 +101,7 @@ async fn nobody_invites_to_a_room_they_are_not_in() {
     assert!(requests(&app, "/invite").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unknown_room_is_told_apart_from_a_bad_one() {
     let (_app, account) = in_room("invite-unknown").await;
 
@@ -120,7 +120,7 @@ async fn an_unknown_room_is_told_apart_from_a_bad_one() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_accepted_invite_counts_before_sync_says_so() {
     let (app, account) = invited("accept", false).await;
 
@@ -136,7 +136,7 @@ async fn an_accepted_invite_counts_before_sync_says_so() {
     assert!(requests(&app, "/account_data/m.direct").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_an_invite_can_be_accepted() {
     let (app, account) = in_room("accept-joined").await;
 
@@ -146,7 +146,7 @@ async fn only_an_invite_can_be_accepted() {
     assert!(requests(&app, "/join ").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_join_leaves_the_invite_as_it_was() {
     let (app, account) = invited("accept-failed", false).await;
     let refused = json!({ "errcode": "M_FORBIDDEN", "error": "no" });
@@ -160,7 +160,7 @@ async fn a_failed_join_leaves_the_invite_as_it_was() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn accepting_an_invite_outlasts_a_failing_server() {
     let (app, account) = invited("accept-outlasts", false).await;
     answer(&app, "/join ", server_error());
@@ -170,7 +170,7 @@ async fn accepting_an_invite_outlasts_a_failing_server() {
     assert!(accepted.is_ok(), "{accepted:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_accepted_invite_to_a_direct_chat_lands_in_m_direct() {
     let (app, account) = invited("accept-direct", true).await;
     let members = vec![member(ALICE, "join", None), member(BOB, "join", None)];
@@ -183,7 +183,7 @@ async fn an_accepted_invite_to_a_direct_chat_lands_in_m_direct() {
     assert_eq!(stored, json!({ BOB: [ROOM] }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_direct_chat_that_can_not_be_marked_is_joined_all_the_same() {
     let (app, account) = invited("accept-direct-unmarked", true).await;
     answer(&app, "/members", forbidden());
@@ -197,7 +197,7 @@ async fn a_direct_chat_that_can_not_be_marked_is_joined_all_the_same() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_turned_down_invite_is_left_and_forgotten() {
     let (app, account) = invited("reject", false).await;
 
@@ -210,7 +210,7 @@ async fn a_turned_down_invite_is_left_and_forgotten() {
     assert!(!listed(&account, ROOM));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_that_can_not_be_forgotten_is_still_turned_down() {
     let (app, account) = invited("reject-unforgotten", false).await;
     answer(&app, "/forget", server_error());
@@ -225,7 +225,7 @@ async fn an_invite_that_can_not_be_forgotten_is_still_turned_down() {
     assert!(!listed(&account, ROOM));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_left_room_is_gone_before_sync_says_so() {
     let (app, account) = in_room("leave").await;
 
@@ -242,7 +242,7 @@ async fn a_left_room_is_gone_before_sync_says_so() {
     assert_eq!(heard_membership(&app, ROOM).last(), Some(&json!("left")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_does_not_let_a_room_go_counts_as_left() {
     let (app, account) = in_room("leave-forbidden").await;
     answer(&app, "/leave", forbidden());
@@ -256,7 +256,7 @@ async fn a_server_that_does_not_let_a_room_go_counts_as_left() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_leave_keeps_the_room() {
     let (app, account) = in_room("leave-failed").await;
     answer(&app, "/leave", server_error());
@@ -288,7 +288,7 @@ async fn upgraded(app: &App) {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_a_room_leaves_the_rooms_it_replaced() {
     let (app, account) = in_room("leave-predecessors").await;
     upgraded(&app).await;
@@ -303,7 +303,7 @@ async fn leaving_a_room_leaves_the_rooms_it_replaced() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_room_that_stays_does_not_fail_leaving() {
     let (app, account) = in_room("leave-predecessor-failed").await;
     upgraded(&app).await;
@@ -322,7 +322,7 @@ async fn an_older_room_that_stays_does_not_fail_leaving() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_can_be_reported_without_being_known() {
     let (app, account) = in_room("report").await;
 
@@ -332,7 +332,7 @@ async fn a_room_can_be_reported_without_being_known() {
     assert_eq!(requests(&app, "/report")[0]["reason"], "spam");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_of_two_turns_direct_and_back() {
     let (app, account) = in_room("set-direct").await;
     let members = vec![member(ALICE, "join", None), member(BOB, "join", None)];
@@ -356,7 +356,7 @@ async fn a_room_of_two_turns_direct_and_back() {
     assert_eq!(stored, elsewhere);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_bigger_room_does_not_turn_direct() {
     let app = App::start("set-direct-group").await;
     let account = app.login("alice").await;

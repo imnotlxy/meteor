@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_open_timeline_shows_what_arrives() {
     let chat = Chat::start("arrives", false).await;
     chat.say(vec![text("$a", "a", 1)]).await;
@@ -20,7 +20,7 @@ async fn an_open_timeline_shows_what_arrives() {
     chat.until_bodies(&target, &["a", "b"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_opens_on_its_messages_after_an_answer_with_nothing_new() {
     let chat = Chat::start("nothing-new", false).await;
     chat.say(vec![text("$a", "a", 1)]).await;
@@ -32,7 +32,7 @@ async fn a_room_opens_on_its_messages_after_an_answer_with_nothing_new() {
     chat.until_bodies(&target, &["a"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_with_nothing_new_leaves_no_hole_before_the_next_message() {
     let chat = Chat::start("no-hole", false).await;
     chat.say(vec![text("$a", "a", 1)]).await;
@@ -45,7 +45,7 @@ async fn an_answer_with_nothing_new_leaves_no_hole_before_the_next_message() {
     chat.until_bodies(&target, &["a", "b"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_first_answer_without_events_still_leads_back_to_the_history() {
     let chat = Chat::start("first-empty", false).await;
     chat.deliver(json!({ "timeline": [], "prev_batch": "t1" }))
@@ -62,7 +62,7 @@ async fn a_first_answer_without_events_still_leads_back_to_the_history() {
     chat.until_bodies(&target, &["a"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn going_back_asks_the_server_from_the_gap_and_shows_the_page() {
     let chat = Chat::start("going-back", false).await;
     chat.deliver(json!({
@@ -100,7 +100,7 @@ fn page_of(events: Vec<Value>, start: &str, end: Option<&str>) -> Route {
     Route::ok(page)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_after_a_reconnect_keeps_the_shown_history_and_fills_on_the_way_back() {
     let chat = Chat::start("reconnect-gap", false).await;
     chat.say(vec![text("$a", "a", 1), text("$b", "b", 2)]).await;
@@ -119,7 +119,7 @@ async fn a_gap_after_a_reconnect_keeps_the_shown_history_and_fills_on_the_way_ba
     assert_eq!(chat.bodies(&target), ["a", "b", "c", "d"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_start_stays_reached_across_a_reconnect() {
     let chat = Chat::start("reconnect-start", false).await;
     chat.deliver(limited(text("$b", "b", 2), "t1")).await;
@@ -147,7 +147,7 @@ async fn the_start_stays_reached_across_a_reconnect() {
     assert_eq!(chat.requests_with("from=t1").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_of_hidden_events_goes_on_to_what_shows() {
     let chat = Chat::start("hidden-page", false).await;
     chat.deliver(limited(text("$c", "c", 3), "t1")).await;
@@ -169,7 +169,7 @@ async fn a_page_of_hidden_events_goes_on_to_what_shows() {
     assert_eq!(chat.bodies(&target), ["a", "c"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn signing_out_ends_a_page_in_flight_and_publishes_nothing_of_it() {
     let chat = Chat::start("signing-out", false).await;
     chat.deliver(limited(text("$c", "c", 3), "t1")).await;
@@ -196,7 +196,7 @@ async fn signing_out_ends_a_page_in_flight_and_publishes_nothing_of_it() {
     assert!(!chat.bodies(&target).contains(&"b".to_owned()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_batch_a_room_subscription_brings_shows_what_came_before_the_shown_events() {
     let chat = Chat::start("timeline-subscription-batch", false).await;
     chat.say(vec![text("$c", "c", 3)]).await;
@@ -213,7 +213,7 @@ async fn the_batch_a_room_subscription_brings_shows_what_came_before_the_shown_e
     chat.until_bodies(&target, &["a", "b", "c"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_reaching_past_the_known_events_keeps_the_rest_for_the_way_back() {
     let chat = Chat::start("timeline-gap-page-overlap", false).await;
     chat.deliver(json!({
@@ -249,7 +249,7 @@ async fn a_page_reaching_past_the_known_events_keeps_the_rest_for_the_way_back()
     chat.until_bodies(&target, &["a", "b", "c", "d", "e"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_batch_repeating_all_after_a_gap_leaves_one_gap() {
     let chat = Chat::start("timeline-gap-collapse", false).await;
     chat.deliver(limited(text("$c", "c", 3), "before-c")).await;

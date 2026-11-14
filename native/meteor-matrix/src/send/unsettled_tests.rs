@@ -109,7 +109,7 @@ async fn assert_reads_as_ciphertext(chat: &Chat) {
     assert_reads_as_ciphertext_for(chat, &chat.bob().await).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn right_after_accepting_an_invite_nothing_leaves_in_the_clear() {
     let chat = Chat::accepted_invite("unsettled-accept").await;
     chat.encrypted_on_server();
@@ -117,7 +117,7 @@ async fn right_after_accepting_an_invite_nothing_leaves_in_the_clear() {
     assert_reads_as_ciphertext(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn right_after_joining_nothing_leaves_in_the_clear() {
     let chat = Chat::signed_in("unsettled-join").await;
     chat.members_on_server(&[(BOB, "join")]);
@@ -130,7 +130,7 @@ async fn right_after_joining_nothing_leaves_in_the_clear() {
     assert_reads_as_ciphertext(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn right_after_an_upgrade_nothing_leaves_in_the_clear() {
     let chat = Chat::signed_in("unsettled-upgrade").await;
     chat.members_on_server(&[(BOB, "join")]);
@@ -155,7 +155,7 @@ async fn right_after_an_upgrade_nothing_leaves_in_the_clear() {
     assert_reads_as_ciphertext(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_left_unencrypted_may_be_encrypted_on_coming_back() {
     let chat = Chat::in_room("unsettled-back", false).await;
     let left = json!({ "required_state": [member(ALICE, "leave", None)], "timeline": [] });
@@ -169,7 +169,7 @@ async fn a_room_left_unencrypted_may_be_encrypted_on_coming_back() {
     assert_reads_as_ciphertext(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_sync_brings_back_is_not_taken_for_what_it_was() {
     let chat = Chat::in_room("unsettled-back-by-sync", false).await;
     let left = json!({ "required_state": [member(ALICE, "leave", None)], "timeline": [] });
@@ -182,7 +182,7 @@ async fn a_room_sync_brings_back_is_not_taken_for_what_it_was() {
     assert_reads_as_ciphertext(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn proof_of_no_encryption_lets_messages_out_and_is_asked_for_once() {
     let chat = Chat::accepted_invite("unsettled-proof").await;
 
@@ -194,7 +194,7 @@ async fn proof_of_no_encryption_lets_messages_out_and_is_asked_for_once() {
     assert_eq!(chat.asked_for_encryption(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_question_is_no_proof_of_anything() {
     let chat = Chat::accepted_invite("unsettled-refused").await;
     chat.answer("/m.room.encryption", forbidden());
@@ -208,7 +208,7 @@ async fn a_refused_question_is_no_proof_of_anything() {
     assert!(chat.events().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_failing_to_answer_is_asked_again_before_anything_goes_out() {
     let chat = Chat::accepted_invite("unsettled-failing").await;
     chat.encrypted_on_server();
@@ -222,7 +222,7 @@ async fn a_server_failing_to_answer_is_asked_again_before_anything_goes_out() {
     assert!(chat.asked_for_encryption() >= 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_settles_a_room_without_anybody_asking() {
     let chat = Chat::in_room("unsettled-sync", false).await;
 
@@ -231,7 +231,7 @@ async fn sync_settles_a_room_without_anybody_asking() {
     assert_eq!(chat.asked_for_encryption(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_answer_of_sync_takes_no_encryption_back() {
     let chat = Chat::accepted_invite("unsettled-downgrade").await;
     chat.encrypted_on_server();
@@ -246,7 +246,7 @@ async fn an_older_answer_of_sync_takes_no_encryption_back() {
     assert_reads_as_ciphertext_for(&chat, &bob).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_finding_encryption_outruns_an_answer_that_says_none() {
     let chat = Chat::accepted_invite("unsettled-outrun").await;
     chat.encrypted_on_server();
@@ -260,7 +260,7 @@ async fn sync_finding_encryption_outruns_an_answer_that_says_none() {
     assert_reads_as_ciphertext_for(&chat, &bob).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_loaded_before_the_room_proved_encrypted_are_loaded_again() {
     let chat = Chat::accepted_invite("unsettled-members").await;
     let room = room_id!("!room:localhost");
@@ -274,7 +274,7 @@ async fn members_loaded_before_the_room_proved_encrypted_are_loaded_again() {
     assert_eq!(chat.app.server.requests.count("/members"), before + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_security_page_keeps_what_it_found_out() {
     let chat = Chat::accepted_invite("unsettled-security").await;
     chat.encrypted_on_server();
@@ -288,7 +288,7 @@ async fn the_security_page_keeps_what_it_found_out() {
     assert_eq!(chat.asked_for_encryption(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sending_goes_by_what_the_security_page_found_out() {
     let chat = Chat::accepted_invite("unsettled-security-send").await;
 
@@ -299,7 +299,7 @@ async fn sending_goes_by_what_the_security_page_found_out() {
     assert_eq!(chat.asked_for_encryption(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn who_was_kicked_gets_no_key_though_the_list_could_not_be_refreshed() {
     let (chat, bob, first_session) = Chat::moderated("unsettled-kick").await;
     chat.members_on_server(&[(BOB, "leave")]);
@@ -313,7 +313,7 @@ async fn who_was_kicked_gets_no_key_though_the_list_could_not_be_refreshed() {
     assert!(!decrypts(&bob, &chat.event(&event_id)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_key_is_gone_before_the_list_is_fetched_again() {
     let (chat, _bob, _first_session) = Chat::moderated("unsettled-key-gone").await;
     let held = chat.app.server.requests.hold("/members");
@@ -333,7 +333,7 @@ async fn the_key_is_gone_before_the_list_is_fetched_again() {
     assert!(matches!(kicking.await, Ok(Ok(()))));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn who_was_banned_gets_no_key_though_the_list_could_not_be_refreshed() {
     let (chat, bob, first_session) = Chat::moderated("unsettled-ban").await;
     chat.members_on_server(&[(BOB, "ban")]);
@@ -347,7 +347,7 @@ async fn who_was_banned_gets_no_key_though_the_list_could_not_be_refreshed() {
     assert!(!decrypts(&bob, &chat.event(&event_id)).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn who_was_just_invited_reads_the_next_message() {
     let chat = Chat::in_room("unsettled-invite", true).await;
     chat.sent("before").await;

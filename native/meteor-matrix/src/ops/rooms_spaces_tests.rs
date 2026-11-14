@@ -193,7 +193,7 @@ fn space_timeline_is_read_only() {
     assert_eq!(power_levels_json(true)["invite"], 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_spaces_nothing_contains_are_at_the_top() {
     let (app, account) = signed_in("only_spaces_nothing_contains_are_at_the_top").await;
 
@@ -210,7 +210,7 @@ async fn only_spaces_nothing_contains_are_at_the_top() {
     assert_eq!(spaces[0].children_count, 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn spaces_containing_each_other_do_not_vanish() {
     let (app, account) = signed_in("spaces_containing_each_other_do_not_vanish").await;
 
@@ -241,7 +241,7 @@ async fn until_top_level_empty(app: &App) {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_space_the_user_left_goes_from_the_top_level() {
     let (app, _account) = signed_in("a_space_the_user_left_goes_from_the_top_level").await;
     app.sync_rooms(json!({ SPACE: a_space("Top", vec![]) }))
@@ -255,7 +255,7 @@ async fn a_space_the_user_left_goes_from_the_top_level() {
     until_top_level_empty(&app).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_forgotten_space_goes_from_the_top_level() {
     let (app, account) = signed_in("a_forgotten_space_goes_from_the_top_level").await;
     app.sync_rooms(json!({ SPACE: a_space("Top", vec![]) }))
@@ -273,7 +273,7 @@ async fn a_forgotten_space_goes_from_the_top_level() {
     until_top_level_empty(&app).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_top_level_is_told_of_only_when_it_changes() {
     let (app, _account) = signed_in("the_top_level_is_told_of_only_when_it_changes").await;
     app.sync_rooms(json!({ SPACE: a_space("Top", vec![]) }))
@@ -292,7 +292,7 @@ async fn the_top_level_is_told_of_only_when_it_changes() {
     assert_eq!(app.heard.named("space_list").len(), told + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_open_space_lists_its_children_in_their_order() {
     let (app, account) = signed_in("an_open_space_lists_its_children_in_their_order").await;
     app.sync_rooms(json!({
@@ -328,7 +328,7 @@ async fn an_open_space_lists_its_children_in_their_order() {
     assert!(sent[0].0.contains("max_depth=1"), "{}", sent[0].0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pages_add_up_until_the_end() {
     let (app, account) = signed_in("pages_add_up_until_the_end").await;
     let first = vec![
@@ -355,7 +355,7 @@ async fn pages_add_up_until_the_end() {
     assert_eq!(requests(&app, "/hierarchy").len(), 2, "the end was reached");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_child_on_a_later_page_keeps_what_the_space_said_of_it() {
     let (app, account) = signed_in("a_child_on_a_later_page_keeps_what_the_space_said_of_it").await;
     let children = json!([
@@ -381,7 +381,7 @@ async fn a_child_on_a_later_page_keeps_what_the_space_said_of_it() {
     assert_eq!(list["rooms"][1]["suggested"], true);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reload_forgets_what_the_space_said_of_its_children() {
     let (app, account) = signed_in("a_reload_forgets_what_the_space_said_of_its_children").await;
     let children = json!([stripped_child(ROOM, None, 1)]);
@@ -405,7 +405,7 @@ async fn a_reload_forgets_what_the_space_said_of_its_children() {
     assert_eq!(list["rooms"][0]["suggested"], false);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_to_a_replaced_listing_is_dropped() {
     let (app, account) = signed_in("an_answer_to_a_replaced_listing_is_dropped").await;
     let stale = vec![
@@ -433,7 +433,7 @@ async fn an_answer_to_a_replaced_listing_is_dropped() {
     assert_eq!(room_ids(&list), [OTHER]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_opened_twice_takes_two_closes() {
     let (app, account) = signed_in("a_list_opened_twice_takes_two_closes").await;
     answer(
@@ -458,7 +458,7 @@ async fn a_list_opened_twice_takes_two_closes() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_open_list_follows_the_membership_of_its_rooms() {
     let (app, account) = signed_in("an_open_list_follows_the_membership_of_its_rooms").await;
     let rooms = vec![
@@ -475,7 +475,7 @@ async fn an_open_list_follows_the_membership_of_its_rooms() {
     assert_eq!(room_ids(&list), [ROOM]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_page_is_reported_and_ends_the_loading() {
     let (app, account) = signed_in("a_failed_page_is_reported_and_ends_the_loading").await;
     answer(
@@ -499,7 +499,7 @@ async fn a_failed_page_is_reported_and_ends_the_loading() {
     assert_eq!(list["isLoading"], false);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_of_an_ended_session_is_gone() {
     let (app, account) = signed_in("a_list_of_an_ended_session_is_gone").await;
     let held = app.server.requests.hold("/hierarchy");
@@ -523,7 +523,7 @@ async fn joining_answered(test: &str, status: &'static str, errcode: &str) -> (A
     (app, knocked)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_join_asks_to_join_instead() {
     let (app, knocked) = joining_answered(
         "a_refused_join_asks_to_join_instead",
@@ -536,7 +536,7 @@ async fn a_refused_join_asks_to_join_instead() {
     assert_eq!(requests(&app, "/knock/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_join_that_failed_for_another_reason_does_not_knock() {
     let (app, knocked) = joining_answered(
         "a_join_that_failed_for_another_reason_does_not_knock",
@@ -549,7 +549,7 @@ async fn a_join_that_failed_for_another_reason_does_not_knock() {
     assert!(requests(&app, "/knock/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_needing_an_invite_is_not_tried() {
     let (app, account) = signed_in("a_room_needing_an_invite_is_not_tried").await;
 
@@ -562,7 +562,7 @@ async fn a_room_needing_an_invite_is_not_tried() {
     assert!(requests(&app, "/join/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invalid_room_id_does_not_stop_adding_the_others() {
     let (app, account) = signed_in("an_invalid_room_id_does_not_stop_adding_the_others").await;
     app.sync_rooms(json!({
@@ -592,7 +592,7 @@ async fn an_invalid_room_id_does_not_stop_adding_the_others() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_child_the_user_may_not_edit_is_still_added() {
     let (app, account) = signed_in("a_child_the_user_may_not_edit_is_still_added").await;
     let no_rights = state_event("m.room.power_levels", "", json!({ "users": { ALICE: 0 } }));
@@ -610,7 +610,7 @@ async fn a_child_the_user_may_not_edit_is_still_added() {
     assert!(requests(&app, "/state/m.space.parent/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_space_is_created_with_the_type_and_counts_as_joined() {
     let (app, account) =
         signed_in("a_new_space_is_created_with_the_type_and_counts_as_joined").await;
@@ -636,7 +636,7 @@ async fn a_new_space_is_created_with_the_type_and_counts_as_joined() {
     assert_eq!(unwrapped(membership), Some(MembershipState::Join));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_nameless_space_is_refused() {
     let (app, account) = signed_in("a_nameless_space_is_refused").await;
     let new = NewSpace {
@@ -654,7 +654,7 @@ async fn a_nameless_space_is_refused() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_goes_from_the_bottom_up_and_ends_with_the_space() {
     let (app, account) = signed_in("leaving_goes_from_the_bottom_up_and_ends_with_the_space").await;
     app.sync_rooms(json!({
@@ -685,7 +685,7 @@ async fn leaving_goes_from_the_bottom_up_and_ends_with_the_space() {
     assert!(order[1].contains(SPACE), "{order:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn another_admin_means_the_user_is_not_the_last_owner() {
     let (app, account) = signed_in("another_admin_means_the_user_is_not_the_last_owner").await;
     let bob = "@bob:localhost";
@@ -708,7 +708,7 @@ async fn another_admin_means_the_user_is_not_the_last_owner() {
     assert!(!preview[0].is_last_owner);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unknown_space_is_not_left() {
     let (_app, account) = signed_in("an_unknown_space_is_not_left").await;
 

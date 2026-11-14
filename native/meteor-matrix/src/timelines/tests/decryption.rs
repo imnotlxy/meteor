@@ -59,7 +59,7 @@ fn release_keys(chat: &Chat) {
     chat.app.server.state().to_device_limit = None;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_reads_as_soon_as_its_key_arrives() {
     let chat = Chat::start("late-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -77,7 +77,7 @@ async fn a_message_reads_as_soon_as_its_key_arrives() {
     assert!(!utd(&chat.shown(&target)[0]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_retries_only_the_events_of_its_session() {
     let chat = Chat::start("exact-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -162,7 +162,7 @@ fn suspend_e2ee_sync(chat: &Chat) -> Arc<AtomicBool> {
     suspended
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_tries_no_event_of_another_session() {
     let chat = Chat::start("exact-attempts", true).await;
     let bob = Writer::new(&chat).await;
@@ -189,7 +189,7 @@ async fn a_key_tries_no_event_of_another_session() {
     assert_eq!(chat.session.timelines.decrypt_attempts(), attempts + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_another_process_stored_decrypts_what_waits_for_it() {
     let chat = Chat::start("key-elsewhere", true).await;
     let bob = Writer::new(&chat).await;
@@ -216,7 +216,7 @@ fn hide_relation(event: &mut Value) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_that_reads_as_one_only_decrypted_moves_into_its_thread() {
     let chat = Chat::start("late-thread", true).await;
     let bob = Writer::new(&chat).await;
@@ -253,7 +253,7 @@ async fn a_reply_that_reads_as_one_only_decrypted_moves_into_its_thread() {
     assert_eq!(row.relates_to.as_deref(), Some(event_id!("$root")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_counted_reply_that_reads_as_one_only_decrypted_does_not_count_twice() {
     let chat = Chat::start("late-counted", true).await;
     let bob = Writer::new(&chat).await;
@@ -295,7 +295,7 @@ async fn a_counted_reply_that_reads_as_one_only_decrypted_does_not_count_twice()
     chat.until_shown(&main, |shown| replies(shown, 4)).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_that_reads_as_one_only_decrypted_counts_in_the_thread_list() {
     let chat = Chat::start("late-thread-list", true).await;
     let bob = Writer::new(&chat).await;
@@ -347,7 +347,7 @@ async fn a_reply_that_reads_as_one_only_decrypted_counts_in_the_thread_list() {
     assert_eq!(listed["latestReply"]["eventId"], "$late", "{listed}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_that_reads_as_one_only_decrypted_changes_its_message() {
     let chat = Chat::start("late-edit", true).await;
     let bob = Writer::new(&chat).await;
@@ -371,7 +371,7 @@ async fn an_edit_that_reads_as_one_only_decrypted_changes_its_message() {
     chat.until_bodies(&target, &["after"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_list_reads_what_a_late_key_opened() {
     let chat = Chat::start("late-preview", true).await;
     let bob = Writer::new(&chat).await;
@@ -396,7 +396,7 @@ async fn the_room_list_reads_what_a_late_key_opened() {
 
 /// What the room list says of a call rests on the call it tells of, which
 /// only its key shows.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_list_tells_of_a_ring_a_late_key_opened() {
     let chat = Chat::start("late-ring", true).await;
     let bob = Writer::new(&chat).await;
@@ -461,7 +461,7 @@ async fn the_room_list_tells_of_a_ring_a_late_key_opened() {
 
 /// What notifications rely on to have an unreadable message read well: the
 /// same event comes again, with nothing added to the counts.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_first_message_ahead_of_its_key_is_told_again_as_the_same_event() {
     let chat = Chat::start("first-message", true).await;
     let bob = Writer::new(&chat).await;
@@ -498,7 +498,7 @@ async fn a_first_message_ahead_of_its_key_is_told_again_as_the_same_event() {
     assert_eq!(told_of(&unreadable, unread), told_of(&readable, unread));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_list_never_tells_of_a_readable_message_as_undecryptable() {
     let chat = Chat::start("readable-preview", true).await;
     let bob = Writer::new(&chat).await;
@@ -517,7 +517,7 @@ async fn the_room_list_never_tells_of_a_readable_message_as_undecryptable() {
     chat.app.heard.until(|_| row_reads(&chat, "second")).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_list_tells_of_a_message_no_key_opens() {
     let chat = Chat::start("unreadable-preview", true).await;
     let bob = Writer::new(&chat).await;
@@ -552,7 +552,7 @@ fn requests_at_once(chat: &Chat) -> usize {
         .count()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_the_server_sits_on_comes_before_the_room_list_tells_of_its_message() {
     let chat = Chat::start("queued-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -570,7 +570,7 @@ async fn a_key_the_server_sits_on_comes_before_the_room_list_tells_of_its_messag
     chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn other_news_of_a_room_does_not_tell_of_a_message_waiting_for_its_key() {
     let chat = Chat::start("held-row", true).await;
     let bob = Writer::new(&chat).await;
@@ -590,7 +590,7 @@ async fn other_news_of_a_room_does_not_tell_of_a_message_waiting_for_its_key() {
     chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn settling_waits_for_the_answer_a_message_without_its_key_waits_for() {
     let chat = Chat::start("settled-held-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -611,7 +611,7 @@ async fn settling_waits_for_the_answer_a_message_without_its_key_waits_for() {
     assert!(row_reads(&chat, "secret"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn settling_reads_what_a_key_opens_that_came_in_after_its_message_was_given_up() {
     let chat = Chat::start("settled-late-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -650,7 +650,7 @@ async fn settling_reads_what_a_key_opens_that_came_in_after_its_message_was_give
 
 /// A server that keeps the connection and never answers fails only after
 /// the network timeout, which the list can't wait for.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_silent_server_holds_up_only_what_a_row_reads() {
     let chat = Chat::start("silent-server", true).await;
     let bob = Writer::new(&chat).await;
@@ -683,7 +683,7 @@ async fn a_silent_server_holds_up_only_what_a_row_reads() {
     chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_taken_in_ends_the_wait_with_the_answer_still_out() {
     let chat = Chat::start("key-first", true).await;
     let bob = Writer::new(&chat).await;
@@ -707,7 +707,7 @@ async fn a_key_taken_in_ends_the_wait_with_the_answer_still_out() {
 
 /// To-device events may never run out on a busy account, so one answer is all
 /// that is waited for, even with more to come.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn one_answer_ends_the_wait_with_more_to_come() {
     let chat = Chat::start("one-answer", true).await;
     let bob = Writer::new(&chat).await;
@@ -736,7 +736,7 @@ async fn one_answer_ends_the_wait_with_more_to_come() {
 
 /// Anyone may publish a room once its events are stored, ahead of the sync
 /// that stored them getting to decrypt them.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refresh_right_after_storing_does_not_tell_of_what_was_not_tried_yet() {
     let chat = Chat::start("refresh-race", true).await;
     let bob = Writer::new(&chat).await;
@@ -760,7 +760,7 @@ async fn a_refresh_right_after_storing_does_not_tell_of_what_was_not_tried_yet()
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn messages_lacking_keys_together_break_off_one_long_poll() {
     let chat = Chat::start("one-catch-up", true).await;
     let bob = Writer::new(&chat).await;
@@ -811,21 +811,21 @@ async fn a_failed_catch_up_tells_at_once_and_reads_well_once_the_key_comes(
     chat.app.heard.until(|_| row_reads(&chat, "secret")).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn offline_the_room_list_does_not_wait_for_the_network() {
     let mut gone = Route::ok(json!({}));
     gone.hangs_up = true;
     a_failed_catch_up_tells_at_once_and_reads_well_once_the_key_comes("offline-key", gone).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_in_trouble_does_not_hold_up_the_room_list() {
     let trouble = Route::with_status("503 Service Unavailable", json!({}));
     a_failed_catch_up_tells_at_once_and_reads_well_once_the_key_comes("troubled-key", trouble)
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_no_key_opens_is_told_without_asking_the_server() {
     let chat = Chat::start("broken-event", true).await;
     let bob = Writer::new(&chat).await;
@@ -869,7 +869,7 @@ fn row_tells_undecryptable(chat: &Chat) -> bool {
     row(chat)["lastMessage"]["preview"]["type"] == "unableToDecrypt" && !row_awaits_key(chat)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_late_key_showing_no_message_sends_the_preview_through_older_history() {
     let chat = Chat::start("late-preview-history", true).await;
     let bob = Writer::new(&chat).await;
@@ -914,7 +914,7 @@ async fn a_late_key_showing_no_message_sends_the_preview_through_older_history()
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_row_keeps_its_undecryptable_message_until_history_shows_what_came_before() {
     let chat = Chat::start("kept-placeholder", true).await;
     let bob = Writer::new(&chat).await;
@@ -960,7 +960,7 @@ async fn the_row_keeps_its_undecryptable_message_until_history_shows_what_came_b
     until_row(&chat, ROOM, |row| row.to_string().contains("secret")).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_from_the_server_asks_the_backup_for_a_key_it_lacks() {
     let chat = Chat::start("original-in-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -987,7 +987,7 @@ async fn an_original_from_the_server_asks_the_backup_for_a_key_it_lacks() {
     until_row(&chat, ROOM, shows_edit_of_original).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_from_the_server_arrives_decrypted() {
     let chat = Chat::start("page-keys", true).await;
     let bob = Writer::new(&chat).await;
@@ -1162,7 +1162,7 @@ fn impossible_key(key: &BackupDecryptionKey, backed_up: &Value) -> Value {
     backed_up
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_keys_of_a_room_come_by_one_request() {
     let chat = Chat::start("whole-room", true).await;
     let bob = Writer::new(&chat).await;
@@ -1185,7 +1185,7 @@ async fn the_keys_of_a_room_come_by_one_request() {
     held.iter().for_each(|answer| answer.release());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_is_on_screen_reads_while_the_room_is_still_being_filled_in() {
     let chat = Chat::start("slow-room", true).await;
     let bob = Writer::new(&chat).await;
@@ -1206,7 +1206,7 @@ async fn what_is_on_screen_reads_while_the_room_is_still_being_filled_in() {
     filling_in.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_slow_key_leaves_the_rest_of_the_screen_alone() {
     let chat = Chat::start("slow-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -1227,7 +1227,7 @@ async fn a_slow_key_leaves_the_rest_of_the_screen_alone() {
     chat.until_bodies(&target, &["first", "second"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_too_big_for_one_request_gets_its_keys_one_by_one() {
     let chat = Chat::start("too-big-room", true).await;
     let bob = Writer::new(&chat).await;
@@ -1248,7 +1248,7 @@ async fn a_room_too_big_for_one_request_gets_its_keys_one_by_one() {
     chat.until_bodies(&target, &["first", "second"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_the_room_answer_could_not_open_counts_as_missing() {
     let chat = Chat::start("unreadable-room-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -1266,7 +1266,7 @@ async fn a_key_the_room_answer_could_not_open_counts_as_missing() {
     until_key_download(&chat, "keysNotInBackup").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_no_session_can_be_made_of_is_asked_for_again() {
     let chat = Chat::start("impossible-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -1292,7 +1292,7 @@ async fn a_key_no_session_can_be_made_of_is_asked_for_again() {
     chat.until_bodies(&target, &["first", "second"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_of_a_room_answer_no_session_can_be_made_of_is_asked_for_again() {
     let chat = Chat::start("impossible-room-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -1342,7 +1342,7 @@ async fn shown_undecrypted_with_its_key_at_hand(
     (target, must(serde_json::from_value(event)))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_decrypted_after_a_view_read_it_shows_decrypted() {
     let chat = Chat::start("page-seen", true).await;
     let bob = Writer::new(&chat).await;
@@ -1356,7 +1356,7 @@ async fn a_page_decrypted_after_a_view_read_it_shows_decrypted() {
     chat.until_bodies(&target, &["secret"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_decrypted_after_a_view_read_it_shows_decrypted() {
     let chat = Chat::start("history-seen", true).await;
     let bob = Writer::new(&chat).await;
@@ -1415,7 +1415,7 @@ async fn message_without_key(chat: &Chat, bob: &Writer) -> String {
     session
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn opening_a_room_tells_when_only_the_backup_could_help_and_is_out_of_reach() {
     let chat = Chat::start("no-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1426,7 +1426,7 @@ async fn opening_a_room_tells_when_only_the_backup_could_help_and_is_out_of_reac
     until_key_download(&chat, "backupUnavailable").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_from_before_the_backup_opened_reads_on_opening_its_room() {
     let chat = Chat::start("backup-then-open", true).await;
     let bob = Writer::new(&chat).await;
@@ -1440,7 +1440,7 @@ async fn a_message_from_before_the_backup_opened_reads_on_opening_its_room() {
     until_key_download(&chat, "complete").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_backup_opening_reads_what_an_open_room_waits_for() {
     let chat = Chat::start("open-then-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1515,7 +1515,7 @@ async fn restore_with_the_walk_held(
     walk
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_backup_opening_asks_first_for_what_an_open_room_shows() {
     let chat = Chat::start("restore-while-open", true).await;
     let bob = Writer::new(&chat).await;
@@ -1538,7 +1538,7 @@ async fn a_backup_opening_asks_first_for_what_an_open_room_shows() {
     walk.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_backup_opening_leaves_a_room_no_longer_shown_to_the_walk() {
     let chat = Chat::start("restore-after-close", true).await;
     let bob = Writer::new(&chat).await;
@@ -1570,7 +1570,7 @@ async fn a_backup_opening_leaves_a_room_no_longer_shown_to_the_walk() {
     assert_eq!(asked_for_closed(), asked_before + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_backup_opening_asks_first_for_what_an_open_thread_shows() {
     let chat = Chat::start("restore-thread", true).await;
     let bob = Writer::new(&chat).await;
@@ -1602,7 +1602,7 @@ async fn a_backup_opening_asks_first_for_what_an_open_thread_shows() {
     walk.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_opened_around_gets_its_key_from_the_backup() {
     let chat = Chat::start("focused-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1631,7 +1631,7 @@ async fn an_event_opened_around_gets_its_key_from_the_backup() {
     until_key_download(&chat, "complete").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_backup_opening_makes_a_room_never_opened_readable_in_the_room_list() {
     let chat = Chat::start("unopened-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1668,7 +1668,7 @@ async fn verification_about_to_finish(chat: &Chat) -> String {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_finished_verification_reads_what_the_same_backup_lacked_before() {
     let chat = Chat::start("verified-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1686,7 +1686,7 @@ async fn a_finished_verification_reads_what_the_same_backup_lacked_before() {
     chat.until_bodies(&target, &["secret"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reading_a_page_again_does_not_ask_for_what_the_backup_lacked() {
     let chat = Chat::start("page-again", true).await;
     let bob = Writer::new(&chat).await;
@@ -1711,7 +1711,7 @@ async fn reading_a_page_again_does_not_ask_for_what_the_backup_lacked() {
     assert_eq!(chat.requests_with("/room_keys/keys/").len(), asked);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_of_a_session_being_fetched_shares_the_request_and_its_end() {
     let chat = Chat::start("page-decrypting", true).await;
     let bob = Writer::new(&chat).await;
@@ -1748,7 +1748,7 @@ async fn a_page_of_a_session_being_fetched_shares_the_request_and_its_end() {
     assert_eq!(key_downloads_told(&chat).await, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_became_readable_is_told_once_it_is_stored() {
     let chat = Chat::start("told-decrypted", true).await;
     let bob = Writer::new(&chat).await;
@@ -1807,7 +1807,7 @@ async fn until_backup_resumed(chat: &Chat) {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_start_does_not_ask_again_for_what_the_backup_was_looked_through_for() {
     let chat = Chat::start("start-look", true).await;
     let bob = Writer::new(&chat).await;
@@ -1843,7 +1843,7 @@ async fn a_start_does_not_ask_again_for_what_the_backup_was_looked_through_for()
     assert_eq!(chat.app.server.requests.count(ROOM_KEY), asked + 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn opening_a_room_asks_only_for_what_comes_into_view() {
     let chat = Chat::start("view-only", true).await;
     let bob = Writer::new(&chat).await;
@@ -1884,7 +1884,7 @@ async fn opening_a_room_asks_only_for_what_comes_into_view() {
     assert_eq!(keys_asked_for() - asked, INITIAL_EVENTS + beyond_the_view);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_the_backup_lacks_is_told_from_a_backup_out_of_reach() {
     let chat = Chat::start("not-in-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1897,7 +1897,7 @@ async fn a_key_the_backup_lacks_is_told_from_a_backup_out_of_reach() {
     until_key_download(&chat, "keysNotInBackup").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_from_the_server_gets_its_keys_from_the_backup() {
     let chat = Chat::start("page-backup", true).await;
     let bob = Writer::new(&chat).await;
@@ -1928,7 +1928,7 @@ mod shields {
     use super::*;
     use crate::timelines::tests::event;
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_message_in_a_room_without_encryption_has_no_shield() {
         let chat = Chat::start("shield-plain", false).await;
         chat.say(vec![text("$a", "a", 1)]).await;
@@ -1938,7 +1938,7 @@ mod shields {
         assert!(chat.shown(&target)[0]["shield"].is_null());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_message_sent_in_the_clear_in_an_encrypted_room_is_marked() {
         let chat = Chat::start("shield-clear", true).await;
         chat.say(vec![event("$a", BOB, 1, plain("clear"))]).await;
@@ -1949,7 +1949,7 @@ mod shields {
         assert_eq!(chat.shown(&target)[0]["shield"], expected);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_message_that_could_not_be_decrypted_has_no_shield() {
         let chat = Chat::start("shield-utd", true).await;
         let bob = Writer::new(&chat).await;
@@ -1964,7 +1964,7 @@ mod shields {
         assert!(chat.shown(&target)[0]["shield"].is_null());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_decrypted_message_takes_its_shield_from_the_sending_device() {
         let chat = Chat::start("shield-device", true).await;
         let bob = Writer::new(&chat).await;
@@ -2081,7 +2081,7 @@ mod shields {
         assert!(identity_of(chat, BOB).await.is_verified());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_device_its_owner_signs_loses_its_warning_without_decrypting_again() {
         let chat = Chat::start("shield-signed", true).await;
         let bob = Writer::new(&chat).await;
@@ -2100,7 +2100,7 @@ mod shields {
         assert_eq!(chat.session.timelines.decrypt_attempts(), attempts);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_new_identity_of_someone_verified_turns_the_warning_to_a_violation() {
         let chat = Chat::start("shield-violation", true).await;
         let bob = Writer::new(&chat).await;
@@ -2132,7 +2132,7 @@ mod shields {
         assert_eq!(chat.session.timelines.decrypt_attempts(), attempts);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn verifying_a_new_identity_of_ones_own_clears_those_it_trusts() {
         let chat = Chat::start("shield-own", true).await;
         let bob = Writer::new(&chat).await;
@@ -2158,7 +2158,7 @@ mod shields {
         assert_eq!(chat.session.timelines.decrypt_attempts(), attempts);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_new_device_signed_under_a_known_identity_loses_its_warning() {
         let chat = Chat::start("shield-signed-later", true).await;
         let bob = Writer::new(&chat).await;
@@ -2198,7 +2198,7 @@ mod shields {
         chat.until_shown(&target, has_no_shield).await;
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn trust_keeps_being_followed_after_another_process_had_the_store() {
         let chat = Chat::start("shield-rebuilt", true).await;
         let bob = Writer::new(&chat).await;
@@ -2227,7 +2227,7 @@ mod shields {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_stayed_undecrypted_reads_after_a_restart_once_the_key_is_there() {
     let chat = Chat::start("restart-retry", true).await;
     let bob = Writer::new(&chat).await;
@@ -2271,7 +2271,7 @@ async fn what_stayed_undecrypted_reads_after_a_restart_once_the_key_is_there() {
 /// Bob's keys went up before anyone shared a room with him, so no device list
 /// change will ever speak of him: joining alone has to bring him to Alice's
 /// attention, for her to encrypt to him.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_who_uploaded_keys_before_being_invited_gets_the_room_key() {
     let app = App::start("keys-before-invite").await;
     let bob = TestDevice::new(&app.server, BOB, "BOBDEVICE").await;

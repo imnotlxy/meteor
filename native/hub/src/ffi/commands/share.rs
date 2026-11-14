@@ -6,10 +6,16 @@ use super::{Call, Routed};
 use crate::ffi::{events::emit_share_progress, runtime::CommandOutput};
 use meteor_dto::{HubError, HubResult};
 use meteor_matrix::media::VideoThumbnailFile;
-use meteor_matrix::share::{self, ShareRequest, SharedFile};
+use meteor_matrix::share::{self, ShareRequest, SharedFile, Shares};
 use ruma::RoomId;
 use serde::Deserialize;
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, LazyLock},
+};
+
+/// What the share extension's process has open, one like any process.
+static SHARES: LazyLock<Shares> = LazyLock::new(Shares::default);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,25 +128,33 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
         })),
         "share_refresh_rooms" => Ok(Box::pin(async move {
             let args: AccountArgs = parse(call.args)?;
-            CommandOutput::json(&share::refresh_rooms(&args.data_dir, &args.account_id).await?)
+            CommandOutput::json(
+                &SHARES
+                    .refresh_rooms(&args.data_dir, &args.account_id)
+                    .await?,
+            )
         })),
         "share_avatar" => Ok(Box::pin(async move {
             let args: AvatarArgs = parse(call.args)?;
-            let file = share::avatar(&args.data_dir, &args.account_id, &args.url).await?;
+            let file = SHARES
+                .avatar(&args.data_dir, &args.account_id, &args.url)
+                .await?;
             CommandOutput::json(&file.map(|file| file.to_string_lossy().into_owned()))
         })),
         "share_send" => Ok(Box::pin(async move {
             let (data_dir, request) = parse::<SendArgs>(call.args)?.request()?;
-            share::send(&data_dir, request, Arc::new(emit_share_progress)).await?;
+            SHARES
+                .send(&data_dir, request, Arc::new(emit_share_progress))
+                .await?;
             unit()
         })),
         "share_cancel" => Ok(Box::pin(async move {
             let args: CancelArgs = parse(call.args)?;
-            share::cancel(&args.share_id);
+            SHARES.cancel(&args.share_id);
             unit()
         })),
         "share_close" => Ok(Box::pin(async move {
-            share::close().await;
+            SHARES.close().await;
             unit()
         })),
         _ => Err(call),

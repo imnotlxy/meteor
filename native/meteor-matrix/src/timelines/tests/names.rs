@@ -15,7 +15,7 @@ fn deleted(shown: &[Value]) -> Option<&Value> {
     shown.iter().find(|message| message["eventId"] == "$bob")
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unnamed_member_shows_by_their_localpart_until_their_name_comes() {
     let chat = Chat::start("names-first-frame", false).await;
     chat.say(vec![

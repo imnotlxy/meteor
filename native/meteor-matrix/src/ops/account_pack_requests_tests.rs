@@ -92,7 +92,7 @@ async fn settle() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_request_answers_with_the_packs_last_fetched() {
     let connection = Arc::new(PackConnection::default());
     let room = "!room:localhost";
@@ -109,7 +109,7 @@ async fn a_failed_request_answers_with_the_packs_last_fetched() {
     assert_eq!(offline, first);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_empty_answer_clears_the_packs() {
     let connection = Arc::new(PackConnection::default());
     let room = "!room:localhost";
@@ -131,7 +131,7 @@ async fn an_empty_answer_clears_the_packs() {
     assert_eq!(offline, cleared);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_never_answered_for_is_unknown_when_the_request_fails() {
     let connection = Arc::new(PackConnection::default());
     let room = "!room:localhost";
@@ -154,7 +154,7 @@ async fn a_room_never_answered_for_is_unknown_when_the_request_fails() {
     assert_eq!(offline.unknown, [room_id_of(other)]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_known_key_answers_for_it_alone_and_not_for_all_packs() {
     let connection = Arc::new(PackConnection::default());
     let room = "!room:localhost";
@@ -176,7 +176,7 @@ async fn a_known_key_answers_for_it_alone_and_not_for_all_packs() {
     assert_eq!(all.unknown, [room_id_of(room)]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_same_packs_asked_for_meanwhile_share_one_request() {
     let connection = Arc::new(PackConnection::default());
     let sends = Arc::new(AtomicUsize::new(0));
@@ -194,7 +194,7 @@ async fn the_same_packs_asked_for_meanwhile_share_one_request() {
     assert_eq!(sends.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn changes_during_a_request_add_a_single_follow_up() {
     let connection = Arc::new(PackConnection::default());
     let sends = Arc::new(AtomicUsize::new(0));
@@ -223,7 +223,7 @@ async fn changes_during_a_request_add_a_single_follow_up() {
     assert_eq!(sends.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_queued_request_for_packs_no_longer_asked_for_is_not_sent() {
     let connection = Arc::new(PackConnection::default());
     let sends = Arc::new(AtomicUsize::new(0));
@@ -250,7 +250,7 @@ async fn a_queued_request_for_packs_no_longer_asked_for_is_not_sent() {
 
 /// The tasks of an ended account are gone with the request they ran, and
 /// whoever waits for it gets what is known instead of waiting on.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ended_accounts_request_leaves_nobody_waiting() {
     let connection = Arc::new(PackConnection::default());
     let tasks = AccountTasks::new();
@@ -274,7 +274,7 @@ async fn an_ended_accounts_request_leaves_nobody_waiting() {
     assert_eq!(joined(waiter).await, Answer::default());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_rooms_answered_for_are_known() {
     let connection = Arc::new(PackConnection::default());
     let room = owned_room_id!("!room:localhost");
@@ -291,7 +291,7 @@ async fn the_rooms_answered_for_are_known() {
 
 /// Whatever the server said before, or says to a request sent before sync
 /// took the change in, the store knows better.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_sync_change_is_not_taken_in() {
     let connection = Arc::new(PackConnection::default());
     let room = owned_room_id!("!room:localhost");
@@ -326,7 +326,7 @@ async fn an_answer_older_than_a_sync_change_is_not_taken_in() {
 }
 
 /// Sync commits a change before it reports it, and a request can end in between.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_overtaken_before_sync_reports_it_is_not_answered_from_memory() {
     let connection = Arc::new(PackConnection::default());
     let room = owned_room_id!("!room:localhost");
@@ -349,7 +349,7 @@ async fn a_room_overtaken_before_sync_reports_it_is_not_answered_from_memory() {
     assert_eq!(answer.unknown, std::slice::from_ref(&room));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_overtaken_on_the_way_is_left_as_it_was_and_named() {
     let connection = Arc::new(PackConnection::default());
     let room = owned_room_id!("!room:localhost");

@@ -48,7 +48,7 @@ fn later(ms: u64) -> MilliSecondsSinceUnixEpoch {
     MilliSecondsSinceUnixEpoch(UInt::new_saturating(u64::from(received_at().get()) + ms))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sticky_events_of_the_extension_and_of_the_timeline_are_kept() -> TestResult {
     let fixture = Fixture::new("sticky-kept").await?;
     fixture.sync_room(ROOM, joined_room(Vec::new())).await?;
@@ -73,7 +73,7 @@ async fn sticky_events_of_the_extension_and_of_the_timeline_are_kept() -> TestRe
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_coming_again_changes_nothing() -> TestResult {
     let fixture = Fixture::new("sticky-again").await?;
     fixture
@@ -89,7 +89,7 @@ async fn an_event_coming_again_changes_nothing() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn plain_events_are_not_kept() -> TestResult {
     let fixture = Fixture::new("sticky-plain").await?;
 
@@ -110,7 +110,7 @@ async fn plain_events_are_not_kept() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_takes_a_sticky_event_away() -> TestResult {
     let fixture = Fixture::new("sticky-redacted").await?;
     fixture
@@ -130,7 +130,7 @@ async fn a_redaction_takes_a_sticky_event_away() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn expired_sticky_events_go_with_a_later_response() -> TestResult {
     let fixture = Fixture::new("sticky-expired").await?;
     fixture
@@ -149,7 +149,7 @@ async fn expired_sticky_events_go_with_a_later_response() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_timeline_event_without_a_remaining_duration_is_not_sticky_again() -> TestResult {
     let fixture = Fixture::new("sticky-no-ttl").await?;
 
@@ -169,7 +169,7 @@ async fn a_timeline_event_without_a_remaining_duration_is_not_sticky_again() -> 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_takes_a_sticky_event_away() -> TestResult {
     let fixture = Fixture::new("sticky-redacted-copy").await?;
     fixture

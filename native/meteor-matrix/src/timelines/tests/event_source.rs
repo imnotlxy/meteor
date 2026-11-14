@@ -25,7 +25,7 @@ fn parsed(json: &str) -> Value {
     must(serde_json::from_str(json))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_clear_event_shows_as_stored_and_indented() {
     let chat = Chat::start("source-clear", false).await;
     let target = chat.open().await;
@@ -49,7 +49,7 @@ async fn a_clear_event_shows_as_stored_and_indented() {
     assert_eq!(source.decryption_failure, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_event_shows_the_ciphertext_and_the_clear_event() {
     let chat = Chat::start("source-decrypted", true).await;
     let bob = Writer::new(&chat).await;
@@ -74,7 +74,7 @@ async fn an_encrypted_event_shows_the_ciphertext_and_the_clear_event() {
     assert_eq!(source.decryption_failure, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_without_its_key_shows_only_the_ciphertext_and_why() {
     let chat = Chat::start("source-missing-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -134,7 +134,7 @@ async fn source_result(chat: &Chat, event_id: &str) -> HubResult<EventSourceData
     chat.session.timelines.event_source(room(), &event_id).await
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn opening_first_shows_the_message_and_its_row_as_read() {
     let chat = Chat::start("source-first", true).await;
     let (target, session) = undecryptable(&chat, "$late", "late words").await;
@@ -154,7 +154,7 @@ async fn opening_first_shows_the_message_and_its_row_as_read() {
     drop(held);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_clear_copy_the_store_refused_is_an_error() {
     let chat = Chat::start("source-refused", true).await;
     let (target, session) = undecryptable(&chat, "$refused", "refused words").await;
@@ -174,7 +174,7 @@ async fn a_clear_copy_the_store_refused_is_an_error() {
     drop(held);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_while_decrypting_wins_over_the_clear_copy() {
     let chat = Chat::start("source-redacted", true).await;
     let (target, session) = undecryptable(&chat, "$gone", "gone words").await;

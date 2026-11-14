@@ -387,27 +387,41 @@ pub(super) use stand_in::{hold_renewal, store_clock};
 #[cfg(test)]
 pub(super) mod stand_in {
     use super::{Arc, Clock, Duration, HOLD_RENEWAL, PoisonError, StdMutex, SystemClock};
+    use crate::testing::scope;
 
-    static CLOCK: StdMutex<Option<Arc<dyn Clock>>> = StdMutex::new(None);
-    static HOLD_RENEWAL_SET: StdMutex<Option<Duration>> = StdMutex::new(None);
+    #[derive(Default)]
+    struct StandIns {
+        clock: StdMutex<Option<Arc<dyn Clock>>>,
+        hold_renewal: StdMutex<Option<Duration>>,
+    }
 
     pub(in super::super) fn set_clock(clock: Arc<dyn Clock>) {
-        *CLOCK.lock().unwrap_or_else(PoisonError::into_inner) = Some(clock);
+        *scope::part::<StandIns>()
+            .clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(clock);
     }
 
     pub(in super::super) fn set_hold_renewal(renewal: Duration) {
-        *HOLD_RENEWAL_SET
+        *scope::part::<StandIns>()
+            .hold_renewal
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(renewal);
     }
 
     pub(in super::super) fn store_clock() -> Arc<dyn Clock> {
-        let clock = CLOCK.lock().unwrap_or_else(PoisonError::into_inner);
+        let stand_ins = scope::part::<StandIns>();
+        let clock = stand_ins
+            .clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         clock.clone().unwrap_or_else(|| Arc::new(SystemClock))
     }
 
     pub(in super::super) fn hold_renewal() -> Duration {
-        let renewal = HOLD_RENEWAL_SET
+        let stand_ins = scope::part::<StandIns>();
+        let renewal = stand_ins
+            .hold_renewal
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         renewal.unwrap_or(HOLD_RENEWAL)

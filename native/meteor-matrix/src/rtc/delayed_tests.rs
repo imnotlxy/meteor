@@ -117,7 +117,7 @@ fn stable_server(fixture: &Fixture) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_advertises_nothing_has_no_delayed_events() {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| line.contains("/versions").then(|| versions(json!({}))));
@@ -133,7 +133,7 @@ async fn a_server_that_advertises_nothing_has_no_delayed_events() {
     assert!(fixture.lines("delayed_event").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_capability_tells_the_longest_delay() {
     let fixture = Fixture::new().await;
     unstable_server(&fixture);
@@ -148,7 +148,7 @@ async fn the_capability_tells_the_longest_delay() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_delayed_event_goes_to_the_unstable_paths_first() -> TestResult {
     let fixture = Fixture::new().await;
     unstable_server(&fixture);
@@ -182,7 +182,7 @@ async fn a_delayed_event_goes_to_the_unstable_paths_first() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_the_unstable_paths_gets_the_stable_ones_from_then_on() -> TestResult {
     let fixture = Fixture::new().await;
     stable_server(&fixture);
@@ -214,7 +214,7 @@ async fn a_server_without_the_unstable_paths_gets_the_stable_ones_from_then_on()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unknown_delayed_event_is_not_looked_for_at_other_paths() {
     let fixture = Fixture::new().await;
     unstable_server(&fixture);
@@ -232,7 +232,7 @@ async fn an_unknown_delayed_event_is_not_looked_for_at_other_paths() {
     assert!(fixture.lines(STABLE_UPDATE).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_knows_neither_paths_has_no_delayed_events() {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -257,7 +257,7 @@ async fn a_server_that_knows_neither_paths_has_no_delayed_events() {
     assert_eq!(fixture.lines(LEGACY_DELAY).len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refusal_is_the_servers_answer_not_a_missing_feature() {
     let fixture = Fixture::new().await;
     fixture.script(|line, _| {
@@ -285,7 +285,7 @@ async fn a_refusal_is_the_servers_answer_not_a_missing_feature() {
     assert_eq!(fixture.lines("delayed_event/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_stable_paths_name_the_sticky_duration_by_its_stable_name() -> TestResult {
     let fixture = Fixture::new().await;
     stable_server(&fixture);
@@ -304,7 +304,7 @@ async fn the_stable_paths_name_the_sticky_duration_by_its_stable_name() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_delayed_state_event_carries_its_state_key() -> TestResult {
     let fixture = Fixture::new().await;
     unstable_server(&fixture);
@@ -334,7 +334,7 @@ async fn a_delayed_state_event_carries_its_state_key() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_delayed_state_event_falls_back_to_the_stable_paths() -> TestResult {
     let fixture = Fixture::new().await;
     stable_server(&fixture);
@@ -355,7 +355,7 @@ async fn a_delayed_state_event_falls_back_to_the_stable_paths() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_server_takes_the_delay_as_a_parameter_of_the_state_endpoint() -> TestResult {
     let fixture = Fixture::new().await;
     legacy_server(&fixture, json!({ "org.matrix.msc4140": true }));
@@ -389,7 +389,7 @@ async fn an_older_server_takes_the_delay_as_a_parameter_of_the_state_endpoint() 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_delay_parameter_goes_only_to_a_server_that_advertises_it() {
     let fixture = Fixture::new().await;
     legacy_server(&fixture, json!({ "org.matrix.msc4140.stable": true }));
@@ -411,7 +411,7 @@ async fn the_delay_parameter_goes_only_to_a_server_that_advertises_it() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_server_takes_a_sticky_delayed_message_as_parameters_of_send() -> TestResult {
     let fixture = Fixture::new().await;
     legacy_server(&fixture, json!({ "org.matrix.msc4140": true }));
@@ -430,7 +430,7 @@ async fn an_older_server_takes_a_sticky_delayed_message_as_parameters_of_send() 
 
 /// A server rolled back to the unstable paths is asked there again rather
 /// than taken to have no delayed events.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn remembered_paths_the_server_no_longer_knows_are_found_again() -> TestResult {
     let fixture = Fixture::new().await;
     stable_server(&fixture);

@@ -121,7 +121,7 @@ async fn page(account: &Arc<Account>, missed_only: bool, query: Option<&str>) ->
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_missed_call_is_logged_and_counted_until_seen() {
     let app = App::start("a_missed_call_is_logged_and_counted_until_seen").await;
     let account = app.login("alice").await;
@@ -151,7 +151,7 @@ async fn a_missed_call_is_logged_and_counted_until_seen() {
     assert_eq!(unseen_missed_calls(&account).await.ok(), Some(0));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hidden_call_stays_hidden_when_its_room_brings_more() {
     let app = App::start("a_hidden_call_stays_hidden_when_its_room_brings_more").await;
     let account = app.login("alice").await;
@@ -171,7 +171,7 @@ async fn a_hidden_call_stays_hidden_when_its_room_brings_more() {
     assert_eq!(page(&account, false, None).await, ["$second_in"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_search_finds_calls_by_room_and_by_person() {
     let app = App::start("a_search_finds_calls_by_room_and_by_person").await;
     let account = app.login("alice").await;
@@ -205,7 +205,7 @@ async fn a_search_finds_calls_by_room_and_by_person() {
     assert!(page(&account, false, Some("nobody")).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_going_on_is_among_the_ongoing_calls_until_it_ends() {
     let app = App::start("a_call_going_on_is_among_the_ongoing_calls_until_it_ends").await;
     let account = app.login("alice").await;
@@ -230,7 +230,7 @@ async fn a_call_going_on_is_among_the_ongoing_calls_until_it_ends() {
     assert!(ongoing(account).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn calls_stored_before_there_was_a_log_are_logged_but_not_badged() {
     let app = App::start("calls_stored_before_there_was_a_log").await;
     let account = app.login("alice").await;
@@ -271,7 +271,7 @@ fn bobs_call_member(id: &str, ts: u64, content: Value) -> Value {
     })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_ends_when_its_last_leave_comes_only_as_state() {
     let app = App::start("a_call_ends_when_its_last_leave_comes_only_as_state").await;
     let account = app.login("alice").await;
@@ -331,7 +331,7 @@ fn bobs_state_join(id: &str, ts: u64, expires: u64) -> Value {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_leave_that_came_only_as_state_stays_when_the_member_joins_again() {
     let app = App::start("a_leave_that_came_only_as_state_stays").await;
     let account = app.login("alice").await;
@@ -386,7 +386,7 @@ async fn a_leave_that_came_only_as_state_stays_when_the_member_joins_again() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_nobody_leaves_ends_when_its_membership_runs_out() {
     let app = App::start("a_call_nobody_leaves_ends_when_its_membership_runs_out").await;
     let account = app.login("alice").await;
@@ -413,7 +413,7 @@ async fn a_call_nobody_leaves_ends_when_its_membership_runs_out() {
     assert_eq!(call.ended_at_millis, Some((at + runs_for) as i64));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_calls_of_a_room_are_listed_only_while_the_user_is_in_it() {
     let app = App::start("the_calls_of_a_room_are_listed_only_while_the_user_is_in_it").await;
     let account = app.login("alice").await;
@@ -444,7 +444,7 @@ async fn the_calls_of_a_room_are_listed_only_while_the_user_is_in_it() {
     assert_eq!(page(&account, false, None).await, ["$in"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_calls_of_a_forgotten_room_are_no_longer_counted() {
     let app = App::start("the_calls_of_a_forgotten_room_are_no_longer_counted").await;
     let account = app.login("alice").await;

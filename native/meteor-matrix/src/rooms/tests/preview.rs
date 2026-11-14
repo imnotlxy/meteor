@@ -10,7 +10,7 @@ use ruma::OwnedTransactionId;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_latest_event_keeps_its_event_id() -> TestResult {
     let fixture = Fixture::new("latest").await?;
     fixture
@@ -21,7 +21,7 @@ async fn the_latest_event_keeps_its_event_id() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_edits_by_the_original_sender_change_the_preview() -> TestResult {
     let fixture = Fixture::new("foreign-edit").await?;
     fixture
@@ -42,7 +42,7 @@ async fn only_edits_by_the_original_sender_change_the_preview() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_sender_is_known_without_asking_the_server_for_members() -> TestResult {
     let fixture = Fixture::new("sender").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -53,7 +53,7 @@ async fn the_sender_is_known_without_asking_the_server_for_members() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_events_whose_push_actions_highlight_are_mentions() -> TestResult {
     let fixture = Fixture::new("mention").await?;
     fixture
@@ -77,7 +77,7 @@ fn hidden(id: &str) -> Value {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hidden_events_leave_the_preview_to_the_message_before() -> TestResult {
     let fixture = Fixture::new("hidden").await?;
     fixture
@@ -87,7 +87,7 @@ async fn hidden_events_leave_the_preview_to_the_message_before() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn thread_replies_and_their_edits_leave_the_preview_to_the_main_timeline() -> TestResult {
     let fixture = Fixture::new("thread").await?;
     fixture
@@ -104,7 +104,7 @@ async fn thread_replies_and_their_edits_leave_the_preview_to_the_main_timeline()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn state_events_show_as_system_lines() -> TestResult {
     let fixture = Fixture::new("system").await?;
     let mut joined = member("@carol:localhost", "join", Some("Carol"));
@@ -116,7 +116,7 @@ async fn state_events_show_as_system_lines() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_without_its_original_stands_in_without_its_content() -> TestResult {
     let fixture = Fixture::new("orphan-edit").await?;
     let mut entry = joined_room(vec![edit_by(BOB, "$e", "$gone", "secret words")]);
@@ -130,7 +130,7 @@ async fn an_edit_without_its_original_stands_in_without_its_content() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_without_its_original_leaves_an_older_message_shown() -> TestResult {
     let fixture = Fixture::new("orphan-older").await?;
     fixture
@@ -143,7 +143,7 @@ async fn an_edit_without_its_original_leaves_an_older_message_shown() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_of_a_hidden_or_deleted_original_do_not_stand_in() -> TestResult {
     let fixture = Fixture::new("hidden-original").await?;
     fixture
@@ -163,7 +163,7 @@ async fn edits_of_a_hidden_or_deleted_original_do_not_stand_in() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_edit_gives_the_message_its_words_back() -> TestResult {
     let fixture = Fixture::new("edit-taken-back").await?;
     fixture
@@ -180,7 +180,7 @@ async fn a_redacted_edit_gives_the_message_its_words_back() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_gives_the_preview_to_the_message_before() -> TestResult {
     let fixture = Fixture::new("redaction").await?;
     fixture
@@ -193,7 +193,7 @@ async fn a_redaction_gives_the_preview_to_the_message_before() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_undecrypted_message_shows_until_it_decrypts() -> TestResult {
     let fixture = Fixture::new("undecrypted").await?;
     fixture
@@ -215,7 +215,7 @@ async fn an_undecrypted_message_shows_until_it_decrypts() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hold_nobody_saw_through_is_set_right_by_the_next_publish() -> TestResult {
     let fixture = Fixture::new("hold-end").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -236,7 +236,7 @@ async fn a_hold_nobody_saw_through_is_set_right_by_the_next_publish() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_decryption_revealing_something_hidden_gives_way() -> TestResult {
     let fixture = Fixture::new("decrypted-hidden").await?;
     fixture
@@ -254,7 +254,7 @@ async fn a_decryption_revealing_something_hidden_gives_way() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_decrypted_late_reaches_the_preview() -> TestResult {
     let fixture = Fixture::new("late-edit").await?;
     let edit = encrypted_relation("$e", "m.replace", "$a");
@@ -279,7 +279,7 @@ async fn an_edit_decrypted_late_reaches_the_preview() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_undecrypted_reaction_leaves_the_preview_alone() -> TestResult {
     let fixture = Fixture::new("undecrypted-reaction").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -311,7 +311,7 @@ async fn an_undecrypted_reaction_leaves_the_preview_alone() -> TestResult {
 
 /// Servers that ignore `$LAZY` list a room without the member event of
 /// whoever wrote its latest message.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sender_without_a_member_event_shows_by_their_localpart_until_named() -> TestResult {
     let fixture = Fixture::new("unnamed-sender").await?;
     fixture
@@ -334,7 +334,7 @@ async fn a_sender_without_a_member_event_shows_by_their_localpart_until_named() 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_being_sent_shows_with_the_own_name() -> TestResult {
     let fixture = Fixture::new("sending").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -386,7 +386,7 @@ fn invite_state(inviter: Option<&str>) -> Value {
     json!({ "initial": true, "invite_state": state })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_is_dated_by_its_member_event_rather_than_by_its_sync() -> TestResult {
     let fixture = Fixture::new("invite-date").await?;
     fixture.sync_room(ROOM, invite_state(Some(BOB))).await?;
@@ -399,7 +399,7 @@ async fn an_invite_is_dated_by_its_member_event_rather_than_by_its_sync() -> Tes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_names_its_inviter_with_the_avatar_the_invite_carries() -> TestResult {
     let fixture = Fixture::new("invite-inviter-profile").await?;
     let mut entry = invite_state(Some(BOB));
@@ -422,7 +422,7 @@ async fn an_invite_names_its_inviter_with_the_avatar_the_invite_carries() -> Tes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_without_a_date_keeps_the_time_it_was_first_seen() -> TestResult {
     let fixture = Fixture::new("invite-first-seen").await?;
     let mut entry = invite_state(Some(BOB));
@@ -444,7 +444,7 @@ async fn an_invite_without_a_date_keeps_the_time_it_was_first_seen() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_from_an_unknown_inviter_names_no_sender() -> TestResult {
     let fixture = Fixture::new("invite-unknown").await?;
     fixture.sync_room(ROOM, invite_state(None)).await?;
@@ -456,7 +456,7 @@ async fn an_invite_from_an_unknown_inviter_names_no_sender() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_power_level_change_alone_is_no_message() -> TestResult {
     let fixture = Fixture::new("hidden-state").await?;
     let mut state = state_event("m.room.power_levels", "", json!({ "users": {} }));
@@ -482,7 +482,7 @@ fn message(id: &str, content: Value) -> Value {
 
 const BLURHASH: &str = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_polls_the_timeline_shows_are_previewed() -> TestResult {
     let unstable = event(
         BOB,
@@ -519,7 +519,7 @@ async fn only_polls_the_timeline_shows_are_previewed() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edited_image_shows_the_blurhash_of_its_replacement() -> TestResult {
     const EDITED_BLURHASH: &str = "00TI:j";
     let original = message(
@@ -557,7 +557,7 @@ async fn an_edited_image_shows_the_blurhash_of_its_replacement() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn image_previews_carry_caption_and_thumbnail() -> TestResult {
     let image = message(
         "$image",
@@ -577,7 +577,7 @@ async fn image_previews_carry_caption_and_thumbnail() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn image_without_caption_has_none_and_spoilers_are_flagged() -> TestResult {
     let image = message(
         "$image",
@@ -595,7 +595,7 @@ async fn image_without_caption_has_none_and_spoilers_are_flagged() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn stickers_carry_their_description_and_image() -> TestResult {
     let sticker = event(
         BOB,
@@ -609,7 +609,7 @@ async fn stickers_carry_their_description_and_image() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn text_with_custom_emoticons_has_spans() -> TestResult {
     let party = message(
         "$party",
@@ -625,14 +625,14 @@ async fn text_with_custom_emoticons_has_spans() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn plain_text_has_no_spans_and_one_line() -> TestResult {
     let preview = shown("plain", vec![text("$a", "hello\n  world")]).await?;
     assert_eq!(preview, json!({ "type": "text", "body": "hello world" }));
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn formatted_messages_preview_the_text_of_their_html() -> TestResult {
     let markdown = message(
         "$a",
@@ -648,7 +648,7 @@ async fn formatted_messages_preview_the_text_of_their_html() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_previews_what_it_says_rather_than_what_it_quotes() -> TestResult {
     let reply = message(
         "$a",
@@ -665,7 +665,7 @@ async fn a_reply_previews_what_it_says_rather_than_what_it_quotes() -> TestResul
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn emotes_preview_as_emotes() -> TestResult {
     let emote = message("$a", json!({ "msgtype": "m.emote", "body": "waves" }));
     let preview = shown("emote", vec![emote]).await?;
@@ -694,7 +694,7 @@ fn markdown_edit(msgtype: &str) -> Value {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_preview_the_text_of_their_html_not_the_markdown_source() -> TestResult {
     for msgtype in ["m.text", "m.notice", "m.emote"] {
         let original = message("$original", json!({ "msgtype": msgtype, "body": "hello" }));
@@ -717,14 +717,14 @@ fn weather(id: &str) -> Value {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unknown_msgtypes_preview_the_text_of_their_html() -> TestResult {
     let preview = shown("unknown", vec![weather("$weather")]).await?;
     assert_eq!(preview["body"], json!("Sunny"));
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hidden_unknown_msgtypes_leave_the_preview_to_the_message_before() -> TestResult {
     let fixture = Fixture::new("toggle-unknown").await?;
     fixture
@@ -736,7 +736,7 @@ async fn hidden_unknown_msgtypes_leave_the_preview_to_the_message_before() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edited_captions_preview_the_text_of_their_html() -> TestResult {
     let media = json!({ "filename": "cat.png", "url": "mxc://localhost/cat" });
     let original = message(
@@ -761,7 +761,7 @@ async fn edited_captions_preview_the_text_of_their_html() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_verification_request_is_no_message() -> TestResult {
     let fixture = Fixture::new("verification").await?;
     let request = message(
@@ -783,7 +783,7 @@ async fn a_verification_request_is_no_message() -> TestResult {
 
 /// CVE-2026-45057's room list side: an encrypted message can't be replaced
 /// by something anyone could read.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_plaintext_edit_of_an_encrypted_message_does_not_count() -> TestResult {
     let fixture = Fixture::new("plain-edit").await?;
     let mut edit = edit_by(BOB, "$e", "$a", "forged");
@@ -807,7 +807,7 @@ fn edit_at(id: &str, target: &str, body: &str, ts: u64) -> Value {
     edit
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_edit_with_the_latest_time_stands_whatever_came_in_last() -> TestResult {
     let fixture = Fixture::new("edit-order").await?;
     fixture.joined(ROOM, vec![text("$a", "one")]).await?;
@@ -824,7 +824,7 @@ async fn the_edit_with_the_latest_time_stands_whatever_came_in_last() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_of_the_same_time_go_by_their_ids_as_in_the_timeline() -> TestResult {
     for (name, first, second) in [
         ("edit-tie-up", ("$edit-a", "a"), ("$edit-b", "b")),
@@ -848,7 +848,7 @@ fn mentioning_me(id: &str, body: &str) -> Value {
     message
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_adding_a_mention_highlights_the_preview_and_not_the_count() -> TestResult {
     let fixture = Fixture::new("edit-adds-mention").await?;
     fixture.joined(ROOM, vec![text("$a", "hello")]).await?;
@@ -860,7 +860,7 @@ async fn an_edit_adding_a_mention_highlights_the_preview_and_not_the_count() -> 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_taking_a_mention_out_clears_the_preview_and_keeps_the_count() -> TestResult {
     let fixture = Fixture::new("edit-drops-mention").await?;
     fixture
@@ -875,7 +875,7 @@ async fn an_edit_taking_a_mention_out_clears_the_preview_and_keeps_the_count() -
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_that_does_not_count_leaves_the_mention_of_the_original() -> TestResult {
     let fixture = Fixture::new("forged-edit-mention").await?;
     fixture
@@ -888,7 +888,7 @@ async fn an_edit_that_does_not_count_leaves_the_mention_of_the_original() -> Tes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_shows_by_its_notification_and_not_by_its_memberships() -> TestResult {
     let fixture = Fixture::new("call").await?;
     let membership = |id: &str, membership: &str| {

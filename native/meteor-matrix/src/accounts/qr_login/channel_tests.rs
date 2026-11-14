@@ -99,12 +99,12 @@ async fn messages_go_both_ways(kind: RendezvousKind) {
     assert_eq!(sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn messages_go_both_ways_through_a_2024_channel() {
     messages_go_both_ways(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn messages_go_both_ways_through_an_msc4388_channel() {
     messages_go_both_ways(Sequenced).await;
 }
@@ -136,17 +136,17 @@ async fn only_the_right_check_code_opens_the_channel(kind: RendezvousKind) {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_the_right_check_code_opens_a_2024_channel() {
     only_the_right_check_code_opens_the_channel(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_the_right_check_code_opens_an_msc4388_channel() {
     only_the_right_check_code_opens_the_channel(Sequenced).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_msc4388_check_code_is_never_spelled_with_a_leading_zero() {
     let net = homeserver_with(&FakeRendezvous::default()).await;
     for _ in 0..12 {
@@ -167,12 +167,12 @@ async fn a_session_someone_wrote_to_first_is_not_joined(kind: RendezvousKind) {
     assert_eq!(sessions.payloads(), ["someone was here first"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_2024_session_someone_wrote_to_first_is_not_joined() {
     a_session_someone_wrote_to_first_is_not_joined(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_msc4388_session_someone_wrote_to_first_is_not_joined() {
     a_session_someone_wrote_to_first_is_not_joined(Sequenced).await;
 }
@@ -187,12 +187,12 @@ async fn a_host_takes_no_one_without_its_key(kind: RendezvousKind) {
     assert!(!host.is_open());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_2024_host_takes_no_one_without_its_key() {
     a_host_takes_no_one_without_its_key(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_msc4388_host_takes_no_one_without_its_key() {
     a_host_takes_no_one_without_its_key(Sequenced).await;
 }
@@ -206,17 +206,17 @@ async fn what_someone_else_wrote_is_not_read_as_a_message(kind: RendezvousKind) 
     assert!(matches!(host.receive().await, Err(ChannelError::Insecure)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_someone_else_wrote_into_a_2024_session_is_not_read_as_a_message() {
     what_someone_else_wrote_is_not_read_as_a_message(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_someone_else_wrote_into_an_msc4388_session_is_not_read_as_a_message() {
     what_someone_else_wrote_is_not_read_as_a_message(Sequenced).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_msc4388_payload_only_opens_where_it_was_written() {
     let sessions = FakeRendezvous::default();
     let net = homeserver_with(&sessions).await;
@@ -232,7 +232,7 @@ async fn an_msc4388_payload_only_opens_where_it_was_written() {
     assert!(matches!(host.receive().await, Err(ChannelError::Insecure)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_session_that_was_dropped_ends_the_channel_as_ended() {
     let sessions = FakeRendezvous::default();
     let net = homeserver_with(&sessions).await;
@@ -249,7 +249,7 @@ fn some_key() -> Curve25519PublicKey {
     Curve25519PublicKey::from_bytes([7; 32])
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_leading_to_an_address_anyone_could_answer_at_is_not_followed() {
     let Ok(address) = Url::parse("http://rendezvous.example.org/session") else {
         panic!("not an address");
@@ -268,7 +268,7 @@ fn a_code_for_something_else_is_no_login_code() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_code_tells_which_device_shows_it_and_where_it_is_signed_in() {
     let net = homeserver_with(&FakeRendezvous::default()).await;
     let (_new, code) = hosted(&net, Etag).await;

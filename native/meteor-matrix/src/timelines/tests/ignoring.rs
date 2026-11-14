@@ -47,7 +47,7 @@ fn in_thread(mut event: Value, root: &str) -> Value {
     event
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_hides_what_was_shown_and_stopping_brings_it_back_in_place() {
     let chat = Chat::start("ignore-hides", false).await;
     chat.say(vec![
@@ -68,7 +68,7 @@ async fn ignoring_hides_what_was_shown_and_stopping_brings_it_back_in_place() {
     assert!(chat.requests_with("/event/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_timeline_opened_while_ignoring_leaves_them_out() {
     let chat = Chat::start("ignore-open", false).await;
     chat.say(vec![text("$a", "a", 1), by(CAROL, "$b", "b", 2)])
@@ -81,7 +81,7 @@ async fn a_timeline_opened_while_ignoring_leaves_them_out() {
     chat.until_bodies(&target, &["a"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_reaches_thread_and_focused_timelines() {
     let chat = Chat::start("ignore-views", false).await;
     let hidden = in_thread(by(CAROL, "$hidden", "hidden", 3), "$root");
@@ -114,7 +114,7 @@ async fn ignoring_reaches_thread_and_focused_timelines() {
     chat.until_bodies(&focused, &["focused"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_summary_of_a_thread_goes_by_the_replies_that_show() {
     let chat = Chat::start("ignore-summary", false).await;
     let hidden = in_thread(by(CAROL, "$hidden", "hidden", 3), "$root");
@@ -135,7 +135,7 @@ async fn the_summary_of_a_thread_goes_by_the_replies_that_show() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn their_reactions_go_and_those_of_others_stay() {
     let chat = Chat::start("ignore-reactions", false).await;
     chat.say(vec![
@@ -155,7 +155,7 @@ async fn their_reactions_go_and_those_of_others_stay() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_to_them_quotes_nothing() {
     let chat = Chat::start("ignore-quote", false).await;
     let mut reply = text("$reply", "reply", 2);
@@ -177,7 +177,7 @@ async fn a_reply_to_them_quotes_nothing() {
     assert!(chat.requests_with("/event/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pin_of_theirs_goes_without_a_message() {
     let chat = Chat::start("ignore-pin", false).await;
     chat.say(vec![by(CAROL, "$b", "b", 1)]).await;
@@ -204,7 +204,7 @@ async fn a_pin_of_theirs_goes_without_a_message() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_yourself_hides_nothing() {
     let chat = Chat::start("ignore-self", false).await;
     chat.say(vec![by(ALICE, "$a", "a", 1)]).await;
@@ -249,7 +249,7 @@ fn listing_one_by_carol(chat: &Chat) -> Value {
     root
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_listed_reply_by_someone_ignored_neither_counts_nor_shows_in_a_summary() {
     let chat = Chat::start("ignore-listed-summary", false).await;
     let root = listing_one_by_carol(&chat);
@@ -267,7 +267,7 @@ async fn a_listed_reply_by_someone_ignored_neither_counts_nor_shows_in_a_summary
     assert_eq!(shown[0]["threadSummary"]["numReplies"], 2, "{shown:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_listed_reply_by_someone_ignored_neither_counts_nor_shows_in_the_thread_list() {
     let chat = Chat::start("ignore-listed-threads", false).await;
     listing_one_by_carol(&chat);
@@ -328,7 +328,7 @@ fn replies_one_by_carol() -> Vec<Value> {
     ]
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_someone_asks_anew_for_a_count_that_took_them_in() {
     let chat = Chat::start("ignore-stated-summary", false).await;
     let ignoring = Arc::new(AtomicBool::new(false));
@@ -353,7 +353,7 @@ async fn ignoring_someone_asks_anew_for_a_count_that_took_them_in() {
     assert_eq!(chat.requests_with("/event/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ignoring_someone_asks_anew_for_a_listed_thread_they_were_latest_in() {
     let chat = Chat::start("ignore-stated-threads", false).await;
     let ignoring = Arc::new(AtomicBool::new(false));

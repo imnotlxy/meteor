@@ -135,28 +135,28 @@ async fn emoji_with_another_process_waiting_from(step: Emoji) {
     seeker.has_the_key().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn emoji_go_through_with_another_process_waiting_since_the_request_went_out() {
     emoji_with_another_process_waiting_from(Emoji::Asked).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn emoji_go_through_with_another_process_waiting_since_the_request_was_ready() {
     emoji_with_another_process_waiting_from(Emoji::Ready).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn emoji_go_through_with_another_process_waiting_since_they_were_shown() {
     emoji_with_another_process_waiting_from(Emoji::Comparing).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn emoji_go_through_with_another_process_waiting_since_the_user_confirmed() {
     emoji_with_another_process_waiting_from(Emoji::Confirmed).await;
 }
 
 /// The done of this side and the signature it made are still in the machine.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_last_steps_of_a_done_flow_go_out_before_another_process_gets_the_store() {
     emoji_with_another_process_waiting_from(Emoji::Done).await;
 }
@@ -222,29 +222,29 @@ async fn a_code_with_another_process_waiting_from(step: Code) {
     assert!(trusts(&bob, ALICE).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_goes_through_with_another_process_waiting_since_the_request_came() {
     a_code_with_another_process_waiting_from(Code::Requested).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_goes_through_with_another_process_waiting_since_it_was_shown() {
     a_code_with_another_process_waiting_from(Code::Shown).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_goes_through_with_another_process_waiting_since_it_was_scanned() {
     a_code_with_another_process_waiting_from(Code::Scanned).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_goes_through_with_another_process_waiting_since_the_user_confirmed() {
     a_code_with_another_process_waiting_from(Code::Confirmed).await;
 }
 
 /// A request in a room comes with the timeline rather than with the
 /// to-device messages, and the machine that took it in is kept all the same.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_in_a_room_keeps_other_processes_out() {
     let server = TestServer::start().await;
     let alice = Peer::new(&server, ALICE, "ALICE").await;
@@ -295,7 +295,7 @@ async fn a_request_in_a_room_keeps_other_processes_out() {
 
 /// A process with no flow to follow has nothing to keep the store for, and
 /// one that is killed over its push would keep the app out of it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_request_a_notification_process_takes_in_places_no_hold() {
     let server = TestServer::start().await;
     let alice = Peer::new(&server, ALICE, "ALICE").await;
@@ -317,7 +317,7 @@ async fn a_request_a_notification_process_takes_in_places_no_hold() {
 }
 
 /// The app does, which is what the count above is told from.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_request_the_app_takes_in_places_a_hold() {
     let server = TestServer::start().await;
     let alice = Peer::new(&server, ALICE, "ALICE").await;
@@ -342,7 +342,7 @@ async fn a_request_the_app_takes_in_places_a_hold() {
 
 /// The first enumeration of what the machine has left to send fails, as a
 /// store that is busy for a moment has it fail.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn last_steps_that_could_not_be_looked_for_are_kept_until_they_are_out() {
     let (server, first, second, flow_id) = both_confirmed().await;
     pause::fail_next("crypto.verification.steps_left");
@@ -360,7 +360,7 @@ async fn last_steps_that_could_not_be_looked_for_are_kept_until_they_are_out() {
     seeker.has_the_key().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_flow_that_timed_out_gives_the_store_to_who_waits() {
     let (server, first, second, flow_id) = first_compares_with_second().await;
     let seeker = KeySeeker::kept_out_of(&first, &server, &second.0.device).await;
@@ -383,7 +383,7 @@ const CAROL: &str = "@carol:localhost";
 
 /// Alice and Carol ask Bob at once, and the machine both flows are in is
 /// kept until the last of them is over.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_store_is_kept_until_the_last_of_several_flows_is_over() {
     let server = TestServer::start().await;
     let alice = Peer::new(&server, ALICE, "ALICE").await;
@@ -443,7 +443,7 @@ async fn is_kept_out(process: &CryptoStoreAccess) -> bool {
 /// of the other side and of the user, has to leave the hold its whole
 /// lifetime: almost two of those pass here between any step and the one
 /// after the next.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn every_step_gives_a_flow_its_whole_time_in_an_app_that_stops_running() {
     let clock = MovedClock::set(NEVER);
     let (_server, first, second) = first_and_second().await;
@@ -499,7 +499,7 @@ async fn given_up(app: &Account, renewed: &Pause) {
 
 /// The done and the signature of a flow that took all the time it had are
 /// held up after it, and the machine they are in stays the store's.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn last_steps_keep_the_store_past_the_time_the_flow_had() {
     let clock = MovedClock::set(ALL_THE_TIME);
     let (server, first, _second, flow_id) = both_confirmed().await;

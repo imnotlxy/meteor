@@ -115,7 +115,7 @@ fn assert_all_given_back(gone: &Stopped) {
     assert!(!gone.account.path().join(VIEW_DATABASE).exists());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_first_step_ends_without_the_key_and_says_so() {
     let (gone, _) = pushed_without_its_key("notify-first-step").await;
 
@@ -126,7 +126,7 @@ async fn the_first_step_ends_without_the_key_and_says_so() {
     assert_eq!(news_requests(&gone.server), 0);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_wait_outlasts_every_look_that_finds_nothing() {
     let (gone, _) = pushed_without_its_key("notify-wait-empty").await;
     let fetching = start_waiting(&gone, &CancellationToken::new());
@@ -140,7 +140,7 @@ async fn a_wait_outlasts_every_look_that_finds_nothing() {
     assert!(!data.awaiting_key);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_wait_outlasts_a_server_that_fails_for_a_while() {
     let (gone, _) = pushed_without_its_key("notify-wait-trouble").await;
     let fetching = start_waiting(&gone, &CancellationToken::new());
@@ -160,7 +160,7 @@ async fn a_wait_outlasts_a_server_that_fails_for_a_while() {
     assert_eq!(body_of(&finished(fetching.await)), Some("at last"));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_end_of_the_session_ends_a_wait() {
     let (gone, _) = pushed_without_its_key("notify-wait-session").await;
     let fetching = start_waiting(&gone, &CancellationToken::new());
@@ -179,7 +179,7 @@ async fn the_end_of_the_session_ends_a_wait() {
     assert_all_given_back(&gone);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ends_a_wait_and_gets_all_that_was_taken_back() {
     let (gone, device) = pushed_without_its_key("notify-wait-cancel").await;
     let cancel = CancellationToken::new();
@@ -236,7 +236,7 @@ async fn rest_after(failed: &Pause, rests: &mut UnboundedReceiver<Rest>) -> (Res
 /// a wait that went back to asking after each failure would never rest. It
 /// asks for nothing while it rests, for longer after each failure, and for
 /// as long as the server says if that is longer still.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_wait_rests_after_each_failure_to_hand_out_keys_before_it_asks_again() {
     let mut rests = stand_in::rests();
     let (gone, _) = pushed_without_its_key("notify-wait-keys-fail").await;
@@ -283,7 +283,7 @@ async fn a_wait_rests_after_each_failure_to_hand_out_keys_before_it_asks_again()
     assert_eq!(news_requests(&gone.server), asked_for_news);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn a_rest_lasts_for_all_of_its_wait() {
     let mut resting = Box::pin(leave_alone(Duration::from_secs(3600)));
     assert!((&mut resting).now_or_never().is_none());
@@ -300,7 +300,7 @@ async fn a_rest_lasts_for_all_of_its_wait() {
 /// would be asked for them over and over. The write that fails is the one of
 /// the whole batch: the one before it is of the Olm session alone, which the
 /// machine goes on without.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_store_that_fails_to_take_keys_in_ends_the_wait() {
     let (gone, _) = pushed_without_its_key("notify-wait-store-fails").await;
     let fetching = start_waiting(&gone, &CancellationToken::new());
@@ -352,7 +352,7 @@ async fn until_kept_from_the_store(times: usize) {
 
 /// The server answers at once for as long as nobody takes the message in,
 /// so asking it again would never rest.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_wait_asks_the_server_once_for_what_the_app_keeps_it_from_taking_in() {
     let (gone, device) = pushed_without_its_key("notify-wait-kept").await;
     let (main, hold) = kept_by_the_app(&gone, device).await;
@@ -368,7 +368,7 @@ async fn a_wait_asks_the_server_once_for_what_the_app_keeps_it_from_taking_in() 
     assert_eq!(news_requests(&gone.server), 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ends_a_wait_for_a_store_the_app_keeps() {
     let (gone, device) = pushed_without_its_key("notify-wait-kept-cancel").await;
     let (main, hold) = kept_by_the_app(&gone, device).await;
@@ -387,7 +387,7 @@ async fn the_platform_ends_a_wait_for_a_store_the_app_keeps() {
 
 /// Whoever takes the lease after the app has the app load its machine anew,
 /// and whatever that machine was in the middle of is gone with it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_push_with_no_keys_waiting_leaves_the_lease_with_the_app() {
     let (gone, _) = pushed_without_its_key("notify-no-keys-no-lease").await;
     let of_the_app = lease_of(&gone);
@@ -415,7 +415,7 @@ fn lease_of(gone: &Stopped) -> (String, u64) {
     lease.unwrap_or_else(|error| panic!("{error}"))
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_second_step_does_not_count_the_push_again() {
     let (gone, _) = pushed_without_its_key("notify-wait-count").await;
     let first = gone.fetch().await;
@@ -433,7 +433,7 @@ async fn a_second_step_does_not_count_the_push_again() {
     assert_eq!(gone.account.card().unread.unread_count, 1);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ends_the_wait_for_another_push_of_the_account() {
     let gone = synced_and_gone("notify-turn-cancel").await;
     let turns = STANDALONE_TURNS.of(gone.account.path());
@@ -465,7 +465,7 @@ fn room_with_avatar(timeline: Vec<Value>) -> Value {
     room
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ending_a_download_leaves_the_notification_without_a_picture() {
     let gone = signed_in_and_gone("notify-avatar-cancel").await;
     let room = room_with_avatar(vec![message(EVENT, BOB, "look")]);
@@ -521,7 +521,7 @@ async fn session_waiting(
     (app, account, fetching)
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ends_a_wait_in_the_session() {
     let cancel = CancellationToken::new();
     let (app, account, fetching) = session_waiting("notify-session-cancel", &cancel).await;
@@ -535,7 +535,7 @@ async fn the_platform_ends_a_wait_in_the_session() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_end_of_the_session_ends_a_wait_in_it() {
     let cancel = CancellationToken::new();
     let (app, account, fetching) = session_waiting("notify-session-over", &cancel).await;
@@ -548,7 +548,7 @@ async fn the_end_of_the_session_ends_a_wait_in_it() {
     let _: (TestServer, ScratchDir) = app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_wait_in_the_session_asks_the_shared_scheduler_for_the_key() {
     let cancel = CancellationToken::new();
     let asking = pause::arm("crypto.key_downloads.ask");

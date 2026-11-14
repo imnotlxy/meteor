@@ -196,7 +196,7 @@ async fn bodies(store: &Store, room_id: &OwnedRoomId) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn every_account_loses_its_old_stores_and_keeps_its_keys() {
     let fixture = Fixture::copied("import-all");
     let accounts = fixture.accounts();
@@ -224,7 +224,7 @@ async fn every_account_loses_its_old_stores_and_keeps_its_keys() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn rooms_come_over_with_membership_state_and_members() {
     let Imported {
         user_id,
@@ -273,7 +273,7 @@ async fn rooms_come_over_with_membership_state_and_members() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn account_data_receipts_and_marks_come_over() {
     let Imported {
         user_id,
@@ -298,7 +298,7 @@ async fn account_data_receipts_and_marks_come_over() {
     assert_eq!(seen[knocking].as_array().map(Vec::len), Some(1));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encrypted_history_is_readable_without_any_key_request() {
     let Imported {
         manifest,
@@ -340,7 +340,7 @@ async fn encrypted_history_is_readable_without_any_key_request() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_chain_keeps_its_chunks_order_and_gaps() {
     let Imported {
         dir,
@@ -367,7 +367,7 @@ async fn the_chain_keeps_its_chunks_order_and_gaps() {
     assert!(progress.is_object(), "{progress}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn drafts_come_over_in_their_slots() {
     let Imported {
         manifest,
@@ -396,7 +396,7 @@ async fn drafts_come_over_in_their_slots() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unsent_messages_keep_their_transactions_and_files() {
     let Imported {
         dir,
@@ -435,7 +435,7 @@ async fn unsent_messages_keep_their_transactions_and_files() {
     assert_eq!(parents.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_name_reaches_the_card() {
     let fixture = Fixture::copied("import-card");
     let (user_id, dir, _) = fixture.first();
@@ -447,7 +447,7 @@ async fn the_own_name_reaches_the_card() {
     assert_eq!(dir.card().display_name.as_deref(), Some("First Person"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn importing_again_changes_nothing() {
     let Imported {
         user_id,
@@ -464,7 +464,7 @@ async fn importing_again_changes_nothing() {
 
 /// A start in the background is called off by dropping what it awaits, and
 /// the account in front then comes for the same files.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_called_off_import_goes_on_and_the_next_one_waits_for_it() {
     let fixture = Fixture::copied("import-called-off");
     let (user_id, dir) = fixture.first_account();
@@ -486,7 +486,7 @@ async fn a_called_off_import_goes_on_and_the_next_one_waits_for_it() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn two_opening_an_old_crypto_store_at_once_upgrade_it_once() {
     let fixture = Fixture::copied("import-crypto-twice");
     let (user_id, dir) = fixture.first_account();
@@ -517,7 +517,7 @@ fn sdk_room_infos(dir: &AccountDir) -> Vec<Value> {
 }
 
 /// Unread counts are worked out anew, and must come to what the SDK showed.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn unread_counts_stay_what_they_were() {
     let fixture = Fixture::copied("import-unread");
     let (user_id, dir, _) = fixture.first();
@@ -552,7 +552,7 @@ async fn unread_counts_stay_what_they_were() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn damaged_old_stores_leave_an_account_that_opens() {
     let fixture = Fixture::copied("import-damaged");
     let (user_id, dir, _) = fixture.first();
@@ -577,7 +577,7 @@ async fn damaged_old_stores_leave_an_account_that_opens() {
     assert!(!pending(&dir));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_account_has_nothing_to_import() {
     let scratch = scratch_dir("import-nothing");
     let dir = AccountDir::at(scratch.join("account"));

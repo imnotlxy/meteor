@@ -628,7 +628,7 @@ mod tests {
             .unwrap_or_else(|error| unreachable!("the output should decode: {error}"))
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_large_photo_is_scaled_down_with_a_thumbnail() {
         let image = prepare_outgoing_image(jpeg(&photo(3000, 1500)), false).await;
 
@@ -655,7 +655,7 @@ mod tests {
         assert!(thumbnail.bytes.len() < image.bytes.len());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_heavy_image_in_bounds_keeps_its_size_and_loses_bytes() {
         let png = encoded(photo(1000, 800), ImageFormat::Png);
         assert!(png.len() > ALREADY_SMALL_BYTES);
@@ -668,7 +668,7 @@ mod tests {
         assert!(image.bytes.len() < original_size);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_small_image_without_metadata_stays_as_it_is() {
         let png = encoded(half_red(600, 400), ImageFormat::Png);
 
@@ -684,7 +684,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_jpeg_that_compression_would_grow_stays_as_it_is() {
         let mut bytes = Vec::new();
         JpegEncoder::new_with_quality(&mut bytes, 30)
@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(image.reencoded_as, None);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_clean_animated_gif_stays_as_it_is_and_says_so() {
         let mut gif = Vec::new();
         {
@@ -756,7 +756,7 @@ mod tests {
         chunk(b"RIFF", &body)
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn an_animated_webp_stays_as_it_is_even_when_large() {
         let webp = animated_webp(3000, 100);
 
@@ -768,7 +768,7 @@ mod tests {
         assert_eq!(image.dimensions, Some((3000, 100)));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn an_animated_webp_loses_its_metadata_and_keeps_its_frames() {
         let webp = animated_webp(300, 100);
         let exif_chunk = [
@@ -790,7 +790,7 @@ mod tests {
         assert_eq!(image.is_animated, Some(true));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_still_webp_of_the_same_size_is_compressed() {
         let webp = encoded(half_red(3000, 100), ImageFormat::WebP);
 
@@ -800,7 +800,7 @@ mod tests {
         assert_eq!(image.is_animated, Some(false));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn undecodable_bytes_are_refused_unless_sent_as_the_original() {
         assert!(is_refused(b"not an image".to_vec()).await);
 
@@ -813,7 +813,7 @@ mod tests {
         assert!(image.thumbnail.is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_heic_photo_is_refused() {
         let heic = b"\0\0\0\x18ftypheic\0\0\0\0mif1heic GPSLatitude=31.2304".to_vec();
 
@@ -836,7 +836,7 @@ mod tests {
         bytes
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn an_image_declaring_a_huge_size_is_refused_without_decoding_it() {
         let declared = oversized_jpeg();
 
@@ -861,7 +861,7 @@ mod tests {
         assert!(!fits_memory_budget((u32::MAX, u32::MAX), 0, SENDING));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_original_is_sent_byte_for_byte_with_a_thumbnail() {
         let original = with_jpeg_segment(&jpeg(&photo(3000, 1500)), 0xE1, &exif_segment(1));
 
@@ -876,7 +876,7 @@ mod tests {
         assert!(!contains(&thumbnail.bytes, GPS_MARKER));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_small_jpeg_loses_its_metadata_without_being_encoded_again() {
         let original = jpeg(&half_red(200, 100));
         let tagged = with_jpeg_segment(&original, 0xE1, &exif_segment(1));
@@ -888,7 +888,7 @@ mod tests {
         assert_eq!(image.reencoded_as, None);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_jpeg_cut_short_is_encoded_again_when_it_still_decodes() {
         let tagged = with_jpeg_segment(&jpeg(&half_red(200, 100)), 0xE1, &exif_segment(1));
         let without_end = &tagged[..tagged.len() - 2];
@@ -899,7 +899,7 @@ mod tests {
         assert!(!contains(&image.bytes, GPS_MARKER));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_orientation_ends_up_in_the_pixels() {
         const ROTATED_90_CLOCKWISE: u16 = 6;
         let tagged = with_jpeg_segment(
@@ -919,7 +919,7 @@ mod tests {
         assert!(bottom[2] > bottom[0]);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_original_reports_the_size_it_is_displayed_at() {
         const ROTATED_90_CLOCKWISE: u16 = 6;
         let tagged = with_jpeg_segment(
@@ -933,7 +933,7 @@ mod tests {
         assert_eq!(image.dimensions, Some((100, 200)));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_small_png_with_text_stays_lossless_without_it() {
         let source = half_red(300, 200);
         let tagged = with_png_chunk(
@@ -949,7 +949,7 @@ mod tests {
         assert_eq!(decoded(&image.bytes).to_rgb8(), source);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_transparent_image_keeps_its_transparency() {
         let image = RgbaImage::from_fn(3000, 200, |x, _| {
             Rgba([200, 30, 30, if x < 1500 { 0 } else { 255 }])
@@ -973,7 +973,7 @@ mod tests {
         [b"ICC_PROFILE\0\x01\x01".as_slice(), &header].concat()
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_colour_profile_survives_on_the_copy_and_its_thumbnail() {
         const APP2: u8 = 0xE2;
         let tagged = with_jpeg_segment(&jpeg(&photo(3000, 1000)), APP2, &profile_for(b"RGB "));
@@ -988,7 +988,7 @@ mod tests {
         assert!(contains(&thumbnail.bytes, &[7; 16]));
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_profile_of_another_colour_space_stays_behind() {
         const APP2: u8 = 0xE2;
         for colour_space in [b"CMYK", b"GRAY"] {
@@ -1006,7 +1006,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_gray_image_keeps_no_rgb_profile() {
         const APP2: u8 = 0xE2;
         let gray = image::GrayImage::from_fn(3000, 200, |x, y| image::Luma([(x ^ y) as u8]));

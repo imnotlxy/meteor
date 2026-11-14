@@ -6,7 +6,7 @@ use super::{
     CryptoDriver, CryptoError, HoldBack, Holder, OutgoingRequests, RoomMembersChange, pause,
     test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, net_at},
 };
-use crate::testing::scratch_dir;
+use crate::testing::{Streams, scratch_dir, spawn};
 use matrix_sdk_crypto::{
     DecryptionSettings, EncryptionSettings, EncryptionSyncChanges, OlmError, OlmMachine,
     TrustRequirement,
@@ -31,7 +31,7 @@ use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
     path::Path,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Child, ChildStdin, Command},
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -81,13 +81,11 @@ impl StoreProcess {
                 "--nocapture",
             ])
             .env(DIR, dir)
-            .env(HOLDER, holder)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped());
+            .env(HOLDER, holder);
         if pause {
             command.env(PAUSE_AFTER_LOADING, "1");
         }
-        let mut child = must(command.spawn());
+        let mut child = must(spawn(command, Streams::piped_in_and_out()));
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             panic!("the process has no pipes");
         };
@@ -151,7 +149,9 @@ impl StoreProcess {
     #[cfg(unix)]
     fn signal(&self, signal: &str) {
         let pid = self.child.id().to_string();
-        let sent = must(Command::new("kill").args([signal, &pid]).status());
+        let mut kill = Command::new("kill");
+        kill.args([signal, &pid]);
+        let sent = must(must(spawn(kill, Streams::default())).wait());
         assert!(sent.success());
     }
 
@@ -371,7 +371,7 @@ async fn opened(dir: &Path, holder: Holder) -> CryptoDriver {
 }
 
 /// What a [`StoreProcess`] runs.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "only runs as the other process of a test"]
 async fn store_process() {
     let Some(dir) = env::var_os(DIR) else {
@@ -646,7 +646,7 @@ fn what_a_suspended_holder_saves_after_waking_up_is_refused() {
 /// alone: the token would skip messages, the changes rewind what the other
 /// process did. The machine that made them is replaced before it goes on.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_late_sync_answer_leaves_olm_state_and_token_of_the_new_holder() {
     let server = TestServer::start().await;
     let dir = scratch_dir("two-processes-late-answer");
@@ -681,7 +681,7 @@ async fn a_late_sync_answer_leaves_olm_state_and_token_of_the_new_holder() {
 /// A key share keeps its guard across the requests of the key, the longest
 /// any guard is held over the network.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_share_outrun_while_sending_is_refused_and_says_so() {
     let dir = scratch_dir("two-processes-share-outrun");
     let server = TestServer::start().await;
@@ -706,7 +706,7 @@ async fn a_key_share_outrun_while_sending_is_refused_and_says_so() {
 /// The machine only logs a dirty mark it could not write, so a caller told
 /// nothing would go on to store the members as dealt with.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_device_refresh_outrun_says_so_and_goes_through_on_the_next_turn() {
     let dir = scratch_dir("two-processes-refresh-outrun");
     let server = TestServer::start().await;
@@ -747,7 +747,7 @@ async fn a_device_refresh_outrun_says_so_and_goes_through_on_the_next_turn() {
 /// The request of the suspended holder is out and its lease gone. What the
 /// other process must not do is spend the same token on that.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_token_is_not_spent_again_while_its_suspended_process_may_go_on() {
     let dir = scratch_dir("two-processes-suspended-refresh");
     let (held, requests) = refreshing_server(&dir).await;
@@ -772,7 +772,7 @@ async fn a_token_is_not_spent_again_while_its_suspended_process_may_go_on() {
 /// With its process gone the flight can't go on, and the session must not end
 /// with it: what the server issued for the token was never used.
 #[cfg(unix)]
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_token_goes_out_again_once_its_process_is_known_to_be_dead() {
     let dir = scratch_dir("two-processes-killed-refresh");
     let (held, requests) = refreshing_server(&dir).await;
@@ -804,7 +804,7 @@ fn processes_of_one_name_do_not_exclude_each_other() {
 /// account before that and saved it after would bring the key back, and
 /// nothing later would notice: the first open has no earlier generation that
 /// could tell it its machine is old.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_opening_process_never_saves_the_account_it_read_before_another_turn() {
     let server = TestServer::start().await;
     let dir = scratch_dir("two-processes-first-open");
@@ -860,7 +860,7 @@ fn a_token_refresh_keeps_other_processes_waiting() {
 
 /// A key that can't get out for a while must not keep a notification from
 /// reading what arrived meanwhile.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_rate_limited_key_share_leaves_the_store_to_other_processes() {
     let dir = scratch_dir("two-processes-limited-share");
     let server = TestServer::start().await;

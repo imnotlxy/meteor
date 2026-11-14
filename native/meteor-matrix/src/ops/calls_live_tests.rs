@@ -569,19 +569,19 @@ async fn both_ways(setup: &str) {
     element_call.until_shown(&meteor.name, false).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_matrix_2_0_mode_and_meteor_see_each_other_come_and_go() {
     both_ways("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_and_meteor_see_each_other_come_and_go() {
     both_ways("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_and_meteor_see_each_other_come_and_go() {
     both_ways("legacy").await;
@@ -617,13 +617,13 @@ async fn signed_in_during_the_call(setup: &str) {
     element_call.until_shown(&later.name, true).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn a_meteor_signed_in_during_a_matrix_2_0_call_sees_element_call_in_it() {
     signed_in_during_the_call("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn a_meteor_signed_in_during_a_compatibility_call_sees_element_call_in_it() {
     signed_in_during_the_call("compatibility").await;
@@ -646,13 +646,13 @@ async fn killed(setup: &str) {
     element_call.until_shown(&meteor.name, false).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_matrix_2_0_mode_sees_a_killed_meteor_leave() {
     killed("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_sees_a_killed_meteor_leave() {
     killed("compatibility").await;
@@ -745,14 +745,14 @@ async fn rejoined_after_being_killed(setup: &str) {
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_matrix_2_0_mode_gets_the_key_of_a_meteor_that_was_killed_and_joined_again()
 {
     rejoined_after_being_killed("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_gets_the_key_of_a_meteor_that_was_killed_and_joined_again()
  {
@@ -919,49 +919,49 @@ async fn told_of_in_a_room_without_ringing(setup: &str) {
     meteor.until_rung(&room_id, &other.user_id, false).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_of_an_ordinary_member_tells_meteor_of_a_call_without_ringing() {
     told_of_in_a_room_without_ringing("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_tells_meteor_of_a_call_without_ringing() {
     told_of_in_a_room_without_ringing("legacy").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_matrix_2_0_mode_rings_meteor_in_a_direct_chat() {
     rung_in_a_direct_chat("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_rings_meteor_in_a_direct_chat() {
     rung_in_a_direct_chat("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_rings_meteor_in_a_direct_chat() {
     rung_in_a_direct_chat("legacy").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_matrix_2_0_mode_rings_meteor_and_sees_it_decline() {
     rung_and_declined("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_rings_meteor_and_sees_it_decline() {
     rung_and_declined("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_rings_meteor_and_sees_it_decline() {
     rung_and_declined("legacy").await;
@@ -1101,7 +1101,7 @@ async fn media_keys(setup: &str) {
 /// Once the Element Call user has cross-signing, from another login, its
 /// device that login never signed gets no keys and its keys count for
 /// nothing, while the signed one is trusted.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn a_device_its_owner_could_have_cross_signed_and_did_not_is_not_trusted_with_keys() {
     let homeserver = homeserver_of("matrix_2_0");
@@ -1129,7 +1129,7 @@ async fn a_device_its_owner_could_have_cross_signed_and_did_not_is_not_trusted_w
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn meteor_starting_a_call_in_a_direct_chat_rings_the_other() {
     let homeserver = homeserver_of("matrix_2_0");
@@ -1183,7 +1183,7 @@ impl Meteor {
 /// An ordinary member of a room Meteor created joins its call on a
 /// homeserver where call memberships are state events, and the one who
 /// created it sees them in it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn an_ordinary_member_joins_a_call_in_a_room_meteor_created_on_a_homeserver_without_matrix_rtc()
  {
@@ -1215,7 +1215,7 @@ async fn an_ordinary_member_joins_a_call_in_a_room_meteor_created_on_a_homeserve
 
 /// In a room made before Meteor let members write call memberships, an
 /// ordinary member may only join once an admin opened it for calls.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn an_ordinary_member_joins_a_call_once_an_admin_opened_an_older_room_on_a_homeserver_without_matrix_rtc()
  {
@@ -1240,19 +1240,19 @@ async fn an_ordinary_member_joins_a_call_once_an_admin_opened_an_older_room_on_a
     must(leave_call(&member.account, room_id.as_str()).await);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_matrix_2_0_mode_and_meteor_get_each_others_media_keys() {
     media_keys("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_in_compatibility_mode_and_meteor_get_each_others_media_keys() {
     media_keys("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_call_on_a_homeserver_without_matrix_rtc_and_meteor_get_each_others_media_keys() {
     media_keys("legacy").await;
@@ -1368,19 +1368,19 @@ async fn call_history(setup: &str) {
     assert!(answered["startedAtMillis"].as_u64() < answered["endedAtMillis"].as_u64());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_calls_in_matrix_2_0_mode_show_in_the_timeline_as_how_they_went() {
     call_history("matrix_2_0").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_calls_in_compatibility_mode_show_in_the_timeline_as_how_they_went() {
     call_history("compatibility").await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_calls_on_a_homeserver_without_matrix_rtc_show_in_the_timeline_as_how_they_went() {
     call_history("legacy").await;

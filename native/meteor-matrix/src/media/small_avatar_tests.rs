@@ -186,7 +186,7 @@ fn a_photo_taken_upright_is_drawn_upright() {
     assert!(decoded.get_pixel(32, 118).0[0] < 50);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_thumbnails_gives_the_whole_photo_which_is_drawn_small() {
     let rig = Rig::start("avatar-no-thumbnail").await;
     rig.server.serve("face", Content::bytes(camera_photo()));
@@ -204,7 +204,7 @@ async fn a_server_without_thumbnails_gives_the_whole_photo_which_is_drawn_small(
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_whole_photo_sent_as_its_thumbnail_is_drawn_small() {
     let rig = Rig::start("avatar-whole-thumbnail").await;
     rig.server.serve("face", Content::bytes(camera_photo()));
@@ -221,7 +221,7 @@ async fn a_whole_photo_sent_as_its_thumbnail_is_drawn_small() {
 
 /// The notification extension of iOS has no memory for a photo's pixels, and
 /// so it does not ask for one.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_extension_goes_without_an_avatar_the_server_has_no_thumbnail_of() {
     let rig = Rig::start("avatar-extension-no-thumbnail").await;
     rig.server.serve("face", Content::bytes(camera_photo()));
@@ -234,7 +234,7 @@ async fn an_extension_goes_without_an_avatar_the_server_has_no_thumbnail_of() {
     assert_eq!(rig.server.count("/download/"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_extension_does_not_read_a_whole_photo_sent_as_its_thumbnail() {
     let rig = Rig::start("avatar-extension-whole-thumbnail").await;
     rig.server.serve("face", Content::bytes(camera_photo()));
@@ -249,7 +249,7 @@ async fn an_extension_does_not_read_a_whole_photo_sent_as_its_thumbnail() {
     assert_eq!(rig.server.count("/download/"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_extension_takes_a_thumbnail_of_a_megapixel_and_no_more() {
     let rig = Rig::start("avatar-extension-pixels").await;
     rig.server.serve("face", Content::bytes(png(1024, 1024)));
@@ -266,7 +266,7 @@ async fn an_extension_takes_a_thumbnail_of_a_megapixel_and_no_more() {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_extension_cuts_off_a_thumbnail_of_unknown_length_at_its_megabyte() {
     use crate::media::heap_peak::{peak_growth, start_measuring};
     // What the client and the server allocate besides the body.
@@ -288,7 +288,7 @@ async fn an_extension_cuts_off_a_thumbnail_of_unknown_length_at_its_megabyte() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_larger_than_an_original_may_be_is_not_downloaded() {
     let rig = Rig::start("avatar-beyond-original").await;
     let large = rig.path("large");
@@ -313,7 +313,7 @@ async fn an_avatar_larger_than_an_original_may_be_is_not_downloaded() {
     assert_eq!(rig.server.count("/download/"), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_holds_its_share_of_what_images_take_until_it_is_drawn() {
     let rig = Rig::start("avatar-budget").await;
     let picture = RgbImage::from_fn(300, 200, |x, y| {
@@ -325,18 +325,18 @@ async fn an_avatar_holds_its_share_of_what_images_take_until_it_is_drawn() {
     let size = bytes.get_ref().len() as u64;
     assert!(size > 1024, "{size}");
     rig.server.serve("face", Content::bytes(bytes.into_inner()));
-    let (free, free_for_pixels) = (IMAGE_MEMORY.available(), SHRINKING_MEMORY.available());
+    let (free, free_for_pixels) = (image_memory().available(), shrinking_memory().available());
     let holding = pause::arm(HOLDING_A_FETCHED_AVATAR);
     let drawing = pause::arm(DRAWING_A_PICTURE_SMALLER);
 
     let looked = async {
         holding.until_arrived().await;
-        let fetched = free - IMAGE_MEMORY.available();
+        let fetched = free - image_memory().available();
         holding.release();
         drawing.until_arrived().await;
         let held = (
-            free - IMAGE_MEMORY.available(),
-            free_for_pixels - SHRINKING_MEMORY.available(),
+            free - image_memory().available(),
+            free_for_pixels - shrinking_memory().available(),
         );
         drawing.release();
         (fetched, held)
@@ -352,8 +352,8 @@ async fn an_avatar_holds_its_share_of_what_images_take_until_it_is_drawn() {
         held_drawing,
         (kibibytes(size * HELD_PER_BYTE), kibibytes(300 * 200 * 3))
     );
-    assert_eq!(IMAGE_MEMORY.available(), free);
-    assert_eq!(SHRINKING_MEMORY.available(), free_for_pixels);
+    assert_eq!(image_memory().available(), free);
+    assert_eq!(shrinking_memory().available(), free_for_pixels);
 }
 
 /// What is reserved for drawing a picture smaller is what the test of it
@@ -422,7 +422,7 @@ fn a_photo_that_comes_in_passes_takes_what_its_decoder_keeps_of_them() {
 /// Nothing reads a picture at a part of its size, so one whose pixels take
 /// more than all the memory there is for them goes undrawn, and unshown.
 #[cfg(target_os = "linux")]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_not_decoded() {
     use crate::media::heap_peak::{peak_growth, start_measuring};
     let rig = Rig::start("avatar-beyond-pixels").await;
@@ -431,7 +431,7 @@ async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_not_decoded(
     let size = picture.len();
     assert_eq!(taken_to_shrink(&picture, 128), Some(6000 * 6000 * 4));
     rig.server.serve("face", Content::bytes(picture));
-    let free = SHRINKING_MEMORY.available();
+    let free = shrinking_memory().available();
     assert!(free < 6000 * 6000 * 4);
 
     let start = start_measuring();
@@ -443,11 +443,11 @@ async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_not_decoded(
     assert!(once.is_err());
     assert_eq!(rig.server.count("/download/"), 2);
     assert!(added < size * 3 + (8 << 20), "{added}");
-    assert_eq!(SHRINKING_MEMORY.available(), free);
-    assert_eq!(IMAGE_MEMORY.available(), 256 << 20);
+    assert_eq!(shrinking_memory().available(), free);
+    assert_eq!(image_memory().available(), 256 << 20);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_says_it_has_no_thumbnails_is_not_asked_for_one_again() {
     let rig = Rig::start("avatar-no-thumbnails-at-all").await;
     rig.server.serve("face", Content::bytes(png(300, 200)));
@@ -466,7 +466,7 @@ async fn a_server_that_says_it_has_no_thumbnails_is_not_asked_for_one_again() {
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_the_thumbnail_of_one_picture_is_asked_for_the_next() {
     let rig = Rig::start("avatar-no-thumbnail-of-one").await;
     rig.server.serve("face", Content::bytes(png(300, 200)));

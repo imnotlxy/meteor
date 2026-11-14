@@ -118,7 +118,7 @@ fn read(lease: &MediaFileLease) -> Vec<u8> {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encrypted_media_is_cached_decrypted_and_served_from_the_cache_afterwards() {
     let rig = Rig::start("file-encrypted").await;
     let mut plain_bytes = &b"the plain clip"[..];
@@ -142,7 +142,7 @@ async fn encrypted_media_is_cached_decrypted_and_served_from_the_cache_afterward
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_tampered_file_fails_and_leaves_nothing_in_the_cache() {
     let rig = Rig::start("file-tampered").await;
     let mut plain_bytes = &b"the plain clip"[..];
@@ -172,7 +172,7 @@ async fn a_tampered_file_fails_and_leaves_nothing_in_the_cache() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn concurrent_requests_for_one_file_share_one_download() {
     let rig = Rig::start("file-shared").await;
     rig.server.serve("clip", Content::bytes(vec![7u8; 1024]));
@@ -186,7 +186,7 @@ async fn concurrent_requests_for_one_file_share_one_download() {
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_copy_handed_out_stays_cached_until_its_lease_is_released() {
     let rig = Rig::start("file-lease").await;
     rig.server.serve("clip", Content::bytes(vec![7u8; 10]));
@@ -199,7 +199,7 @@ async fn a_copy_handed_out_stays_cached_until_its_lease_is_released() {
     assert!(!cache.is_leased(&path));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_larger_than_it_may_be_stops_whatever_its_sender_declared() {
     let rig = Rig::start("file-limit").await;
     rig.server.serve("clip", Content::bytes(vec![7u8; 4096]));
@@ -220,7 +220,7 @@ async fn a_file_larger_than_it_may_be_stops_whatever_its_sender_declared() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_declared_size_over_the_limit_asks_the_server_nothing() {
     let rig = Rig::start("file-declared").await;
     let mut limited = request(plain("clip"));
@@ -233,7 +233,7 @@ async fn a_declared_size_over_the_limit_asks_the_server_nothing() {
     assert_eq!(rig.server.count("/download/"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_download_that_outlives_its_account_ends_with_it() {
     let rig = Rig::start("file-ended").await;
     let held = Arc::new(HeldBody::default());
@@ -257,7 +257,7 @@ async fn a_download_that_outlives_its_account_ends_with_it() {
     held.until_hung_up().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn progress_names_the_source_it_is_for() {
     let rig = Rig::start("file-progress").await;
     rig.server.serve("clip", Content::bytes(vec![7u8; 4096]));
@@ -339,7 +339,7 @@ fn bytes_in_cache(rig: &Rig) -> u64 {
         .sum()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_download_nobody_asked_for_is_skipped_when_the_ones_under_way_leave_no_room() {
     let rig = Rig::start("file-no-room").await;
     rig.media.inner.files.set_budget(6000);
@@ -378,7 +378,7 @@ async fn a_download_nobody_asked_for_is_skipped_when_the_ones_under_way_leave_no
     assert!(!path_of(&rig, &plain("first")).exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_download_the_user_asked_for_goes_on_beyond_the_budget_which_holds_again_after_it() {
     let rig = Rig::start("file-asked-beyond").await;
     rig.media.inner.files.set_budget(6000);
@@ -405,7 +405,7 @@ async fn a_download_the_user_asked_for_goes_on_beyond_the_budget_which_holds_aga
     assert!(bytes_in_cache(&rig) <= 6000);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_download_reserves_its_decrypted_copy_too() {
     let rig = Rig::start("file-no-room-encrypted").await;
     rig.media.inner.files.set_budget(6000);
@@ -420,7 +420,7 @@ async fn an_encrypted_download_reserves_its_decrypted_copy_too() {
     assert_eq!(read(&lease), [7u8; 4096]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_file_the_user_asked_for_is_fetched_though_it_takes_the_budget_twice() {
     let rig = Rig::start("file-asked-encrypted").await;
     rig.media.inner.files.set_budget(6000);
@@ -437,7 +437,7 @@ async fn an_encrypted_file_the_user_asked_for_is_fetched_though_it_takes_the_bud
     assert!(bytes_in_cache(&rig) <= 6000);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn copies_go_before_a_download_writes_what_its_sender_declared() {
     let rig = Rig::start("file-room-declared").await;
     rig.media.inner.files.set_budget(5000);
@@ -454,7 +454,7 @@ async fn copies_go_before_a_download_writes_what_its_sender_declared() {
     assert_eq!(read(&finished(new).await).len(), 4096);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn copies_go_once_the_server_says_what_a_download_will_write() {
     let rig = Rig::start("file-room-told").await;
     rig.media.inner.files.set_budget(5000);
@@ -471,7 +471,7 @@ async fn copies_go_once_the_server_says_what_a_download_will_write() {
     assert_eq!(read(&finished(new).await).len(), 4096);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn downloads_nobody_asked_for_wait_for_one_of_two_slots() {
     let rig = Rig::start("file-unasked").await;
     let unasked = |id: &str| unasked(plain(id));
@@ -498,7 +498,7 @@ async fn downloads_nobody_asked_for_wait_for_one_of_two_slots() {
 
 /// Writes go to `/dev/full`, which fails them the way a full disk does.
 #[cfg(target_os = "linux")]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_download_the_user_asked_for_fails_as_a_full_disk_when_the_disk_is_full() {
     use crate::crypto::pause;
     use fetch::OPENING_THE_DOWNLOAD;
@@ -551,7 +551,7 @@ fn serve_without_length(rig: &Rig, id: &str) {
     rig.server.serve(id, Content::bytes(vec![7u8; 4096]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn copies_go_before_the_first_write_of_a_body_that_does_not_say_its_length() {
     use crate::crypto::pause;
     use fetch::WRITING_THE_DOWNLOAD;
@@ -573,7 +573,7 @@ async fn copies_go_before_the_first_write_of_a_body_that_does_not_say_its_length
     assert_eq!(read(&finished(new).await).len(), 4096);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_download_nobody_asked_for_stops_before_writing_what_does_not_fit() {
     use crate::crypto::pause;
     use fetch::WRITING_THE_DOWNLOAD;

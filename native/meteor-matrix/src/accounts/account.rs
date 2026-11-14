@@ -601,7 +601,7 @@ mod tests {
         PausedUpdate { release, caller }
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_end_waits_for_a_card_write_and_only_then_lets_go_of_the_account() {
         let app = scratch_dir("end-waits-for-write");
         let dir = signed_in(&app);
@@ -620,7 +620,7 @@ mod tests {
         assert!(dir.lock().is_ok());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_end_waits_for_work_under_the_lease_nobody_waits_for_anymore() {
         let app = scratch_dir("end-waits-for-lease");
         let dir = signed_in(&app);
@@ -650,7 +650,7 @@ mod tests {
         assert!(dir.lock().is_ok());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn the_lock_stays_with_work_that_outlives_the_account() {
         let app = scratch_dir("lease-outlives-account");
         let dir = signed_in(&app);
@@ -682,7 +682,7 @@ mod tests {
         assert!(dir.lock().is_ok());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn an_ended_account_gives_no_lease() {
         let app = scratch_dir("ended-no-lease");
         let dir = signed_in(&app);
@@ -693,7 +693,7 @@ mod tests {
         assert!(account.lease().is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn an_ended_account_writes_nothing_more() {
         let app = scratch_dir("ended-writes-nothing");
         let dir = signed_in(&app);
@@ -707,7 +707,7 @@ mod tests {
         assert_eq!(dir.card().display_name, None);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_card_update_and_an_avatar_arriving_during_it_both_stay() {
         let app = scratch_dir("card-and-avatar");
         let dir = signed_in(&app);

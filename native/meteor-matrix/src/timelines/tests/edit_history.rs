@@ -117,7 +117,7 @@ fn bodies(history: &MessageEditHistoryData) -> Vec<&str> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn versions_are_newest_first_across_pages_with_the_original_last() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -161,7 +161,7 @@ async fn versions_are_newest_first_across_pages_with_the_original_last() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_by_anyone_but_the_sender_are_ignored() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -178,7 +178,7 @@ async fn edits_by_anyone_but_the_sender_are_ignored() {
     assert_eq!(bodies(&history), ["mine", "first"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn undecryptable_edits_are_kept_as_placeholders() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -205,7 +205,7 @@ async fn undecryptable_edits_are_kept_as_placeholders() {
     assert_eq!(bodies(&history), ["", "mine", "first"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_original_loses_its_reply_fallback_and_unsafe_html() {
     let chat = room_with(
         original(json!({
@@ -227,7 +227,7 @@ async fn the_original_loses_its_reply_fallback_and_unsafe_html() {
     assert_eq!(original.formatted_body.as_deref(), Some("<b>answer</b>"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn media_versions_show_their_caption() {
     let chat = room_with(
         original(json!({
@@ -261,7 +261,7 @@ async fn media_versions_show_their_caption() {
     assert_eq!(bodies(&history), ["a cat", ""]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_are_ordered_by_timestamp_not_by_server_order() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -278,7 +278,7 @@ async fn edits_are_ordered_by_timestamp_not_by_server_order() {
     assert_eq!(bodies(&history), ["newest", "middle", "oldest", "first"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_shown_edit_is_current_wherever_it_sorts() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -295,7 +295,7 @@ async fn the_shown_edit_is_current_wherever_it_sorts() {
     assert_eq!(current_ids(&history), ["$applied"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn no_version_is_current_while_the_shown_edit_is_a_local_echo() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -308,7 +308,7 @@ async fn no_version_is_current_while_the_shown_edit_is_a_local_echo() {
     assert!(current_ids(&history).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_undecryptable_edit_is_never_current() {
     let chat = room_with(
         original(json!({ "msgtype": "m.text", "body": "first" })),
@@ -325,7 +325,7 @@ async fn an_undecryptable_edit_is_never_current() {
     assert!(current_ids(&history).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_of_an_edit_are_ignored() {
     let chat = room_with(
         original(json!({
@@ -347,7 +347,7 @@ async fn edits_of_an_edit_are_ignored() {
     assert_eq!(history.versions[0].event_id, ORIGINAL_ID);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn edits_of_another_type_or_target_are_ignored() {
     let mut sticker = edit("$sticker", ALICE, "sticker", 3_000);
     sticker["type"] = json!("m.sticker");
@@ -368,7 +368,7 @@ async fn edits_of_another_type_or_target_are_ignored() {
     assert_eq!(bodies(&history), ["mine", "first"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn plaintext_edits_of_an_encrypted_original_are_ignored() {
     let chat = Chat::start("edit-injected", true).await;
     let bob = Writer::new(&chat).await;
@@ -430,7 +430,7 @@ async fn shown_edit(body: &str, html: &str) -> (Value, MessageVersionData) {
     (shown, history.versions.swap_remove(0))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_nested_too_deep_with_a_spoiler_shows_no_body_in_the_timeline_or_the_history() {
     let html = format!(
         "{}<span data-mx-spoiler>the butler did it</span>",
@@ -445,7 +445,7 @@ async fn an_edit_nested_too_deep_with_a_spoiler_shows_no_body_in_the_timeline_or
     assert_eq!(history.formatted_body, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_nested_too_deep_without_a_spoiler_shows_its_body() {
     let (timeline, history) = shown_edit("plain", &"<blockquote>".repeat(13_000)).await;
 
@@ -453,7 +453,7 @@ async fn an_edit_nested_too_deep_without_a_spoiler_shows_its_body() {
     assert_eq!(history.body, "plain");
     assert_eq!(history.formatted_body, None);
 }
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_plain_edit_reads_as_plain_text_in_the_timeline_and_the_history() {
     let (timeline, history) = shown_html("a  < b", "a  &lt; b").await;
 
@@ -461,7 +461,7 @@ async fn a_plain_edit_reads_as_plain_text_in_the_timeline_and_the_history() {
     assert_eq!(history, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_formatted_edit_keeps_its_html_in_the_timeline_and_the_history() {
     let (timeline, history) = shown_html("bold", "<b>bold</b>").await;
 
@@ -469,7 +469,7 @@ async fn a_formatted_edit_keeps_its_html_in_the_timeline_and_the_history() {
     assert_eq!(history.as_deref(), Some("<b>bold</b>"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_source_of_a_script_does_not_pass_for_a_plain_edit() {
     let (timeline, history) = shown_html("alert(1)", "<script>alert(1)</script>").await;
 

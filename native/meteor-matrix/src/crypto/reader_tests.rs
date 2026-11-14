@@ -178,7 +178,7 @@ fn decrypting(
     })
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_reader_decrypting_while_the_app_writes_takes_nothing_of_it_back() {
     let dir = scratch_dir("reader-under-lease");
     let app = app_at(&dir).await;
@@ -219,7 +219,7 @@ async fn a_reader_decrypting_while_the_app_writes_takes_nothing_of_it_back() {
     assert!(reader.unsaved().contains(&Unsaved::RoomKey));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_reader_lacking_a_key_leaves_asking_for_it_to_the_app() {
     let dir = scratch_dir("reader-lacks-key");
     let app = app_at(&dir).await;

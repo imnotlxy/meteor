@@ -18,22 +18,53 @@ struct Slot<T> {
     value: Mutex<Option<T>>,
 }
 
-/// Values in slots nobody took them out of yet.
-static HELD: AtomicI64 = AtomicI64::new(0);
-/// Slots Dart got.
-static POSTED: AtomicI64 = AtomicI64::new(0);
-/// Slots that could not be posted.
-static UNPOSTED: AtomicI64 = AtomicI64::new(0);
+struct Counts {
+    /// Values in slots nobody took them out of yet.
+    held: AtomicI64,
+    /// Slots Dart got.
+    posted: AtomicI64,
+    /// Slots that could not be posted.
+    unposted: AtomicI64,
+}
 
-/// [`HELD`], [`POSTED`] and [`UNPOSTED`], for tests of who frees what.
+impl Counts {
+    const fn new() -> Self {
+        Self {
+            held: AtomicI64::new(0),
+            posted: AtomicI64::new(0),
+            unposted: AtomicI64::new(0),
+        }
+    }
+}
+
+/// The counts of the process, which Dart's tests read.
+#[cfg(not(test))]
+fn counted() -> &'static Counts {
+    static COUNTS: Counts = Counts::new();
+    &COUNTS
+}
+
+/// The counts of the thread, as the tests here post, take and finalize on
+/// their own thread beside each other in one process.
+#[cfg(test)]
+fn counted() -> &'static Counts {
+    thread_local! {
+        static COUNTS: &'static Counts = Box::leak(Box::new(Counts::new()));
+    }
+    COUNTS.with(|counts| *counts)
+}
+
+/// Values held, slots posted and slots that could not be posted, for tests
+/// of who frees what.
 pub fn counts() -> [i64; 3] {
-    [&HELD, &POSTED, &UNPOSTED].map(|count| count.load(Ordering::SeqCst))
+    let counts = counted();
+    [&counts.held, &counts.posted, &counts.unposted].map(|count| count.load(Ordering::SeqCst))
 }
 
 /// Posts `value` to `port` as a list holding its slot, to be taken out with
 /// [`take`]. Drops it when the post fails.
 pub fn post<T: Send>(port: &DartPort, value: T) -> bool {
-    HELD.fetch_add(1, Ordering::SeqCst);
+    counted().held.fetch_add(1, Ordering::SeqCst);
     let slot = Box::into_raw(Box::new(Slot {
         address: [0; 8],
         value: Mutex::new(Some(value)),
@@ -50,10 +81,10 @@ pub fn post<T: Send>(port: &DartPort, value: T) -> bool {
         finalizer: finalize::<T>,
     }]);
     if port.post(&message) {
-        POSTED.fetch_add(1, Ordering::SeqCst);
+        counted().posted.fetch_add(1, Ordering::SeqCst);
         true
     } else {
-        UNPOSTED.fetch_add(1, Ordering::SeqCst);
+        counted().unposted.fetch_add(1, Ordering::SeqCst);
         // SAFETY: a refused message leaves the slot with the caller.
         unsafe { free::<T>(slot.cast()) };
         false
@@ -76,7 +107,7 @@ pub unsafe fn take<T>(address: *mut c_void) -> Option<T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .take();
     if taken.is_some() {
-        HELD.fetch_sub(1, Ordering::SeqCst);
+        counted().held.fetch_sub(1, Ordering::SeqCst);
     }
     taken
 }
@@ -94,7 +125,7 @@ unsafe fn free<T>(slot: *mut c_void) {
         .into_inner()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if value.is_some() {
-        HELD.fetch_sub(1, Ordering::SeqCst);
+        counted().held.fetch_sub(1, Ordering::SeqCst);
     }
 }
 

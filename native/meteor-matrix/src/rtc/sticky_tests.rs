@@ -55,7 +55,7 @@ fn sending_server(fixture: &Fixture, sticky: bool) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sticky_event_goes_out_with_the_unstable_duration_and_is_read_back() -> TestResult {
     let fixture = Fixture::new().await;
     sending_server(&fixture, true);
@@ -82,7 +82,7 @@ async fn a_sticky_event_goes_out_with_the_unstable_duration_and_is_read_back() -
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_the_server_did_not_make_sticky_is_told_apart() {
     let fixture = Fixture::new().await;
     sending_server(&fixture, false);
@@ -104,7 +104,7 @@ async fn an_event_the_server_did_not_make_sticky_is_told_apart() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sticky_event_needs_a_duration() {
     let fixture = Fixture::new().await;
 
@@ -195,7 +195,7 @@ async fn encrypted_member(bob: &TestDevice) -> Result<Value, Box<dyn std::error:
     }))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_sticky_event_joins_the_map_once_its_key_comes() -> TestResult {
     let fixture = Fixture::new().await;
     let bob = encrypting_bob(&fixture).await;

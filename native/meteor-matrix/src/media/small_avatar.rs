@@ -13,7 +13,7 @@ use super::{
     fetch::{Attempts, Copy, fetch_bytes_reserving},
     image_metadata::{clean_image, is_progressive_jpeg},
     images::{CopyLimit, ImageLimits},
-    memory_budget::{IMAGE_MEMORY, SHRINKING_MEMORY},
+    memory_budget::{image_memory, shrinking_memory},
     outgoing_image::{Decoded, declared_size, decode, encode, has_transparency, matching_profile},
     transfers::TransferError,
 };
@@ -271,7 +271,7 @@ async fn fetched_small(
             uri,
             copy,
             limit.bytes,
-            &IMAGE_MEMORY,
+            image_memory(),
             HELD_PER_BYTE,
             attempts,
         )
@@ -297,7 +297,7 @@ async fn fetched_small(
     };
     // Waited for with the bytes still counted: nothing that holds a share
     // of this budget waits for one of the other.
-    let pixels = SHRINKING_MEMORY
+    let pixels = shrinking_memory()
         .reserve_whole(smaller.takes())
         .await
         .ok_or_else(too_many_pixels)?;

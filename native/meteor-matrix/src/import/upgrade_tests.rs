@@ -57,7 +57,7 @@ fn staged(dir: &AccountDir) -> std::path::PathBuf {
     super::staging_path(&database(dir))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_store_that_exists_but_fails_to_open_stops_the_import() {
     let fixture = Fixture::copied("import-unreadable");
     let (user_id, dir) = fixture.first_account();
@@ -78,7 +78,7 @@ async fn a_store_that_exists_but_fails_to_open_stops_the_import() {
 
 /// Windows reports a file in the middle of a path as nothing being there.
 #[cfg(unix)]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn failing_to_look_is_no_answer_to_whether_an_import_is_due() {
     let fixture = Fixture::copied("import-no-look");
     let (user_id, dir) = fixture.first_account();
@@ -97,7 +97,7 @@ async fn failing_to_look_is_no_answer_to_whether_an_import_is_due() {
     assert!(pending(&dir));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_damaged_store_is_lost_and_the_rest_comes_over() {
     let fixture = Fixture::copied("import-damaged-cache");
     let (user_id, dir) = fixture.first_account();
@@ -117,7 +117,7 @@ async fn a_damaged_store_is_lost_and_the_rest_comes_over() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_store_that_never_got_a_schema_holds_nothing() {
     let fixture = Fixture::copied("import-empty-store");
     let (user_id, dir) = fixture.first_account();
@@ -128,7 +128,7 @@ async fn a_store_that_never_got_a_schema_holds_nothing() {
     assert!(!pending(&dir));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_schema_no_build_wrote_stays_as_it_is_and_the_other_accounts_go_on() {
     for (name, file, version) in [
         ("import-state-version", STATE_STORE, 16),
@@ -162,7 +162,7 @@ async fn a_schema_no_build_wrote_stays_as_it_is_and_the_other_accounts_go_on() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_crypto_store_no_build_wrote_is_refused_before_anything_upgrades_it() {
     let fixture = Fixture::copied("import-crypto-version");
     let (user_id, dir) = fixture.first_account();
@@ -182,7 +182,7 @@ async fn a_crypto_store_no_build_wrote_is_refused_before_anything_upgrades_it() 
     assert_untouched(&dir, &before);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_rooms_connection_goes_on_where_the_sdk_left_off() {
     let fixture = Fixture::copied("import-position");
     let (user_id, dir) = fixture.first_account();
@@ -205,7 +205,7 @@ async fn the_rooms_connection_goes_on_where_the_sdk_left_off() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_position_outlives_the_upgrade_of_the_crypto_store() {
     let fixture = Fixture::copied("import-position-upgrade");
     let (user_id, dir) = fixture.first_account();
@@ -236,7 +236,7 @@ async fn the_position_outlives_the_upgrade_of_the_crypto_store() {
 }
 
 /// The server won't tell a connection going on what it told the old one.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lost_state_store_leaves_the_position_behind() {
     let fixture = Fixture::copied("import-position-lost");
     let (user_id, dir) = fixture.first_account();
@@ -345,7 +345,7 @@ fn outbox_entries(dir: &AccountDir) -> usize {
     fs::read_dir(outbox).map_or(0, Iterator::count)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_of_an_unsent_message_goes_out_in_its_place() {
     let fixture = Fixture::copied("import-offline-edit");
     let (user_id, dir) = fixture.first_account();
@@ -379,7 +379,7 @@ async fn an_edit_of_an_unsent_message_goes_out_in_its_place() {
     assert!(!rows.iter().any(|row| payload(row).contains(QUEUED_TEXT)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_of_an_unsent_message_keeps_it_and_what_waits_for_it_from_going() {
     let fixture = Fixture::copied("import-offline-redaction");
     let (user_id, dir) = fixture.first_account();
@@ -399,7 +399,7 @@ async fn a_redaction_of_an_unsent_message_keeps_it_and_what_waits_for_it_from_go
     assert!(rows.iter().any(|row| row.kind == SendKind::Upload));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_of_an_unsent_attachment_takes_its_upload_along() {
     let fixture = Fixture::copied("import-offline-file-redaction");
     let (user_id, dir) = fixture.first_account();
@@ -422,7 +422,7 @@ async fn a_redaction_of_an_unsent_attachment_takes_its_upload_along() {
     assert_eq!(outbox_entries(&dir), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_or_a_redaction_of_what_went_out_still_goes_to_the_server() {
     let fixture = Fixture::copied("import-acting-on-sent");
     let (user_id, dir) = fixture.first_account();
@@ -578,7 +578,7 @@ fn message(id: &str, body: &str) -> Raw<ruma::events::AnySyncTimelineEvent> {
     must(Raw::from_json_string(event.to_string()))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_marker_beyond_the_stored_events_keeps_the_counts_of_the_sdk() {
     let fixture = Fixture::copied("import-marker-out-of-reach");
     let (_, dir) = fixture.first_account();
@@ -649,7 +649,7 @@ async fn a_read_marker_beyond_the_stored_events_keeps_the_counts_of_the_sdk() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_the_sdk_stored_of_the_user_tells_if_the_rules_can_judge() {
     let fixture = Fixture::copied("import-own-member");
     let (user_id, dir) = fixture.first_account();
@@ -680,7 +680,7 @@ async fn what_the_sdk_stored_of_the_user_tells_if_the_rules_can_judge() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_counts_of_the_sdk_go_when_the_marker_they_belong_to_moves() {
     let fixture = Fixture::copied("import-marker-moved");
     let (_, dir) = fixture.first_account();
@@ -718,7 +718,7 @@ async fn the_counts_of_the_sdk_go_when_the_marker_they_belong_to_moves() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_marker_no_event_leads_to_shows_no_unread_the_sdk_did_not_have() {
     let fixture = Fixture::copied("import-nothing-unread");
     let (_, dir) = fixture.first_account();
@@ -740,7 +740,7 @@ async fn a_marker_no_event_leads_to_shows_no_unread_the_sdk_did_not_have() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_on_the_way_to_the_marker_keeps_the_counts_until_it_closes() {
     let fixture = Fixture::copied("import-gap-to-marker");
     let (_, dir) = fixture.first_account();
@@ -790,7 +790,7 @@ async fn a_gap_on_the_way_to_the_marker_keeps_the_counts_until_it_closes() {
     must(store.close().await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_import_numbers_its_chunks_below_zero_and_keeps_their_order() {
     let fixture = Fixture::copied("import-chunk-numbers");
     let (user_id, dir) = fixture.first_account();

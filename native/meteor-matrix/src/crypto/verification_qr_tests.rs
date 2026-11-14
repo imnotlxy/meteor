@@ -168,7 +168,7 @@ async fn confirmed_to_the_end(
     assert!(scanner.qr(&shower_user, flow_id).is_done());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn another_user_scanning_our_code_verifies_both_once_we_confirm() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -188,7 +188,7 @@ async fn another_user_scanning_our_code_verifies_both_once_we_confirm() {
     assert!(identity.is_verified());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_holding_the_keys_shows_a_code_that_has_it_sign_the_scanner() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -212,7 +212,7 @@ async fn a_device_holding_the_keys_shows_a_code_that_has_it_sign_the_scanner() {
     assert!(server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_without_the_keys_shows_a_code_that_has_the_scanner_sign_it() {
     let server = TestServer::start().await;
     let first = Scanner::new(&server, ALICE, "FIRST").await;
@@ -246,7 +246,7 @@ async fn a_device_without_the_keys_shows_a_code_that_has_the_scanner_sign_it() {
     assert!(identity.is_verified());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_scan_the_user_denies_cancels_both_sides_and_says_why() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -280,7 +280,7 @@ async fn a_scan_the_user_denies_cancels_both_sides_and_says_why() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_other_side_cancelling_ends_a_shown_code() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
 
@@ -295,7 +295,7 @@ async fn the_other_side_cancelling_ends_a_shown_code() {
     }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_user_can_compare_emoji_instead_of_showing_the_code() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
 
@@ -319,7 +319,7 @@ async fn the_user_can_compare_emoji_instead_of_showing_the_code() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_other_side_starting_emoji_replaces_the_code_we_show() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
     let started = alice.request(BOB, &flow_id).start_sas().await;
@@ -344,7 +344,7 @@ async fn the_other_side_starting_emoji_replaces_the_code_we_show() {
     assert!(matches!(verification, Some(Verification::SasV1(_))));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_peer_that_cannot_scan_gets_emoji_to_compare() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -372,7 +372,7 @@ async fn a_peer_that_cannot_scan_gets_emoji_to_compare() {
 }
 
 /// Tokio's paused clock, as a shown code lives as long as its request.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_nobody_scans_times_out_with_its_request() {
     let (_server, bob, _alice, flow_id) = bob_shows_alice().await;
     stand_in::set(|request, _| {
@@ -396,7 +396,7 @@ async fn a_code_nobody_scans_times_out_with_its_request() {
     }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_before_the_user_confirmed_the_scan_is_no_success() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -421,7 +421,7 @@ async fn a_done_before_the_user_confirmed_the_scan_is_no_success() {
 
 /// Alice resets her identity after she scanned, so the trust Bob would write
 /// for her no longer fits, and the machine cancels as it takes her done in.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn trust_that_cannot_be_written_ends_the_flow_cancelled() {
     let (server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -453,7 +453,7 @@ async fn trust_that_cannot_be_written_ends_the_flow_cancelled() {
 /// The user cancels while the machine writes the trust Alice's done brings.
 /// The cancel waits for that and finds the flow done, instead of cancelling
 /// a flow whose trust is written anyway.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancel_while_the_done_is_taken_in_leaves_the_flow_done() {
     let (server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -515,7 +515,7 @@ async fn a_cancel_while_the_done_is_taken_in_leaves_the_flow_done() {
 
 /// The machine lets go of a finished code with the next sync it takes in,
 /// which can come before the flow looked at the code again.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_flow_that_looks_after_the_machine_forgot_its_code_still_ends_done() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -546,7 +546,7 @@ async fn a_flow_that_looks_after_the_machine_forgot_its_code_still_ends_done() {
 
 /// A denial that comes after the confirmation, as a second tap would, finds
 /// the scan no longer waiting for an answer.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_denial_after_the_confirmation_changes_nothing() {
     let (_server, bob, alice, flow_id) = bob_shows_alice().await;
     alice_scanned(&bob, &alice, &flow_id).await;
@@ -672,7 +672,7 @@ fn decoded(code: &VerificationQrCodeData) -> QrVerificationData {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_can_scan_waits_for_the_user_instead_of_starting_emoji() {
     let (_server, first, _second, flow_id) = first_can_scan_second_shows().await;
 
@@ -689,7 +689,7 @@ async fn a_device_that_can_scan_waits_for_the_user_instead_of_starting_emoji() {
     assert!(verification.is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn scanning_the_code_of_our_other_device_verifies_it_once_it_confirms() {
     let (server, first, second, flow_id) = first_can_scan_second_shows().await;
     until_state(&first, &flow_id, VerificationFlowStateData::Ready).await;
@@ -729,7 +729,7 @@ async fn new_device_scans_old_one() -> (TestServer, Account, Shower, String) {
     (server, new, old, flow_id)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_device_trusts_its_identity_once_the_device_it_scanned_confirms() {
     let (server, new, old, flow_id) = new_device_scans_old_one().await;
     assert!(!trusts(&new, ALICE).await);
@@ -755,7 +755,7 @@ async fn a_new_device_trusts_its_identity_once_the_device_it_scanned_confirms() 
     assert!(server.state().is_cross_signed(ALICE, "NEW"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_scan_after_the_flow_turned_to_emoji_is_too_late() {
     let (_server, new, old, flow_id) = new_device_scans_old_one().await;
     let code = read_code(&old.shows(ALICE, &flow_id).await);
@@ -776,7 +776,7 @@ async fn a_scan_after_the_flow_turned_to_emoji_is_too_late() {
 
 /// A peer that does not compare emoji leaves scanning its code as the only
 /// way, and the user is not offered emoji that would end the flow.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_peer_without_emoji_is_only_scanned() {
     let (server, first, second, flow_id) = {
         let server = TestServer::start().await;
@@ -812,7 +812,7 @@ async fn a_peer_without_emoji_is_only_scanned() {
     assert!(server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_user_can_still_compare_emoji_instead_of_scanning() {
     let (_server, first, second, flow_id) = first_can_scan_second_shows().await;
     until_state(&first, &flow_id, VerificationFlowStateData::Ready).await;
@@ -833,7 +833,7 @@ async fn the_user_can_still_compare_emoji_instead_of_scanning() {
     assert!(!flow.can_scan_qr_code);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_without_a_camera_starts_emoji_with_a_peer_that_only_shows_its_code() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -858,7 +858,7 @@ async fn a_device_without_a_camera_starts_emoji_with_a_peer_that_only_shows_its_
     assert!(!flow.can_scan_qr_code);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_can_scan_still_starts_emoji_with_a_peer_that_shows_no_code() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -892,7 +892,7 @@ async fn a_device_that_can_scan_still_starts_emoji_with_a_peer_that_shows_no_cod
     assert!(!flow.can_scan_qr_code);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_without_a_camera_says_it_cannot_scan() {
     let server = TestServer::start().await;
     let first = Account::new(&server, ALICE, "FIRST").await;
@@ -915,7 +915,7 @@ async fn a_device_without_a_camera_says_it_cannot_scan() {
 
 /// Both can show and scan: this device shows its code and the user scans
 /// the other one's instead, which takes the place of the code shown.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn scanning_their_code_replaces_the_one_we_show() {
     let server = TestServer::start().await;
     let alice = Shower::new(&server, ALICE, "ALICE").await;
@@ -953,7 +953,7 @@ async fn scanning_their_code_replaces_the_one_we_show() {
 
 /// The way another user is verified: in a room, the other side showing the
 /// code and this device scanning it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn scanning_another_users_code_in_a_room_verifies_them() {
     let server = TestServer::start().await;
     let alice = Shower::new(&server, ALICE, "ALICE").await;
@@ -1024,7 +1024,7 @@ async fn scanning_another_users_code_in_a_room_verifies_them() {
     assert!(trusts(&bob, ALICE).await);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_is_no_code_of_this_flow_is_turned_away_and_the_flow_goes_on() {
     let (server, first, second, flow_id) = first_can_scan_second_shows().await;
     until_state(&first, &flow_id, VerificationFlowStateData::Ready).await;
@@ -1054,7 +1054,7 @@ async fn what_is_no_code_of_this_flow_is_turned_away_and_the_flow_goes_on() {
     assert!(server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_with_other_keys_cancels_both_sides() {
     let (server, first, second, flow_id) = first_can_scan_second_shows().await;
     until_state(&first, &flow_id, VerificationFlowStateData::Ready).await;
@@ -1075,7 +1075,7 @@ async fn a_code_with_other_keys_cancels_both_sides() {
     assert!(!server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_other_side_cancelling_after_our_scan_ends_the_flow() {
     let (server, first, second, flow_id) = first_can_scan_second_shows().await;
     until_state(&first, &flow_id, VerificationFlowStateData::Ready).await;
@@ -1103,7 +1103,7 @@ async fn the_other_side_cancelling_after_our_scan_ends_the_flow() {
     assert!(!server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_scan_after_the_flow_ended_is_too_late() {
     let (_server, first, second, flow_id) = first_can_scan_second_shows().await;
     until_state(&first, &flow_id, VerificationFlowStateData::Ready).await;

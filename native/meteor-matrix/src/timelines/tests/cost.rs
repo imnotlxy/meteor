@@ -25,7 +25,7 @@ async fn shown(name: &str) -> (Chat, super::TimelineTarget) {
     (chat, target)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sender_repeated_with_a_message_projects_only_that_message() {
     let (chat, target) = shown("cost-member").await;
 
@@ -40,7 +40,7 @@ async fn a_sender_repeated_with_a_message_projects_only_that_message() {
     assert!(chat.session.timelines.take_largest_refresh(room()) < MESSAGES);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_name_shows_on_all_that_its_owner_said() {
     let (chat, target) = shown("cost-rename").await;
 
@@ -55,7 +55,7 @@ async fn a_new_name_shows_on_all_that_its_owner_said() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn account_data_repeated_with_a_message_projects_only_that_message() {
     let (chat, target) = shown("cost-account-data").await;
     let list = json!({

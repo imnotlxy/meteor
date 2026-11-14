@@ -45,7 +45,7 @@ fn release(snapshot: *const TimelineSnapshot) {
     unsafe { meteor_snapshot_release(snapshot) };
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn snapshots_are_read_per_account() {
     let fixture = two_accounts("snapshots", SyncPolicy::AllOnline);
     let manager = &fixture.manager;
@@ -80,7 +80,7 @@ async fn snapshots_are_read_per_account() {
     release(of_b);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_snapshot_held_by_dart_outlives_the_account_that_published_it() {
     let fixture = two_accounts("snapshot-outlives", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -141,7 +141,7 @@ fn no_room_list_reads_as_null_and_its_accessors_as_empty() {
 
 /// So that the app tells an account that has not started yet from one it
 /// does not know, as the `room_list` command did.
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn an_account_without_a_session_reads_as_an_empty_room_list() {
     let fixture = two_accounts("room-list-no-session", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -160,7 +160,7 @@ async fn an_account_without_a_session_reads_as_an_empty_room_list() {
     assert!(acquire_room_list(manager, &AccountId::new("nobody"), 0).is_null());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn an_issued_command_is_bound_to_the_account_before_it_runs() {
     let fixture = two_accounts("issued", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -180,7 +180,7 @@ async fn an_issued_command_is_bound_to_the_account_before_it_runs() {
     assert_eq!(code, Some(ErrorCode::SessionEnded));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_command_for_an_account_that_just_ended_outlived_its_session() {
     let fixture = two_accounts("just-ended", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -228,7 +228,7 @@ fn issue(
     async move { issued.await.err().map(|error| error.code) }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn letting_go_of_what_an_ended_account_held_is_already_done() {
     let fixture = two_accounts("releases-ended", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -249,7 +249,7 @@ async fn letting_go_of_what_an_ended_account_held_is_already_done() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn letting_go_on_a_running_account_is_left_to_its_domain() {
     let fixture = two_accounts("releases-running", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -262,7 +262,7 @@ async fn letting_go_on_a_running_account_is_left_to_its_domain() {
     assert_eq!(issue(manager, Some("a"), PORTED_RELEASE).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn letting_go_on_an_account_nobody_knows_is_not_excused() {
     let fixture = two_accounts("releases-unknown", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -275,7 +275,7 @@ async fn letting_go_on_an_account_nobody_knows_is_not_excused() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn only_commands_that_let_go_are_excused_once_the_account_ended() {
     let fixture = two_accounts("releases-others", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -288,7 +288,7 @@ async fn only_commands_that_let_go_are_excused_once_the_account_ended() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
     let fixture = two_accounts("no-account", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -310,7 +310,7 @@ async fn a_command_that_names_no_account_never_reaches_the_one_in_front() {
 
 /// Commands run in the order their futures are first polled, which need not
 /// be the order the user made the changes in.
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_write_of_the_notification_defaults_takes_its_turn_when_issued() {
     let fixture = two_accounts("push-rule-turn", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;

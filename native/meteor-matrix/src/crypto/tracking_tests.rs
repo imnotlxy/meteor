@@ -100,7 +100,7 @@ async fn bob_with_a_device(server: &TestServer) -> TestDevice {
     bob
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn following_alone_leaves_a_followed_user_as_last_looked_up() {
     let server = TestServer::start().await;
     let alice = followed_before_bob_had_a_device(&server).await;
@@ -121,7 +121,7 @@ async fn following_alone_leaves_a_followed_user_as_last_looked_up() {
     assert_eq!(dirty(&alice).await, users(&[]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refresh_finds_the_devices_of_a_followed_user() {
     let server = TestServer::start().await;
     let alice = followed_before_bob_had_a_device(&server).await;
@@ -138,7 +138,7 @@ async fn a_refresh_finds_the_devices_of_a_followed_user() {
     assert_eq!(dirty(&alice).await, users(&[]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sending_after_a_refresh_looks_up_first_and_only_once() {
     let server = TestServer::start().await;
     let alice = followed_before_bob_had_a_device(&server).await;
@@ -157,7 +157,7 @@ async fn sending_after_a_refresh_looks_up_first_and_only_once() {
     assert_eq!(server.requests.count("/keys/query"), queries);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refresh_leaves_the_user_themselves_out() {
     let server = TestServer::start().await;
     let alice = followed_before_bob_had_a_device(&server).await;
@@ -174,7 +174,7 @@ async fn a_refresh_leaves_the_user_themselves_out() {
     assert_eq!(dirty(&alice).await, users(&[]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refresh_is_no_sync_to_the_rest_of_the_machine() {
     let server = TestServer::start().await;
     let alice = followed_before_bob_had_a_device(&server).await;
@@ -194,7 +194,7 @@ async fn a_refresh_is_no_sync_to_the_rest_of_the_machine() {
     assert_eq!(server.state().one_time_key_count(ALICE, "ALICE"), uploaded);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn members_of_an_unencrypted_room_are_not_followed() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -214,7 +214,7 @@ async fn members_of_an_unencrypted_room_are_not_followed() {
     assert_eq!(tracked(&alice).await, users(&[]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn new_members_get_their_keys_fetched_right_away() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -233,7 +233,7 @@ async fn new_members_get_their_keys_fetched_right_away() {
     alice.driver.inner.wake.notified().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_the_changed_members_of_an_encrypted_room_count() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -252,7 +252,7 @@ async fn only_the_changed_members_of_an_encrypted_room_count() {
     assert_eq!(tracked(&alice).await, users(&[BOB]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_turning_encrypted_brings_in_all_its_members() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;

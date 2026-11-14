@@ -49,7 +49,7 @@ async fn running_app(name: &str) -> (App, Arc<Account>) {
     (app, account)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_login_connects_both_connections_and_lists_the_rooms() {
     let (app, _account) = running_app("login-connects").await;
     let entry = new_room(vec![member(ALICE, "join", None)], false);
@@ -61,7 +61,7 @@ async fn a_login_connects_both_connections_and_lists_the_rooms() {
     assert!(connections.iter().any(|name| name == "meteor-e2ee"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_rejecting_sync_shows_and_sync_goes_on_when_it_stops() {
     let (app, account) = running_app("rejected").await;
     let recoveries = session_of(&account).sync.subscribe_to_recoveries();
@@ -73,7 +73,7 @@ async fn a_server_rejecting_sync_shows_and_sync_goes_on_when_it_stops() {
     assert!(recoveries.has_changed().unwrap_or(false));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_rejected_over_and_over_says_so_and_never_stops_trying() {
     let (app, account) = running_app("keeps-failing").await;
     let failures = std::iter::repeat_n(("/sync", rejected()), 6);
@@ -105,7 +105,7 @@ async fn sync_rejected_over_and_over_says_so_and_never_stops_trying() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unreadable_answer_looks_at_the_server_until_it_is_back() {
     let (app, account) = running_app("offline").await;
     {
@@ -125,7 +125,7 @@ async fn an_unreadable_answer_looks_at_the_server_until_it_is_back() {
     assert!(app.server.requests.has("/versions"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unknown_position_starts_over_from_nothing_without_a_failure_showing() {
     let (app, _account) = running_app("unknown-pos").await;
     app.server.state().forget_positions();
@@ -135,7 +135,7 @@ async fn an_unknown_position_starts_over_from_nothing_without_a_failure_showing(
     assert!(!states.iter().any(is_failing), "{states:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_server_ending_the_session_signs_out() {
     let (app, _account) = running_app("session-over").await;
     app.server.state().failures.push(("/sync", revoked()));
@@ -145,7 +145,7 @@ async fn the_server_ending_the_session_signs_out() {
     assert!(app.manager.foreground().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_restart_of_the_app_goes_on_from_where_sync_was() {
     let (app, _account) = running_app("restart").await;
     let entry = new_room(vec![member(ALICE, "join", None)], false);
@@ -170,7 +170,7 @@ async fn a_restart_of_the_app_goes_on_from_where_sync_was() {
     assert!(first.is_some_and(|pos| pos.is_some()), "it started over");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hot_restart_hears_the_state_again_without_anything_stopping() {
     let (app, _account) = running_app("hot-restart").await;
     let states_before = app.heard.named("sync_state").len();
@@ -184,7 +184,7 @@ async fn a_hot_restart_hears_the_state_again_without_anything_stopping() {
     assert!(app.manager.foreground().is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_held_back_publishes_its_device_and_connects_only_when_told() {
     let ender = SessionEnder::default();
     let runtime = MatrixRuntime::new(ender.callback()).with_sync_on_request();
@@ -220,7 +220,7 @@ async fn an_account_held_back_publishes_its_device_and_connects_only_when_told()
 
 /// Power levels past what a room version allows reach the runtime as they
 /// are, and sync has to go on (CVE-2025-59047).
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn wild_power_levels_leave_the_account_syncing() {
     let (app, _account) = running_app("wild-power-levels").await;
     let mut entry = new_room(vec![member(ALICE, "join", None)], true);
@@ -244,7 +244,7 @@ async fn wild_power_levels_leave_the_account_syncing() {
 
 /// An invite that can't be read must neither stop the response it came in
 /// nor the ones after it, which would stall the account (CVE-2025-66622).
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_malformed_invite_leaves_the_account_syncing() {
     let (app, _account) = running_app("malformed-invite").await;
     let bad_invite = json!({
@@ -268,7 +268,7 @@ async fn a_malformed_invite_leaves_the_account_syncing() {
     assert!(!states.iter().any(is_failing), "{states:?}");
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn what_the_server_demands_cannot_be_cut_short() {
     let (retry_now, mut told) = watch::channel(0_u64);
     let mut waiting = Box::pin(wait_past(
@@ -287,7 +287,7 @@ async fn what_the_server_demands_cannot_be_cut_short() {
     assert!((&mut waiting).now_or_never().is_some());
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn the_rest_of_a_wait_ends_when_the_user_says_so() {
     let (retry_now, mut told) = watch::channel(0_u64);
     let waiting = wait_past(&mut told, Duration::ZERO, Duration::from_secs(3600));
@@ -299,7 +299,7 @@ async fn the_rest_of_a_wait_ends_when_the_user_says_so() {
     assert_eq!(started.elapsed(), Duration::ZERO);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn a_wait_ends_by_itself() {
     let (_retry_now, mut told) = watch::channel(0_u64);
     until_told_otherwise(&mut told, Duration::from_secs(1)).await;
@@ -373,7 +373,7 @@ async fn supervised(name: &str) -> Supervised {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn each_new_pair_gets_a_generation_no_pair_had_and_failures_show() {
     let Supervised { app, running, .. } = supervised("generations").await;
     let (generations, mut started) = mpsc::unbounded_channel();
@@ -404,7 +404,7 @@ async fn each_new_pair_gets_a_generation_no_pair_had_and_failures_show() {
     assert_eq!(third, Some(Generation(3)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_end_of_the_session_ends_the_pairs_and_tells_so_once() {
     let Supervised {
         running,

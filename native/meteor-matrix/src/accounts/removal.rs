@@ -226,7 +226,7 @@ mod tests {
         crate::crypto::kept_identities(&device.driver.machine()).await
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn a_removed_account_leaves_none_of_the_identities_its_resets_made() {
         let app = scratch_dir("remove-kept-identities");
         let gone = account(&app, "gone");

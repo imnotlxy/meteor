@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 use tokio::sync::Semaphore;
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_first_pass_puts_device_and_one_time_keys_on_the_server() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -29,7 +29,7 @@ async fn the_first_pass_puts_device_and_one_time_keys_on_the_server() {
     assert!(server.state().one_time_key_count(ALICE, "ALICE") > 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_keys_of_a_new_device_go_up_once() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -51,7 +51,7 @@ async fn the_keys_of_a_new_device_go_up_once() {
     assert!(server.requests.has("/keys/query"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_an_answer_brings_up_goes_out_in_the_same_pass() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -75,7 +75,7 @@ async fn what_an_answer_brings_up_goes_out_in_the_same_pass() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_request_stays_for_the_next_pass() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -96,7 +96,7 @@ async fn a_failed_request_stays_for_the_next_pass() {
     assert!(server.state().one_time_key_count(ALICE, "ALICE") > 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn rate_limits_are_waited_out_within_a_pass() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -116,7 +116,7 @@ async fn rate_limits_are_waited_out_within_a_pass() {
     assert_eq!(server.requests.count("/keys/upload"), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_loop_sends_when_woken() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -142,7 +142,7 @@ async fn the_loop_sends_when_woken() {
 
 /// The machine drops every device of a user that an answer leaves out, and
 /// an answer from before a device signed in can come in after one from after.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_that_comes_in_late_leaves_newer_devices_known() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -170,7 +170,7 @@ async fn an_answer_that_comes_in_late_leaves_newer_devices_known() {
 
 /// A query the server turned away is asked anew when sent again, so its
 /// answer is as new as the attempt that got it, not as the first.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_to_a_query_sent_again_is_as_new_as_the_attempt() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -207,7 +207,7 @@ async fn an_answer_to_a_query_sent_again_is_as_new_as_the_attempt() {
 /// The machine leaves a server an answer names as unreachable out of queries
 /// for a while, which an answer from before it was reached must not bring
 /// back.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_unreachable_in_an_answer_that_comes_in_late_is_still_asked() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -246,7 +246,7 @@ async fn a_server_unreachable_in_an_answer_that_comes_in_late_is_still_asked() {
 /// in a newer one and saw Bob up to date. An answer from before a device
 /// signed in then leaves the device known, and Bob asked about again, as
 /// the extension can't tell which of the two answers is the newer one.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_answer_another_process_takes_in_late_leaves_newer_devices_known() {
     let server = TestServer::start().await;
     let dir = scratch_dir("late-elsewhere");
@@ -291,7 +291,7 @@ async fn an_answer_another_process_takes_in_late_leaves_newer_devices_known() {
 /// machine has the answer. Should the machine fail to take it in, an answer
 /// asked earlier still finds it took in a newer one, and the users of the
 /// failed one are asked about again.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_answer_the_machine_failed_to_take_in_still_outdates_earlier_ones() {
     let server = TestServer::start().await;
     let dir = scratch_dir("failed-over-elsewhere");
@@ -379,7 +379,7 @@ async fn knows_device(alice: &TestDevice, device: &str) -> bool {
     matches!(known, Ok(Some(_)))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_login_starts_out_unverified_once_its_device_is_known() {
     let server = TestServer::start().await;
     let dir = scratch_dir("own-verification");
@@ -394,7 +394,7 @@ async fn a_new_login_starts_out_unverified_once_its_device_is_known() {
 }
 
 /// More users than the machine puts in one keys query.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn every_part_of_a_large_keys_query_goes_out() {
     let server = TestServer::start().await;
     let alice = TestDevice::new(&server, ALICE, "ALICE").await;
@@ -417,7 +417,7 @@ async fn every_part_of_a_large_keys_query_goes_out() {
     assert_eq!(server.requests.count("/keys/query"), queries + 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_so_many_requests_are_on_their_way_at_once() {
     let mut in_flight = InFlight::default();
     let started = Arc::new(Semaphore::new(0));
@@ -557,7 +557,7 @@ async fn with_a_broken_session(server: &TestServer, dir: &Path, bob: &TestDevice
     alice
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_broken_session_is_replaced_with_one_claim() {
     let server = TestServer::start().await;
     let dir = scratch_dir("broken-session");
@@ -579,7 +579,7 @@ async fn a_broken_session_is_replaced_with_one_claim() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_key_claim_holds_up_nothing_else() {
     let server = TestServer::start().await;
     let dir = scratch_dir("refused-claim");
@@ -612,7 +612,7 @@ async fn a_refused_key_claim_holds_up_nothing_else() {
 
 /// A server that keeps saying later must cost neither the other requests nor
 /// the store: while the claim waits, the app's push process can have its turn.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_throttled_key_claim_holds_up_nothing_and_nobody() {
     let server = TestServer::start().await;
     let dir = scratch_dir("throttled-claim");

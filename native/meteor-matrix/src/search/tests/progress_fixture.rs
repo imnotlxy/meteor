@@ -44,7 +44,7 @@ fn copy_of_the_index(to: &Path) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_index_of_the_previous_version_finds_what_it_held_and_finishes_its_walk() {
     let source = std::sync::Arc::new(FakeSource::default());
     source.add_room(&the_room(), WALKED_GAP);

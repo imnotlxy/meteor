@@ -62,7 +62,7 @@ fn device_keys_published(server: &TestServer) -> usize {
         .count()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_damaged_state_database_comes_back_from_the_server_under_the_same_device() {
     let (server, scratch, dir) = account_that_ran("state-damaged").await;
     let published = device_keys_published(&server);
@@ -82,7 +82,7 @@ async fn a_damaged_state_database_comes_back_from_the_server_under_the_same_devi
     assert!(app.server.state().key_conflicts.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_damaged_crypto_store_is_kept_for_the_user_and_the_account_for_a_new_login() {
     let (server, scratch, dir) = account_that_ran("crypto-damaged").await;
     let crypto = dir.store().join(CRYPTO_DATABASE);
@@ -99,7 +99,7 @@ async fn a_damaged_crypto_store_is_kept_for_the_user_and_the_account_for_a_new_l
     assert_eq!(contents(&dir.native().join(STATE_DATABASE)), state_before);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_is_rebuilt_while_the_crypto_store_is_damaged_too() {
     let (server, scratch, dir) = account_that_ran("both-damaged").await;
     let state = dir.native().join(STATE_DATABASE);

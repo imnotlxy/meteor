@@ -38,7 +38,7 @@ impl AsyncWrite for BackgroundWrites {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn all_writes_are_in_when_the_connection_breaks_off() {
     let mut file = BackgroundWrites::default();
     let chunks = stream::iter([
@@ -52,7 +52,7 @@ async fn all_writes_are_in_when_the_connection_breaks_off() {
     assert_eq!(file.landed, b"got");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn all_writes_are_in_when_the_download_is_stopped() {
     let mut file = BackgroundWrites::default();
     let chunks = stream::iter([Ok(bytes::Bytes::from_static(b"got"))]);

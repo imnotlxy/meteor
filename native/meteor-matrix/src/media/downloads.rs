@@ -29,7 +29,23 @@ use tokio::sync::OwnedMutexGuard;
 
 /// Slows down writing the destination, so a test can act while it runs.
 #[cfg(test)]
-pub(super) static SAVE_CHUNK_PAUSE_MS: AtomicU64 = AtomicU64::new(0);
+#[derive(Default)]
+pub(super) struct SaveChunkPause(AtomicU64);
+
+#[cfg(test)]
+impl SaveChunkPause {
+    pub(super) fn set(millis: u64) {
+        crate::testing::scope::part::<Self>()
+            .0
+            .store(millis, Ordering::Relaxed);
+    }
+
+    fn millis() -> u64 {
+        crate::testing::scope::part::<Self>()
+            .0
+            .load(Ordering::Relaxed)
+    }
+}
 
 pub(super) struct DownloadRequest {
     /// As Dart sent it, so Dart can find the download of a message again.
@@ -310,9 +326,7 @@ impl Media {
             writer.write_all(&buffer[..read]).map_err(write_error)?;
             transferred += read as u64;
             #[cfg(test)]
-            std::thread::sleep(std::time::Duration::from_millis(
-                SAVE_CHUNK_PAUSE_MS.load(Ordering::Relaxed),
-            ));
+            std::thread::sleep(std::time::Duration::from_millis(SaveChunkPause::millis()));
             self.report(id, attempt, progress(transferred))?;
         }
         writer.sync_all().map_err(write_error)?;

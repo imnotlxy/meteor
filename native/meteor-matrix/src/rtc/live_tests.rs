@@ -133,7 +133,7 @@ async fn newest_event_is_sticky(device: &TestDevice, room_id: &RoomId) -> bool {
         .is_some_and(|event| event.event_type == MEMBER)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn sticky_and_delayed_events_as_the_server_has_them() {
     let dir = scratch_dir("rtc-live");

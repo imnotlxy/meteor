@@ -268,27 +268,27 @@ async fn the_new_device_is_let_in(kind: RendezvousKind, new_shows: bool) {
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_device_showing_a_2024_code_is_let_in() {
     the_new_device_is_let_in(Etag, true).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_device_scanning_a_2024_code_is_let_in() {
     the_new_device_is_let_in(Etag, false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_device_showing_an_msc4388_code_is_let_in() {
     the_new_device_is_let_in(Sequenced, true).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_device_scanning_an_msc4388_code_is_let_in() {
     the_new_device_is_let_in(Sequenced, false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_homeserver_with_both_generations_gets_the_one_the_clients_in_use_speak() {
     let home = Home::serving(FakeRendezvous::default(), FakeDeviceGrant::of(ALICE), true).await;
     let code = home.new_device_showing().showed_code().await;
@@ -337,12 +337,12 @@ async fn a_wrong_check_code_ends_the_attempt_on_both_devices(new_shows: bool) {
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_wrong_check_code_on_the_new_device_ends_the_attempt_on_both() {
     a_wrong_check_code_ends_the_attempt_on_both_devices(true).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_wrong_check_code_on_the_existing_device_ends_the_attempt_on_both() {
     a_wrong_check_code_ends_the_attempt_on_both_devices(false).await;
 }
@@ -358,7 +358,7 @@ async fn waiting_for_approval(home: &Home) -> (Device<Arrived>, Device<()>) {
     (new, existing)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_user_who_refuses_at_the_authorization_server_ends_it_on_both_devices() {
     let home = Home::with(Sequenced).await;
     let (mut new, mut existing) = waiting_for_approval(&home).await;
@@ -372,7 +372,7 @@ async fn a_user_who_refuses_at_the_authorization_server_ends_it_on_both_devices(
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_nobody_approved_in_time_ends_it_on_both_devices() {
     let home = Home::with(Etag).await;
     let (mut new, mut existing) = waiting_for_approval(&home).await;
@@ -385,7 +385,7 @@ async fn a_code_nobody_approved_in_time_ends_it_on_both_devices() {
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_the_existing_device_cannot_open_ends_it_on_both_devices() {
     let home = Home::with(Etag).await;
     let (mut new, mut existing) = met(&home, false).await;
@@ -402,7 +402,7 @@ async fn a_page_the_existing_device_cannot_open_ends_it_on_both_devices() {
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_is_there_before_anyone_approved_it_is_not_let_in() {
     let home = Home::with(Etag).await;
     home.grants.approve();
@@ -448,7 +448,7 @@ async fn heard(channel: &mut SecureChannel) -> Message {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_secrets_stay_when_the_homeserver_does_not_know_the_device() {
     let home = Home::with(Sequenced).await;
     let (mut existing, mut stranger) = existing_device_with_a_stranger(&home).await;
@@ -478,7 +478,7 @@ async fn the_secrets_stay_when_the_homeserver_does_not_know_the_device() {
     assert!(!existing.steps().contains(&QrLoginStep::Finishing));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_anyone_on_the_way_could_replace_is_not_opened() {
     let home = Home::with(Etag).await;
     let (mut existing, mut stranger) = existing_device_with_a_stranger(&home).await;
@@ -497,7 +497,7 @@ async fn a_page_anyone_on_the_way_could_replace_is_not_opened() {
     assert!(!existing.steps().contains(&QrLoginStep::OpeningVerification));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_way_of_signing_in_the_existing_device_does_not_know_is_turned_down() {
     let home = Home::with(Etag).await;
     let (mut existing, mut stranger) = existing_device_with_a_stranger(&home).await;
@@ -511,7 +511,7 @@ async fn a_way_of_signing_in_the_existing_device_does_not_know_is_turned_down() 
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_out_of_turn_ends_the_attempt() {
     let home = Home::with(Etag).await;
     let (mut existing, mut stranger) = existing_device_with_a_stranger(&home).await;
@@ -525,7 +525,7 @@ async fn a_message_out_of_turn_ends_the_attempt() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_other_device_calling_it_off_is_told_as_that() {
     let home = Home::with(Etag).await;
     let (mut existing, mut stranger) = existing_device_with_a_stranger(&home).await;
@@ -562,7 +562,7 @@ async fn new_device_with_a_stranger(
     (new, stranger)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_existing_device_without_device_codes_cannot_let_the_new_one_in() {
     let home = Home::with(Sequenced).await;
     let (mut new, mut stranger) = new_device_with_a_stranger(&home, Sequenced).await;
@@ -581,7 +581,7 @@ async fn an_existing_device_without_device_codes_cannot_let_the_new_one_in() {
     assert_eq!(home.grants.device_id(), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_existing_device_that_gave_up_ends_the_wait_for_approval() {
     let home = Home::with(Etag).await;
     let (mut new, mut stranger) = new_device_with_a_stranger(&home, Etag).await;
@@ -600,7 +600,7 @@ async fn an_existing_device_that_gave_up_ends_the_wait_for_approval() {
     assert_eq!(new.ended().await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_session_the_other_device_ended_ends_the_wait_for_approval() {
     let home = Home::with(Sequenced).await;
     let (mut new, _existing) = waiting_for_approval(&home).await;
@@ -640,17 +640,17 @@ async fn the_other_device_giving_up_ends_the_wait_for_the_check_code(kind: Rende
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_gave_up_ends_the_wait_for_the_check_code_of_a_2024_session() {
     the_other_device_giving_up_ends_the_wait_for_the_check_code(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_gave_up_ends_the_wait_for_the_check_code_of_an_msc4388_session() {
     the_other_device_giving_up_ends_the_wait_for_the_check_code(Sequenced).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_session_the_other_device_ended_ends_the_wait_for_the_check_code() {
     let home = Home::with(Sequenced).await;
     let (mut new, _stranger, _) = new_device_asking_a_stranger(&home).await;
@@ -673,17 +673,17 @@ async fn a_check_code_nobody_entered_in_time_ends_the_attempt(kind: RendezvousKi
     assert_eq!(existing.ended().await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_check_code_nobody_entered_before_a_2024_session_ran_out_ends_the_attempt() {
     a_check_code_nobody_entered_in_time_ends_the_attempt(Etag).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_check_code_nobody_entered_before_an_msc4388_session_ran_out_ends_the_attempt() {
     a_check_code_nobody_entered_in_time_ends_the_attempt(Sequenced).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_came_before_the_check_code_is_dealt_with_once_it_is_entered() {
     let home = Home::with(Sequenced).await;
     let (mut new, mut stranger, check_code) = new_device_asking_a_stranger(&home).await;
@@ -702,7 +702,7 @@ async fn what_came_before_the_check_code_is_dealt_with_once_it_is_entered() {
     assert!(home.grants.device_id().is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_came_before_the_check_code_is_not_believed_without_it() {
     let home = Home::with(Etag).await;
     let (mut new, mut stranger, check_code) = new_device_asking_a_stranger(&home).await;
@@ -720,7 +720,7 @@ async fn what_came_before_the_check_code_is_not_believed_without_it() {
     assert_eq!(new.ended().await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_gave_up_after_it_said_something_ends_the_wait_for_the_check_code() {
     let home = Home::with(Etag).await;
     let (mut new, mut stranger, _) = new_device_asking_a_stranger(&home).await;
@@ -736,7 +736,7 @@ async fn a_device_that_gave_up_after_it_said_something_ends_the_wait_for_the_che
     assert_eq!(new.failed().await, QrLoginFailure::OtherDeviceCancelled);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_code_that_ran_out_before_the_other_device_took_it_ends_the_attempt() {
     let grants = FakeDeviceGrant::of(ALICE).with_codes_lasting(1);
     let home = Home::serving(FakeRendezvous::default(), grants, false).await;
@@ -756,7 +756,7 @@ async fn a_device_code_that_ran_out_before_the_other_device_took_it_ends_the_att
     assert_eq!(home.grants.asked_for_tokens(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_login_whose_secrets_never_came_is_kept() {
     let home = Home::with(Etag).await;
     let (mut new, mut stranger) = new_device_with_a_stranger(&home, Etag).await;
@@ -777,7 +777,7 @@ async fn a_login_whose_secrets_never_came_is_kept() {
     assert!(!home.grants.revoked());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_without_the_secrets_lets_nobody_in() {
     let home = Home::with(Etag).await;
     let mut existing = home.existing_device_holding(None, GrantStart::Showing);
@@ -786,7 +786,7 @@ async fn a_device_without_the_secrets_lets_nobody_in() {
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_homeserver_without_sessions_shows_no_code() {
     let sessions = FakeRendezvous::default().without_sequenced();
     let home = Home::serving(sessions, FakeDeviceGrant::of(ALICE), false).await;
@@ -797,7 +797,7 @@ async fn a_homeserver_without_sessions_shows_no_code() {
     assert_eq!(existing.failed().await, QrLoginFailure::Unsupported);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_authorization_server_without_device_codes_lets_nobody_in() {
     let grants = FakeDeviceGrant::of(ALICE).without_device_codes();
     let home = Home::serving(FakeRendezvous::default(), grants, true).await;
@@ -808,7 +808,7 @@ async fn an_authorization_server_without_device_codes_lets_nobody_in() {
     assert_eq!(home.sessions.open(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_of_a_device_in_the_same_role_is_the_wrong_kind() {
     let home = Home::with(Etag).await;
     let of_a_new_device = home.new_device_showing().showed_code().await;
@@ -820,13 +820,13 @@ async fn a_code_of_a_device_in_the_same_role_is_the_wrong_kind() {
     assert_eq!(existing.failed().await, QrLoginFailure::WrongKindOfCode);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_code_for_something_else_is_told_as_no_login_code() {
     let mut new = new_device(LoginStart::Scanned(b"https://example.org/".to_vec()));
     assert_eq!(new.failed().await, QrLoginFailure::NotALoginCode);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_attempt_whose_app_went_away_ends_as_cancelled() {
     let home = Home::with(Etag).await;
     let mut new = home.new_device_showing();

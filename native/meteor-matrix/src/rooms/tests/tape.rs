@@ -39,7 +39,7 @@ fn server_notification_counts() -> Result<BTreeMap<String, u64>, Box<dyn std::er
     Ok(counts)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_recorded_rooms_all_get_a_row_with_their_names() -> TestResult {
     let fixture = replayed().await?;
     let names: Vec<String> = fixture
@@ -69,7 +69,7 @@ async fn the_recorded_rooms_all_get_a_row_with_their_names() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_recorded_rooms_keep_their_kind() -> TestResult {
     let fixture = replayed().await?;
     assert_eq!(fixture.row(ENCRYPTED_CHAT)?["isEncrypted"], json!(true));
@@ -82,7 +82,7 @@ async fn the_recorded_rooms_keep_their_kind() -> TestResult {
 
 /// The first response carries no receipt of the user, so what it brings counts
 /// as unread, as main has it, whatever the server counts.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_first_sync_without_receipts_counts_what_it_brings() -> TestResult {
     let fixture = replayed().await?;
     let counts = server_notification_counts()?;
@@ -94,7 +94,7 @@ async fn a_first_sync_without_receipts_counts_what_it_brings() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_recorded_previews_are_the_last_messages() -> TestResult {
     let fixture = replayed().await?;
     assert_eq!(
@@ -107,7 +107,7 @@ async fn the_recorded_previews_are_the_last_messages() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_replay_leaves_the_position_of_the_tape_behind() -> TestResult {
     let fixture = replayed().await?;
     let pos = fixture
@@ -119,7 +119,7 @@ async fn a_replay_leaves_the_position_of_the_tape_behind() -> TestResult {
 }
 
 /// A crash between the commit and telling the server replays the response.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn replaying_the_same_tape_twice_changes_nothing() -> TestResult {
     let fixture = replayed().await?;
     let before = everything_shown_and_stored(&fixture).await?;
@@ -182,7 +182,7 @@ async fn everything_shown_and_stored(
 
 /// Continuwuity ignores `$ME`, so the own member event only came because the
 /// request names the user.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_member_event_of_the_explicit_selector_gives_the_own_name() -> TestResult {
     let fixture = replayed().await?;
     let brief = &fixture.row(MEDIA_ROOM)?["lastMessage"];
@@ -194,7 +194,7 @@ async fn the_own_member_event_of_the_explicit_selector_gives_the_own_name() -> T
 /// What the same server answers to a `$ME` selector: everything but the own
 /// member event. Nothing may read that as the user having left, and mentions
 /// have the user's ID to go by.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_the_own_member_event_a_room_stays_joined_and_counts_nothing() -> TestResult {
     let fixture = Fixture::for_user("no-own-member", owned_user_id!("@tpl1:localhost")).await?;
     for step in Tape::parse(&strip_own_member()?)?.replay()? {
@@ -240,7 +240,7 @@ fn strip_own_member() -> Result<String, Box<dyn std::error::Error>> {
 
 /// `apply_batch` has to fit in the transaction of whoever brings the `pos`:
 /// a transaction that fails after both leaves neither, also on disk.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_transaction_takes_the_rooms_back_with_the_position() -> TestResult {
     const OTHER: &str = "!other:localhost";
     let fixture = Fixture::new("rollback").await?;

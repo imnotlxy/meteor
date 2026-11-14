@@ -28,7 +28,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     sync::Arc,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -181,9 +181,11 @@ impl NotImported {
             .env(APP_DIR, self.root.as_os_str())
             .env(ACCOUNT, &self.id)
             .env(WORK, work)
-            .env(ROOM_OF_BUTTONS, self.plain_room())
-            .stdout(Stdio::piped());
-        must(command.spawn())
+            .env(ROOM_OF_BUTTONS, self.plain_room());
+        must(crate::testing::spawn(
+            command,
+            crate::testing::Streams::piped_out(),
+        ))
     }
 
     async fn run_process(&self, work: &str) -> Value {
@@ -225,7 +227,7 @@ async fn result_of(child: Child) -> Value {
 }
 
 /// What a test starts as the other process.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "only runs as the other process of a test"]
 async fn push_process() {
     let (Some(app_dir), Ok(account), Ok(work)) =
@@ -298,7 +300,7 @@ fn assert_shows_as_encrypted(data: &Value) {
     assert_eq!(data["senderName"], "Bob", "{data}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_push_before_the_import_upgrades_the_crypto_store_and_no_more() {
     let account = NotImported::new("push-before-import").await;
     account.push_encrypted_message();
@@ -317,7 +319,7 @@ async fn a_push_before_the_import_upgrades_the_crypto_store_and_no_more() {
 
 /// The upgrade drops the position of the rooms connection, which only the
 /// import can make use of.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_import_after_a_push_finds_all_the_upgrade_took_from_it() {
     let account = NotImported::new("push-then-import").await;
     account.push_encrypted_message();
@@ -334,7 +336,7 @@ async fn the_import_after_a_push_finds_all_the_upgrade_took_from_it() {
     must(store.close().await);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_push_before_the_import_can_refresh_the_session() {
     let account = NotImported::new("push-refresh").await;
     let access_token = account.access_token();
@@ -372,7 +374,7 @@ async fn a_push_before_the_import_can_refresh_the_session() {
     assert!(session.contains("the next one"), "{session}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_push_waits_for_the_app_to_let_go_of_the_store() {
     let account = NotImported::new("push-waits-for-import").await;
     account.push_encrypted_message();
@@ -394,7 +396,7 @@ async fn a_push_waits_for_the_app_to_let_go_of_the_store() {
     assert_shows_as_encrypted(&data);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_platform_ends_the_wait_for_the_app_to_let_go_of_the_store() {
     let account = NotImported::new("push-cancelled-by-import").await;
     let importing = must(take_migration_turn(&account.account).await);
@@ -418,7 +420,7 @@ async fn the_platform_ends_the_wait_for_the_app_to_let_go_of_the_store() {
     drop(importing);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_app_waits_for_a_push_that_is_upgrading_the_store() {
     let account = NotImported::new("import-waits-for-push").await;
     let upgrading = must(take_migration_turn(&account.account).await);
@@ -468,7 +470,7 @@ async fn start_on_a_phone(account: NotImported) -> App {
     App::under(SyncPolicy::ForegroundOnly, server, root, runtime, ender).await
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_phone_imports_the_account_behind_when_it_starts() {
     let account = NotImported::new("import-behind").await;
     let behind = account_behind(&account);
@@ -484,7 +486,7 @@ async fn a_phone_imports_the_account_behind_when_it_starts() {
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_phone_leaves_the_account_behind_to_a_push_that_is_upgrading_its_store() {
     let account = NotImported::new("import-behind-waits").await;
     let behind = account_behind(&account);
@@ -504,7 +506,7 @@ async fn a_phone_leaves_the_account_behind_to_a_push_that_is_upgrading_its_store
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn buttons_before_the_import_wait_for_the_app_that_does_it() {
     let account = NotImported::new("action-before-import").await;
     let before = account.crypto_store_files();
@@ -533,7 +535,7 @@ async fn buttons_before_the_import_wait_for_the_app_that_does_it() {
 }
 
 /// A half-done import has its database in place, and is pending all the same.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn buttons_keep_away_from_an_import_that_has_its_clean_up_left() {
     let account = NotImported::new("action-during-clean-up").await;
     must(fs::create_dir_all(account.account.native()));
@@ -547,7 +549,7 @@ async fn buttons_keep_away_from_an_import_that_has_its_clean_up_left() {
     assert!(must(fs::read(&database)).is_empty());
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_app_upgrades_the_store_while_a_push_is_under_way() {
     let account = NotImported::new("push-during-import").await;
     account.push_encrypted_message();
@@ -561,7 +563,7 @@ async fn the_app_upgrades_the_store_while_a_push_is_under_way() {
     assert_shows_as_encrypted(&result_of(push).await);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn after_the_import_a_push_opens_the_store_again() {
     let account = NotImported::new("push-after-import").await;
     account.app_upgrades_and_imports().await;
@@ -577,7 +579,7 @@ async fn after_the_import_a_push_opens_the_store_again() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_share_before_the_import_lists_and_sends_and_leaves_the_import_to_the_app() {
     let account = NotImported::new("share-before-import").await;
     let room = account.plain_room();
@@ -586,7 +588,8 @@ async fn a_share_before_the_import_lists_and_sends_and_leaves_the_import_to_the_
 
     let stored = must(share::rooms(&account.root, &account.id).await);
     assert_eq!(stored.state, ShareRoomsState::NotFetched);
-    let fetched = must(share::refresh_rooms(&account.root, &account.id).await);
+    let shares = share::Shares::default();
+    let fetched = must(shares.refresh_rooms(&account.root, &account.id).await);
     let ids: Vec<_> = fetched.rooms.iter().map(|room| room.id.as_str()).collect();
     assert_eq!(ids, [room.as_str()]);
     let request = ShareRequest {
@@ -596,8 +599,8 @@ async fn a_share_before_the_import_lists_and_sends_and_leaves_the_import_to_the_
         text: Some("hello".to_owned()),
         files: Vec::new(),
     };
-    let sent = share::send(&account.root, request, Arc::new(|_| {})).await;
-    share::close().await;
+    let sent = shares.send(&account.root, request, Arc::new(|_| {})).await;
+    shares.close().await;
 
     must(sent);
     let bodies: Vec<_> = {
@@ -610,7 +613,7 @@ async fn a_share_before_the_import_lists_and_sends_and_leaves_the_import_to_the_
     account.app_upgrades_and_imports().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_share_waits_for_the_app_to_let_go_of_the_store() {
     let account = NotImported::new("share-waits-for-import").await;
     let room = account.plain_room();
@@ -627,9 +630,13 @@ async fn a_share_waits_for_the_app_to_let_go_of_the_store() {
         files: Vec::new(),
     };
     let root = account.root.to_path_buf();
-    let sharing = tokio::spawn(async move {
-        share::refresh_rooms(&root, &request.account_id).await?;
-        share::send(&root, request, Arc::new(|_| {})).await
+    let shares = Arc::new(share::Shares::default());
+    let sharing = tokio::spawn({
+        let shares = shares.clone();
+        async move {
+            shares.refresh_rooms(&root, &request.account_id).await?;
+            shares.send(&root, request, Arc::new(|_| {})).await
+        }
     });
 
     waiting.until_arrived().await;
@@ -638,6 +645,6 @@ async fn a_share_waits_for_the_app_to_let_go_of_the_store() {
     drop(importing);
 
     must(must(sharing.await));
-    share::close().await;
+    shares.close().await;
     assert_eq!(account.server.state().room_events.len(), 1);
 }

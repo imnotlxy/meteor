@@ -6,7 +6,7 @@ use super::{
     Media,
     disk_cache::{DiskCache, digest_name},
     fetch::{Attempts, Copy, decrypt_bytes, fetch_bytes_reserving, uri_of},
-    memory_budget::{IMAGE_MEMORY, MemoryBudget, SHRINKING_MEMORY},
+    memory_budget::{MemoryBudget, image_memory, shrinking_memory},
     outgoing_image::{
         DecodeBudget, MAX_DECODED_PIXELS, declares_at_most, decoded_size, decodes_within,
     },
@@ -97,8 +97,8 @@ impl Default for ImageLimits {
                 pixels: THUMBNAIL_MAX_PIXELS,
                 bytes: THUMBNAIL_MAX_PIXELS * 4,
             },
-            memory: &IMAGE_MEMORY,
-            shrinking: &SHRINKING_MEMORY,
+            memory: image_memory(),
+            shrinking: shrinking_memory(),
         }
     }
 }

@@ -99,7 +99,7 @@ fn encrypt_file(input: &Path, output: &Path, id: &str) -> MediaSource {
     MediaSource::Encrypted(Box::new(file))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_said_to_be_too_large_is_not_downloaded() {
     let rig = rig_within("image-declared-too-large", limits(64, budget(MEBIBYTE))).await;
     rig.server.serve("photo", Content::bytes(png(64, 48)));
@@ -137,7 +137,7 @@ async fn assert_cut_off_within_limit(rig: &Rig, source: MediaSource) {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_of_unknown_length_is_cut_off_at_its_limit() {
     let rig = rig_within("image-unsized", limits(5 * MEBIBYTE, budget(64 * MEBIBYTE))).await;
     rig.server.send_no_length();
@@ -149,7 +149,7 @@ async fn an_original_of_unknown_length_is_cut_off_at_its_limit() {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_original_is_cut_off_before_it_is_decrypted() {
     let rig = rig_within(
         "image-encrypted-unsized",
@@ -166,7 +166,7 @@ async fn an_encrypted_original_is_cut_off_before_it_is_decrypted() {
     assert_cut_off_within_limit(&rig, source).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_image_holds_twice_its_size_until_it_is_decrypted() {
     let memory = budget(64 * MEBIBYTE);
     let rig = rig_within("image-encrypted-budget", limits(MEBIBYTE, memory)).await;
@@ -191,7 +191,7 @@ async fn an_encrypted_image_holds_twice_its_size_until_it_is_decrypted() {
     assert_eq!(memory.available(), 64 * MEBIBYTE);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thumbnail_too_large_gives_way_to_the_original() {
     let photo = png(64, 48);
     let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
@@ -209,7 +209,7 @@ async fn a_thumbnail_too_large_gives_way_to_the_original() {
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_image_of_too_many_pixels_is_refused_and_not_kept() {
     let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
     limits.original.pixels = 64 * 48 - 1;
@@ -259,7 +259,7 @@ fn no_thumbnail(rig: &Rig) {
 
 /// Someone's avatar may be a photo as their phone took it, on a server that
 /// makes no thumbnails.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_camera_photo_shows_as_an_avatar_where_the_server_has_no_thumbnail() {
     let rig = Rig::start("image-avatar-no-thumbnail").await;
     rig.server.serve("face", Content::bytes(camera_photo()));
@@ -286,7 +286,7 @@ async fn a_camera_photo_shows_as_an_avatar_where_the_server_has_no_thumbnail() {
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_whole_photo_sent_as_the_thumbnail_of_an_avatar_is_kept_small() {
     let rig = Rig::start("image-avatar-whole-thumbnail").await;
     let photo = camera_photo();
@@ -323,7 +323,7 @@ async fn a_whole_photo_sent_as_the_thumbnail_of_an_avatar_is_kept_small() {
     assert_eq!(rig.server.count("/thumbnail/"), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_shows_up_to_what_an_original_may_be_and_no_further() {
     let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
     limits.thumbnail.bytes = 16;
@@ -344,7 +344,7 @@ async fn an_avatar_shows_up_to_what_an_original_may_be_and_no_further() {
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_larger_in_bytes_than_an_original_may_be_is_refused() {
     let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));
     limits.original.bytes = png(64, 48).len() as u64 - 1;
@@ -362,7 +362,7 @@ async fn an_avatar_larger_in_bytes_than_an_original_may_be_is_refused() {
 
 /// A picture is only ever decoded whole, so there is no drawing one whose
 /// pixels are more than all the memory that pixels may take.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_refused() {
     let mut limits = limits_of(64 * MEBIBYTE);
     // The pixels of the picture make 175.8 KiB.
@@ -388,7 +388,7 @@ async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_refused() {
     assert_eq!(shown.ok().flatten().as_deref().map(size_of), Some((96, 64)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_says_it_has_no_thumbnails_is_asked_for_whole_images_from_then_on() {
     let rig = Rig::start("image-no-thumbnails-at-all").await;
     rig.server.serve("face", Content::bytes(png(300, 200)));
@@ -413,7 +413,7 @@ async fn a_server_that_says_it_has_no_thumbnails_is_asked_for_whole_images_from_
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_being_drawn_smaller_holds_its_bytes_and_its_pixels() {
     let memory = budget(64 * MEBIBYTE);
     let limits = limits(MEBIBYTE, memory);
@@ -458,7 +458,7 @@ async fn an_avatar_being_drawn_smaller_holds_its_bytes_and_its_pixels() {
     assert_eq!(shrinking.available(), 64 * MEBIBYTE);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_attached_thumbnail_being_checked_holds_its_bytes_and_its_pixels() {
     let memory = budget(64 * MEBIBYTE);
     let rig = rig_within("image-attached-budget", limits(MEBIBYTE, memory)).await;
@@ -495,7 +495,7 @@ async fn an_attached_thumbnail_being_checked_holds_its_bytes_and_its_pixels() {
 
 /// A thumbnail its sender attached is decoded before it stands in for the
 /// original, which takes no more than a thumbnail may.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_attached_thumbnail_too_large_to_check_gives_way_to_the_original() {
     let photo = png(64, 48);
     let mut limits = limits(MEBIBYTE, budget(64 * MEBIBYTE));

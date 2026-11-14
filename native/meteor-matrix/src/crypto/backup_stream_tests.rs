@@ -67,7 +67,7 @@ fn nobody_taking_the_batches_ends_the_reading() {
     assert!(read.is_err());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn chunks_read_as_one_answer_however_they_are_cut() {
     let answer = answer_with(3);
     let (sender, chunks) = mpsc::channel(answer.len());

@@ -338,7 +338,7 @@ fn shortcodes(pack: &ImagePackData) -> Vec<&str> {
     shortcodes
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_private_receipt_reaches_only_own_devices() {
     const TEST: &str = "live_private_receipt";
@@ -393,7 +393,7 @@ fn replies_shown(app: &Live, target: &TimelineTarget, root: &EventId) -> Option<
 
 /// Far enough back for the root to come from `/messages`, with the summary of
 /// the server, and not from sync.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_thread_paged_in_counts_what_comes_and_goes_after_it() {
     const TEST: &str = "live_thread_count";
@@ -430,7 +430,7 @@ async fn a_thread_paged_in_counts_what_comes_and_goes_after_it() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn another_devices_account_data_shows_without_a_restart() {
     const TEST: &str = "live_account_data";
@@ -468,7 +468,7 @@ async fn another_devices_account_data_shows_without_a_restart() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn ignoring_reaches_the_server_and_comes_back_through_sync() {
     let app = app("live_ignore").await;
@@ -497,7 +497,7 @@ async fn ignoring_reaches_the_server_and_comes_back_through_sync() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_room_pack_and_its_edits_reach_the_picker() {
     const TEST: &str = "live_room_pack";
@@ -533,7 +533,7 @@ async fn a_room_pack_and_its_edits_reach_the_picker() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_pack_enabled_everywhere_is_offered_in_other_rooms() {
     const TEST: &str = "live_global_pack";
@@ -570,7 +570,7 @@ async fn a_pack_enabled_everywhere_is_offered_in_other_rooms() {
 
 /// A redaction names only the event it removes, so that it is a pack's shows
 /// from the pack events fetched.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_redacted_pack_leaves_the_picker() {
     const TEST: &str = "live_redacted_pack";
@@ -609,7 +609,7 @@ async fn a_redacted_pack_leaves_the_picker() {
 
 /// The acceptance of the own presence: another user sees what the app says,
 /// and the batch worker brings theirs.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn others_see_the_own_presence_and_the_app_sees_theirs() {
     const TEST: &str = "live_presence";
@@ -645,7 +645,7 @@ async fn others_see_the_own_presence_and_the_app_sees_theirs() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn devices_are_listed_renamed_and_signed_out_with_the_password() {
     const TEST: &str = "live_devices";
@@ -687,7 +687,7 @@ async fn devices_are_listed_renamed_and_signed_out_with_the_password() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_mode_set_here_or_on_another_device_shows_in_the_room_list() {
     const TEST: &str = "live_mode";
@@ -726,7 +726,7 @@ async fn a_mode_set_here_or_on_another_device_shows_in_the_room_list() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn the_profile_changes_on_the_server() {
     let app = app("live_profile").await;
@@ -755,7 +755,7 @@ async fn the_profile_changes_on_the_server() {
     app.stops().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn a_pusher_is_registered_and_deleted() {
     let app = app("live_pusher").await;

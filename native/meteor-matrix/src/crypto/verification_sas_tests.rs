@@ -292,7 +292,7 @@ pub(super) async fn both_confirmed() -> (TestServer, Account, Peer, String) {
     (server, first, second, flow_id)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn emoji_both_sides_confirmed_verify_the_other_device() {
     let (server, first, _second, flow_id) = both_confirmed().await;
 
@@ -304,7 +304,7 @@ async fn emoji_both_sides_confirmed_verify_the_other_device() {
     assert!(server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_before_the_emoji_were_shown_is_no_success() {
     let (server, first, second, flow_id) = first_asks_second().await;
     // The flow has not seen the SAS yet when the done comes, so only the
@@ -332,7 +332,7 @@ async fn a_done_before_the_emoji_were_shown_is_no_success() {
     assert!(!server.state().is_cross_signed(ALICE, "SECOND"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_while_the_emoji_are_compared_is_no_success() {
     let (server, first, second, flow_id) = first_compares_with_second().await;
 
@@ -358,7 +358,7 @@ async fn a_done_while_the_emoji_are_compared_is_no_success() {
 /// she confirmed, so neither trust Bob would write for her fits any more. The
 /// machine turns the SAS done as it takes her done in, before it finds that,
 /// and leaves it done after writing nothing.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn trust_that_cannot_be_written_ends_the_flow_cancelled() {
     let server = TestServer::start().await;
     let alice = Peer::new(&server, ALICE, "ALICE").await;
@@ -431,7 +431,7 @@ async fn trust_that_cannot_be_written_ends_the_flow_cancelled() {
 /// The user cancels and says the emoji differ while the machine writes the
 /// trust the done of the second device brings. Both find the flow done
 /// instead of cancelling a flow whose trust is written anyway.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_while_the_done_is_taken_in_leaves_the_flow_done() {
     let (server, first, _second, flow_id) = both_confirmed().await;
     let saving = pause::arm("crypto.save.changes");
@@ -489,7 +489,7 @@ async fn cancelling_while_the_done_is_taken_in_leaves_the_flow_done() {
 
 /// The machine lets go of a finished SAS with the next sync it takes in,
 /// which can come before the flow looked at the SAS again.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_flow_that_looks_after_the_machine_forgot_its_sas_still_ends_done() {
     let (server, first, _second, flow_id) = both_confirmed().await;
     let looking = pause::arm("crypto.verification.flow_looks");
@@ -601,7 +601,7 @@ async fn alice_verified_bob_on(
 /// Bob's device has no key to sign Alice's identity with: his identity came
 /// from his first device. Alice signs out the device she verified with after
 /// the emoji, so only her identity is left to trust, which Bob cannot.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_that_cannot_be_signed_is_no_success() {
     let server = TestServer::start().await;
     let _first_of_bob = Account::new(&server, BOB, "BOB").await;
@@ -624,7 +624,7 @@ async fn an_identity_that_cannot_be_signed_is_no_success() {
 
 /// As above, but Bob's device can sign: the signature goes up, and Alice's
 /// identity is trusted once her keys come back with it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_identity_left_to_trust_is_signed_before_the_flow_ends_done() {
     let server = TestServer::start().await;
     let bob = Account::new(&server, BOB, "BOB").await;
@@ -657,7 +657,7 @@ async fn verifies_own_identity(account: &Account) {
 /// Both devices trusted their identity before, so the SAS verifies it along
 /// with the second device. Writing the trust in the device fails, which
 /// leaves the device this flow is about untrusted.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_trust_write_that_fails_is_no_success() {
     let (server, first, second) = first_and_second().await;
     verifies_own_identity(&first).await;
@@ -696,7 +696,7 @@ async fn a_trust_write_that_fails_is_no_success() {
 /// A new device verifies with the one Alice set up her identity on, which
 /// she signs out after the emoji. Only her identity is left to trust, and
 /// writing that trust fails.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_own_identity_whose_trust_write_fails_is_no_success() {
     let server = TestServer::start().await;
     let old = Peer::new(&server, ALICE, "OLD").await;
@@ -719,7 +719,7 @@ async fn an_own_identity_whose_trust_write_fails_is_no_success() {
 }
 
 /// As above with the write going through.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_own_identity_left_to_trust_ends_the_flow_done() {
     let server = TestServer::start().await;
     let old = Peer::new(&server, ALICE, "OLD").await;
@@ -737,7 +737,7 @@ async fn an_own_identity_left_to_trust_ends_the_flow_done() {
 
 /// The second device sends its MAC and its done at once, and the done gets
 /// to the first one a sync ahead of the MAC.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_ahead_of_its_mac_waits_for_it() {
     let (server, first, second, flow_id) = first_compares_with_second().await;
     let confirmed = first.security.confirm_sas(ALICE, &flow_id).await;
@@ -764,7 +764,7 @@ async fn a_done_ahead_of_its_mac_waits_for_it() {
 }
 
 /// The same within one sync.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_ahead_of_its_mac_in_the_same_sync_waits_for_it() {
     let (server, first, second, flow_id) = first_compares_with_second().await;
     let confirmed = first.security.confirm_sas(ALICE, &flow_id).await;
@@ -856,7 +856,7 @@ impl InRoom<'_> {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_ahead_of_its_mac_in_a_room_waits_for_it() {
     let server = TestServer::start().await;
     let alice = Peer::new(&server, ALICE, "ALICE").await;
@@ -959,7 +959,7 @@ async fn a_new_device_asks_first(server: &TestServer) -> (Peer, String) {
     (third, flow_id)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_of_a_device_that_signed_in_since_the_last_fetch_goes_through() {
     let (server, first, _second) = first_and_second().await;
     let (third, flow_id) = a_new_device_asks_first(&server).await;
@@ -987,7 +987,7 @@ async fn a_request_of_a_device_that_signed_in_since_the_last_fetch_goes_through(
     assert_eq!(flow.state, VerificationFlowStateData::Done);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_of_a_known_device_is_taken_in_without_asking_the_server() {
     let (server, first, second) = first_and_second().await;
     let flow_id = second
@@ -1002,7 +1002,7 @@ async fn a_request_of_a_known_device_is_taken_in_without_asking_the_server() {
 }
 
 /// The server answered, and knows no such device either: it signed out.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_of_a_device_the_server_knows_nothing_of_is_passed_over() {
     let (server, first, _second) = first_and_second().await;
     let content = json!({
@@ -1027,7 +1027,7 @@ async fn a_request_of_a_device_the_server_knows_nothing_of_is_passed_over() {
 
 /// The round is not held up by a server that fails to tell of the device:
 /// the request is passed over, as the machine would without asking.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_whose_device_the_server_fails_to_tell_of_lets_the_round_through() {
     let (server, first, _second) = first_and_second().await;
     let (_third, _flow_id) = a_new_device_asks_first(&server).await;

@@ -137,7 +137,7 @@ async fn image(
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_image_comes_from_the_server_once_and_then_from_the_cache() {
     let rig = Rig::start("image-cache").await;
     rig.server.serve("cat", Content::bytes(png()));
@@ -151,7 +151,7 @@ async fn an_image_comes_from_the_server_once_and_then_from_the_cache() {
     assert!(rig.server.lines()[1].contains("width=320&height=240&method=scale"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_image_asked_for_twice_at_once_is_fetched_once() {
     let rig = Rig::start("image-at-once").await;
     let held = Arc::new(HeldBody::default());
@@ -174,7 +174,7 @@ async fn an_image_asked_for_twice_at_once_is_fetched_once() {
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn one_of_two_giving_up_leaves_the_fetch_to_the_other() {
     let rig = Rig::start("image-one-leaves").await;
     let held = Arc::new(HeldBody::default());
@@ -197,7 +197,7 @@ async fn one_of_two_giving_up_leaves_the_fetch_to_the_other() {
     assert_eq!(rig.server.count("/download/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_last_to_give_up_ends_the_fetch_and_the_next_starts_over() {
     let rig = Rig::start("image-all-leave").await;
     let held = Arc::new(HeldBody::default());
@@ -218,7 +218,7 @@ async fn the_last_to_give_up_ends_the_fetch_and_the_next_starts_over() {
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refetch_does_not_take_what_a_plain_request_is_fetching() {
     let rig = Rig::start("image-refetch-apart").await;
     let held = Arc::new(HeldBody::default());
@@ -245,7 +245,7 @@ async fn a_refetch_does_not_take_what_a_plain_request_is_fetching() {
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn refetching_drops_what_the_cache_holds() {
     let rig = Rig::start("image-refetch").await;
     rig.server
@@ -262,7 +262,7 @@ async fn refetching_drops_what_the_cache_holds() {
     assert_eq!(rig.server.count("/download/"), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_thumbnail_is_decrypted_and_a_tampered_one_gives_way_to_the_original() {
     let rig = Rig::start("image-encrypted").await;
     let mut reader = &png()[..];
@@ -300,7 +300,7 @@ async fn an_encrypted_thumbnail_is_decrypted_and_a_tampered_one_gives_way_to_the
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thumbnail_that_does_not_decode_gives_way_to_the_generated_one() {
     let rig = Rig::start("image-broken").await;
     rig.server.serve("thumb", Content::bytes(b"junk".to_vec()));
@@ -318,7 +318,7 @@ async fn a_thumbnail_that_does_not_decode_gives_way_to_the_generated_one() {
     assert_eq!(rig.server.count("/thumbnail/"), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn autoplay_of_encrypted_media_without_a_thumbnail_fetches_nothing() {
     let rig = Rig::start("image-autoplay").await;
     let shown = image(
@@ -332,7 +332,7 @@ async fn autoplay_of_encrypted_media_without_a_thumbnail_fetches_nothing() {
     assert_eq!(rig.server.count("/media/"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_falls_back_to_the_original_and_reports_a_missing_one() {
     let rig = Rig::start("image-avatar").await;
     rig.server.serve("face", Content::bytes(png()));
@@ -355,7 +355,7 @@ async fn an_avatar_falls_back_to_the_original_and_reports_a_missing_one() {
     assert!(matches!(missing, Err(error) if error.code == ErrorCode::NotFound));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_kind_of_a_cached_image_is_read_from_its_bytes() {
     let rig = Rig::start("image-kind").await;
     rig.server.serve("sticker", Content::bytes(png()));

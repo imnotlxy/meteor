@@ -109,7 +109,7 @@ async fn membership(
         .ok_or("no such room")?)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_the_server_no_longer_has_joined_is_marked_left() -> TestResult {
     let fixture = fixture_with_rooms("gone").await?;
     let server = FakeServer {
@@ -123,7 +123,7 @@ async fn a_room_the_server_no_longer_has_joined_is_marked_left() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_still_joined_on_the_server_stays_joined() -> TestResult {
     let fixture = fixture_with_rooms("kept").await?;
     let server = FakeServer {
@@ -141,7 +141,7 @@ async fn a_room_still_joined_on_the_server_stays_joined() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_touched_while_the_server_was_asked_is_checked_again() -> TestResult {
     let fixture = fixture_with_rooms("touched").await?;
     let server = FakeServer {
@@ -160,7 +160,7 @@ async fn a_room_touched_while_the_server_was_asked_is_checked_again() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_banned_from_while_the_server_was_asked_stays_banned() -> TestResult {
     let fixture = fixture_with_rooms("banned").await?;
     let server = FakeServer {
@@ -179,7 +179,7 @@ async fn a_room_banned_from_while_the_server_was_asked_stays_banned() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_invited_to_while_the_server_was_asked_stays_invited() -> TestResult {
     let fixture = fixture_with_rooms("reinvited").await?;
     let server = FakeServer {
@@ -196,7 +196,7 @@ async fn a_room_invited_to_while_the_server_was_asked_stays_invited() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_joined_after_the_question_is_not_held_against_the_answer() -> TestResult {
     let fixture = fixture_with_rooms("joined-later").await?;
     let server = FakeServer {
@@ -219,7 +219,7 @@ async fn a_room_joined_after_the_question_is_not_held_against_the_answer() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_the_server_no_longer_has_is_marked_left() -> TestResult {
     let fixture = fixture_with_rooms("withdrawn").await?;
     let server = FakeServer {
@@ -236,7 +236,7 @@ async fn an_invite_the_server_no_longer_has_is_marked_left() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_accepted_elsewhere_is_left_to_sync() -> TestResult {
     let fixture = fixture_with_rooms("accepted").await?;
     let server = FakeServer {
@@ -254,7 +254,7 @@ async fn an_invite_accepted_elsewhere_is_left_to_sync() -> TestResult {
 
 /// Joined rooms are asked for last: an invite accepted in between is then in
 /// that answer, while the other way round it would be in neither.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_accepted_elsewhere_between_the_questions_stays_invited() -> TestResult {
     let fixture = fixture_with_rooms("between").await?;
     let server = FakeServer {
@@ -274,7 +274,7 @@ async fn an_invite_accepted_elsewhere_between_the_questions_stays_invited() -> T
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn invites_beyond_the_range_asked_for_are_asked_for_again() -> TestResult {
     let fixture = fixture_with_rooms("beyond-range").await?;
     let server = FakeServer {
@@ -305,7 +305,7 @@ fn the_invite_check_sends_an_empty_required_state() {
     assert_eq!(body["conn_id"], json!("meteor-invite-check"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn invites_a_server_cannot_list_stay_while_joined_rooms_are_checked() -> TestResult {
     let fixture = fixture_with_rooms("unsupported").await?;
     let server = FakeServer {
@@ -322,7 +322,7 @@ async fn invites_a_server_cannot_list_stay_while_joined_rooms_are_checked() -> T
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_invite_check_still_checks_joined_rooms_and_reports_the_failure() -> TestResult {
     let fixture = fixture_with_rooms("failed").await?;
     let server = FakeServer {
@@ -339,7 +339,7 @@ async fn a_failed_invite_check_still_checks_joined_rooms_and_reports_the_failure
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_invites_the_server_is_not_asked_for_them() -> TestResult {
     let fixture = Fixture::new("no-invites").await?;
     fixture.joined(ROOM, vec![text("$a", "hi")]).await?;
@@ -376,7 +376,7 @@ fn a_room_list_count_matching_the_joined_rooms_asks_the_server_nothing() {
     assert!(!watch.on_sync(Some(3), 3));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_list_that_shrank_below_the_joined_rooms_marks_the_missing_one_left() -> TestResult {
     let fixture = fixture_with_rooms("shrank").await?;
     let mut watch = RoomCountWatch::default();
@@ -395,7 +395,7 @@ async fn a_room_list_that_shrank_below_the_joined_rooms_marks_the_missing_one_le
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn checks_asked_for_while_one_runs_run_once_more_and_never_at_once() -> TestResult {
     let tasks = AccountTasks::new();
     let running = Arc::new(AtomicUsize::new(0));
@@ -430,7 +430,7 @@ async fn checks_asked_for_while_one_runs_run_once_more_and_never_at_once() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_inconclusive_check_runs_again() -> TestResult {
     let tasks = AccountTasks::new();
     let (started_sender, mut started) = mpsc::unbounded_channel();
@@ -454,7 +454,7 @@ async fn an_inconclusive_check_runs_again() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sliding_sync_leave_moves_the_room_to_left() -> TestResult {
     let fixture = Fixture::new("sync-leave").await?;
     let mut changes = fixture.model.subscribe();
@@ -481,7 +481,7 @@ async fn a_sliding_sync_leave_moves_the_room_to_left() -> TestResult {
 
 /// The old room's row says whether the user moved on, which an invite to the
 /// new room leaves open and leaving it does not.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_gone_elsewhere_reaches_the_room_it_was_to_replace() -> TestResult {
     let fixture = Fixture::new("left-successor").await?;
     let mut old_room = joined_room(Vec::new());

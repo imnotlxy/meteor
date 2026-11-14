@@ -1,6 +1,9 @@
 //! What the crate's tests share.
 
-pub(crate) use meteor_net::testing::{ScratchDir, scratch_dir};
+pub(crate) mod scope;
+pub(crate) mod scoped;
+
+pub(crate) use meteor_net::testing::{ScratchDir, Streams, scratch_dir, spawn};
 
 use crate::accounts::layout::AccountDir;
 use memchr::memmem;
@@ -8,7 +11,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
 };
 
 /// Which of a crash test's kills one test does: every `of`th, from the
@@ -108,17 +111,16 @@ impl OtherProcess {
         let Ok(this_test_binary) = std::env::current_exe() else {
             panic!("the test binary has no path");
         };
-        let child = Command::new(this_test_binary)
+        let mut command = Command::new(this_test_binary);
+        command
             .args([
                 "--exact",
                 "testing::hold_an_account",
                 "--ignored",
                 "--nocapture",
             ])
-            .env(ACCOUNT_TO_HOLD, account.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn();
+            .env(ACCOUNT_TO_HOLD, account.path());
+        let child = spawn(command, Streams::piped_in_and_out());
         let mut child = match child {
             Ok(child) => child,
             Err(error) => panic!("starting the other process failed: {error}"),

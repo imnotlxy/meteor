@@ -67,7 +67,7 @@ fn decoded(copy: &PackCopy) -> DynamicImage {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_small_picture_is_copied_decrypted_as_it_is() {
     let rig = Rig::start("pack-copy-small").await;
     let picture = encoded(
@@ -82,7 +82,7 @@ async fn a_small_picture_is_copied_decrypted_as_it_is() {
     assert_eq!(copy.dimensions, (64, 48));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_photo_is_drawn_at_sticker_size() {
     let rig = Rig::start("pack-copy-large").await;
     let photo = encoded(
@@ -97,7 +97,7 @@ async fn a_large_photo_is_drawn_at_sticker_size() {
     assert_eq!(decoded(&copy).dimensions(), (512, 256));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_picture_keeps_what_shows_through_it() {
     let rig = Rig::start("pack-copy-transparent").await;
     let cutout = encoded(
@@ -113,7 +113,7 @@ async fn a_large_picture_keeps_what_shows_through_it() {
     assert!(pixels.pixels().all(|pixel| pixel.0[3] == 0));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_animation_keeps_its_frames_and_its_size() {
     let rig = Rig::start("pack-copy-animation").await;
     let animation = two_frame_gif(640, 8);
@@ -175,7 +175,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_photo_is_copied_without_where_it_was_taken() {
     let rig = Rig::start("pack-copy-location").await;
     let photo = photo_with_location();
@@ -188,7 +188,7 @@ async fn a_photo_is_copied_without_where_it_was_taken() {
     assert_eq!(decoded(&copy).dimensions(), (64, 48));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_does_not_decode_is_refused() {
     let rig = Rig::start("pack-copy-unknown").await;
     let file = served_encrypted(&rig, "picture", b"no picture this app can read");
@@ -200,7 +200,7 @@ async fn what_does_not_decode_is_refused() {
 
 /// Its first frame decodes, but what follows cannot be told apart from
 /// metadata, nor from more frames.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_animation_that_cannot_be_read_to_its_end_is_refused_not_flattened() {
     let rig = Rig::start("pack-copy-unreadable-gif").await;
     let mut animation = two_frame_gif(640, 8);
@@ -215,7 +215,7 @@ async fn an_animation_that_cannot_be_read_to_its_end_is_refused_not_flattened() 
     assert_eq!(refusal_of(copied), Some(ErrorCode::MetadataNotRemovable));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_said_to_be_too_large_is_not_downloaded() {
     let rig = Rig::start("pack-copy-declared-too-large").await;
     let picture = encoded(
@@ -233,7 +233,7 @@ async fn an_original_said_to_be_too_large_is_not_downloaded() {
     held.until_hung_up().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_original_that_does_not_say_its_size_is_cut_off_once_it_is_too_large() {
     let rig = Rig::start("pack-copy-unsized-too-large").await;
     rig.server.send_no_length();
@@ -250,7 +250,7 @@ async fn an_original_that_does_not_say_its_size_is_cut_off_once_it_is_too_large(
     assert_eq!(whole.ok().map(|copy| copy.bytes), Some(picture));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_decrypted_original_stays_out_of_the_image_cache() {
     let rig = Rig::start("pack-copy-not-cached").await;
     let picture = encoded(
@@ -267,7 +267,7 @@ async fn the_decrypted_original_stays_out_of_the_image_cache() {
     assert_eq!(cached_images(&rig), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_copy_the_server_would_not_take_is_refused() {
     let rig = Rig::start("pack-copy-limit").await;
     let animation = two_frame_gif(640, 8);

@@ -33,7 +33,7 @@ use std::{
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     pin::pin,
-    process::{Command, Stdio},
+    process::Command,
     sync::Arc,
     time::Duration,
 };
@@ -276,7 +276,7 @@ async fn emoji_go_through_with(first: &Account, second: &Peer, flow_id: &str) {
     flushed(first).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_the_notification_process_took_in_reaches_the_app_and_emoji_go_through() {
     let (server, first, second) = first_and_second().await;
     let flow_id = second
@@ -293,7 +293,7 @@ async fn a_request_the_notification_process_took_in_reaches_the_app_and_emoji_go
 
 /// The cancel comes with a later push than the request, and the app starts
 /// after both.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn steps_of_several_pushes_reach_the_app_in_their_order() {
     let (server, first, second) = first_and_second().await;
     let flow_id = second
@@ -309,7 +309,7 @@ async fn steps_of_several_pushes_reach_the_app_in_their_order() {
     assert!(flow.cancellation.is_some_and(|by| !by.cancelled_by_us));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_the_app_took_over_is_not_given_to_it_again() {
     let (server, first, second) = first_and_second().await;
     let flow_id = second
@@ -337,7 +337,7 @@ async fn a_request_the_app_took_over_is_not_given_to_it_again() {
 }
 
 /// A push that finds nothing new leaves what waits as it is.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_waits_once_however_many_pushes_come() {
     let (server, first, second) = first_and_second().await;
     second
@@ -352,7 +352,7 @@ async fn a_request_waits_once_however_many_pushes_come() {
     assert_eq!(handed_over(&first).await, waiting);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_too_old_to_answer_is_dropped_instead_of_shown() {
     let clock = MovedClock::set(NEVER);
     let (server, first, second) = first_and_second().await;
@@ -376,7 +376,7 @@ async fn a_request_too_old_to_answer_is_dropped_instead_of_shown() {
 
 /// The Olm message the request came in is used up by the process that
 /// decrypted it, so what the app gets is what it said.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_that_came_encrypted_reaches_the_app_as_what_it_said() {
     let (server, first, second) = first_and_second().await;
     let flow_id = "encrypted-request";
@@ -408,7 +408,7 @@ async fn a_request_that_came_encrypted_reaches_the_app_as_what_it_said() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_of_a_device_the_app_never_heard_of_reaches_it() {
     let (server, first, _second) = first_and_second().await;
     let (third, flow_id) = a_new_device_asks(&server).await;
@@ -424,7 +424,7 @@ async fn a_request_of_a_device_the_app_never_heard_of_reaches_it() {
 
 /// The lease is free while the server is asked: the notification process
 /// gets it for a cancel, which the app then finds behind the request.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_waits_without_the_lease_while_its_device_is_asked_for() {
     let (server, first, _second) = first_and_second().await;
     let (third, flow_id) = a_new_device_asks(&server).await;
@@ -447,7 +447,7 @@ async fn a_request_waits_without_the_lease_while_its_device_is_asked_for() {
     assert_eq!(handed_over(&first).await, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_waits_on_when_the_server_fails_to_tell_of_its_device() {
     let (server, first, _second) = first_and_second().await;
     let (_third, flow_id) = a_new_device_asks(&server).await;
@@ -467,7 +467,7 @@ async fn a_request_waits_on_when_the_server_fails_to_tell_of_its_device() {
 
 /// A server answers for the users of other servers, and says which of those
 /// it could not reach.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_waits_on_when_the_server_of_its_sender_was_not_reached() {
     let (server, first, _second) = first_and_second().await;
     let (_third, flow_id) = a_new_device_asks(&server).await;
@@ -488,7 +488,7 @@ async fn a_request_waits_on_when_the_server_of_its_sender_was_not_reached() {
 
 /// The app is sent the cancel itself while the request still waits. Its
 /// machine knows no request to cancel, so the cancel has to wait behind it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancel_that_comes_while_its_request_waits_ends_it() {
     let (server, first, _second) = first_and_second().await;
     let (third, flow_id) = a_new_device_asks(&server).await;
@@ -508,7 +508,7 @@ async fn a_cancel_that_comes_while_its_request_waits_ends_it() {
 }
 
 /// The server answered, and knows no such device either: it signed out.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_of_a_device_the_server_knows_nothing_of_is_dropped() {
     let (server, first, _second) = first_and_second().await;
     let content = json!({
@@ -533,7 +533,7 @@ async fn a_request_of_a_device_the_server_knows_nothing_of_is_dropped() {
 }
 
 /// What the child process of the crash tests runs: one push.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "the workload of the crash tests, run by them in a child process"]
 async fn push_workload() {
     let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
@@ -560,10 +560,13 @@ async fn killed_at(point: &'static str, workload: &str, dir: &Path, url: &str) {
         ])
         .env(DIR, dir)
         .env(URL, url)
-        .env("METEOR_CRASH_AT", format!("{point}:1"))
-        .stdout(Stdio::null());
+        .env("METEOR_CRASH_AT", format!("{point}:1"));
+    let mut child = must(crate::testing::spawn(
+        child,
+        crate::testing::Streams::quiet(),
+    ));
     let status = must(must(
-        tokio::task::spawn_blocking(move || child.status()).await,
+        tokio::task::spawn_blocking(move || child.wait()).await,
     ));
     assert_eq!(status.signal(), Some(SIGKILL), "{point}: {status}");
 }
@@ -590,12 +593,12 @@ async fn a_push_killed_at(point: &'static str, token_moved: bool) {
     emoji_go_through(&server, &first, &second, &flow_id).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_push_killed_before_its_save_leaves_the_request_with_the_server() {
     a_push_killed_at("handover.commit.before", false).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_push_killed_after_its_save_leaves_the_request_with_the_app() {
     a_push_killed_at("handover.commit.after", true).await;
 }
@@ -639,7 +642,7 @@ async fn an_app_that_is_not_running(dir: &Path) -> (TestServer, Peer) {
 
 /// What the child process of the app's crash tests runs: the app starts and
 /// takes in what was kept for it.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "the workload of the crash tests, run by them in a child process"]
 async fn app_workload() {
     let Some(dir) = env::var_os(DIR).map(PathBuf::from) else {
@@ -654,7 +657,7 @@ async fn the_app_is_killed_before_it_lets_go(dir: &Path, url: &str) {
     killed_at("handover.replay.after", "app_workload", dir, url).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_request_the_app_died_with_is_shown_once_by_the_next_one() {
     let dir = scratch_dir("app");
     let (server, second) = an_app_that_is_not_running(&dir).await;
@@ -677,7 +680,7 @@ async fn a_request_the_app_died_with_is_shown_once_by_the_next_one() {
     emoji_go_through(&server, &app, &second, &flow_id).await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_cancelled_request_the_app_died_with_ends_once_for_the_next_one() {
     let dir = scratch_dir("app");
     let (server, second) = an_app_that_is_not_running(&dir).await;
@@ -705,7 +708,7 @@ async fn a_cancelled_request_the_app_died_with_ends_once_for_the_next_one() {
 /// accepted and then cancelled. No app that starts later knows that request,
 /// so it has nothing to show and nothing to answer, however often it is
 /// given the two steps.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_answer_to_a_request_of_an_app_that_is_gone_is_answered_by_no_later_one() {
     let dir = scratch_dir("app");
     let (server, second) = an_app_that_is_not_running(&dir).await;

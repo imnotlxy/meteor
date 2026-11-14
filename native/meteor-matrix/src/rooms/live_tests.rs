@@ -96,7 +96,7 @@ fn scope_of(batch: &SyncBatch, room_id: &RoomId) -> Option<StateScope> {
 /// `initial` then and sends only what the grown selectors add, so the room
 /// is read as changes and nothing stored goes for having been left out.
 /// Continuwuity sends the room whole again, and says so.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_a_room_opened_after_the_list_brought_it_gets_what_its_selectors_add() {
     let (net, user_id) = signed_in("rooms-live-selector-growth").await;

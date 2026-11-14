@@ -281,7 +281,7 @@ fn shipped(attempt: &Attempt) -> (u8, &'static str, Vec<String>) {
     (shipment.parcel.key.index, shipment.event_type, to)
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn orders_are_taken_while_a_message_is_under_way_and_ending_drops_it() {
     let mut courier = start_courier();
     courier.order(ship(0, &[bob(), carol()]));
@@ -305,7 +305,7 @@ async fn orders_are_taken_while_a_message_is_under_way_and_ending_drops_it() {
     assert!(second.1.is_closed());
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn a_message_that_failed_for_now_goes_again_when_wanted_and_not_before() {
     let mut courier = start_courier();
     courier.order(ship(0, &[bob()]));
@@ -327,7 +327,7 @@ async fn a_message_that_failed_for_now_goes_again_when_wanted_and_not_before() {
     assert_eq!(next.event_type, ELEMENT_ENCRYPTION_KEYS);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn a_message_that_failed_for_good_does_not_go_again() {
     let mut courier = start_courier();
     courier.order(ship(0, &[bob()]));

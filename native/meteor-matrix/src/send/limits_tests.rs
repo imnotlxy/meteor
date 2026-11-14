@@ -137,7 +137,7 @@ async fn all_answered(mut tasks: JoinSet<Result<(), NetError>>) {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn a_backlog_waits_out_a_limit_one_request_at_a_time() {
     const BACKLOG: usize = 24;
     let gates = Arc::new(RoomGates::default());
@@ -176,7 +176,7 @@ async fn a_backlog_waits_out_a_limit_one_request_at_a_time() {
     );
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn requests_go_together_again_once_the_backlog_is_through() {
     let gates = Arc::new(RoomGates::default());
     let server = Server::new();
@@ -208,7 +208,7 @@ async fn requests_go_together_again_once_the_backlog_is_through() {
     assert_eq!(stats.refused, refused);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn a_backlog_under_one_limit_holds_no_other_scope_to_one_at_a_time() {
     let gates = Arc::new(RoomGates::default());
     let events = Server::new();
@@ -238,7 +238,7 @@ async fn a_backlog_under_one_limit_holds_no_other_scope_to_one_at_a_time() {
 
 /// A request given up while it has the turn, or while it waits for it,
 /// leaves the rest going.
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn requests_given_up_while_held_back_hold_up_nothing() {
     let gates = Arc::new(RoomGates::default());
     let server = Server::new();
@@ -261,7 +261,7 @@ async fn requests_given_up_while_held_back_hold_up_nothing() {
 /// The turn, once had, is kept through a limit that closes again, so that
 /// the request which ran into it doesn't take the turn right back, however
 /// the end of the limit wakes the two.
-#[tokio::test(start_paused = true)]
+#[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
 async fn the_turn_stays_with_the_one_that_had_it_when_the_limit_closed_again() {
     for refused_waits_first in [true, false] {
         let order = turn_order(refused_waits_first).await;

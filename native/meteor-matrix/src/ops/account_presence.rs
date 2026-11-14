@@ -51,11 +51,20 @@ const OWN_PRESENCE_HEARTBEAT: Duration = Duration::from_secs(180);
 /// For the test that waits for beats. Any other would only have them taking
 /// the answers it set up for its own requests.
 #[cfg(test)]
-pub(crate) static TEST_HEARTBEAT: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+#[derive(Default)]
+pub(crate) struct TestHeartbeat(std::sync::OnceLock<Duration>);
+
+#[cfg(test)]
+impl TestHeartbeat {
+    pub(crate) fn set(period: Duration) {
+        let set = crate::testing::scope::part::<Self>().0.set(period);
+        assert!(set.is_ok(), "a test sets its heartbeat once");
+    }
+}
 
 fn heartbeat_period() -> Duration {
     #[cfg(test)]
-    if let Some(period) = TEST_HEARTBEAT.get() {
+    if let Some(period) = crate::testing::scope::part::<TestHeartbeat>().0.get() {
         return *period;
     }
     OWN_PRESENCE_HEARTBEAT

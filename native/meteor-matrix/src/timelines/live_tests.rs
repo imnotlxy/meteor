@@ -97,7 +97,7 @@ impl RunningApp {
 /// The reader's device exists before anything is sent, so every key goes to
 /// it the way it would: all a scroll back takes is the history and the
 /// to-device messages, both from the server.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 #[ignore = "needs METEOR_TEST_HOMESERVER"]
 async fn live_scrolling_back_through_an_encrypted_room_shows_every_message() {
     let reader_dir = scratch_dir("timelines-live-scroll-reader");

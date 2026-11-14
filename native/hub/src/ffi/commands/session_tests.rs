@@ -57,7 +57,7 @@ fn chat_backgrounds_of(app_dir: &Path, account: &str) -> Value {
     json!(path.to_str())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_command_runs_on_the_account_it_names_or_else_the_one_in_front() {
     let fixture = two_accounts("route", SyncPolicy::AllOnline);
     configure(&fixture).await;
@@ -77,7 +77,7 @@ async fn a_command_runs_on_the_account_it_names_or_else_the_one_in_front() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_command_naming_an_unknown_account_fails_with_not_found() {
     let fixture = two_accounts("route-unknown", SyncPolicy::AllOnline);
     configure(&fixture).await;
@@ -94,14 +94,14 @@ async fn a_command_naming_an_unknown_account_fails_with_not_found() {
     assert_eq!(code(result), Some(ErrorCode::NotFound));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn an_account_command_without_an_account_fails_with_session_ended() {
     let fixture = two_accounts("no-account", SyncPolicy::ForegroundOnly);
     let result = run(&fixture.manager, None, "chat_background_dir", json!({})).await;
     assert_eq!(code(result), Some(ErrorCode::SessionEnded));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn a_command_issued_before_a_switch_fails_instead_of_acting_on_the_next_account() {
     let fixture = two_accounts("issued-before-switch", SyncPolicy::ForegroundOnly);
     configure(&fixture).await;
@@ -125,7 +125,7 @@ async fn a_command_issued_before_a_switch_fails_instead_of_acting_on_the_next_ac
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn the_switcher_shows_who_is_in_front_after_a_switch() {
     let fixture = two_accounts("list", SyncPolicy::ForegroundOnly);
     configure(&fixture).await;
@@ -148,7 +148,7 @@ async fn the_switcher_shows_who_is_in_front_after_a_switch() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn hot_restart_answers_configure_storage_with_the_current_state() {
     let fixture = two_accounts("hot-restart", SyncPolicy::ForegroundOnly);
     configure(&fixture).await;
@@ -168,7 +168,7 @@ async fn hot_restart_answers_configure_storage_with_the_current_state() {
     assert!(running.is_some_and(|account| account.is_running()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn settings_arrive_before_anything_is_restored_and_follow_later_changes() {
     let fixture = two_accounts("settings", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -199,7 +199,7 @@ async fn settings_arrive_before_anything_is_restored_and_follow_later_changes() 
     assert!(manager.settings().send_read_receipts());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn read_receipts_default_to_on_when_dart_does_not_say() {
     let fixture = two_accounts("settings-default", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;
@@ -210,7 +210,7 @@ async fn read_receipts_default_to_on_when_dart_does_not_say() {
     assert!(manager.settings().send_read_receipts());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn removing_a_healthy_account_is_refused() {
     let fixture = two_accounts("remove", SyncPolicy::ForegroundOnly);
     configure(&fixture).await;
@@ -226,7 +226,7 @@ async fn removing_a_healthy_account_is_refused() {
     assert_eq!(code(result), Some(ErrorCode::Invalid));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn unreadable_arguments_are_invalid() {
     let fixture = two_accounts("bad-args", SyncPolicy::ForegroundOnly);
     let result = run(&fixture.manager, None, "switch_account", json!({})).await;
@@ -287,7 +287,7 @@ fn prompts_in(login: Option<Value>) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "meteor_net::testing::scoped")]
 async fn the_login_page_learns_of_registration_and_starts_it_only_when_asked() {
     let fixture = two_accounts("register", SyncPolicy::ForegroundOnly);
     let manager = &fixture.manager;

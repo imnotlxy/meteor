@@ -31,26 +31,33 @@ pub(crate) use armed::{Pause, arm, arm_of, at, at_of, fail_next, fails};
 
 #[cfg(test)]
 mod armed {
+    use crate::testing::scope;
     use std::{
         collections::{BTreeMap, BTreeSet},
         sync::{Arc, Mutex, PoisonError},
     };
     use tokio::sync::Semaphore;
 
-    static ARMED: Mutex<BTreeMap<&str, Arc<Pause>>> = Mutex::new(BTreeMap::new());
-    static ARMED_OF: Mutex<BTreeMap<(&str, String), Arc<Pause>>> = Mutex::new(BTreeMap::new());
-    static FAILING: Mutex<BTreeSet<&str>> = Mutex::new(BTreeSet::new());
+    /// The points of the test's scope, so a test only stops its own code.
+    #[derive(Default)]
+    struct Armed {
+        armed: Mutex<BTreeMap<&'static str, Arc<Pause>>>,
+        armed_of: Mutex<BTreeMap<(&'static str, String), Arc<Pause>>>,
+        failing: Mutex<BTreeSet<&'static str>>,
+    }
 
     /// Has the next one to pass `point` fail.
     pub(crate) fn fail_next(point: &'static str) {
-        FAILING
+        scope::part::<Armed>()
+            .failing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(point);
     }
 
     pub(crate) fn fails(point: &'static str) -> bool {
-        FAILING
+        scope::part::<Armed>()
+            .failing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(point)
@@ -85,7 +92,8 @@ mod armed {
             arrived: Semaphore::new(0),
             released: Semaphore::new(0),
         });
-        ARMED
+        scope::part::<Armed>()
+            .armed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(point, pause.clone());
@@ -99,7 +107,8 @@ mod armed {
             arrived: Semaphore::new(0),
             released: Semaphore::new(0),
         });
-        ARMED_OF
+        scope::part::<Armed>()
+            .armed_of
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert((point, of), pause.clone());
@@ -107,7 +116,8 @@ mod armed {
     }
 
     pub(crate) async fn at_of(point: &'static str, of: impl FnOnce() -> String) {
-        let armed = ARMED_OF
+        let armed = scope::part::<Armed>()
+            .armed_of
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&(point, of()));
@@ -115,7 +125,8 @@ mod armed {
     }
 
     pub(crate) async fn at(point: &'static str) {
-        let armed = ARMED
+        let armed = scope::part::<Armed>()
+            .armed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(point);

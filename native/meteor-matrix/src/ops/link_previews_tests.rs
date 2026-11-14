@@ -74,7 +74,7 @@ async fn age_answer(account: &Arc<Account>, url: &'static str, age: Duration) {
     written.unwrap_or_else(|error| panic!("{error}"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_is_asked_about_once_and_its_preview_kept() {
     let (app, account) = signed_in("a_page_is_asked_about_once_and_its_preview_kept").await;
     answer(&app, "/preview_url", page("Rocket launch"));
@@ -101,7 +101,7 @@ async fn a_page_is_asked_about_once_and_its_preview_kept() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_preview_older_than_a_day_is_asked_for_again() {
     let (app, account) = signed_in("a_preview_older_than_a_day_is_asked_for_again").await;
     answer(&app, "/preview_url", page("Old"));
@@ -116,7 +116,7 @@ async fn a_preview_older_than_a_day_is_asked_for_again() {
     assert_eq!(asked(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn previews_of_one_page_asked_for_together_take_one_request() {
     let (app, account) = signed_in("previews_of_one_page_asked_for_together").await;
     answer(&app, "/preview_url", page("Rocket launch"));
@@ -145,7 +145,7 @@ async fn previews_of_one_page_asked_for_together_take_one_request() {
     assert_eq!(asked(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_the_server_could_not_read_is_not_asked_about_again_for_an_hour() {
     let (app, account) = signed_in("a_page_the_server_could_not_read").await;
     let failure = json!({ "errcode": "M_UNKNOWN", "error": "the page did not answer" });
@@ -169,7 +169,7 @@ async fn a_page_the_server_could_not_read_is_not_asked_about_again_for_an_hour()
     assert_eq!(asked(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_the_server_does_not_find_stops_only_that_page() {
     let (app, account) = signed_in("a_page_the_server_does_not_find").await;
     let not_found = json!({ "errcode": "M_NOT_FOUND", "error": "no such page" });
@@ -187,7 +187,7 @@ async fn a_page_the_server_does_not_find_stops_only_that_page() {
     assert_eq!(asked(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_previews_is_not_asked_again_until_its_versions_change() {
     let (app, account) = signed_in("a_server_without_previews_is_not_asked_again").await;
     let session = session_of(&account).unwrap_or_else(|error| panic!("{error:?}"));
@@ -214,7 +214,7 @@ async fn a_server_without_previews_is_not_asked_again_until_its_versions_change(
     assert_eq!(asked(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_answers_with_a_bare_404_has_no_previews() {
     let (app, account) = signed_in("a_server_that_answers_with_a_bare_404").await;
     answer(
@@ -229,7 +229,7 @@ async fn a_server_that_answers_with_a_bare_404_has_no_previews() {
     assert_eq!(asked(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_with_nothing_for_a_card_has_no_preview_and_is_kept() {
     let (app, account) = signed_in("a_page_with_nothing_for_a_card").await;
     answer(&app, "/preview_url", Route::ok(json!({})));
@@ -240,7 +240,7 @@ async fn a_page_with_nothing_for_a_card_has_no_preview_and_is_kept() {
     assert_eq!(asked(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_web_pages_are_asked_about() {
     let (app, account) = signed_in("only_web_pages_are_asked_about").await;
 
@@ -259,7 +259,7 @@ async fn only_web_pages_are_asked_about() {
     assert_eq!(asked(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_homeserver_that_did_not_answer_is_asked_again() {
     let (app, account) = signed_in("a_homeserver_that_did_not_answer").await;
     answer(&app, "/preview_url", Route::hang_up());
@@ -272,7 +272,7 @@ async fn a_homeserver_that_did_not_answer_is_asked_again() {
     assert_eq!(asked(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn links_with_credentials_or_to_local_addresses_are_not_asked_about() {
     let (app, account) = signed_in("links_with_credentials_or_to_local_addresses").await;
 
@@ -310,7 +310,7 @@ async fn links_with_credentials_or_to_local_addresses_are_not_asked_about() {
     assert_eq!(asked(&app), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn public_addresses_are_asked_about() {
     let (app, account) = signed_in("public_addresses_are_asked_about").await;
     for _ in 0..3 {
@@ -331,7 +331,7 @@ async fn public_addresses_are_asked_about() {
     assert_eq!(asked(&app), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_says_how_long_it_holds() {
     let (app, account) = signed_in("an_answer_says_how_long_it_holds").await;
     answer(&app, "/preview_url", page("Rocket launch"));
@@ -365,7 +365,7 @@ async fn an_answer_says_how_long_it_holds() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_answer_of_a_server_without_previews_is_not_to_be_kept() {
     let (_app, account) = signed_in("the_answer_of_a_server_without_previews").await;
 
@@ -374,7 +374,7 @@ async fn the_answer_of_a_server_without_previews_is_not_to_be_kept() {
     assert_eq!(answer, Ok(LinkPreviewAnswerData::default()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn links_in_encrypted_rooms_are_asked_about_only_when_the_user_lets_them() {
     let (app, account) = signed_in("links_in_encrypted_rooms_are_asked_about_only").await;
     answer(&app, "/preview_url", page("Secret"));
@@ -395,7 +395,7 @@ async fn links_in_encrypted_rooms_are_asked_about_only_when_the_user_lets_them()
     assert_eq!(asked(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn links_in_a_room_of_unknown_encryption_are_not_asked_about() {
     let (app, account) = signed_in("links_in_a_room_of_unknown_encryption").await;
     answer(&app, "/preview_url", page("Unknown"));

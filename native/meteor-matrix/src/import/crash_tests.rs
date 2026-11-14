@@ -11,7 +11,7 @@ use std::{
     env, fs,
     os::unix::process::ExitStatusExt,
     path::Path,
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, ExitStatus},
 };
 
 const DIR: &str = "METEOR_IMPORT_CRASH_DIR";
@@ -26,19 +26,22 @@ fn child(dir: &Path) -> Command {
             "--ignored",
             "--nocapture",
         ])
-        .env(DIR, dir)
-        .stdout(Stdio::null());
+        .env(DIR, dir);
     child
 }
 
-async fn finished(mut command: Command) -> ExitStatus {
+async fn finished(command: Command) -> ExitStatus {
+    let mut child = must(crate::testing::spawn(
+        command,
+        crate::testing::Streams::quiet(),
+    ));
     must(must(
-        tokio::task::spawn_blocking(move || command.status()).await,
+        tokio::task::spawn_blocking(move || child.wait()).await,
     ))
 }
 
 /// Runs in a process of its own, which may get killed on the way.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 #[ignore = "started by the crash tests"]
 async fn import_crash_workload() {
     let Ok(dir) = env::var(DIR) else {
@@ -151,17 +154,17 @@ async fn every_kill_of_an_import(share: Share) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_import_survives_a_crash_at_every_point_1_of_3() {
     every_kill_of_an_import(nth_of(1, 3)).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_import_survives_a_crash_at_every_point_2_of_3() {
     every_kill_of_an_import(nth_of(2, 3)).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_import_survives_a_crash_at_every_point_3_of_3() {
     every_kill_of_an_import(nth_of(3, 3)).await;
 }

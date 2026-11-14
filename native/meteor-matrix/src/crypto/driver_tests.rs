@@ -66,7 +66,7 @@ async fn message_index_of(driver: &CryptoDriver) -> (u32, String) {
     (index, session.to_owned())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn guards_alive_at_one_time_share_a_machine() {
     let dir = scratch_dir("shared-guard");
     let driver = opened(&dir, Holder::MainApp).await;
@@ -78,7 +78,7 @@ async fn guards_alive_at_one_time_share_a_machine() {
     assert_eq!(*driver.rebuilds().borrow(), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nobody_else_gets_the_store_while_a_guard_lives() {
     let dir = scratch_dir("exclusive");
     let main = opened(&dir, Holder::MainApp).await;
@@ -95,7 +95,7 @@ async fn nobody_else_gets_the_store_while_a_guard_lives() {
     assert!(taken.is_ok(), "{:?}", taken.err());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_guard_after_another_process_had_the_store_has_a_new_machine() {
     let dir = scratch_dir("rebuild");
     let main = opened(&dir, Holder::MainApp).await;
@@ -109,7 +109,7 @@ async fn a_guard_after_another_process_had_the_store_has_a_new_machine() {
     assert_eq!(*rebuilds.borrow(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_changes_for_a_process_that_stayed_alone() {
     let dir = scratch_dir("no-rebuild");
     let driver = opened(&dir, Holder::MainApp).await;
@@ -123,7 +123,7 @@ async fn nothing_changes_for_a_process_that_stayed_alone() {
 /// The counter in the store moves before the machine does, and a caller that
 /// gives up right there must not leave a machine that looks current and
 /// isn't: encrypting with it would reuse a message index.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn giving_up_on_a_guard_never_keeps_an_outdated_machine() {
     let dir = scratch_dir("cancelled-rebuild");
     let main = opened(&dir, Holder::MainApp).await;
@@ -146,7 +146,7 @@ async fn giving_up_on_a_guard_never_keeps_an_outdated_machine() {
     assert!(first < second && second < third, "{first} {second} {third}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_counter_of_an_earlier_version_goes_on() {
     let dir = scratch_dir("earlier-counter");
     let sqlite = OlmStore::open_alone(&*dir).await;
@@ -174,7 +174,7 @@ fn holders_keep_the_names_of_the_stores_out_there() {
     assert_eq!(Holder::NotificationAction.name(), "notification-action");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_store_of_another_device_is_turned_down_by_type() {
     let dir = scratch_dir("other-device");
     drop(opened(&dir, Holder::MainApp).await);
@@ -199,7 +199,7 @@ async fn a_store_of_another_device_is_turned_down_by_type() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_forwarding_of_room_keys_is_on() {
     let dir = scratch_dir("key-forwarding");
     let machine = opened(&dir, Holder::MainApp).await.machine();
@@ -208,7 +208,7 @@ async fn the_forwarding_of_room_keys_is_on() {
     assert!(machine.is_room_key_forwarding_enabled());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_refresh_lock_keeps_others_out_without_touching_the_store_lease() {
     let dir = scratch_dir("refresh-lease");
     let main = opened(&dir, Holder::MainApp).await;
@@ -233,7 +233,7 @@ async fn the_refresh_lock_keeps_others_out_without_touching_the_store_lease() {
 /// The renewal task of the closed driver would otherwise end the new lease
 /// of the same holder within one renewal, and this other holder take the
 /// store. A renewal comes every 50ms, so this looks for longer than that.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn reopening_right_after_closing_keeps_the_new_lease() {
     let dir = scratch_dir("reopen-keeps-lease");
     let closed = opened(&dir, Holder::MainApp).await;
@@ -255,7 +255,7 @@ async fn reopening_right_after_closing_keeps_the_new_lease() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_gives_the_lease_up_at_once_to_another_holder() {
     let dir = scratch_dir("close-gives-up-lease");
     let driver = opened(&dir, Holder::MainApp).await;
@@ -273,7 +273,7 @@ async fn closing_gives_the_lease_up_at_once_to_another_holder() {
     assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_lets_go_of_the_database() {
     let dir = scratch_dir("close-lets-go");
     let driver = opened(&dir, Holder::MainApp).await;
@@ -285,7 +285,7 @@ async fn closing_lets_go_of_the_database() {
     assert!(read.is_err(), "{read:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_gets_a_guard_from_a_closed_driver() {
     let dir = scratch_dir("closed-no-guard");
     let driver = opened(&dir, Holder::MainApp).await;
@@ -322,7 +322,7 @@ async fn kept(driver: &CryptoDriver) -> super::VerificationHold {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_kept_machine_stays_the_one_of_the_store_with_no_guard_alive() {
     let dir = scratch_dir("kept-machine");
     let main = opened(&dir, Holder::MainApp).await;
@@ -339,7 +339,7 @@ async fn a_kept_machine_stays_the_one_of_the_store_with_no_guard_alive() {
     drop(hold);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_store_goes_to_who_waits_once_the_last_hold_is_gone() {
     let dir = scratch_dir("hold-gone");
     let main = opened(&dir, Holder::MainApp).await;
@@ -361,7 +361,7 @@ async fn the_store_goes_to_who_waits_once_the_last_hold_is_gone() {
     assert_eq!(*main.rebuilds().borrow(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hold_asked_for_while_one_is_in_place_ends_with_it() {
     let dir = scratch_dir("hold-shared");
     let main = opened(&dir, Holder::MainApp).await;
@@ -379,7 +379,7 @@ async fn a_hold_asked_for_while_one_is_in_place_ends_with_it() {
 }
 
 /// The process that died with a hold has no machine left to keep.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn opening_the_store_ends_the_hold_an_earlier_run_left_behind() {
     let dir = scratch_dir("hold-left-behind");
     let died = opened(&dir, Holder::MainApp).await;
@@ -393,7 +393,7 @@ async fn opening_the_store_ends_the_hold_an_earlier_run_left_behind() {
     assert!(started_again.verification_hold().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_ends_the_hold() {
     let dir = scratch_dir("hold-closed");
     let main = opened(&dir, Holder::MainApp).await;
@@ -407,7 +407,7 @@ async fn closing_ends_the_hold() {
     drop(hold);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_machine_another_process_replaced_is_not_kept() {
     let dir = scratch_dir("hold-outrun");
     let main = opened(&dir, Holder::MainApp).await;
@@ -494,7 +494,7 @@ async fn is_kept_out(push: &super::CryptoStoreAccess) -> bool {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hold_in_use_lasts_however_long_that_is() {
     let clock = MovedClock::set(ALL_THE_TIME);
     let dir = scratch_dir("hold-in-use");
@@ -516,7 +516,7 @@ async fn a_hold_in_use_lasts_however_long_that_is() {
 /// The renewal task of a lease gives it up some time after its last guard,
 /// however late, and another process takes it then without waiting for the
 /// clock to move on.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lease_given_up_is_free_at_once() {
     let clock = MovedClock::set(NEVER);
     let dir = scratch_dir("lease-given-up");
@@ -551,7 +551,7 @@ const PROBE: &str = "lease-probe";
 /// holder with it: another process takes over then, and neither a guard left
 /// of that turn nor its renewal task, which finds the lease free again once
 /// the other process is done, gets to write after that.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lease_run_out_ends_the_turn_of_its_holder_for_good() {
     let clock = MovedClock::set(NEVER);
     let dir = scratch_dir("lease-run-out");
@@ -623,7 +623,7 @@ async fn a_lease_run_out_ends_the_turn_of_its_holder_for_good() {
 
 /// A process that died, or is suspended for good, with a verification under
 /// way.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hold_of_a_process_that_stopped_running_is_in_the_way_for_its_lifetime() {
     let clock = MovedClock::set(NEVER);
     let dir = scratch_dir("hold-stopped");
@@ -640,7 +640,7 @@ async fn a_hold_of_a_process_that_stopped_running_is_in_the_way_for_its_lifetime
 }
 
 /// The lease ends by the time of day, which gets set. The hold must not.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn setting_the_time_of_day_ahead_leaves_a_kept_machine_in_place() {
     let clock = MovedClock::set(NEVER);
     let dir = scratch_dir("hold-day-set");

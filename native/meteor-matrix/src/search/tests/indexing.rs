@@ -285,7 +285,7 @@ fn set_writable(dir: &Path, writable: bool) {
     }
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_redaction_also_drops_what_was_indexed_earlier() {
     let source = FakeSource::with_chunks(vec![vec![redaction_of("$gone", "$redaction")]]);
     let dir = scratch_dir("search-index");
@@ -298,7 +298,7 @@ async fn a_redaction_also_drops_what_was_indexed_earlier() {
     assert!(hits(&index.index, ROOM_ID, "regrettable").is_empty());
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_redaction_finds_the_message_of_its_edit_in_a_later_session() {
     let source = FakeSource::with_chunks(vec![
         vec![message("$a", "original wording", 1)],
@@ -332,7 +332,7 @@ async fn a_redaction_finds_the_message_of_its_edit_in_a_later_session() {
     assert_eq!(hits(&index.index, ROOM_ID, "original"), ["$a"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_cancelled_catch_up_leaves_new_messages_to_the_next_one() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "settled", 1)]]);
     let dir = scratch_dir("search-index");
@@ -361,7 +361,7 @@ async fn a_cancelled_catch_up_leaves_new_messages_to_the_next_one() {
 }
 
 #[cfg(unix)]
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_failed_commit_leaves_new_messages_to_the_next_catch_up() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "settled", 1)]]);
     let dir = scratch_dir("search-index");
@@ -380,7 +380,7 @@ async fn a_failed_commit_leaves_new_messages_to_the_next_catch_up() {
 }
 
 #[cfg(unix)]
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_failed_commit_keeps_the_events_waiting_for_their_keys() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "readable by now", 1)]]);
     let dir = scratch_dir("search-index");
@@ -417,7 +417,7 @@ fn three_chunks() -> std::sync::Arc<FakeSource> {
     ])
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_reused_chunk_number_does_not_end_the_reading() {
     let source = three_chunks();
     let dir = scratch_dir("search-index");
@@ -436,7 +436,7 @@ async fn a_reused_chunk_number_does_not_end_the_reading() {
     assert_eq!(hits(&index.index, ROOM_ID, "ago"), ["$oldest"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn reading_ends_at_the_event_read_last_time() {
     let source = three_chunks();
     let dir = scratch_dir("search-index");
@@ -456,7 +456,7 @@ async fn reading_ends_at_the_event_read_last_time() {
     assert!(hits(&index.index, ROOM_ID, "ago").is_empty());
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_room_whose_gaps_are_not_known_yet_is_read_in_full() {
     let source = FakeSource::with_chunks(vec![
         vec![message("$oldest", "read long ago", 1)],
@@ -480,7 +480,7 @@ async fn a_room_whose_gaps_are_not_known_yet_is_read_in_full() {
     assert_eq!(hits(&index.index, ROOM_ID, "ago"), ["$oldest"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn remembers_events_it_could_not_read_and_how_far_it_read() {
     let source = FakeSource::with_chunks(vec![vec![
         message("$a", "readable", 1),
@@ -502,7 +502,7 @@ async fn remembers_events_it_could_not_read_and_how_far_it_read() {
     assert_eq!(progress.undecrypted, ["$utd".to_owned()].into());
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_key_that_arrived_between_sessions_is_taken_up_by_the_next_one() {
     let source = FakeSource::with_chunks(vec![vec![undecrypted("$utd")]]);
     let dir = scratch_dir("search-index");
@@ -522,7 +522,7 @@ async fn a_key_that_arrived_between_sessions_is_taken_up_by_the_next_one() {
     assert!(progress.is_some_and(|progress| progress.undecrypted.is_empty()));
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn falling_behind_on_what_got_decrypted_looks_at_all_undecrypted_events_again() {
     let source = FakeSource::with_chunks(vec![vec![undecrypted("$utd")]]);
     let dir = scratch_dir("search-index");
@@ -545,7 +545,7 @@ async fn falling_behind_on_what_got_decrypted_looks_at_all_undecrypted_events_ag
     assert_eq!(hits(&index.index, ROOM_ID, "readable"), ["$utd"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_gap_a_sync_left_makes_the_store_be_read_again() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "settled", 1)]]);
     let dir = scratch_dir("search-index");
@@ -591,7 +591,7 @@ fn numbered_chunks(count: usize) -> Arc<FakeSource> {
     )
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn an_interrupted_read_of_the_store_goes_on_where_it_stopped() {
     let dir = scratch_dir("search-index");
     let source = numbered_chunks(5);
@@ -618,7 +618,7 @@ async fn an_interrupted_read_of_the_store_goes_on_where_it_stopped() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_read_of_the_store_records_how_far_it_got_as_it_goes() {
     let source = numbered_chunks(3);
     let dir = scratch_dir("search-index");
@@ -646,7 +646,7 @@ async fn a_read_of_the_store_records_how_far_it_got_as_it_goes() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn an_interrupted_read_that_no_longer_holds_reads_everything() {
     let dir = scratch_dir("search-index");
     let source = numbered_chunks(5);
@@ -664,7 +664,7 @@ async fn an_interrupted_read_that_no_longer_holds_reads_everything() {
     assert_eq!(hits(&index.index, ROOM_ID, "word0"), ["$0"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn messages_in_the_index_are_not_written_again() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "indexed", 1)]]);
     let dir = scratch_dir("search-index");
@@ -688,7 +688,7 @@ async fn messages_in_the_index_are_not_written_again() {
     assert_eq!(left, ["$edit", "$new"]);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn each_account_keeps_its_own_index() {
     let first = FakeSource::with_chunks(vec![vec![message("$a", "mine", 1)]]);
     let second = FakeSource::with_chunks(Vec::new());

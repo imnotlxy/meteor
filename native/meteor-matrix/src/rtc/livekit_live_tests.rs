@@ -120,7 +120,7 @@ fn content<T>(value: serde_json::Value) -> Raw<T> {
 
 /// `matrix_2_0` and `compatibility`: tokens from the homeserver, and the
 /// delayed leave of each kind of membership handed to it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn tokens_and_delegation_from_the_homeserver_with_matrix_rtc() {
     let dir = scratch_dir("livekit-live");
@@ -234,7 +234,7 @@ fn leave<'a>(
 /// `legacy`: the JWT service of `.well-known`, for OpenID tokens checked over
 /// federation. The homeserver has no delayed events, so there is no leave to
 /// hand over.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 #[ignore = "needs the call environment of tool/rtc"]
 async fn tokens_from_the_jwt_service_of_a_homeserver_without_matrix_rtc() {
     let dir = scratch_dir("livekit-live-legacy");

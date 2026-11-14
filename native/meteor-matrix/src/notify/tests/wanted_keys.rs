@@ -147,7 +147,7 @@ async fn holds_key(app: &App, session_id: &str) -> bool {
     matches!(held, Ok(Some(_)))
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn the_app_asks_for_a_key_a_push_lacked_though_its_sync_starts_past_the_event() {
     let pushed = pushed_without_key("notify-wanted-key").await;
     let route = (ROOM_KEY.to_owned(), Route::ok(pushed.backed_up));
@@ -179,7 +179,7 @@ fn back_up(server: &TestServer, backed_up: Value) {
         .push_back(json!({ "rooms": { ROOM: encrypted_room(Vec::new()) } }));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_the_backup_could_not_be_asked_for_stays_wanted() {
     let pushed = pushed_without_key("notify-wanted-key-failed").await;
     let failing = Route::with_status(
@@ -245,7 +245,7 @@ fn sync_goes_on(server: &TestServer) {
         .push_back(json!({ "rooms": {} }));
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn without_a_backup_a_key_is_wanted_no_longer_than_until_the_app_stores_the_event() {
     let (gone, event) = pushed_without_backup("notify-wanted-key-stored").await;
     let account = gone.account.clone();
@@ -257,7 +257,7 @@ async fn without_a_backup_a_key_is_wanted_no_longer_than_until_the_app_stores_th
     app.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_of_a_room_left_since_is_wanted_no_longer() {
     let (gone, _) = pushed_without_backup("notify-wanted-key-left").await;
     let account = gone.account.clone();
@@ -285,7 +285,7 @@ async fn until_caught_up(app: &App, times: u64) {
 /// Whether the app first looked at the entry before or after its sync first
 /// caught up is up to the scheduler. The second time it catches up is past
 /// that look either way.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_of_a_room_the_account_has_no_more_is_wanted_no_longer_once_sync_caught_up() {
     let (gone, _) = pushed_without_backup("notify-wanted-key-forgotten").await;
     let account = gone.account.clone();

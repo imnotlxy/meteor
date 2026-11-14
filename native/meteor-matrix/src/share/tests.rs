@@ -1,10 +1,7 @@
 //! Shares judged by what reaches the server and what another device makes of
 //! it, next to a running app and without one.
 
-use super::{
-    Progress, ShareRequest, SharedFile, account_dir, accounts, cancel, close, refresh_rooms, rooms,
-    send,
-};
+use super::{Progress, ShareRequest, SharedFile, Shares, account_dir, accounts, rooms};
 use crate::{
     crypto::{
         Round, pause,
@@ -34,6 +31,27 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+/// The test's share process, which no other test shares.
+fn shares() -> Arc<Shares> {
+    crate::testing::scope::part()
+}
+
+async fn refresh_rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareRoomsData> {
+    shares().refresh_rooms(app_dir, account_id).await
+}
+
+async fn send(app_dir: &Path, request: ShareRequest, progress: Progress) -> HubResult<()> {
+    shares().send(app_dir, request, progress).await
+}
+
+fn cancel(share_id: &str) {
+    shares().cancel(share_id);
+}
+
+async fn close() {
+    shares().close().await;
+}
 
 const ROOM: &str = "!room:localhost";
 const SECRET: &[u8] = b"the minutes of the meeting, not for the server";
@@ -189,7 +207,7 @@ fn staged(app_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_accounts_and_their_rooms_are_listed_without_the_app() {
     let shared = Shared::into_room("share-lists", false).await;
     let account_id = shared.account_id.clone();
@@ -309,7 +327,7 @@ impl NeverSynced {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_the_app_never_synced_gets_its_rooms_from_the_server() {
     let account = NeverSynced::new("share-never-synced").await;
     account.list(vec![listed(ROOM), listed("!other:localhost")]);
@@ -325,7 +343,7 @@ async fn an_account_the_app_never_synced_gets_its_rooms_from_the_server() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_without_any_room_shows_none_once_the_server_said_so() {
     let account = NeverSynced::new("share-no-rooms").await;
     account.list(Vec::new());
@@ -339,7 +357,7 @@ async fn an_account_without_any_room_shows_none_once_the_server_said_so() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_never_synced_account_sends_nothing_readable_into_an_encrypted_room() {
     let shared = Shared::into_room("share-cold-encrypted", true).await;
     let bob = shared.bob().await;
@@ -362,7 +380,7 @@ async fn a_never_synced_account_sends_nothing_readable_into_an_encrypted_room() 
     assert_eq!(read["content"]["body"], "for your eyes");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_no_store_has_is_not_sent_to() {
     let shared = Shared::into_room("share-unknown-room", false).await;
     let request = shared.request("unknown", Some("hello"), Vec::new());
@@ -380,7 +398,7 @@ async fn a_room_no_store_has_is_not_sent_to() {
     assert!(events_of(&account.server).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_rooms_the_app_stored_show_until_the_server_tells_of_one_joined_elsewhere() {
     let shared = Shared::into_room("share-joined-elsewhere", false).await;
     let account_id = shared.account_id.clone();
@@ -406,7 +424,7 @@ fn out_of_reach() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_the_server_the_rooms_stored_stay_as_they_are() {
     let account = NeverSynced::new("share-offline").await;
     account.list(vec![listed(ROOM), listed("!other:localhost")]);
@@ -421,7 +439,7 @@ async fn without_the_server_the_rooms_stored_stay_as_they_are() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_cut_short_is_not_shown_and_goes_on_from_where_it_stopped() {
     let account = NeverSynced::new("share-cut-short").await;
     account.list(numbered_rooms(150));
@@ -447,7 +465,7 @@ async fn a_list_cut_short_is_not_shown_and_goes_on_from_where_it_stopped() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_is_not_shown_before_the_server_told_which_rooms_are_joined() {
     let account = NeverSynced::new("share-unchecked").await;
     account.list(vec![listed(ROOM)]);
@@ -468,7 +486,7 @@ async fn a_list_is_not_shown_before_the_server_told_which_rooms_are_joined() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn two_sheets_asking_at_once_get_every_room_once_between_them() {
     let account = NeverSynced::new("share-two-sheets").await;
     account.list(numbered_rooms(150));
@@ -482,7 +500,7 @@ async fn two_sheets_asking_at_once_get_every_room_once_between_them() {
     close().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_sheet_asks_nothing_while_another_process_has_the_turn() {
     let account = NeverSynced::new("share-waits-for-turn").await;
     account.list(numbered_rooms(30));
@@ -516,7 +534,7 @@ async fn a_sheet_asks_nothing_while_another_process_has_the_turn() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_position_the_server_forgot_starts_the_list_over() {
     let account = NeverSynced::new("share-forgotten-position").await;
     account.list(numbered_rooms(30));
@@ -539,7 +557,7 @@ async fn a_position_the_server_forgot_starts_the_list_over() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_left_on_another_device_is_no_longer_offered() {
     let account = NeverSynced::new("share-left-elsewhere").await;
     account.list(vec![listed(ROOM), listed("!left:localhost")]);
@@ -571,7 +589,7 @@ async fn app_store(native: &Path) -> (Vec<String>, Option<String>) {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sheet_next_to_the_running_app_leaves_its_rooms_and_its_sync_alone() {
     let shared = Shared::into_room("share-list-beside-app", false).await;
     let dir = shared.app_dir();
@@ -601,7 +619,7 @@ async fn a_sheet_next_to_the_running_app_leaves_its_rooms_and_its_sync_alone() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_store_of_an_older_app_is_left_for_the_app_to_upgrade() {
     let shared = Shared::into_room("share-older-schema", false).await;
     let request = shared.request("older", Some("hello"), Vec::new());
@@ -632,7 +650,7 @@ async fn a_store_of_an_older_app_is_left_for_the_app_to_upgrade() {
     assert!(matches!(version(&database), Ok(1)));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_nobody_is_signed_in_to_has_no_rooms_to_share_to() {
     let shared = Shared::into_room("share-signed-out", false).await;
     let dir = shared.app_dir();
@@ -652,7 +670,7 @@ async fn an_account_nobody_is_signed_in_to_has_no_rooms_to_share_to() {
     assert!(shared.events().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn text_reaches_a_room_without_encryption_as_it_is() {
     let shared = Shared::into_room("share-text", false).await;
     let dir = shared.app_dir();
@@ -680,7 +698,7 @@ async fn text_reaches_a_room_without_encryption_as_it_is() {
     assert!(staged(&dir).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_that_comes_alone_carries_the_text_as_its_caption() {
     let shared = Shared::into_room("share-caption", false).await;
     let picture = shared.picture("dot.png", "image/png", &png());
@@ -699,7 +717,7 @@ async fn a_file_that_comes_alone_carries_the_text_as_its_caption() {
     assert!(staged(&shared.app_dir()).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_goes_as_the_platform_made_it_without_being_decoded() {
     let shared = Shared::into_room("share-picture", false).await;
     let nothing_to_decode = b"only the platform ever looked at these pixels";
@@ -731,7 +749,7 @@ async fn a_picture_goes_as_the_platform_made_it_without_being_decoded() {
     assert_eq!(uploads.len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_picture_the_platform_made_no_small_copy_of_goes_as_a_file() {
     let shared = Shared::into_room("share-unread-picture", false).await;
     let too_large_to_look_at = shared.file("poster.png", "image/png", &png());
@@ -750,7 +768,7 @@ async fn a_picture_the_platform_made_no_small_copy_of_goes_as_a_file() {
     assert_eq!(shared.app.server.state().uploads, [png()]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_text_goes_ahead_of_several_files_which_keep_their_order() {
     let shared = Shared::into_room("share-several", false).await;
     let files = vec![
@@ -786,7 +804,7 @@ async fn the_text_goes_ahead_of_several_files_which_keep_their_order() {
     assert_eq!(counted.last(), Some(&4));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_room_gets_nothing_the_server_can_read() {
     let shared = Shared::into_room("share-encrypted", true).await;
     let bob = shared.bob().await;
@@ -814,7 +832,7 @@ async fn an_encrypted_room_gets_nothing_the_server_can_read() {
     assert!(staged(&dir).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_the_app_knows_as_encrypted_gets_nothing_in_the_clear() {
     let shared = Shared::into_room("share-downgrade", true).await;
     shared.app.server.state().room_state.clear();
@@ -835,7 +853,7 @@ async fn a_room_the_app_knows_as_encrypted_gets_nothing_in_the_clear() {
     assert!(staged(&shared.app_dir()).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_app_goes_on_sending_after_a_share_next_to_it() {
     let shared = Shared::into_room("share-beside-app", true).await;
     let bob = shared.bob().await;
@@ -889,7 +907,7 @@ async fn the_app_goes_on_sending_after_a_share_next_to_it() {
     close().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn trying_again_after_a_failure_sends_only_what_is_missing() {
     let shared = Shared::into_room("share-retry", false).await;
     let files = || {
@@ -928,7 +946,7 @@ async fn trying_again_after_a_failure_sends_only_what_is_missing() {
     assert_eq!(shared.app.server.requests.count("/send/m.room.message"), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancelled_share_sends_nothing_more_and_leaves_nothing_staged() {
     let app = App::start("share-cancel").await;
     let held = HeldAnswers::default();
@@ -964,7 +982,7 @@ async fn a_cancelled_share_sends_nothing_more_and_leaves_nothing_staged() {
     assert!(staged(&shared.app_dir()).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_a_killed_share_left_is_removed_by_the_next_one() {
     let shared = Shared::into_room("share-leftovers", false).await;
     let left = shared.app_dir().join("share_scratch").join("1-0");
@@ -990,7 +1008,7 @@ fn encryption() -> Value {
     json!({ "algorithm": "m.megolm.v1.aes-sha2" })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_turns_encrypted_after_the_upload_gets_the_file_encrypted() {
     let shared = Shared::into_room("share-turns-encrypted", false).await;
     let bob = shared.bob().await;
@@ -1032,7 +1050,7 @@ async fn a_room_that_turns_encrypted_after_the_upload_gets_the_file_encrypted() 
     assert!(staged(&dir).is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn encryption_the_app_turned_on_itself_counts_before_a_sync_tells_of_it() {
     let shared = Shared::into_room("share-enabled-here", false).await;
     let notes = shared.file("notes.txt", "text/plain", SECRET);
@@ -1075,7 +1093,7 @@ async fn encryption_the_app_turned_on_itself_counts_before_a_sync_tells_of_it() 
     assert!(!has_in_the_clear(&server.state().uploads, SECRET));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_the_server_took_without_saying_so_is_not_sent_twice() {
     let shared = Shared::into_room("share-answer-lost", false).await;
     let files = || {
@@ -1150,7 +1168,7 @@ fn expired() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn closing_drops_a_token_refresh_under_way_and_the_next_share_repeats_it() {
     let shared = Shared::into_room("share-close-refresh", false).await;
     let request = || shared.request("refresh", Some("hello"), Vec::new());

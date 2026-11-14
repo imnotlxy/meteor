@@ -172,7 +172,7 @@ impl Chat {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lost_connection_is_recovered_from_with_sync_stopped() {
     let chat = Chat::in_room("send-recovers-stopped", false).await;
     chat.session.sync.stop_syncing().await;
@@ -190,7 +190,7 @@ async fn a_lost_connection_is_recovered_from_with_sync_stopped() {
     assert_eq!(chat.events().len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lost_connection_is_recovered_from_during_a_long_poll() {
     let chat = Chat::in_room("send-recovers-polling", false).await;
     let long_poll = chat.app.server.requests.hold("/sync");
@@ -203,7 +203,7 @@ async fn a_lost_connection_is_recovered_from_during_a_long_poll() {
     long_poll.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_answers_and_still_takes_nothing_is_left_alone_for_longer() {
     let chat = Chat::in_room("send-recovers-backoff", false).await;
     chat.session.sync.stop_syncing().await;
@@ -217,7 +217,7 @@ async fn a_server_that_answers_and_still_takes_nothing_is_left_alone_for_longer(
     assert_eq!(chat.requests_of("/send/m.room.message"), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn getting_through_ends_the_backing_off() {
     let chat = Chat::in_room("send-recovers-reset", false).await;
     chat.session.sync.stop_syncing().await;
@@ -232,7 +232,7 @@ async fn getting_through_ends_the_backing_off() {
     assert!(started.elapsed() < Duration::from_secs(1));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_to_anything_else_ends_the_wait() {
     let chat = Chat::in_room("send-recovers-answer", false).await;
     let first = chat.sent("first").await;
@@ -249,7 +249,7 @@ async fn an_answer_to_anything_else_ends_the_wait() {
     versions.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn something_new_in_the_queue_looks_at_what_waits() {
     let chat = Chat::in_room("send-recovers-enqueue", false).await;
     chat.session.sync.encryption_set_up_tried().await;
@@ -272,7 +272,7 @@ async fn something_new_in_the_queue_looks_at_what_waits() {
     versions.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_got_no_answer_leaves_independent_rows_going() {
     let chat = Chat::in_room("send-waiting-around", false).await;
     let first = chat.sent("first").await;
@@ -292,7 +292,7 @@ async fn what_got_no_answer_leaves_independent_rows_going() {
     assert!(!chat.session.send.is_paused(room()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_aggregation_kept_out_by_server_errors_leaves_the_others_going() {
     let chat = Chat::in_room("send-aggregations-5xx", false).await;
     let first = chat.sent("first").await;
@@ -310,7 +310,7 @@ async fn an_aggregation_kept_out_by_server_errors_leaves_the_others_going() {
     until(|| !chat.reactions_to(&first).is_empty()).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_aggregation_kept_out_by_rate_limits_leaves_the_others_going() {
     let chat = Chat::in_room("send-aggregations-429", false).await;
     let first = chat.sent("first").await;
@@ -327,7 +327,7 @@ async fn an_aggregation_kept_out_by_rate_limits_leaves_the_others_going() {
     assert_no_pause(&mut updates);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_holds_back_what_it_goes_for_and_nothing_else() {
     let chat = Chat::in_room("send-limit-scope", false).await;
     let first = chat.sent("first").await;
@@ -350,7 +350,7 @@ async fn a_rate_limit_holds_back_what_it_goes_for_and_nothing_else() {
     assert_eq!(chat.requests_of("/send/m.room.message"), messages);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_a_rate_limit_holds_back_goes_once_it_is_over() {
     let chat = Chat::in_room("send-limit-over", false).await;
     let first = chat.sent("first").await;
@@ -373,7 +373,7 @@ async fn what_a_rate_limit_holds_back_goes_once_it_is_over() {
     assert!(Instant::now() >= open_again);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_put_back_goes_out_after_its_removal() {
     let chat = Chat::in_room("send-reaction-again", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -392,7 +392,7 @@ async fn a_reaction_put_back_goes_out_after_its_removal() {
 
 /// Whether the toggle finds the removal waiting or being retried decides how
 /// the reaction stays, which is the queue's to test. That it does is this one's.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_put_back_while_its_removal_waits_for_the_server_stays() {
     let chat = Chat::in_room("send-reaction-waiting-removal", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -416,7 +416,7 @@ async fn a_reaction_put_back_while_its_removal_waits_for_the_server_stays() {
     assert_eq!(left_standing, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_is_put_back_after_a_removal_no_sync_reported_yet() {
     let chat = Chat::in_room("send-reaction-removed", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -428,7 +428,7 @@ async fn a_reaction_is_put_back_after_a_removal_no_sync_reported_yet() {
     assert_eq!(chat.aggregations_in_order(), ["react", "redact", "react"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn toggling_on_and_off_behind_a_removal_ends_with_the_removal() {
     let chat = Chat::in_room("send-reaction-off-again", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -443,7 +443,7 @@ async fn toggling_on_and_off_behind_a_removal_ends_with_the_removal() {
     assert_eq!(chat.aggregations_in_order(), ["react", "redact"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn toggling_three_times_behind_a_removal_puts_it_back_once() {
     let chat = Chat::in_room("send-reaction-thrice", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -460,7 +460,7 @@ async fn toggling_three_times_behind_a_removal_puts_it_back_once() {
     assert_eq!(chat.aggregations_in_order(), ["react", "redact", "react"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_removal_the_server_refuses_leaves_the_reaction_as_wanted() {
     let chat = Chat::in_room("send-reaction-refused", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -479,7 +479,7 @@ async fn a_removal_the_server_refuses_leaves_the_reaction_as_wanted() {
     until(|| chat.requests_of("/redact/") == 2).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_being_sent_can_go_off_and_on_again() {
     let chat = Chat::in_room("send-reaction-in-flight", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -500,7 +500,7 @@ async fn a_reaction_being_sent_can_go_off_and_on_again() {
     assert_eq!(chat.aggregations_in_order(), ["react", "redact", "react"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_behind_its_removal_survives_a_restart() {
     let chat = Chat::in_room("send-reaction-restart", false).await;
     let event_id = chat.sent("toggle me").await;
@@ -519,7 +519,7 @@ async fn a_reaction_behind_its_removal_survives_a_restart() {
 
 /// `history_visibility` isn't known before the first sync, and taking it for
 /// the default would hand the key to someone the room keeps out until they join.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invited_member_of_a_joined_only_room_gets_no_key_before_the_first_sync() {
     let chat = Chat::signed_in("send-joined-only").await;
     let bob = chat.bob().await;
@@ -559,7 +559,7 @@ async fn an_invited_member_of_a_joined_only_room_gets_no_key_before_the_first_sy
     assert_eq!(read["content"]["body"], "after joining");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_limited_key_share_is_waited_out_and_reaches_everyone() {
     let chat = Chat::in_room("send-key-limited", true).await;
     let bob = chat.bob().await;
@@ -573,7 +573,7 @@ async fn a_limited_key_share_is_waited_out_and_reaches_everyone() {
     assert_no_pause(&mut updates);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_taken_back_while_it_waits_out_a_rate_limit_is_redacted_once_it_goes() {
     let chat = Chat::in_room("send-limit-taken-back", false).await;
     let waiting = pause::arm("send.limit.closed");
@@ -604,7 +604,7 @@ async fn a_message_taken_back_while_it_waits_out_a_rate_limit_is_redacted_once_i
     assert_eq!(redaction.content["redacts"], message.event_id.as_str());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_put_back_while_its_removal_waits_out_a_rate_limit_goes_out_after_it() {
     let chat = Chat::in_room("send-limit-removal-put-back", false).await;
     let event_id = chat.sent("toggle me").await;

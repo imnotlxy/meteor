@@ -37,7 +37,7 @@ fn code(result: Result<DeleteDeviceOutcome, HubError>) -> ErrorCode {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_wrong_password_is_reported_as_such() {
     let wrong = challenge(json!({ "errcode": "M_FORBIDDEN", "error": "Invalid password" }));
     let (_app, outcome) = delete_with_password("devices_wrong_password", wrong).await;
@@ -46,7 +46,7 @@ async fn a_wrong_password_is_reported_as_such() {
 
 /// Used to be reported like any rejected request, which the UI showed as
 /// nothing at all.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_stage_after_the_password_is_not_a_wrong_password() {
     let next_stage = challenge(json!({
         "flows": [{ "stages": ["m.login.password", "m.login.email.identity"] }],
@@ -56,7 +56,7 @@ async fn a_stage_after_the_password_is_not_a_wrong_password() {
     assert_eq!(code(outcome), ErrorCode::Unsupported);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_accepted_password_signs_the_device_out() {
     let (app, outcome) = delete_with_password("devices_accepted", Route::ok(json!({}))).await;
     assert!(
@@ -70,7 +70,7 @@ async fn an_accepted_password_signs_the_device_out() {
     assert_eq!(attempts[1]["auth"]["password"], "password");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_a_password_the_ui_is_asked_for_one() {
     let (app, account) = signed_in("devices_asks_password").await;
     answer(&app, "/delete_devices", challenge(json!({})));
@@ -84,7 +84,7 @@ async fn without_a_password_the_ui_is_asked_for_one() {
     assert_eq!(requests(&app, "/delete_devices").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_password_stages_sends_the_user_to_its_page() {
     let (app, account) = signed_in("devices_no_password_stage").await;
     let flows = json!({ "flows": [{ "stages": ["m.login.sso"] }] });
@@ -101,7 +101,7 @@ async fn a_server_without_password_stages_sends_the_user_to_its_page() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_oauth_account_never_asks_the_server_to_delete() {
     let (app, account) = signed_in("devices_oauth").await;
     let store = account.dir().session_store();
@@ -128,7 +128,7 @@ async fn an_oauth_account_never_asks_the_server_to_delete() {
     assert!(requests(&app, "/delete_devices").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn devices_list_with_the_own_one_marked() -> Result<(), HubError> {
     let (app, account) = signed_in("devices_list").await;
     let own = session(&account)
@@ -153,7 +153,7 @@ async fn devices_list_with_the_own_one_marked() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_list_that_fails_is_a_failure_not_an_empty_list() {
     let (app, account) = signed_in("devices_list_fails").await;
     answer(&app, "/devices", server_error());
@@ -161,7 +161,7 @@ async fn a_list_that_fails_is_a_failure_not_an_empty_list() {
     assert!(list_devices(&account).await.is_err());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_name_goes_out_trimmed() -> Result<(), HubError> {
     let (app, account) = signed_in("devices_rename").await;
     answer(&app, "/devices/OTHER", Route::ok(json!({})));

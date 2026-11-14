@@ -412,12 +412,12 @@ async fn an_eviction_that_counted_before_a_download_ended(ending: Ending) {
     assert!(!folder.join("old").exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_eviction_that_counted_before_a_download_landed_counts_again() {
     an_eviction_that_counted_before_a_download_ended(Ending::Landed).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_eviction_that_counted_before_a_download_failed_counts_again() {
     an_eviction_that_counted_before_a_download_ended(Ending::LeftWhatItGot).await;
 }

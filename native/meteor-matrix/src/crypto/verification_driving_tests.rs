@@ -113,7 +113,7 @@ fn hold_accept(server: &TestServer) -> HeldAnswers {
 }
 
 /// Tokio's real clock: the comparison is checked on once a second.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_comparison_ends_on_time_with_no_sync_coming() {
     let over = Arc::new(AtomicBool::new(false));
     comparison_times_out_on(over.clone());
@@ -133,7 +133,7 @@ async fn a_comparison_ends_on_time_with_no_sync_coming() {
 
 /// Tokio's paused clock, as the request only gets looked at when its ten
 /// minutes are up. Those are what the real object says is left of them.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_is_looked_at_when_its_time_is_up_with_no_sync_coming() {
     let (_server, bob) = asked_to_verify().await;
     let request = bob
@@ -156,7 +156,7 @@ async fn a_request_is_looked_at_when_its_time_is_up_with_no_sync_coming() {
     assert!(start.elapsed() + std::time::Duration::from_secs(1) >= left);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_comparison_ends_on_time_with_its_accept_hanging() {
     let over = Arc::new(AtomicBool::new(false));
     comparison_times_out_on(over.clone());
@@ -173,7 +173,7 @@ async fn a_comparison_ends_on_time_with_its_accept_hanging() {
 
 /// The outgoing loop is not running here: each pass is one of its rounds,
 /// the first offline and the next once the network is back.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_goes_past_a_hanging_accept_and_out_once_the_network_is_back() {
     stand_in::set(|_, _| false);
     let (server, bob) = asked_to_verify().await;
@@ -201,7 +201,7 @@ async fn cancelling_goes_past_a_hanging_accept_and_out_once_the_network_is_back(
     assert_eq!(server.requests.count(CANCEL), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_other_side_cancelling_ends_a_flow_and_its_hanging_accept() {
     stand_in::set(|_, _| false);
     let (server, bob) = asked_to_verify().await;
@@ -225,7 +225,7 @@ async fn the_other_side_cancelling_ends_a_flow_and_its_hanging_accept() {
 
 /// The machine is what has flows done, which takes the other side's keys; the
 /// flow finds out at its next check, on Tokio's real clock.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_done_flow_stops_being_looked_at() {
     stand_in::set(|_, _| false);
     let (server, bob) = asked_to_verify().await;
@@ -238,7 +238,7 @@ async fn a_done_flow_stops_being_looked_at() {
     until_flow_and_sends_stopped(&bob, tasks_before).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ending_account_takes_a_flow_and_its_hanging_accept_along() {
     stand_in::set(|_, _| false);
     let (server, bob) = asked_to_verify().await;
@@ -254,7 +254,7 @@ async fn an_ending_account_takes_a_flow_and_its_hanging_accept_along() {
 
 /// The sync the flow's timeout has the machine take in waits for one that is
 /// going on, or both would write what the machine holds at once.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_empty_sync_waits_for_a_real_one() {
     let (_server, bob) = asked_to_verify().await;
     let driver = &bob.device.driver;

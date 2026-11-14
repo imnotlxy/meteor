@@ -146,7 +146,7 @@ async fn with_mixed_history(name: &str) -> Chat {
     chat
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_missing_anchor_is_not_taken_for_either_end() {
     let chat = Chat::start("window-missing-anchor", false).await;
     chat.say(numbered(4, 9)).await;
@@ -161,7 +161,7 @@ async fn a_missing_anchor_is_not_taken_for_either_end() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn search_sees_history_the_timeline_held_back() {
     let chat = Chat::start("window-held-back", false).await;
     chat.say(numbered(600, 10)).await;
@@ -175,7 +175,7 @@ async fn search_sees_history_the_timeline_held_back() {
     assert_eq!(results[0].body, "the needle");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn search_goes_to_the_server_for_what_the_store_does_not_hold() {
     let chat = Chat::start("window-server", false).await;
     let older = numbered(200, 10);
@@ -189,7 +189,7 @@ async fn search_goes_to_the_server_for_what_the_store_does_not_hold() {
     assert_eq!(results[0].body, "the needle");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn empty_server_pages_count_against_the_window_one_request_each() {
     let chat = Chat::start("window-empty-pages", false).await;
     let requests = Arc::new(AtomicUsize::new(0));
@@ -213,7 +213,7 @@ async fn empty_server_pages_count_against_the_window_one_request_each() {
     assert_eq!(requests.load(Ordering::SeqCst), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn search_stops_paginating_once_cancelled() {
     let chat = Chat::start("window-cancelled", false).await;
     let cancel = CancellationToken::new();
@@ -244,7 +244,7 @@ async fn search_stops_paginating_once_cancelled() {
     assert!(!covered);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cancelled_search_asks_nothing_of_the_server() {
     let chat = Chat::start("window-cancelled-first", false).await;
     say_after_a_gap(&chat, vec![text("$e0", "hello", 1_000)]).await;
@@ -275,7 +275,7 @@ async fn with_a_held_page(name: &str) -> (Arc<Chat>, HeldAnswers) {
     (chat, held)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn search_waits_for_the_turn_of_a_pagination_in_flight() {
     let (chat, held) = with_a_held_page("window-parks").await;
     let target = chat.open().await;
@@ -302,7 +302,7 @@ async fn search_waits_for_the_turn_of_a_pagination_in_flight() {
     assert_eq!(chat.requests_with("/messages").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_newer_search_or_closing_the_page_cancels_the_room_search() {
     let (chat, held) = with_a_held_page("window-superseded").await;
     let request = |query: &str| MessageSearchRequest {
@@ -335,7 +335,7 @@ async fn a_newer_search_or_closing_the_page_cancels_the_room_search() {
     held.release();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pages_keep_the_filters_without_duplicates_or_gaps() {
     let chat = with_mixed_history("window-pages").await;
     let criteria = criteria(
@@ -357,7 +357,7 @@ async fn pages_keep_the_filters_without_duplicates_or_gaps() {
     assert_eq!(found, expected);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn filters_find_nothing_in_undecryptable_events() {
     let chat = with_mixed_history("window-undecryptable").await;
     let criteria = criteria(
@@ -375,7 +375,7 @@ async fn filters_find_nothing_in_undecryptable_events() {
     assert_eq!(found, ["$e155"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn kind_filter_narrows_a_query() {
     let chat = with_mixed_history("window-kind").await;
     let criteria = criteria(
@@ -392,7 +392,7 @@ async fn kind_filter_narrows_a_query() {
     assert_eq!(found, ["$e196", "$e191"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn stops_going_back_once_history_is_older_than_the_date_range() {
     let chat = Chat::start("window-date-range", false).await;
     let older: Vec<Value> = (0..5u64)
@@ -424,7 +424,7 @@ async fn stops_going_back_once_history_is_older_than_the_date_range() {
     assert_eq!(chat.requests_with("/messages").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_voice_messages_are_voice_and_other_audio_is_a_file() {
     let chat = Chat::start("window-voice", false).await;
     let file = |id: &str, ts, content| event(id, BOB, ts, content);

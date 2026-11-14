@@ -37,15 +37,21 @@ impl Store {
         let (jobs, inbox) = mpsc::channel();
         let (opened, open_result) = oneshot::channel();
         let writer_path = path.clone();
+        #[cfg(feature = "test-scope")]
+        let opener_scope = meteor_net::testing::scope::current();
         thread::Builder::new()
             .name("meteor-store-writer".to_owned())
-            .spawn(move || match open_migrated(&writer_path) {
-                Ok(connection) => {
-                    let _ = opened.send(Ok(()));
-                    Writer::new(connection, writer_path).serve(inbox);
-                }
-                Err(error) => {
-                    let _ = opened.send(Err(error));
+            .spawn(move || {
+                #[cfg(feature = "test-scope")]
+                meteor_net::testing::scope::enter(&opener_scope);
+                match open_migrated(&writer_path) {
+                    Ok(connection) => {
+                        let _ = opened.send(Ok(()));
+                        Writer::new(connection, writer_path).serve(inbox);
+                    }
+                    Err(error) => {
+                        let _ = opened.send(Err(error));
+                    }
                 }
             })?;
         open_result.await.map_err(|_| StoreError::Panicked)??;

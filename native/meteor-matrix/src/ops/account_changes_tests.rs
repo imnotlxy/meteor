@@ -3,7 +3,7 @@ use serde_json::json;
 
 /// Sync brings all account data again on every new connection. What did not
 /// change is no news, or each reconnect would rebuild the pickers.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_sync_brings_again_tells_nothing_new() {
     let (app, _account) = signed_in("changes_repeats").await;
     let ignored = json!({
@@ -28,7 +28,7 @@ async fn what_sync_brings_again_tells_nothing_new() {
     assert_eq!(app.heard.named("image_packs_changed").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn other_account_data_tells_nothing() {
     let (app, _account) = signed_in("changes_other").await;
 

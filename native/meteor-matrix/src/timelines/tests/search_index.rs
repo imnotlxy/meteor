@@ -164,7 +164,7 @@ async fn until_history_complete(chat: &Chat) {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn indexes_the_messages_of_a_room_once_caught_up() {
     let chat = Chat::start("index-caught-up", true).await;
     chat.say(vec![
@@ -177,7 +177,7 @@ async fn indexes_the_messages_of_a_room_once_caught_up() {
     assert_eq!(found(&chat, "second").await, ["second one"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_is_not_encrypted_has_no_index_to_answer() {
     let chat = Chat::start("index-plain-room", false).await;
     let create = state_event("m.room.create", "", json!({ "room_version": "11" }));
@@ -190,7 +190,7 @@ async fn a_room_that_is_not_encrypted_has_no_index_to_answer() {
     assert_eq!(page.messages.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn notices_emotes_and_file_names_are_found() {
     let chat = Chat::start("index-kinds", true).await;
     let mut notice = text("$notice", "bot notice", 1);
@@ -212,7 +212,7 @@ async fn notices_emotes_and_file_names_are_found() {
     assert_eq!(found(&chat, "budget").await, ["see the caption"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_replaces_the_text_of_its_message() {
     let chat = Chat::start("index-edit", true).await;
     chat.say(vec![
@@ -225,7 +225,7 @@ async fn an_edit_replaces_the_text_of_its_message() {
     assert_eq!(found(&chat, "wording").await, ["final wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_by_someone_else_changes_nothing() {
     let chat = Chat::start("index-forged-edit", true).await;
     chat.say(vec![
@@ -238,7 +238,7 @@ async fn an_edit_by_someone_else_changes_nothing() {
     assert!(found(&chat, "forged").await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_takes_the_message_out() {
     let chat = Chat::start("index-redaction", true).await;
     chat.say(vec![text("$a", "regrettable words", 1)]).await;
@@ -249,7 +249,7 @@ async fn a_redaction_takes_the_message_out() {
     assert!(found(&chat, "regrettable").await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn redacting_the_newest_edit_brings_back_the_one_before() {
     let chat = Chat::start("index-redact-newest", true).await;
     chat.say(vec![
@@ -266,7 +266,7 @@ async fn redacting_the_newest_edit_brings_back_the_one_before() {
     assert_eq!(found(&chat, "better").await, ["better wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn redacting_the_only_edit_brings_back_the_original() {
     let chat = Chat::start("index-redact-only", true).await;
     chat.say(vec![
@@ -282,7 +282,7 @@ async fn redacting_the_only_edit_brings_back_the_original() {
     assert_eq!(found(&chat, "original").await, ["original wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_in_a_thread_is_found_by_its_own_words_only() {
     let chat = Chat::start("index-thread-reply", true).await;
     let mut reply = text(
@@ -302,7 +302,7 @@ async fn a_reply_in_a_thread_is_found_by_its_own_words_only() {
     assert!(found(&chat, "remark").await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_ignored_is_not_found_until_they_no_longer_are() {
     let chat = Chat::start("index-ignored", true).await;
     chat.say(vec![
@@ -319,7 +319,7 @@ async fn someone_ignored_is_not_found_until_they_no_longer_are() {
     assert_eq!(found(&chat, "shared").await.len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_is_found_once_its_key_arrives() {
     let chat = Chat::start("index-late-key", true).await;
     let bob = Writer::new(&chat).await;
@@ -358,7 +358,7 @@ async fn in_order(chat: &Chat) -> Vec<String> {
     must(held.await)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_this_device_never_saw_is_found_and_takes_its_place_out_of_view() {
     let chat = with_history(
         "index-history",
@@ -380,7 +380,7 @@ async fn history_this_device_never_saw_is_found_and_takes_its_place_out_of_view(
     assert_eq!(in_order(&chat).await, ["$p1", "$p0", "$latest"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn paging_back_through_history_the_backfill_fetched_asks_the_server_nothing() {
     let chat = with_history(
         "index-history-paging",
@@ -407,7 +407,7 @@ async fn paging_back_through_history_the_backfill_fetched_asks_the_server_nothin
 /// The timeline went back a short way while the backfill's page from the
 /// same gap was under way: that page still fits, behind what the timeline
 /// placed, and the timeline goes on from where it ends.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_of_the_backfill_fits_behind_what_the_timeline_placed_meanwhile() {
     let held = HeldAnswers::default();
     let chat = signed_in("index-history-overlap").await;
@@ -457,7 +457,7 @@ async fn a_page_of_the_backfill_fits_behind_what_the_timeline_placed_meanwhile()
 /// A limited sync left a gap inside what an open timeline shows, and closing
 /// it failed for now; the backfill's page from the same token fills it, and
 /// the timeline shows what it put there without anyone asking again.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_the_backfill_fills_inside_an_open_timeline_shows_what_filled_it() {
     let chat = Chat::start("index-fills-open-gap", false).await;
     let (asking, mut asked) = tokio::sync::mpsc::unbounded_channel();
@@ -493,7 +493,7 @@ async fn a_gap_the_backfill_fills_inside_an_open_timeline_shows_what_filled_it()
     assert_eq!(chat.bodies(&target), ["c", "d", "e"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn messages_arriving_during_the_backfill_are_found_once() {
     let held = HeldAnswers::default();
     let chat = signed_in("index-live-and-history").await;
@@ -519,7 +519,7 @@ async fn messages_arriving_during_the_backfill_are_found_once() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_arriving_after_the_page_of_its_message_is_what_is_found() {
     let chat = with_history(
         "index-history-live-edit",
@@ -535,7 +535,7 @@ async fn an_edit_arriving_after_the_page_of_its_message_is_what_is_found() {
     assert_eq!(found(&chat, "wording").await, ["final wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_on_a_newer_page_than_its_message_is_what_is_found() {
     let chat = with_history(
         "index-history-edit-first",
@@ -551,7 +551,7 @@ async fn an_edit_on_a_newer_page_than_its_message_is_what_is_found() {
     assert_eq!(found(&chat, "wording").await, ["final wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_on_the_page_of_its_message_is_what_is_found() {
     let chat = with_history(
         "index-history-edit-same",
@@ -567,7 +567,7 @@ async fn an_edit_on_the_page_of_its_message_is_what_is_found() {
     assert_eq!(found(&chat, "wording").await, ["final wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_arriving_after_the_page_of_its_message_takes_it_out() {
     let chat = with_history(
         "index-history-live-redaction",
@@ -582,7 +582,7 @@ async fn a_redaction_arriving_after_the_page_of_its_message_takes_it_out() {
     assert!(found(&chat, "regrettable").await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_on_a_newer_page_than_its_message_keeps_it_out() {
     let chat = with_history(
         "index-history-redaction-first",
@@ -600,7 +600,7 @@ async fn a_redaction_on_a_newer_page_than_its_message_keeps_it_out() {
     assert!(matches!(must(state).as_slice(), [(_, MessageState::Gone)]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_the_server_hands_out_redacted_is_not_found() {
     let mut redacted = text("$old", "", 30);
     redacted["content"] = json!({});
@@ -620,7 +620,7 @@ async fn a_message_the_server_hands_out_redacted_is_not_found() {
     assert_eq!(oldest, 1_000);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_ignored_is_not_found_in_history_either() {
     let chat = with_history(
         "index-history-ignored",
@@ -639,7 +639,7 @@ async fn someone_ignored_is_not_found_in_history_either() {
     assert_eq!(found(&chat, "shared").await.len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_of_history_is_found_once_its_key_arrives() {
     let chat = signed_in("index-history-late-key").await;
     let bob = Writer::new(&chat).await;
@@ -657,7 +657,7 @@ async fn a_message_of_history_is_found_once_its_key_arrives() {
     until_found(&chat, "secret", &["secret from long ago"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_the_timeline_loads_is_found_without_the_backfill_fetching_it() {
     let chat = signed_in("index-paging").await;
     let _backfill_waits = chat.session.timelines.foreground_work();
@@ -674,7 +674,7 @@ async fn a_page_the_timeline_loads_is_found_without_the_backfill_fetching_it() {
 
 /// Bob in front on a server of his own, and Alice behind him on the chat's,
 /// each with history to fetch.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn paging_in_front_holds_back_the_backfill_of_the_account_behind() {
     let app = App::start_under("index-two-accounts", SyncPolicy::AllOnline).await;
     let alice = app.login("alice").await;
@@ -743,7 +743,7 @@ async fn paging_in_front_holds_back_the_backfill_of_the_account_behind() {
     until_found(&chat, "alices", &["alices page"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_of_history_without_its_key_asks_the_backup_for_it() {
     let chat = signed_in("index-history-backup").await;
     let created = chat.session.security.create_backup().await;
@@ -766,7 +766,7 @@ async fn a_message_of_history_without_its_key_asks_the_backup_for_it() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_the_backfill_could_not_read_is_found_once_a_backup_opens() {
     let chat = signed_in("index-late-backup").await;
     let bob = Writer::new(&chat).await;
@@ -785,7 +785,7 @@ async fn history_the_backfill_could_not_read_is_found_once_a_backup_opens() {
     until_found(&chat, "secret", &["secret from long ago"]).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_of_the_backfill_show_as_decrypting_only_once_a_page_wants_them() {
     let chat = signed_in("index-not-decrypting").await;
     let bob = Writer::new(&chat).await;
@@ -815,7 +815,7 @@ async fn keys_of_the_backfill_show_as_decrypting_only_once_a_page_wants_them() {
     assert_eq!(chat.app.server.requests.count(ROOM_KEY), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_passing_server_failure_of_the_history_gets_over_by_itself() {
     let chat = signed_in("index-history-503").await;
     let failed = Arc::new(AtomicBool::new(false));
@@ -836,7 +836,7 @@ async fn a_passing_server_failure_of_the_history_gets_over_by_itself() {
     assert_eq!(found(&chat, "older").await, ["older page"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_connection_lost_on_the_history_comes_back_with_the_server() {
     let chat = signed_in("index-history-hang-up").await;
     let hung_up = Arc::new(AtomicBool::new(false));
@@ -873,7 +873,7 @@ fn context_of(event: Value, before: Vec<Value>) -> Route {
 
 /// A room that had no encryption at first: nothing about these reads any
 /// differently, but only a request ever brought them here.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn plain_history_of_a_focused_timeline_is_found() {
     let chat = Chat::start("index-focused-plain", true).await;
     let _backfill_waits = chat.session.timelines.foreground_work();
@@ -897,7 +897,7 @@ async fn plain_history_of_a_focused_timeline_is_found() {
     assert_eq!(found(&chat, "before").await, ["words from before"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn plain_history_of_a_thread_page_is_found() {
     let chat = Chat::start("index-thread-plain", true).await;
     let _backfill_waits = chat.session.timelines.foreground_work();
@@ -916,7 +916,7 @@ async fn plain_history_of_a_thread_page_is_found() {
     assert_eq!(found(&chat, "answer").await, ["answer in the thread"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_copy_of_an_edit_on_a_focused_page_takes_the_edit_away() {
     let chat = Chat::start("index-focused-redacted-edit", true).await;
     chat.say(vec![
@@ -947,7 +947,7 @@ async fn a_redacted_copy_of_an_edit_on_a_focused_page_takes_the_edit_away() {
     assert_eq!(found(&chat, "original").await, ["original wording"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_switch_takes_nothing_along_and_loses_nothing() {
     let chat = signed_in("index-switch").await;
     let held = HeldAnswers::default();

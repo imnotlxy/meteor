@@ -12,7 +12,8 @@ const UNIT: u64 = 1024;
 /// ciphertext and its plaintext, so the largest original takes half of it.
 const IMAGE_MEMORY_BYTES: u64 = 256 << 20;
 
-pub(super) static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BYTES);
+#[cfg(not(test))]
+static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BYTES);
 
 /// What the pixels of pictures being made smaller may hold beside that. It
 /// is a budget of its own because a picture waits for its share of it while
@@ -21,7 +22,47 @@ pub(super) static IMAGE_MEMORY: MemoryBudget = MemoryBudget::new(IMAGE_MEMORY_BY
 /// whose pixels take more than all of it is not decoded at all.
 const SHRINKING_MEMORY_BYTES: u64 = 128 << 20;
 
-pub(super) static SHRINKING_MEMORY: MemoryBudget = MemoryBudget::new(SHRINKING_MEMORY_BYTES);
+#[cfg(not(test))]
+static SHRINKING_MEMORY: MemoryBudget = MemoryBudget::new(SHRINKING_MEMORY_BYTES);
+
+#[cfg(not(test))]
+pub(super) fn image_memory() -> &'static MemoryBudget {
+    &IMAGE_MEMORY
+}
+
+#[cfg(not(test))]
+pub(super) fn shrinking_memory() -> &'static MemoryBudget {
+    &SHRINKING_MEMORY
+}
+
+/// The budgets of the process are a test's own, so that what another test
+/// holds meanwhile does not count against it. They live as long as the
+/// process, as reservations do.
+#[cfg(test)]
+struct TestBudgets {
+    image: &'static MemoryBudget,
+    shrinking: &'static MemoryBudget,
+}
+
+#[cfg(test)]
+impl Default for TestBudgets {
+    fn default() -> Self {
+        Self {
+            image: Box::leak(Box::new(MemoryBudget::new(IMAGE_MEMORY_BYTES))),
+            shrinking: Box::leak(Box::new(MemoryBudget::new(SHRINKING_MEMORY_BYTES))),
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn image_memory() -> &'static MemoryBudget {
+    crate::testing::scope::part::<TestBudgets>().image
+}
+
+#[cfg(test)]
+pub(super) fn shrinking_memory() -> &'static MemoryBudget {
+    crate::testing::scope::part::<TestBudgets>().shrinking
+}
 
 pub(super) struct MemoryBudget {
     units: Semaphore,
@@ -73,7 +114,7 @@ mod tests {
 
     const KIBIBYTE: u64 = 1024;
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn what_does_not_fit_beside_the_others_waits_for_them() {
         static BUDGET: MemoryBudget = MemoryBudget::new(10 * KIBIBYTE);
         let first = BUDGET.reserve(6 * KIBIBYTE).await;
@@ -87,7 +128,7 @@ mod tests {
         assert_eq!(BUDGET.available(), 5 * KIBIBYTE);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn more_than_the_whole_budget_takes_all_of_it_and_a_part_takes_a_unit() {
         static BUDGET: MemoryBudget = MemoryBudget::new(10 * KIBIBYTE);
         let all = BUDGET.reserve(100 * KIBIBYTE).await;
@@ -97,7 +138,7 @@ mod tests {
         assert_eq!(BUDGET.available(), 9 * KIBIBYTE);
     }
 
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn what_has_to_fit_whole_is_refused_when_it_is_more_than_the_whole_budget() {
         static BUDGET: MemoryBudget = MemoryBudget::new(10 * KIBIBYTE);
         let all = BUDGET.reserve_whole(10 * KIBIBYTE).await;

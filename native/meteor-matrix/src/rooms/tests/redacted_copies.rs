@@ -67,7 +67,7 @@ fn secret_copy() -> serde_json::Value {
     redacted_copy(BOB, "$secret", "m.room.encrypted")
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_takes_what_decrypting_gave_off_the_disk_at_once() -> TestResult {
     let fixture = with_decrypted_secret("redaction-scrubs-decrypted").await?;
 
@@ -81,7 +81,7 @@ async fn a_redaction_takes_what_decrypting_gave_off_the_disk_at_once() -> TestRe
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_takes_the_words_of_a_plain_message_off_the_disk() -> TestResult {
     let fixture = Fixture::new("redaction-scrubs-plain").await?;
     fixture
@@ -99,7 +99,7 @@ async fn a_redaction_takes_the_words_of_a_plain_message_off_the_disk() -> TestRe
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_reaching_the_store_after_its_redaction_leaves_no_words_there() -> TestResult {
     let fixture = Fixture::new("redaction-first").await?;
     fixture
@@ -116,7 +116,7 @@ async fn a_message_reaching_the_store_after_its_redaction_leaves_no_words_there(
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_state_event_keeps_what_the_rules_of_redaction_keep() -> TestResult {
     let fixture = Fixture::new("redaction-keeps-membership").await?;
     let content = json!({ "membership": "join", "displayname": "Secret Name" });
@@ -135,7 +135,7 @@ async fn a_redacted_state_event_keeps_what_the_rules_of_redaction_keep() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_outside_canonical_json_loses_its_words_all_the_same() -> TestResult {
     let fixture = Fixture::new("redaction-of-a-float").await?;
     let content = json!({ "msgtype": "m.text", "body": "my words", "weight": 1.5 });
@@ -153,7 +153,7 @@ async fn a_message_outside_canonical_json_loses_its_words_all_the_same() -> Test
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_batch_of_nothing_but_known_events_still_brings_a_redaction() -> TestResult {
     let fixture = with_decrypted_secret("known-batch").await?;
     let before = timeline(&fixture).await?;
@@ -167,7 +167,7 @@ async fn a_batch_of_nothing_but_known_events_still_brings_a_redaction() -> TestR
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_batch_of_old_and_new_events_brings_a_redaction() -> TestResult {
     let fixture = with_decrypted_secret("mixed-batch").await?;
     fixture
@@ -180,7 +180,7 @@ async fn a_batch_of_old_and_new_events_brings_a_redaction() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_of_a_redacted_event_comes_back_after_a_restart() -> TestResult {
     let fixture = with_decrypted_secret("restart").await?;
     fixture.sync_room(ROOM, update(vec![secret_copy()])).await?;
@@ -191,7 +191,7 @@ async fn nothing_of_a_redacted_event_comes_back_after_a_restart() -> TestResult 
 }
 
 /// A replayed response or a slow page of history has the event as it was.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_earlier_copy_does_not_undo_a_redaction() -> TestResult {
     let fixture = with_decrypted_secret("older-copy").await?;
     fixture.sync_room(ROOM, update(vec![secret_copy()])).await?;
@@ -204,7 +204,7 @@ async fn an_earlier_copy_does_not_undo_a_redaction() -> TestResult {
 
 /// The copy has lost the relation, and without it the edit would read as a
 /// message of its own, or the original keep showing what it said.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_edit_stays_known_as_an_edit_and_stops_counting() -> TestResult {
     let fixture = Fixture::new("redacted-edit").await?;
     fixture
@@ -226,7 +226,7 @@ async fn a_redacted_edit_stays_known_as_an_edit_and_stops_counting() -> TestResu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_thread_reply_stays_out_of_the_main_timeline() -> TestResult {
     let fixture = Fixture::new("redacted-reply").await?;
     fixture

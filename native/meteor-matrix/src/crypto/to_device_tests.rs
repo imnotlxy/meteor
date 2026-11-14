@@ -115,7 +115,7 @@ fn decrypted_key(events: &[ProcessedToDeviceEvent]) -> (EncryptionInfo, KeyMessa
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_from_a_cross_signed_device_counts_as_from_that_device() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -143,7 +143,7 @@ async fn a_key_from_a_cross_signed_device_counts_as_from_that_device() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_that_claims_another_is_told_from_the_one_olm_vouches_for() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -217,7 +217,7 @@ fn only_a_device_its_owner_could_have_signed_and_did_not_is_untrusted() {
     assert_eq!(key_trust(false, true), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_from_a_user_without_cross_signing_counts_as_unverified() {
     let server = TestServer::start().await;
     let (carol, _) = unsigned(&server, CAROL, "CAROL").await;
@@ -242,7 +242,7 @@ async fn a_key_from_a_user_without_cross_signing_counts_as_unverified() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_key_from_a_device_its_owner_did_not_cross_sign_counts_for_nothing() {
     let server = TestServer::start().await;
     let _alice = Account::new(&server, ALICE, "ALICE").await;
@@ -257,7 +257,7 @@ async fn a_key_from_a_device_its_owner_did_not_cross_sign_counts_for_nothing() {
     assert_eq!(sender, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_go_to_no_device_its_owner_could_have_cross_signed_and_did_not() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -284,7 +284,7 @@ async fn keys_go_to_no_device_its_owner_could_have_cross_signed_and_did_not() {
     assert!(server.state().inbox(BOB, "PHONE").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_device_unknown_when_decrypting_counts_once_its_keys_show_it_cross_signed() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -329,7 +329,7 @@ async fn a_device_unknown_when_decrypting_counts_once_its_keys_show_it_cross_sig
     assert_eq!(sender, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn keys_go_to_no_device_a_membership_names_that_is_not_its_users_own() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;
@@ -344,7 +344,7 @@ async fn keys_go_to_no_device_a_membership_names_that_is_not_its_users_own() {
     assert!(server.state().inbox(BOB, "BOB").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_membership_is_held_to_the_device_whose_session_it_is_under() {
     let server = TestServer::start().await;
     let alice = Account::new(&server, ALICE, "ALICE").await;

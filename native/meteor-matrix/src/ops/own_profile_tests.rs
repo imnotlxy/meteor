@@ -47,7 +47,7 @@ async fn lose_and_regain_sync(app: &App, session: &Session) {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_keeps_its_profile_and_avatar_for_the_switcher_without_being_asked() {
     let app = App::start("own-profile").await;
     let (alice, _session) = alice_as(&app, "Alice").await;
@@ -62,7 +62,7 @@ async fn an_account_keeps_its_profile_and_avatar_for_the_switcher_without_being_
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_keeps_profiles_from_strangers_gives_the_account_its_own() {
     let app = App::start("own-profile-auth").await;
     {
@@ -96,18 +96,18 @@ async fn a_failed_fetch_is_tried_again_at_the_next_catch_up(name: &str, failure:
     assert_eq!(profile_requests(&app.server), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_fetch_of_the_profile_is_tried_again_once_sync_is_back() {
     let refused = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
     a_failed_fetch_is_tried_again_at_the_next_catch_up("own-profile-refused", refused).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_fetch_of_the_profile_cut_off_is_tried_again_once_sync_is_back() {
     a_failed_fetch_is_tried_again_at_the_next_catch_up("own-profile-cut", Route::hang_up()).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limited_fetch_of_the_profile_is_tried_again_once_sync_is_back() {
     let limited = Route::with_status(
         "429 Too Many Requests",
@@ -116,7 +116,7 @@ async fn a_rate_limited_fetch_of_the_profile_is_tried_again_once_sync_is_back() 
     a_failed_fetch_is_tried_again_at_the_next_catch_up("own-profile-limited", limited).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_a_profile_of_the_account_leaves_nothing_to_fetch() {
     let app = App::start("own-profile-none").await;
     let unknown = Route::with_status(
@@ -142,7 +142,7 @@ async fn a_server_without_a_profile_of_the_account_leaves_nothing_to_fetch() {
     assert_eq!(profile_requests(&app.server), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_own_member_event_coming_in_fetches_the_profile_anew() {
     let app = App::start("own-profile-changed").await;
     let (alice, session) = alice_as(&app, "Alice").await;
@@ -163,7 +163,7 @@ async fn the_own_member_event_coming_in_fetches_the_profile_anew() {
     assert!(!card.profile_stale);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_profiles_extension_telling_of_a_change_fetches_the_profile_anew() {
     let app = App::start("own-profile-extension").await;
     let (alice, session) = alice_as(&app, "Alice").await;
@@ -182,7 +182,7 @@ async fn the_profiles_extension_telling_of_a_change_fetches_the_profile_anew() {
     assert_eq!(alice.dir().card().display_name.as_deref(), Some("Alice X"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_join_with_the_profile_the_card_holds_fetches_nothing() {
     let app = App::start("own-profile-same").await;
     let (_alice, session) = alice_as(&app, "Alice").await;
@@ -195,7 +195,7 @@ async fn a_join_with_the_profile_the_card_holds_fetches_nothing() {
     assert_eq!(session.account.own_profile.changes_noted(), noted);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_history_and_state_a_room_comes_with_fetch_nothing() {
     let app = App::start("own-profile-history").await;
     let (_alice, session) = alice_as(&app, "Alice").await;
@@ -211,7 +211,7 @@ async fn the_history_and_state_a_room_comes_with_fetch_nothing() {
     assert_eq!(session.account.own_profile.changes_noted(), noted);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_profile_change_coming_through_many_rooms_and_rounds_is_fetched_once() {
     let app = App::start("own-profile-once").await;
     let (alice, session) = alice_as(&app, "Alice").await;
@@ -235,7 +235,7 @@ async fn a_profile_change_coming_through_many_rooms_and_rounds_is_fetched_once()
     assert_eq!(alice.dir().card().display_name.as_deref(), Some("Alice B."));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_late_answer_does_not_take_back_a_newer_profile() {
     let app = App::start("own-profile-late").await;
     let (alice, session) = alice_as(&app, "Alice").await;
@@ -272,7 +272,7 @@ async fn a_late_answer_does_not_take_back_a_newer_profile() {
     assert_eq!(alice.dir().card().display_name.as_deref(), Some("Alice B."));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_avatar_comes_to_the_switcher_under_a_new_path() {
     let app = App::start("own-profile-new-avatar").await;
     let (alice, session) = alice_as(&app, "Alice").await;
@@ -306,7 +306,7 @@ async fn a_new_avatar_comes_to_the_switcher_under_a_new_path() {
 }
 
 /// What lets an account behind the one in front leave.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_has_not_caught_up_while_its_profile_is_on_the_way() {
     let app = App::start("own-profile-caught-up").await;
     serve_profile(&app.server, "Alice");
@@ -339,7 +339,7 @@ async fn an_account_has_not_caught_up_while_its_profile_is_on_the_way() {
 
 /// An attempt that ended before the latest sign of a change does not count
 /// for it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_has_not_caught_up_while_the_profile_of_a_later_change_is_on_the_way() {
     let app = App::start("own-profile-later-change").await;
     let (alice, session) = alice_as(&app, "Alice").await;
@@ -371,7 +371,7 @@ async fn an_account_has_not_caught_up_while_the_profile_of_a_later_change_is_on_
     assert!(!card.profile_stale);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_losing_the_server_ends_the_wait_for_the_avatar() {
     let app = App::start("own-profile-avatar-hangs").await;
     serve_profile(&app.server, "Alice");

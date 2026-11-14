@@ -579,7 +579,7 @@ mod tests {
 
     /// The extension leaves the avatar out, and the app, which has the
     /// memory, puts the file where the extension finds it the next time.
-    #[tokio::test]
+    #[tokio::test(crate = "crate::testing::scoped")]
     async fn only_a_process_with_room_for_it_fetches_a_whole_photo_to_keep_it_small() {
         let rig = Rig::start("notification-avatar").await;
         rig.server.serve("face", Content::bytes(camera_photo()));

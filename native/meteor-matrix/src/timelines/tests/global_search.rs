@@ -90,7 +90,7 @@ fn rooms_asked_for(body: &Value) -> &Value {
     &body["search_categories"]["room_events"]["filter"]["rooms"]
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn one_request_without_rooms_searches_the_clear_rooms() {
     let chat = in_three_rooms("global-one-request").await;
     chat.answer(|line, _| {
@@ -118,7 +118,7 @@ async fn one_request_without_rooms_searches_the_clear_rooms() {
     assert_eq!(criteria["filter"]["limit"], 10);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_the_server_finds_elsewhere_is_left_out() {
     let chat = in_three_rooms("global-elsewhere").await;
     chat.answer(|line, _| {
@@ -139,7 +139,7 @@ async fn what_the_server_finds_elsewhere_is_left_out() {
 
 /// continuwuity gives the rooms one after the other, each newest first, so
 /// that a page is not in order as a whole.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_the_server_did_not_order_comes_out_newest_first() {
     let chat = in_three_rooms("global-unordered").await;
     chat.answer(|line, _| {
@@ -160,7 +160,7 @@ async fn a_page_the_server_did_not_order_comes_out_newest_first() {
 
 /// The server's pages and the index's hits interleave, and a page ends in
 /// the middle of both.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_newest_of_the_server_and_the_index_come_first() {
     let chat = in_three_rooms("global-merge").await;
     chat.say(vec![
@@ -199,7 +199,7 @@ async fn the_newest_of_the_server_and_the_index_come_first() {
     assert_eq!(chat.requests_with("/search").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_as_long_as_what_is_left_is_followed_by_an_empty_one() {
     let chat = in_three_rooms("global-boundary").await;
     chat.say(vec![
@@ -219,7 +219,7 @@ async fn a_page_as_long_as_what_is_left_is_followed_by_an_empty_one() {
 
 /// More results than asked for tell of a server that gives a page of each
 /// room: following its cursor would skip that many results in every room.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_paging_each_room_is_asked_room_by_room_from_then_on() {
     let chat = in_three_rooms("global-per-room").await;
     let clear = |id: &str, ts| said_in(CLEAR, id, "needle", ts);
@@ -293,7 +293,7 @@ async fn all_pages(chat: &Chat, limit: u32) -> Vec<String> {
 
 /// The first page of a room may hold nothing to show and the room more
 /// pages all the same.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_whose_first_page_is_all_of_someone_ignored_is_asked_on() {
     let chat = in_three_rooms("global-per-room-ignored").await;
     ignore(&chat, CAROL).await;
@@ -334,7 +334,7 @@ async fn a_room_whose_first_page_is_all_of_someone_ignored_is_asked_on() {
 
 /// The server knows that the account is out of a room before a sync tells
 /// this device.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_the_server_refuses_does_not_fail_the_other_rooms() {
     let chat = in_three_rooms("global-per-room-forbidden").await;
     chat.answer(move |line, body| {
@@ -384,7 +384,7 @@ fn finding_in_both_rooms(chat: &Chat) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_a_room_starts_the_search_over_without_it() {
     let chat = in_three_rooms("global-left").await;
     finding_in_both_rooms(&chat);
@@ -402,7 +402,7 @@ async fn leaving_a_room_starts_the_search_over_without_it() {
     assert!(!asked[1].0.contains("next_batch"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_turning_encrypted_starts_the_search_over_without_the_servers_results_of_it() {
     let chat = in_three_rooms("global-turned-encrypted").await;
     finding_in_both_rooms(&chat);
@@ -423,7 +423,7 @@ async fn a_room_turning_encrypted_starts_the_search_over_without_the_servers_res
     assert_eq!(ids(&again), [(OTHER, "$o2"), (OTHER, "$o1")]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_an_encrypted_room_starts_the_search_over_without_it() {
     let chat = in_three_rooms("global-left-encrypted").await;
     chat.say(vec![text("$e2", "needle", 50), text("$e1", "needle", 5)])
@@ -439,7 +439,7 @@ async fn leaving_an_encrypted_room_starts_the_search_over_without_it() {
     assert_eq!(ids(&again), [(CLEAR, "$c2"), (OTHER, "$o2")]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_cursor_leading_back_ends_the_search() {
     let chat = in_three_rooms("global-cursor-loop").await;
     chat.answer(|line, _| {
@@ -456,7 +456,7 @@ async fn a_cursor_leading_back_ends_the_search() {
     assert_eq!(chat.requests_with("/search").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_the_server_the_clear_rooms_are_searched_in_the_store() {
     let chat = in_three_rooms("global-stored").await;
     chat.say(vec![text("$e", "needle in the encrypted room", 20)])
@@ -488,7 +488,7 @@ async fn without_the_server_the_clear_rooms_are_searched_in_the_store() {
     assert!(chat.requests_with("/search").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_stored_message_is_found_as_its_edit_reads() {
     let chat = in_three_rooms("global-stored-edit").await;
     let mut edit = said_in(CLEAR, "$edit", "* needle now", 20);
@@ -510,7 +510,7 @@ async fn a_stored_message_is_found_as_its_edit_reads() {
     assert_eq!(page.results[0].message.body, "needle now");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_date_range_applies_to_the_server_and_the_index() {
     let chat = in_three_rooms("global-dates").await;
     chat.say(vec![
@@ -561,7 +561,7 @@ fn of_carol() -> MessageSearchFilterData {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_senders_asked_for_are_all_the_server_and_the_index_give() {
     let chat = in_three_rooms("global-senders").await;
     chat.say(vec![
@@ -594,7 +594,7 @@ async fn the_senders_asked_for_are_all_the_server_and_the_index_give() {
     assert_eq!(filter["senders"], json!([CAROL]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_senders_asked_for_are_all_the_store_gives() {
     let chat = in_three_rooms("global-senders-stored").await;
     say_in(
@@ -620,7 +620,7 @@ async fn the_senders_asked_for_are_all_the_store_gives() {
     assert_eq!(ids(&page), [(CLEAR, "$c2")]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_term_the_index_cannot_look_for_leaves_the_encrypted_rooms_out() {
     let chat = in_three_rooms("global-symbols").await;
     chat.say(vec![text("$e", "what ?!", 10)]).await;
@@ -639,7 +639,7 @@ async fn a_term_the_index_cannot_look_for_leaves_the_encrypted_rooms_out() {
     assert!(page.skipped_encrypted_rooms);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_that_failed_is_there_when_asked_for_again() {
     let chat = in_three_rooms("global-retry").await;
     chat.say(vec![text("$e", "needle", 30)]).await;
@@ -677,7 +677,7 @@ async fn a_page_that_failed_is_there_when_asked_for_again() {
     assert_eq!(third.cursor, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_hangs_up_on_the_server() {
     let held = HeldAnswers::default();
     let chat = in_three_rooms("global-cancel").await;
@@ -699,7 +699,7 @@ async fn cancelling_hangs_up_on_the_server() {
     assert_eq!(page.cursor, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_search_takes_the_place_of_the_one_before() {
     let held = HeldAnswers::default();
     let chat = in_three_rooms("global-superseded").await;
@@ -738,7 +738,7 @@ async fn a_new_search_takes_the_place_of_the_one_before() {
     assert_eq!(stale.cursor, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_search_without_a_term_finds_nothing() {
     let chat = in_three_rooms("global-no-term").await;
 

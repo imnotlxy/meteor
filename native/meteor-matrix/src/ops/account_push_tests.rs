@@ -81,7 +81,7 @@ fn modes_use_camel_case_on_the_wire() -> Result<(), serde_json::Error> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mode_the_server_took_shows_without_waiting_for_sync() -> Result<(), HubError> {
     let (app, account) = signed_in("push_mode").await;
     joined(&app).await;
@@ -94,7 +94,7 @@ async fn a_mode_the_server_took_shows_without_waiting_for_sync() -> Result<(), H
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mode_the_server_refused_changes_nothing() {
     let (app, account) = signed_in("push_mode_refused").await;
     joined(&app).await;
@@ -111,7 +111,7 @@ async fn a_mode_the_server_refused_changes_nothing() {
     assert_eq!(user_defined_mode(&ruleset, room_id), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_mode_already_set_asks_the_server_nothing() -> Result<(), HubError> {
     let (app, account) = signed_in("push_mode_same").await;
     joined(&app).await;
@@ -126,7 +126,7 @@ async fn a_mode_already_set_asks_the_server_nothing() -> Result<(), HubError> {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_not_joined_is_refused() {
     let (app, account) = signed_in("push_mode_unknown_room").await;
 
@@ -152,7 +152,7 @@ fn new_pusher(name: Option<&str>) -> NewPusher {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pusher_joins_those_of_other_accounts_on_the_device() -> Result<(), HubError> {
     let (app, account) = signed_in("push_pusher").await;
     answer(&app, "/pushers/set", Route::ok(json!({})));
@@ -175,7 +175,7 @@ async fn a_pusher_joins_those_of_other_accounts_on_the_device() -> Result<(), Hu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pusher_without_a_name_takes_the_name_of_the_device() -> Result<(), HubError> {
     let (app, account) = signed_in("push_device_name").await;
     let device = json!({ "device_id": "DEVICE1", "display_name": "Laptop" });
@@ -191,7 +191,7 @@ async fn a_pusher_without_a_name_takes_the_name_of_the_device() -> Result<(), Hu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pusher_on_a_device_without_a_name_goes_by_the_apps() -> Result<(), HubError> {
     let (app, account) = signed_in("push_app_name").await;
     answer(&app, "/devices/", server_error());
@@ -204,7 +204,7 @@ async fn a_pusher_on_a_device_without_a_name_goes_by_the_apps() -> Result<(), Hu
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn deleting_a_pusher_names_it() -> Result<(), HubError> {
     let (app, account) = signed_in("push_delete").await;
     answer(&app, "/pushers/set", Route::ok(json!({})));

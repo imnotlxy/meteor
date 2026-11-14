@@ -142,7 +142,7 @@ fn next_page_on_disk(progress: &IndexProgress) -> Option<String> {
         .map(|walk| walk.from.clone())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_this_device_never_saw_can_be_searched() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -171,7 +171,7 @@ async fn history_this_device_never_saw_can_be_searched() {
 /// A page the source put in the timeline's order is no sign of the walk
 /// having arrived at what the store held in order: the walk goes on from the
 /// page's end without reading the room again.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pages_the_source_puts_in_order_carry_the_walk_on() {
     let source = FakeSource::of_three_pages();
     source.places_pages.store(true, Ordering::Relaxed);
@@ -189,7 +189,7 @@ async fn pages_the_source_puts_in_order_carry_the_walk_on() {
     assert_eq!(source.reads_below.load(Ordering::Relaxed), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_next_session_goes_on_where_the_last_one_stopped() {
     let source = FakeSource::of_three_pages();
     source.hold("p1");
@@ -215,7 +215,7 @@ async fn the_next_session_goes_on_where_the_last_one_stopped() {
     assert_eq!(hits(&index.index, ROOM_ID, "newer"), ["$p0"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_with_all_of_its_history_is_not_fetched_again() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -238,7 +238,7 @@ async fn a_room_with_all_of_its_history_is_not_fetched_again() {
     assert!(source.fetched().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn switching_accounts_leaves_the_old_accounts_work_behind() {
     let first_source = FakeSource::of_three_pages();
     first_source.hold("p1");
@@ -280,7 +280,7 @@ async fn switching_accounts_leaves_the_old_accounts_work_behind() {
     assert_eq!(hits(&first_index.index, ROOM_ID, "oldest"), ["$p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_is_fetched_until_sync_is_up_to_date() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -297,7 +297,7 @@ async fn nothing_is_fetched_until_sync_is_up_to_date() {
     assert_eq!(source.fetched(), ["p0", "p1", "p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn going_offline_stops_it_and_coming_back_resumes_it() {
     let source = FakeSource::of_three_pages();
     source.hold("p1");
@@ -319,7 +319,7 @@ async fn going_offline_stops_it_and_coming_back_resumes_it() {
     assert_eq!(hits(&index.index, ROOM_ID, "oldest"), ["$p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_fails_waits_for_sync_to_change_state() {
     let source = FakeSource::of_three_pages();
     source.refused.lock().insert("p1".to_owned());
@@ -355,7 +355,7 @@ async fn until_left_alone(running: &mut Running, index: &AccountSearchIndex, sou
     assert!(!index.coverage(room()).await.history_complete);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_empty_page_that_ends_where_it_began_stops_the_room_until_sync_changes_state() {
     let source = FakeSource::of_three_pages();
     source.answer("p1", vec![], Some("p1"));
@@ -376,7 +376,7 @@ async fn an_empty_page_that_ends_where_it_began_stops_the_room_until_sync_change
     assert_eq!(hits(&index.index, ROOM_ID, "oldest"), ["$p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_of_messages_that_ends_where_it_began_is_indexed_and_stops_the_room() {
     let source = FakeSource::of_three_pages();
     source.answer("p1", vec![message("$p1", "middle page", 20)], Some("p1"));
@@ -391,7 +391,7 @@ async fn a_page_of_messages_that_ends_where_it_began_is_indexed_and_stops_the_ro
     assert_eq!(hits(&index.index, ROOM_ID, "middle"), ["$p1"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pages_that_lead_round_in_a_circle_stop_the_room_where_the_circle_closes() {
     let source = FakeSource::of_three_pages();
     source.answer("p2", vec![message("$p2", "oldest page", 10)], Some("p0"));
@@ -410,7 +410,7 @@ async fn pages_that_lead_round_in_a_circle_stop_the_room_where_the_circle_closes
     assert_eq!(source.fetched(), ["p0", "p1", "p2", "p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn searching_a_room_whose_pages_led_nowhere_tries_it_again() {
     let source = FakeSource::of_three_pages();
     source.answer("p1", vec![], Some("p1"));
@@ -427,7 +427,7 @@ async fn searching_a_room_whose_pages_led_nowhere_tries_it_again() {
     assert_eq!(source.fetched(), ["p0", "p1", "p1", "p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn searching_a_room_that_failed_tries_it_again() {
     let source = FakeSource::of_three_pages();
     source.refused.lock().insert("p1".to_owned());
@@ -467,7 +467,7 @@ fn rate_limited(wait: Duration) -> NetError {
     })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_in_trouble_gets_asked_again_with_nothing_else_happening() {
     let source = FakeSource::of_three_pages();
     source.failing.lock().insert("p1".to_owned(), unavailable());
@@ -483,7 +483,7 @@ async fn a_server_in_trouble_gets_asked_again_with_nothing_else_happening() {
     assert_eq!(source.fetched(), ["p0", "p1", "p1", "p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_other_rooms_go_on_while_one_backs_off() {
     let source = two_rooms(vec![
         ("p0", message("$p0", "own page", 30), None),
@@ -504,7 +504,7 @@ async fn the_other_rooms_go_on_while_one_backs_off() {
 }
 
 /// A rate limit is the whole server's, whichever room ran into it.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_holds_back_every_room_for_as_long_as_the_server_says() {
     let wait = Duration::from_millis(300);
     let source = two_rooms(vec![
@@ -531,7 +531,7 @@ async fn a_rate_limit_holds_back_every_room_for_as_long_as_the_server_says() {
     assert!(waited >= wait, "{waited:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn work_in_the_foreground_goes_first() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -547,7 +547,7 @@ async fn work_in_the_foreground_goes_first() {
     running.stop().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_changing_state_ends_the_request_in_flight() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -571,7 +571,7 @@ async fn sync_changing_state_ends_the_request_in_flight() {
     assert_eq!(hits(&index.index, ROOM_ID, "middle"), ["$p1"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn leaving_idle_during_a_wait_for_the_foreground_fetches_nothing() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -599,7 +599,7 @@ fn two_rooms(pages: Vec<(&str, super::FakeEvent, Option<&str>)>) -> Arc<FakeSour
     source
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn searching_during_a_wait_for_the_foreground_changes_the_room() {
     let source = two_rooms(vec![
         ("p0", message("$p0", "own page", 30), None),
@@ -620,7 +620,7 @@ async fn searching_during_a_wait_for_the_foreground_changes_the_room() {
     assert_eq!(source.fetched(), ["b0", "p0"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_search_puts_a_room_that_failed_next_after_the_current_page() {
     let source = two_rooms(vec![
         ("p0", message("$p0", "own page", 30), None),
@@ -645,7 +645,7 @@ async fn a_search_puts_a_room_that_failed_next_after_the_current_page() {
     assert_eq!(source.fetched(), ["p0", "b0", "b1", "p0", "b2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_with_the_latest_activity_goes_first() {
     let source = two_rooms(vec![
         ("p0", message("$p0", "own page", 30), None),
@@ -680,7 +680,7 @@ async fn load_two_pages_past_a_walk(index: &Arc<AccountSearchIndex>, source: &Fa
     source.fetched.lock().clear();
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_walk_that_reaches_what_the_timeline_loaded_looks_for_the_gap_it_moved() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -695,7 +695,7 @@ async fn a_walk_that_reaches_what_the_timeline_loaded_looks_for_the_gap_it_moved
     assert_eq!(hits(&index.index, ROOM_ID, "oldest"), ["$p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn looking_for_the_gap_a_walk_moved_goes_past_what_was_read_before() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -720,7 +720,7 @@ async fn looking_for_the_gap_a_walk_moved_goes_past_what_was_read_before() {
     assert_eq!(gaps, ["another", "p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_message_of_a_page_is_indexed_when_its_key_arrives_later() {
     let source = FakeSource::with_room_and_pages(vec![("p0", undecrypted("$late"), None)]);
     let dir = scratch_dir("backfill");
@@ -754,7 +754,7 @@ async fn a_message_of_a_page_is_indexed_when_its_key_arrives_later() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_the_timelines_bridge_gets_no_walk_and_holds_the_room_back_until_it_closes() {
     let source = FakeSource::of_three_pages();
     source.set_oldest_chunk(ChunkContent::BridgedGap);
@@ -778,7 +778,7 @@ async fn a_gap_the_timelines_bridge_gets_no_walk_and_holds_the_room_back_until_i
     assert_eq!(source.fetched(), ["p1", "p2"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_whose_bridged_gap_closes_on_its_start_has_nothing_left_to_fetch() {
     let source = FakeSource::of_three_pages();
     source.set_oldest_chunk(ChunkContent::BridgedGap);
@@ -798,7 +798,7 @@ async fn a_room_whose_bridged_gap_closes_on_its_start_has_nothing_left_to_fetch(
     assert!(source.fetched().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn history_called_complete_is_not_while_a_gap_is_being_bridged() {
     let source = FakeSource::of_three_pages();
     source.set_oldest_chunk(ChunkContent::Events(Vec::new()));
@@ -838,7 +838,7 @@ async fn read_begun_before_a_gap(
     (source, index, inbox, read, held, dir)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_from_before_a_gap_does_not_undo_what_a_later_read_found() {
     let (_source, index, inbox, read, held, _dir) =
         read_begun_before_a_gap(FakeSource::hold_next_read).await;
@@ -857,7 +857,7 @@ async fn a_read_from_before_a_gap_does_not_undo_what_a_later_read_found() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_that_was_forgotten_on_its_way_does_not_count_as_done() {
     let (_source, index, _inbox, read, held, _dir) =
         read_begun_before_a_gap(|source| source.hold_read_below(1)).await;
@@ -870,7 +870,7 @@ async fn a_read_that_was_forgotten_on_its_way_does_not_count_as_done() {
     assert!(!index.coverage(room()).await.history_complete);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_page_asked_for_before_a_gap_leaves_the_gap_to_be_fetched() {
     let source = FakeSource::with_chunks(Vec::new());
     source.hold("");
@@ -891,7 +891,7 @@ async fn a_page_asked_for_before_a_gap_leaves_the_gap_to_be_fetched() {
     assert_eq!(source.fetched(), ["", "below-new"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_gap_that_came_up_during_a_walk_outlives_the_walk_reaching_the_start() {
     let source = FakeSource::of_three_pages();
     source.hold("p2");
@@ -911,7 +911,7 @@ async fn a_gap_that_came_up_during_a_walk_outlives_the_walk_reaching_the_start()
     assert!(source.fetched().contains(&"below-new".to_owned()));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_walk_ending_on_a_changed_store_leaves_no_read_of_before_to_have_the_last_word() {
     let source = FakeSource::of_three_pages();
     let dir = scratch_dir("backfill");
@@ -936,7 +936,7 @@ async fn a_walk_ending_on_a_changed_store_leaves_no_read_of_before_to_have_the_l
     assert!(index.coverage(room()).await.history_complete);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn gaps_coming_up_above_a_walk_do_not_keep_it_from_moving_on() {
     let source = FakeSource::of_three_pages();
     let pages = ["p0", "p1", "p2"];
@@ -964,7 +964,7 @@ async fn gaps_coming_up_above_a_walk_do_not_keep_it_from_moving_on() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_walk_ending_past_a_bridged_gap_that_came_up_leaves_the_room_incomplete() {
     let source = FakeSource::of_three_pages();
     source.hold("p2");
@@ -1006,7 +1006,7 @@ async fn read_stopped_past_a_bridged_gap() -> (
     (source, index, inbox, read, held, dir)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_resuming_past_a_bridged_gap_knows_of_the_gap() {
     let (_source, index, _inbox, read, held, _dir) = read_stopped_past_a_bridged_gap().await;
 
@@ -1019,7 +1019,7 @@ async fn a_read_resuming_past_a_bridged_gap_knows_of_the_gap() {
     assert!(!index.coverage(room()).await.history_complete);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_next_session_resuming_past_a_bridged_gap_knows_of_the_gap() {
     let (source, index, _inbox, read, _held, dir) = read_stopped_past_a_bridged_gap().await;
     read.abort();
@@ -1033,7 +1033,7 @@ async fn the_next_session_resuming_past_a_bridged_gap_knows_of_the_gap() {
     assert!(!index.coverage(room()).await.history_complete);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_read_stopped_past_a_bridged_gap_that_closed_is_not_gone_on_with() {
     let (source, index, inbox, read, _held, _dir) = read_stopped_past_a_bridged_gap().await;
     read.abort();
@@ -1090,7 +1090,7 @@ impl Accounts {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn two_jobs_of_an_account_take_turns_and_one_leaving_keeps_the_other_in_line() {
     let turns = Arc::<BackfillTurns>::default();
     let account = AccountId::new("own");
@@ -1107,7 +1107,7 @@ async fn two_jobs_of_an_account_take_turns_and_one_leaving_keeps_the_other_in_li
     turns.until_in_line(1).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_account_in_front_goes_first_and_then_the_others_take_turns() {
     let accounts = Accounts::new();
     let (_, front) = accounts.with_pages("front", &["f0", "f1"]);
@@ -1139,7 +1139,7 @@ async fn the_account_in_front_goes_first_and_then_the_others_take_turns() {
     assert_eq!(accounts.journal(), ["f0", "f1", "a0", "b0", "a1", "b1"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_one_account_fetches_at_a_time() {
     let accounts = Accounts::new();
     let (first_source, first) = accounts.with_pages("first", &["a0"]);
@@ -1160,7 +1160,7 @@ async fn only_one_account_fetches_at_a_time() {
     assert_eq!(accounts.journal(), ["a0", "b0"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn work_in_any_account_stops_the_next_page_of_all_of_them() {
     let accounts = Accounts::new();
     let (first_source, first) = accounts.with_pages("first", &["a0", "a1"]);
@@ -1184,7 +1184,7 @@ async fn work_in_any_account_stops_the_next_page_of_all_of_them() {
     second_running.stop().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_held_back_by_its_server_holds_up_no_other() {
     let accounts = Accounts::new();
     let (front_source, front) = accounts.with_pages("front", &["f0"]);
@@ -1206,7 +1206,7 @@ async fn an_account_held_back_by_its_server_holds_up_no_other() {
     behind_running.stop().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_lost_the_connection_waits_for_a_sign_of_life() {
     let source = FakeSource::of_three_pages();
     source

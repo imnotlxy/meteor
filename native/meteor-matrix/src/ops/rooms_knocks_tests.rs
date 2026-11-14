@@ -174,7 +174,7 @@ fn requests(app: &App, text: &str) -> Vec<(String, Value)> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_moderator_sees_the_requests_of_a_knock_room() {
     let (_app, account) = room_with(
         "a_moderator_sees_the_requests_of_a_knock_room",
@@ -199,7 +199,7 @@ async fn a_moderator_sees_the_requests_of_a_knock_room() {
     assert!(!requests[0].can_ban);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_knock_rules_are_followed() {
     let restricted = state_event(
         "m.room.join_rules",
@@ -224,7 +224,7 @@ async fn only_knock_rules_are_followed() {
     assert!(listed(&account).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_sync_left_out_is_found_among_the_members() {
     let (app, account) = room_with(
         "a_request_sync_left_out_is_found_among_the_members",
@@ -243,7 +243,7 @@ async fn a_request_sync_left_out_is_found_among_the_members() {
     assert_eq!(users, [BOB]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn someone_who_cannot_answer_loads_no_members_for_it() {
     let (app, account) = room_with(
         "someone_who_cannot_answer_loads_no_members_for_it",
@@ -256,7 +256,7 @@ async fn someone_who_cannot_answer_loads_no_members_for_it() {
     assert!(requests(&app, "/members").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn accepting_invites_the_one_who_asked() {
     let (app, account) = room_with(
         "accepting_invites_the_one_who_asked",
@@ -271,7 +271,7 @@ async fn accepting_invites_the_one_who_asked() {
     assert_eq!(requests(&app, "/invite")[0].1["user_id"], BOB);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_no_longer_pending_is_not_answered() {
     let (app, account) = room_with(
         "a_request_no_longer_pending_is_not_answered",
@@ -288,7 +288,7 @@ async fn a_request_no_longer_pending_is_not_answered() {
     assert!(requests(&app, "/invite").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn declining_kicks_with_the_trimmed_reason_and_banning_bans() {
     let (app, account) = room_with(
         "declining_kicks_with_the_trimmed_reason_and_banning_bans",
@@ -313,7 +313,7 @@ async fn declining_kicks_with_the_trimmed_reason_and_banning_bans() {
     assert_eq!(requests(&app, "/ban")[0].1, json!({ "user_id": CAROL }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_the_level_does_not_allow_is_not_sent() {
     let (app, account) = room_with(
         "what_the_level_does_not_allow_is_not_sent",
@@ -330,7 +330,7 @@ async fn what_the_level_does_not_allow_is_not_sent() {
     assert!(requests(&app, "/ban").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_refused_answer_is_reported() {
     let (app, account) = room_with(
         "a_refused_answer_is_reported",
@@ -349,7 +349,7 @@ async fn a_refused_answer_is_reported() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_request_seen_stays_seen_until_the_user_asks_again() {
     let (app, account) = room_with(
         "a_request_seen_stays_seen_until_the_user_asks_again",
@@ -373,7 +373,7 @@ async fn a_request_seen_stays_seen_until_the_user_asks_again() {
     assert!(!listed(&account).await[0].is_seen);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_rooms_someone_asked_about_are_told_of() {
     let (app, _account) = room_with(
         "only_rooms_someone_asked_about_are_told_of",
@@ -388,7 +388,7 @@ async fn only_rooms_someone_asked_about_are_told_of() {
     assert!(app.heard.named("knock_requests").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_new_request_reaches_whoever_asked() {
     let (app, account) = room_with(
         "a_new_request_reaches_whoever_asked",

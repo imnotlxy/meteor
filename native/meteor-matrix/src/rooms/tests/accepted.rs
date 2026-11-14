@@ -57,7 +57,7 @@ fn tags(tags: Value) -> Value {
     json!({ "tags": tags })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_tag_does_not_take_it_back() -> TestResult {
     let fixture = with_a_room("older-answer-keeps-tag").await?;
     accept_folder(&fixture, "u.Work").await?;
@@ -69,7 +69,7 @@ async fn an_answer_older_than_a_tag_does_not_take_it_back() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_answer_still_brings_what_another_device_tagged() -> TestResult {
     let fixture = with_a_room("older-answer-merges").await?;
     accept_folder(&fixture, "u.Work").await?;
@@ -81,7 +81,7 @@ async fn an_older_answer_still_brings_what_another_device_tagged() -> TestResult
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_removal_does_not_bring_the_tag_back() -> TestResult {
     let fixture = with_a_room("older-answer-keeps-removal").await?;
     let before = tags(json!({ "u.Work": {} }));
@@ -95,7 +95,7 @@ async fn an_answer_older_than_a_removal_does_not_bring_the_tag_back() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn writes_come_back_in_the_order_the_server_took_them() -> TestResult {
     let fixture = with_a_room("older-answer-order").await?;
     accept_folder(&fixture, "u.Work").await?;
@@ -107,7 +107,7 @@ async fn writes_come_back_in_the_order_the_server_took_them() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_answer_for_another_room_gets_none_of_the_tag() -> TestResult {
     let fixture = with_a_room("older-answer-other-room").await?;
     accept_folder(&fixture, "u.Work").await?;
@@ -118,7 +118,7 @@ async fn an_older_answer_for_another_room_gets_none_of_the_tag() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_mark_does_not_take_it_back() -> TestResult {
     let fixture = with_a_room("older-answer-keeps-mark").await?;
     let event = json!({ "type": "m.marked_unread", "content": { "unread": true } });
@@ -136,7 +136,7 @@ async fn an_answer_older_than_a_mark_does_not_take_it_back() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_to_a_later_request_has_the_last_word() -> TestResult {
     let fixture = with_a_room("later-answer-wins").await?;
     accept_folder(&fixture, "u.Work").await?;
@@ -148,7 +148,7 @@ async fn an_answer_to_a_later_request_has_the_last_word() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_removal_by_another_device_after_the_tag_came_back_stands() -> TestResult {
     let fixture = with_a_room("removal-after-tag-came-back").await?;
     let write = folder_leaves(&fixture, "u.Work");
@@ -164,7 +164,7 @@ async fn a_removal_by_another_device_after_the_tag_came_back_stands() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_removal_stored_before_the_server_took_the_tag_stands() -> TestResult {
     let fixture = with_a_room("removal-before-tag-taken").await?;
     let write = folder_leaves(&fixture, "u.Work");
@@ -180,7 +180,7 @@ async fn a_removal_stored_before_the_server_took_the_tag_stands() -> TestResult 
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_tag_another_device_put_back_after_a_removal_came_back_stands() -> TestResult {
     let fixture = with_a_room("tag-after-removal-came-back").await?;
     let theirs = tags(json!({ "u.Work": {} }));
@@ -197,7 +197,7 @@ async fn a_tag_another_device_put_back_after_a_removal_came_back_stands() -> Tes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_of_another_tag_does_not_tell_a_write_came_back() -> TestResult {
     let fixture = with_a_room("other-tag-not-came-back").await?;
     let write = folder_leaves(&fixture, "u.Work");
@@ -253,7 +253,7 @@ async fn with_a_sent_level(name: &str) -> Result<Fixture, Box<dyn std::error::Er
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_with_the_state_a_write_replaced_does_not_take_it_back() -> TestResult {
     let fixture = with_a_sent_level("older-answer-keeps-state").await?;
 
@@ -265,7 +265,7 @@ async fn an_answer_with_the_state_a_write_replaced_does_not_take_it_back() -> Te
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_with_state_newer_than_a_write_stands() -> TestResult {
     let fixture = with_a_sent_level("newer-state-stands").await?;
 
@@ -277,7 +277,7 @@ async fn an_answer_with_state_newer_than_a_write_stands() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn state_put_back_by_a_later_request_stands() -> TestResult {
     let fixture = with_a_sent_level("later-state-wins").await?;
 
@@ -314,7 +314,7 @@ async fn with_an_accepted_invite(name: &str) -> Result<Fixture, Box<dyn std::err
     Ok(fixture)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_a_join_leaves_the_user_in() -> TestResult {
     let fixture = with_an_accepted_invite("older-answer-keeps-join").await?;
 
@@ -325,7 +325,7 @@ async fn an_answer_older_than_a_join_leaves_the_user_in() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn being_removed_right_after_joining_stands() -> TestResult {
     let fixture = with_an_accepted_invite("removal-after-join-stands").await?;
     let removal = json!({ "required_state": [member(ME, "leave", None)] });
@@ -337,7 +337,7 @@ async fn being_removed_right_after_joining_stands() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_invite_from_a_later_request_stands() -> TestResult {
     let fixture = with_an_accepted_invite("later-invite-stands").await?;
 
@@ -348,7 +348,7 @@ async fn an_invite_from_a_later_request_stands() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answer_older_than_leaving_does_not_bring_the_room_back() -> TestResult {
     let fixture = with_a_room("older-answer-keeps-leave").await?;
     fixture.model.mark_left(&room_id(ROOM)).await?;

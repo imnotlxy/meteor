@@ -68,7 +68,7 @@ async fn four_images() -> (Chat, TimelineTarget) {
     (chat, target)
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pages_hold_the_images_next_to_the_anchor_and_nothing_else() {
     let (chat, target) = four_images().await;
     let anchor = message_id_of(&chat, &target, "$i3");
@@ -101,7 +101,7 @@ async fn pages_hold_the_images_next_to_the_anchor_and_nothing_else() {
     assert!(newer.reached_boundary);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_full_page_takes_the_nearest_images_and_leaves_the_boundary_open() {
     let (chat, target) = four_images().await;
     let anchor = message_id_of(&chat, &target, "$i2");
@@ -135,7 +135,7 @@ async fn a_full_page_takes_the_nearest_images_and_leaves_the_boundary_open() {
     assert!(!older.reached_boundary);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_anchor_no_longer_shown_is_not_taken_for_either_end() {
     let (chat, target) = four_images().await;
     for direction in [RoomMediaPageDirection::Older, RoomMediaPageDirection::Newer] {
@@ -151,7 +151,7 @@ async fn an_anchor_no_longer_shown_is_not_taken_for_either_end() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn going_back_fetches_history_and_the_chat_shows_it_too() {
     let chat = Chat::start("media-page-history", false).await;
     chat.deliver(json!({ "timeline": [image("$new", 2)], "prev_batch": "t1", "limited": true }))
@@ -180,7 +180,7 @@ async fn going_back_fetches_history_and_the_chat_shows_it_too() {
     assert!(page.reached_boundary);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_long_stretch_without_images_ends_a_page_for_the_gallery_to_ask_again() {
     let chat = Chat::start("media-page-text", false).await;
     chat.deliver(
@@ -220,7 +220,7 @@ async fn a_long_stretch_without_images_ends_a_page_for_the_gallery_to_ask_again(
     assert_eq!(chat.requests_with("/messages").len(), 12);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_nobody_has_open_gets_a_timeline_that_can_go_again() {
     let chat = Chat::start("media-page-closed", false).await;
     chat.say(vec![image("$a", 1)]).await;
@@ -237,7 +237,7 @@ async fn a_room_nobody_has_open_gets_a_timeline_that_can_go_again() {
     assert!(!lock(&chat.session.timelines.inner.retained).is_shown(room_id));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn items_carry_the_picture_and_whether_it_is_a_spoiler() {
     let chat = Chat::start("media-page-spoiler", false).await;
     chat.say(vec![

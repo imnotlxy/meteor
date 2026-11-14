@@ -40,20 +40,26 @@ fn timed_out(request: &VerificationRequest, sas: Option<&Sas>) -> bool {
 #[cfg(test)]
 pub(super) mod stand_in {
     use super::{Sas, VerificationRequest};
+    use crate::testing::scope;
     use std::sync::{Mutex, PoisonError};
 
     type TimedOut = Box<dyn Fn(&VerificationRequest, Option<&Sas>) -> bool + Send>;
 
-    static STAND_IN: Mutex<Option<TimedOut>> = Mutex::new(None);
+    #[derive(Default)]
+    struct StandIn(Mutex<Option<TimedOut>>);
 
     pub(in super::super) fn set(
         timed_out: impl Fn(&VerificationRequest, Option<&Sas>) -> bool + Send + 'static,
     ) {
-        *STAND_IN.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(timed_out));
+        *scope::part::<StandIn>()
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(timed_out));
     }
 
     pub(super) fn timed_out(request: &VerificationRequest, sas: Option<&Sas>) -> Option<bool> {
-        let stand_in = STAND_IN.lock().unwrap_or_else(PoisonError::into_inner);
+        let stand_in = scope::part::<StandIn>();
+        let stand_in = stand_in.0.lock().unwrap_or_else(PoisonError::into_inner);
         stand_in.as_ref().map(|timed_out| timed_out(request, sas))
     }
 }
@@ -108,7 +114,7 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
     async fn a_comparison_times_out_within_a_check_of_its_end() {
         let machine = Machine::timing_out_after(MINUTE);
 
@@ -117,7 +123,7 @@ mod tests {
         assert_eq!(machine.start.elapsed(), MINUTE);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
     async fn a_request_is_looked_at_once_when_it_says_its_time_is_up() {
         let machine = Machine::timing_out_after(10 * MINUTE);
 
@@ -131,7 +137,7 @@ mod tests {
         assert_eq!(machine.looks.get(), 1);
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test(crate = "crate::testing::scoped", start_paused = true)]
     async fn a_timeout_the_machine_does_not_act_on_is_no_tight_loop() {
         let machine = Machine::timing_out_after(MINUTE);
         let looked_at_again = timeout(COMPARISON_CHECK / 2, async {

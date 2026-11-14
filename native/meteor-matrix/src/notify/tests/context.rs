@@ -45,7 +45,7 @@ fn out_of_order() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failing_sync_leaves_the_push_to_context() {
     let gone = signed_in_and_gone("notify-context").await;
     let event = message(EVENT, BOB, "by way of context");
@@ -60,7 +60,7 @@ async fn a_failing_sync_leaves_the_push_to_context() {
     assert_eq!(gone.account.card().unread.unread_count, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rule_of_the_user_holds_for_what_context_brought() {
     let gone = signed_in_and_gone("notify-context-rules").await;
     let event = message(EVENT, BOB, "muted");
@@ -89,7 +89,7 @@ async fn a_rule_of_the_user_holds_for_what_context_brought() {
     assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn what_context_brought_is_decrypted_like_anything_else() {
     let (gone, _) = device_up_and_gone("notify-context-key").await;
     let sender = Sender::of(&gone).await;
@@ -102,7 +102,7 @@ async fn what_context_brought_is_decrypted_like_anything_else() {
     assert_eq!(body_of(&data), Some("sealed"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_event_context_does_not_know_is_not_found() {
     let gone = signed_in_and_gone("notify-context-unknown").await;
     let unknown = Route::with_status(
@@ -119,7 +119,7 @@ async fn an_event_context_does_not_know_is_not_found() {
     assert_status(&gone.fetch().await, PushNotificationStatus::NotFound);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_session_that_is_over_is_not_taken_to_context() {
     let gone = signed_in_and_gone("notify-context-session").await;
     let refusal = Route::with_status(
@@ -132,7 +132,7 @@ async fn a_session_that_is_over_is_not_taken_to_context() {
     assert_eq!(gone.server.requests.count("/context/"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_is_forbidden_is_not_taken_to_context() {
     let gone = signed_in_and_gone("notify-context-forbidden").await;
     let refusal = Route::with_status(

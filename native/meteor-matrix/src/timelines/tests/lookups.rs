@@ -54,7 +54,7 @@ fn details_of(shown: &[Value], event_id: &str) -> Value {
     message.map_or(Value::Null, |message| message["replyDetails"].clone())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_to_an_ancient_message_quotes_it_without_paging_back() {
     let chat = Chat::start("ancient-reply", false).await;
     chat.deliver(json!({
@@ -88,7 +88,7 @@ async fn a_reply_to_an_ancient_message_quotes_it_without_paging_back() {
     assert!(chat.requests_with("/messages").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_to_a_message_that_cannot_be_fetched_says_so() {
     let chat = Chat::start("orphan-reply", false).await;
     chat.say(vec![reply("$orphan", "$gone", 1_000)]).await;
@@ -111,7 +111,7 @@ async fn a_reply_to_a_message_that_cannot_be_fetched_says_so() {
     assert!(chat.requests_with("/messages").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_focused_reply_quotes_its_replied_to_message() {
     let chat = Chat::start("focused-reply", false).await;
     chat.answer(|line, _| reply_server(line));
@@ -153,7 +153,7 @@ fn pin_ids(pins: &Value) -> Vec<String> {
         .collect()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pins_keep_their_order_without_duplicates_and_fetch_what_is_missing_once() {
     let chat = Chat::start("pin-order", false).await;
     chat.say(vec![text("$a", "first", 1)]).await;
@@ -184,7 +184,7 @@ async fn pins_keep_their_order_without_duplicates_and_fetch_what_is_missing_once
     assert_eq!(chat.requests_with("/event/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn redacted_and_unavailable_pins_come_without_a_message() {
     let chat = Chat::start("pin-gone", false).await;
     let mut redacted = text("$gone", "", 1);
@@ -252,7 +252,7 @@ async fn until_the_pin_shows(chat: &Chat) {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pin_that_failed_for_now_is_not_asked_for_with_every_change_in_the_room() {
     let chat = with_a_pin_failed_for_now("pin-quiet").await;
 
@@ -261,7 +261,7 @@ async fn a_pin_that_failed_for_now_is_not_asked_for_with_every_change_in_the_roo
     assert_eq!(chat.requests_with("/event/$pin").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pin_that_failed_for_now_comes_when_the_pins_are_asked_for() {
     let chat = with_a_pin_failed_for_now("pin-asked").await;
     the_pin_is_back(&chat);
@@ -271,7 +271,7 @@ async fn a_pin_that_failed_for_now_comes_when_the_pins_are_asked_for() {
     until_the_pin_shows(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pin_that_failed_for_now_comes_when_sync_recovers() {
     let chat = with_a_pin_failed_for_now("pin-recovered").await;
     the_pin_is_back(&chat);
@@ -288,7 +288,7 @@ async fn a_pin_that_failed_for_now_comes_when_sync_recovers() {
     until_the_pin_shows(&chat).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_pin_the_server_says_is_gone_is_not_asked_for_again() {
     let chat = Chat::start("pin-settled", false).await;
     chat.answer(|line, _| line.contains("/event/").then(|| not_found("M_NOT_FOUND")));
@@ -302,7 +302,7 @@ async fn a_pin_the_server_says_is_gone_is_not_asked_for_again() {
     assert_eq!(chat.requests_with("/event/$pin").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_edit_of_a_pinned_message_shows_in_the_pins() {
     let chat = Chat::start("pin-edit", false).await;
     chat.say(vec![text("$a", "before", 1)]).await;
@@ -322,7 +322,7 @@ async fn an_edit_of_a_pinned_message_shows_in_the_pins() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn pinning_writes_the_list_and_keeps_what_others_pinned() {
     let chat = Chat::start("pin-write", false).await;
     chat.say(vec![text("$a", "a", 1), text("$b", "b", 2)]).await;
@@ -345,7 +345,7 @@ async fn pinning_writes_the_list_and_keeps_what_others_pinned() {
     assert_eq!(written[0].1, json!({ "pinned": ["$a", "$b"] }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn finds_the_first_event_from_the_given_time_on() {
     let chat = Chat::start("date-found", false).await;
     chat.say(vec![text("$found", "morning", 5_000)]).await;
@@ -364,7 +364,7 @@ async fn finds_the_first_event_from_the_given_time_on() {
     assert!(lookups[0].0.contains("dir=f"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_in_thread_reply_leads_to_the_next_event_outside_threads() {
     let chat = Chat::start("date-thread", false).await;
     chat.say(vec![text("$root", "a thread", 1_000)]).await;
@@ -392,7 +392,7 @@ async fn an_in_thread_reply_leads_to_the_next_event_outside_threads() {
     assert_eq!(must(found).as_deref(), Some(event_id!("$next")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_with_nothing_since_then_has_no_event() {
     let chat = Chat::start("date-none", false).await;
     chat.answer(|line, _| {
@@ -405,7 +405,7 @@ async fn a_room_with_nothing_since_then_has_no_event() {
     assert_eq!(must(found), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_without_the_endpoint_is_unsupported_without_asking_it() {
     let app = App::start("date-old").await;
     app.server.state().rooms_api = Some(Box::new(|line, _| {
@@ -427,7 +427,7 @@ async fn a_server_without_the_endpoint_is_unsupported_without_asking_it() {
     assert!(chat.requests_with("timestamp_to_event").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_unrecognized_endpoint_is_unsupported() {
     let chat = Chat::start("date-unknown", false).await;
     chat.answer(|line, _| {
@@ -457,7 +457,7 @@ fn thread_page() -> Value {
     json!({ "chunk": [root] })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn loading_more_during_a_reload_answers_with_the_reloaded_list() {
     let chat = Chat::start("thread-list", false).await;
     let pages = Arc::new(AtomicUsize::new(0));
@@ -533,7 +533,7 @@ async fn with_a_listed_thread(name: &str) -> Chat {
     chat
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_after_the_first_page_counts_in_the_next() {
     let chat = with_a_listed_thread("thread-newer").await;
 
@@ -546,7 +546,7 @@ async fn a_reply_after_the_first_page_counts_in_the_next() {
     assert_eq!(thread["latestReply"]["eventId"], "$new", "{thread}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_older_reply_stored_later_does_not_count_again() {
     let chat = with_a_listed_thread("thread-older").await;
 
@@ -566,7 +566,7 @@ fn redaction_of(target: &str, ts: u64) -> Value {
     redaction
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_reply_comes_off_the_count() {
     let chat = with_a_listed_thread("thread-redacted").await;
     chat.say(vec![thread_reply("$new", "New", 3)]).await;
@@ -580,7 +580,7 @@ async fn a_redacted_reply_comes_off_the_count() {
     assert_eq!(thread["latestReply"]["eventId"], "$new", "{thread}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_redacted_before_the_count_does_not_come_off_it() {
     let chat = Chat::start("thread-redacted-before", false).await;
     chat.say(vec![thread_reply("$old", "Old", 1)]).await;
@@ -593,7 +593,7 @@ async fn a_reply_redacted_before_the_count_does_not_come_off_it() {
     assert_eq!(listed(&page, 0)["numReplies"], 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_latest_reply_is_asked_for_again_once() {
     let chat = Chat::start("thread-latest-gone", false).await;
     chat.answer(|line, _| {
@@ -627,7 +627,7 @@ async fn a_redacted_latest_reply_is_asked_for_again_once() {
     assert_eq!(chat.requests_with("/event/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn latest_replies_are_filled_at_once_and_only_once() {
     let chat = Chat::start("thread-fill", false).await;
     let held = HeldAnswers::default();
@@ -675,7 +675,7 @@ async fn latest_replies_are_filled_at_once_and_only_once() {
     assert_eq!(chat.requests_with("/relations/").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_second_reader_joins_the_fill_on_its_way() {
     let chat = Chat::start("thread-fill-joined", false).await;
     let held = HeldAnswers::default();
@@ -725,7 +725,7 @@ async fn a_second_reader_joins_the_fill_on_its_way() {
     assert_eq!(chat.requests_with("/relations/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_fill_that_failed_gets_its_next_chance() {
     let chat = Chat::start("thread-fill-failed", false).await;
     let replies = Arc::new(AtomicUsize::new(0));
@@ -775,7 +775,7 @@ fn listing_past_the_page(chat: &Chat) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_after_the_threads_page_counts_once() {
     let chat = Chat::start("thread-list-race", false).await;
     listing_past_the_page(&chat);
@@ -795,7 +795,7 @@ async fn a_reply_after_the_threads_page_counts_once() {
     assert_eq!(chat.requests_with("/relations/").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_fill_outliving_a_reload_leaves_the_new_list_alone() {
     let chat = Chat::start("thread-fill-reloaded", false).await;
     let held = HeldAnswers::default();
@@ -864,7 +864,7 @@ fn second_page_empty(line: &str) -> Option<Route> {
     (line.contains("/threads") && line.contains("from=")).then(|| Route::ok(json!({ "chunk": [] })))
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_that_comes_with_a_fill_counts_in_the_same_answer() {
     let chat = Chat::start("thread-fill-new-reply", false).await;
     chat.say(vec![thread_reply("$a", "A", 2), thread_reply("$b", "B", 3)])
@@ -914,7 +914,7 @@ fn counting_from(chat: &Chat, count: &Arc<AtomicUsize>, held: &HeldAnswers) {
     });
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redaction_a_threads_page_may_not_have_seen_is_asked_about() {
     let chat = Chat::start("thread-page-redactions", false).await;
     let (count, held) = (Arc::new(AtomicUsize::new(2)), HeldAnswers::default());
@@ -950,7 +950,7 @@ async fn a_redaction_a_threads_page_may_not_have_seen_is_asked_about() {
     assert_eq!(chat.requests_with("/event/").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_listed_thread_named_by_its_latest_reply_alone_takes_in_later_replies() {
     let chat = Chat::start("thread-latest-id-only", false).await;
     chat.say(vec![thread_reply("$a", "A", 2), thread_reply("$b", "B", 3)])
@@ -978,7 +978,7 @@ async fn a_listed_thread_named_by_its_latest_reply_alone_takes_in_later_replies(
     assert_eq!(thread["latestReply"]["eventId"], "$c", "{thread}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thread_summary_shows_its_latest_reply_and_count() {
     let chat = Chat::start("thread-summary", false).await;
     chat.answer(|line, _| line.contains("/threads").then(|| Route::ok(thread_page())));
@@ -991,7 +991,7 @@ async fn a_thread_summary_shows_its_latest_reply_and_count() {
     assert_eq!(encoded["latestReply"]["eventId"], "$reply", "{encoded}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_count_no_timeline_shows_is_not_asked_about_for_timelines() {
     let chat = Chat::start("thread-list-only", false).await;
     chat.say(vec![text("$other", "Other", 5)]).await;

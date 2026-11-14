@@ -89,7 +89,7 @@ fn transfer_of(rig: &Rig, recipe: &Recipe) -> meteor_dto::TransferData {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_reaches_the_server_with_its_type_and_the_message_its_address() {
     let rig = Rig::start("upload-plain").await;
     let recipe = staged(&rig, b"the report").await;
@@ -104,7 +104,7 @@ async fn a_file_reaches_the_server_with_its_type_and_the_message_its_address() {
     assert_eq!(transfer_of(&rig, &recipe).phase, TransferPhase::Sending);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_room_gets_ciphertext_that_nothing_but_the_message_opens() {
     let rig = Rig::start("upload-encrypted").await;
     rig.server.set_room_encrypted();
@@ -133,7 +133,7 @@ async fn an_encrypted_room_gets_ciphertext_that_nothing_but_the_message_opens() 
 
 /// See the same test of downloads for the limit.
 #[cfg(target_os = "linux")]
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_large_encrypted_upload_passes_through_memory_a_chunk_at_a_time() {
     use super::super::heap_peak::{peak_growth, start_measuring};
     const LARGE: usize = 64 * 1024 * 1024;
@@ -167,7 +167,7 @@ async fn a_large_encrypted_upload_passes_through_memory_a_chunk_at_a_time() {
     assert_eq!(file_sha256(&output), file_sha256(&picked));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_body_that_gets_turned_away_is_read_again_until_it_arrives() {
     let rig = Rig::start("upload-retry").await;
     let recipe = staged(&rig, b"the report").await;
@@ -187,7 +187,7 @@ async fn a_body_that_gets_turned_away_is_read_again_until_it_arrives() {
     assert_eq!(fields, json!({ "url": "mxc://localhost/uploaded1" }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn stopping_an_upload_hangs_up_and_reads_no_further() {
     let rig = Rig::start("upload-stop").await;
     let recipe = staged_large(&rig, "large").await;
@@ -210,7 +210,7 @@ async fn stopping_an_upload_hangs_up_and_reads_no_further() {
     assert!(rig.server.uploads().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_deleted_before_it_is_read_fails_as_changed() {
     let rig = Rig::start("upload-deleted").await;
     let recipe = staged_large(&rig, "large").await;
@@ -227,7 +227,7 @@ async fn a_file_deleted_before_it_is_read_fails_as_changed() {
     assert!(rig.server.uploads().is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_file_changed_before_it_is_read_fails_as_changed() {
     let rig = Rig::start("upload-changed").await;
     let recipe = staged_large(&rig, "large").await;
@@ -324,7 +324,7 @@ fn a_file_longer_than_it_was_ends_the_body_with_an_error() {
     assert!(chunks.last().is_some_and(Result::is_err));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_encrypted_while_the_file_went_out_gets_it_again_as_ciphertext() {
     let rig = Rig::start("upload-turned").await;
     rig.server.encrypt_room_after_upload();
@@ -340,7 +340,7 @@ async fn a_room_encrypted_while_the_file_went_out_gets_it_again_as_ciphertext() 
     assert_eq!(fields["file"]["url"], "mxc://localhost/uploaded2");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_cannot_say_whether_it_is_encrypted_gets_nothing() {
     let rig = Rig::start("upload-unknown").await;
     let recipe = staged(&rig, b"the report").await;
@@ -379,7 +379,7 @@ async fn staged_video(rig: &Rig) -> Recipe {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thumbnail_goes_first_and_the_message_points_at_both() {
     let rig = Rig::start("upload-thumbnail").await;
     let recipe = staged_video(&rig).await;
@@ -398,7 +398,7 @@ async fn a_thumbnail_goes_first_and_the_message_points_at_both() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_thumbnail_takes_the_place_of_the_plain_address() {
     let rig = Rig::start("upload-thumbnail-encrypted").await;
     rig.server.set_room_encrypted();
@@ -414,7 +414,7 @@ async fn an_encrypted_thumbnail_takes_the_place_of_the_plain_address() {
     assert_eq!(fields["file"]["url"], "mxc://localhost/uploaded2");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_thumbnail_the_server_refuses_keeps_the_file_from_going_at_all() {
     let rig = Rig::start("upload-thumbnail-refused").await;
     let recipe = staged_video(&rig).await;
@@ -427,7 +427,7 @@ async fn a_thumbnail_the_server_refuses_keeps_the_file_from_going_at_all() {
     assert_eq!(transfer_of(&rig, &recipe).phase, TransferPhase::Failed);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_so_many_large_uploads_run_and_a_waiting_one_stops_at_once() {
     let rig = Rig::start("upload-slots").await;
     let holds: Vec<_> = (0..MAX_CONCURRENT_LARGE_UPLOADS)
@@ -465,7 +465,7 @@ async fn only_so_many_large_uploads_run_and_a_waiting_one_stops_at_once() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_sent_image_comes_back_from_the_cache() {
     let rig = Rig::start("upload-seed").await;
     let mut png = std::io::Cursor::new(Vec::new());
@@ -498,7 +498,7 @@ async fn a_sent_image_comes_back_from_the_cache() {
     assert_eq!(rig.server.count("/download/"), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_is_yet_to_be_uploaded_shows_from_the_outbox() {
     let rig = Rig::start("upload-local").await;
     let recipe = staged(&rig, b"the report").await;

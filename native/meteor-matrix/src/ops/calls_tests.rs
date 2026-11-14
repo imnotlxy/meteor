@@ -264,7 +264,7 @@ async fn session(account: &Arc<Account>) -> CallSessionData {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn where_events_are_not_sticky_the_membership_is_a_state_event_with_a_delayed_leave() {
     let (app, account, mut heard) = in_room("calls-state", open_slot(), STATE_ONLY, 0).await;
     let device = device_of(&account);
@@ -345,7 +345,7 @@ fn alices_sticky_membership(account: &Account, member_id: &str, event_id: &str) 
 /// key the media of a device by its oldest membership key the new media,
 /// and calls off the leaves that would end it; another membership the device
 /// left behind is ended.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn joining_again_takes_over_the_membership_a_killed_process_left() {
     let (app, account, mut heard) = in_room("calls-take-over", open_slot(), STICKY, 0).await;
     let Some(session) = account.session() else {
@@ -410,7 +410,7 @@ async fn joining_again_takes_over_the_membership_a_killed_process_left() {
 
 /// A membership kept for a member no longer in the call is no member to
 /// take over: its leave has ended it already.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_kept_membership_no_longer_in_the_call_is_not_taken_over() {
     let (app, account, mut heard) = in_room("calls-take-over-gone", open_slot(), STICKY, 0).await;
     let Some(session) = account.session() else {
@@ -502,7 +502,7 @@ async fn kept_for_the_next_process(account: &Arc<Account>) -> Option<calls_hando
 /// A leave of the member taken over that the server wouldn't call off may
 /// still end the membership: it is kept for the next process, and it ending
 /// the membership is the device's own leave, which it joins again after.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_taken_over_leave_that_could_not_be_called_off_counts_as_the_devices_own() {
     let (app, account, mut heard) =
         left_behind_by_a_killed_process("calls-take-over-uncancelled", &["killed-leave"]).await;
@@ -561,7 +561,7 @@ async fn a_taken_over_leave_that_could_not_be_called_off_counts_as_the_devices_o
 /// A leave of the member taken over that is gone by the time it would be
 /// called off may have been sent after the membership went out, ending it:
 /// the membership goes out once more.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_taken_over_leave_gone_when_called_off_has_the_membership_sent_again() {
     let (app, account, mut heard) =
         left_behind_by_a_killed_process("calls-take-over-gone-leave", &["handed-leave"]).await;
@@ -585,7 +585,7 @@ async fn a_taken_over_leave_gone_when_called_off_has_the_membership_sent_again()
 /// A member left behind that can't be taken over is no reason to join as
 /// another beside it, which would get the media keys of the device: the
 /// join fails, and the next one tries again.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_left_behind_that_cannot_be_taken_over_fails_the_join() {
     let (app, account, _heard) =
         left_behind_by_a_killed_process("calls-take-over-refused", &["killed-leave"]).await;
@@ -611,7 +611,7 @@ async fn a_member_left_behind_that_cannot_be_taken_over_fails_the_join() {
 
 /// A leave that didn't go out leaves the membership in the call: the next
 /// process needs it to take the member over.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_membership_that_could_not_leave_is_kept_for_the_next_process() {
     let (app, account, mut heard) = in_room("calls-leave-failed", open_slot(), STICKY, 0).await;
     answering(&app, |line, body| {
@@ -640,7 +640,7 @@ async fn a_membership_that_could_not_leave_is_kept_for_the_next_process() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn where_events_are_sticky_the_membership_is_one_and_leaving_says_so() {
     let (app, account, mut heard) = in_room("calls-sticky", open_slot(), STICKY, 0).await;
     let device = device_of(&account);
@@ -673,7 +673,7 @@ async fn where_events_are_sticky_the_membership_is_one_and_leaving_says_so() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_that_does_not_make_the_membership_sticky_gets_a_state_one_from_then_on() {
     let refusing = Offered {
         honours_sticky: false,
@@ -710,7 +710,7 @@ async fn a_server_that_does_not_make_the_membership_sticky_gets_a_state_one_from
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn without_delayed_events_a_call_still_works_and_leaving_empties_the_membership() {
     let no_delays = Offered {
         delayed: false,
@@ -739,7 +739,7 @@ async fn without_delayed_events_a_call_still_works_and_leaving_empties_the_membe
     assert_eq!(memberships[1].1, json!({}));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_leave_the_server_sent_in_the_meantime_has_the_device_join_again() {
     let quick = Offered {
         max_delay_ms: Some(200),
@@ -765,7 +765,7 @@ async fn a_leave_the_server_sent_in_the_meantime_has_the_device_join_again() {
     assert_eq!(session(&account).await.own.state, OwnCallStateData::Joined);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn logging_out_leaves_the_call_before_the_session_ends() {
     let (app, account, mut heard) = in_room("calls-logout", open_slot(), STATE_ONLY, 0).await;
     assert!(
@@ -782,7 +782,7 @@ async fn logging_out_leaves_the_call_before_the_session_ends() {
     heard.next("/logout").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn quitting_leaves_the_calls_of_every_account() {
     let (app, account, mut heard) = in_room("calls-quit", open_slot(), STATE_ONLY, 0).await;
     assert!(
@@ -799,7 +799,7 @@ async fn quitting_leaves_the_calls_of_every_account() {
     assert_eq!(session(&account).await.own.state, OwnCallStateData::Idle);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn ending_the_account_leaves_its_calls() {
     let (app, account, mut heard) = in_room("calls-end", open_slot(), STATE_ONLY, 0).await;
     assert!(
@@ -815,7 +815,7 @@ async fn ending_the_account_leaves_its_calls() {
     assert!(left.contains("/d0/send"), "{left}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_without_a_slot_takes_no_new_call_but_one_going_on() {
     let (app, account, _heard) = in_room(
         "calls-no-slot",
@@ -855,7 +855,7 @@ async fn a_room_without_a_slot_takes_no_new_call_but_one_going_on() {
 
 const CALL_MEMBER_TYPE: &str = "org.matrix.msc3401.call.member";
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn moderators_open_the_slot_and_members_may_not() {
     let (app, account, _heard) = in_room(
         "calls-open-slot",
@@ -879,7 +879,7 @@ async fn moderators_open_the_slot_and_members_may_not() {
     assert!(data.can_join);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_below_the_state_level_sees_the_slot_closed_to_them() {
     let (app, account, _heard) = in_room(
         "calls-member-slot",
@@ -901,7 +901,7 @@ async fn a_member_below_the_state_level_sees_the_slot_closed_to_them() {
     assert!(requests(&app, "/state/org.matrix.msc4143.rtc.slot/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_watched_call_is_told_of_as_the_device_joins() {
     let (app, account, mut heard) = in_room("calls-told", open_slot(), STATE_ONLY, 0).await;
     assert_eq!(session(&account).await.own.state, OwnCallStateData::Idle);
@@ -924,7 +924,7 @@ async fn a_watched_call_is_told_of_as_the_device_joins() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_room_takes_no_call_in_a_slot_without_encryption_until_reopened() {
     let (app, account, _heard) =
         in_a_room("calls-unencrypted-slot", open_slot(), STATE_ONLY, 0, true).await;
@@ -965,7 +965,7 @@ async fn an_encrypted_room_takes_no_call_in_a_slot_without_encryption_until_reop
     assert_eq!(slot, &open_slot_content(true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_slot_of_an_unknown_encryption_takes_no_call_in_any_room() {
     let unknown = state_event(
         RTC_SLOT,
@@ -1001,7 +1001,7 @@ async fn a_slot_of_an_unknown_encryption_takes_no_call_in_any_room() {
     assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hanging_up_while_the_join_asks_the_server_publishes_nothing() {
     let (app, account, _heard) = in_room("calls-early-leave", open_slot(), STATE_ONLY, 0).await;
     let asking = app.server.requests.hold("/rtc/transports");
@@ -1034,7 +1034,7 @@ async fn hanging_up_while_the_join_asks_the_server_publishes_nothing() {
     assert_eq!(session(&account).await.own.state, OwnCallStateData::Idle);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn switching_away_while_the_join_asks_the_server_publishes_nothing() {
     let (app, account, _heard) = in_room("calls-early-quit", open_slot(), STATE_ONLY, 0).await;
     let asking = app.server.requests.hold("/rtc/transports");
@@ -1059,7 +1059,7 @@ async fn switching_away_while_the_join_asks_the_server_publishes_nothing() {
     assert!(requests(&app, "/state/org.matrix.msc3401.call.member/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_leave_is_restarted_while_the_membership_is_still_on_its_way() {
     let quick = Offered {
         max_delay_ms: Some(200),
@@ -1083,7 +1083,7 @@ async fn the_leave_is_restarted_while_the_membership_is_still_on_its_way() {
     assert!(matches!(joining.await, Ok(Ok(()))));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_leave_is_restarted_while_the_sfu_takes_its_time_to_take_it_over() {
     let quick = Offered {
         max_delay_ms: Some(200),
@@ -1116,7 +1116,7 @@ async fn the_leave_is_restarted_while_the_sfu_takes_its_time_to_take_it_over() {
     assert!(matches!(connected.await, Ok(Ok(()))));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_sfu_takes_over_a_leave_of_the_delay_msc4195_asks_for() {
     let homeserver_sfu = Offered {
         homeserver_sfu: true,
@@ -1150,7 +1150,7 @@ async fn the_sfu_takes_over_a_leave_of_the_delay_msc4195_asks_for() {
     assert!(sent.contains("/d1/send"), "{sent}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_closing_slot_ends_the_call() {
     let (app, account, mut heard) = in_room("calls-slot-closes", open_slot(), STATE_ONLY, 0).await;
     assert!(
@@ -1195,7 +1195,7 @@ async fn a_closing_slot_ends_the_call() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_membership_ended_elsewhere_stays_ended() {
     let (app, account, mut heard) =
         in_room("calls-ended-elsewhere", open_slot(), STATE_ONLY, 0).await;
@@ -1234,7 +1234,7 @@ async fn a_membership_ended_elsewhere_stays_ended() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_membership_its_own_leave_ended_is_published_again() {
     let (app, account, mut heard) =
         in_room("calls-own-leave-sent", open_slot(), STATE_ONLY, 1).await;
@@ -1265,7 +1265,7 @@ async fn a_membership_its_own_leave_ended_is_published_again() {
 /// The media leaving the SFU first sends the leave the JWT service holds, so
 /// the membership can go missing while the device is leaving: it must not
 /// come back before the leave.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_membership_gone_while_leaving_is_not_published_again() {
     let (app, account, mut heard) = in_room("calls-gone-leaving", open_slot(), STATE_ONLY, 1).await;
     assert!(
@@ -1309,7 +1309,7 @@ async fn a_membership_gone_while_leaving_is_not_published_again() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hot_restart_tells_the_calls_again() {
     let (app, account, _heard) = in_room("calls-hot-restart", open_slot(), STATE_ONLY, 0).await;
     let told = session(&account).await;
@@ -1450,7 +1450,7 @@ async fn ringing(app: &App, ringing: bool) -> Value {
     last
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn starting_a_call_in_a_direct_chat_rings_the_other() {
     let (app, account, mut heard) = in_room("calls-ring-dm", open_slot(), STATE_ONLY, 0).await;
     app.sync_response(json!({}), direct_with_bob()).await;
@@ -1500,7 +1500,7 @@ async fn own_ring(app: &App, in_state: &str) -> Value {
     ring
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_ring_of_a_direct_chat_is_declined_once_the_other_declines_it() {
     let (app, account, mut heard) =
         in_room("calls-ring-declined", open_slot(), STATE_ONLY, 0).await;
@@ -1545,7 +1545,7 @@ async fn the_ring_of_a_direct_chat_is_declined_once_the_other_declines_it() {
     assert_eq!(declined["eventId"], ring["eventId"]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_calls_this_device_is_in_are_told_for_a_user_interface_coming_back() {
     let (app, account, mut heard) = in_room("calls-own", open_slot(), STATE_ONLY, 0).await;
     assert_eq!(own_calls(&account).await.ok(), Some(Vec::new()));
@@ -1571,7 +1571,7 @@ async fn the_calls_this_device_is_in_are_told_for_a_user_interface_coming_back()
     drop(app);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_answered_ring_does_not_end_a_call_that_outlasts_it() {
     let (app, account, mut heard) =
         in_room("calls-ring-answered", open_slot(), STATE_ONLY, 0).await;
@@ -1602,7 +1602,7 @@ async fn an_answered_ring_does_not_end_a_call_that_outlasts_it() {
     assert!(after.ring.is_none(), "{:?}", after.ring);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn starting_a_call_in_a_group_room_notifies_the_others_stickily() {
     let (app, account, mut heard) = in_room("calls-ring-group", open_slot(), STICKY, 0).await;
 
@@ -1623,7 +1623,7 @@ async fn starting_a_call_in_a_group_room_notifies_the_others_stickily() {
     assert_eq!(content["m.call.intent"], "audio");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn joining_a_call_going_on_rings_nobody() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -1639,7 +1639,7 @@ async fn joining_a_call_going_on_rings_nobody() {
     assert!(requests(&app, "/send/org.matrix.msc4075.rtc.notification/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_rings_until_declined_and_the_decline_references_it() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -1676,7 +1676,7 @@ async fn a_call_rings_until_declined_and_the_decline_references_it() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_stops_ringing_once_its_caller_hangs_up() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -1691,7 +1691,7 @@ async fn a_call_stops_ringing_once_its_caller_hangs_up() {
     ringing(&app, false).await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_stays_silent_when_its_caller_calls_anew_and_the_new_one_is_declined() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -1729,7 +1729,7 @@ async fn a_ring_stays_silent_when_its_caller_calls_anew_and_the_new_one_is_decli
     assert_eq!(rang_again, Vec::<Value>::new());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_goes_on_when_its_caller_renews_the_membership_it_rang_for() {
     let (app, account, _heard) = in_room("calls-ring-renewed", open_slot(), STATE_ONLY, 0).await;
     let mut joined = bobs_membership();
@@ -1807,7 +1807,7 @@ fn lookups(app: &App) -> usize {
         .count()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_rings_while_the_membership_it_rang_for_is_looked_up_once() {
     let (joined, renewed) = bobs_renewed_membership();
     let (app, account, _heard) = in_room("calls-ring-lookup", vec![renewed], STATE_ONLY, 0).await;
@@ -1829,7 +1829,7 @@ async fn a_ring_rings_while_the_membership_it_rang_for_is_looked_up_once() {
     assert_eq!(lookups(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_stops_once_the_membership_it_rang_for_turns_out_to_be_of_another_join() {
     let (mut joined, renewed) = bobs_renewed_membership();
     joined["content"]["created_ts"] = json!(1);
@@ -1844,7 +1844,7 @@ async fn a_ring_stops_once_the_membership_it_rang_for_turns_out_to_be_of_another
     assert_eq!(lookups(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_stops_once_the_server_does_not_know_the_membership_it_rang_for() {
     let (_, renewed) = bobs_renewed_membership();
     let (app, account, _heard) =
@@ -1867,7 +1867,7 @@ async fn a_ring_stops_once_the_server_does_not_know_the_membership_it_rang_for()
     assert_eq!(lookups(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_coming_while_its_membership_is_looked_up_does_not_look_it_up_again() {
     let (joined, renewed) = bobs_renewed_membership();
     let (app, account, _heard) =
@@ -1899,7 +1899,7 @@ fn event_not_found() -> Route {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lookup_the_connection_broke_off_is_asked_again_while_its_ring_rings() {
     let (_, renewed) = bobs_renewed_membership();
     let (app, _account, _heard) =
@@ -1925,7 +1925,7 @@ async fn a_lookup_the_connection_broke_off_is_asked_again_while_its_ring_rings()
     assert_eq!(lookups(&app), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lookup_is_called_off_once_its_ring_is_declined() {
     let (_, renewed) = bobs_renewed_membership();
     let (app, account, _heard) =
@@ -1945,7 +1945,7 @@ async fn a_lookup_is_called_off_once_its_ring_is_declined() {
     assert_eq!(lookups(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lookup_is_called_off_once_a_new_call_rings_instead() {
     let (_, renewed) = bobs_renewed_membership();
     let (app, account, _heard) =
@@ -1968,7 +1968,7 @@ async fn a_lookup_is_called_off_once_a_new_call_rings_instead() {
     assert_eq!(lookups(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_lookup_waiting_out_a_rate_limit_is_called_off_once_the_room_is_left() {
     let (_, renewed) = bobs_renewed_membership();
     let (app, account, _heard) =
@@ -2043,7 +2043,7 @@ async fn bobs_encrypted_membership(bob: &TestDevice) -> Value {
     })
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_stops_once_the_key_of_the_membership_it_rang_for_shows_another_join() {
     let mut state = open_slot();
     state.push(bobs_membership_again("$bobs-membership-again"));
@@ -2071,7 +2071,7 @@ async fn a_ring_stops_once_the_key_of_the_membership_it_rang_for_shows_another_j
     assert_eq!(lookups(&app), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_redacted_notification_stops_ringing() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2115,7 +2115,7 @@ async fn latest_message(app: &App, event_id: &str) -> Value {
     latest_of(&app.heard.all()).unwrap_or_default()
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ringing_call_is_the_latest_message_with_how_it_rings() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2129,7 +2129,7 @@ async fn a_ringing_call_is_the_latest_message_with_how_it_rings() {
     assert_eq!(message["ringing"], "ring");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_telling_of_itself_is_the_latest_message_with_how_it_rings() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2144,7 +2144,7 @@ async fn a_call_telling_of_itself_is_the_latest_message_with_how_it_rings() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_that_does_not_ring_is_the_latest_message_as_any_other() {
     let (app, _account, _heard) =
         in_room("calls-hung-up-preview", open_slot(), STATE_ONLY, 0).await;
@@ -2157,7 +2157,7 @@ async fn a_call_that_does_not_ring_is_the_latest_message_as_any_other() {
     assert!(message.get("ringing").is_none(), "{message}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_rings_in_the_latest_message_once_its_caller_comes_into_it() {
     let (app, _account, _heard) =
         in_room("calls-late-caller-preview", open_slot(), STATE_ONLY, 0).await;
@@ -2173,7 +2173,7 @@ async fn a_call_rings_in_the_latest_message_once_its_caller_comes_into_it() {
         .await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn answering_stops_the_ringing_for_good() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2202,7 +2202,7 @@ async fn answering_stops_the_ringing_for_good() {
     assert!(requests(&app, "/send/org.matrix.msc4075.rtc.notification/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_answered_on_another_device_before_this_one_came_does_not_ring() {
     let ring = bobs_notification("$ring", "ring");
     let sent = ring["origin_server_ts"].clone();
@@ -2221,7 +2221,7 @@ async fn a_call_answered_on_another_device_before_this_one_came_does_not_ring() 
     assert!(ringing_now(&account).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_mention_rings_only_from_whoever_may_notify_the_room() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2241,7 +2241,7 @@ async fn a_room_mention_rings_only_from_whoever_may_notify_the_room() {
 
 /// Element Call mentions the room for every call, so in a room Bob may not
 /// notify only the push rules can tell Alice of it, as the server does.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_nobody_may_ring_alice_for_tells_of_itself_when_her_push_rules_notify() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2265,7 +2265,7 @@ async fn a_call_nobody_may_ring_alice_for_tells_of_itself_when_her_push_rules_no
     assert_eq!(calls[0].kind, IncomingCallKindData::Notification);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_admin_opening_a_room_for_calls_lets_every_member_write_memberships() {
     let (app, account, _heard) = in_room(
         "calls-open-to-members",
@@ -2306,7 +2306,7 @@ async fn an_admin_opening_a_room_for_calls_lets_every_member_write_memberships()
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_moderator_opens_the_slot_and_is_told_members_stay_out() {
     let mut levels = power_levels(json!({ ALICE: 50, BOB: 0 }));
     levels["content"]["events"] = json!({ "m.room.power_levels": 100 });
@@ -2326,7 +2326,7 @@ async fn a_moderator_opens_the_slot_and_is_told_members_stay_out() {
     assert!(requests(&app, "/state/m.room.power_levels/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_open_room_whose_members_are_already_let_in_is_left_as_it_is() {
     let mut levels = power_levels(json!({ ALICE: 100 }));
     levels["content"]["events"] = json!({ CALL_MEMBER_TYPE: 0, "m.call.member": 0 });
@@ -2354,7 +2354,7 @@ async fn an_open_room_whose_members_are_already_let_in_is_left_as_it_is() {
     assert!(requests(&app, "/state/m.room.power_levels/").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn where_memberships_are_state_an_ordinary_member_joins_once_members_are_let_in() {
     let restricted = power_levels(json!({ BOB: 100 }));
     let (app, account, mut heard) = in_room(
@@ -2399,7 +2399,7 @@ async fn where_memberships_are_state_an_ordinary_member_joins_once_members_are_l
     heard.next("/state/org.matrix.msc3401.call.member/").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_level_of_the_type_memberships_are_sent_as_decides() {
     let mut levels = power_levels(json!({ BOB: 100 }));
     levels["content"]["events"] = json!({ "m.call.member": 0 });
@@ -2419,7 +2419,7 @@ async fn the_level_of_the_type_memberships_are_sent_as_decides() {
     assert!(!data.can_join, "the stable name is not the one sent");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_answered_here_does_not_ring_again_when_joining_fails() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2440,7 +2440,7 @@ async fn a_call_answered_here_does_not_ring_again_when_joining_fails() {
     assert!(ringing_now(&account).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_answered_here_does_not_ring_again_when_the_server_names_no_sfu() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2473,7 +2473,7 @@ async fn a_call_answered_here_does_not_ring_again_when_the_server_names_no_sfu()
 /// The push rings ahead of a sync that is held up, as for an app in the
 /// background: answered at once, the call is joined, and not taken for one
 /// its caller left because sync has yet to tell of him.
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_call_a_push_rang_ahead_of_sync_is_answered_and_joined() {
     let (app, account, mut heard) =
         in_room("calls-ring-answer-ahead", open_slot(), STATE_ONLY, 0).await;
@@ -2514,7 +2514,7 @@ async fn a_call_a_push_rang_ahead_of_sync_is_answered_and_joined() {
     assert!(ringing_now(&account).await.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_a_push_rang_ahead_of_sync_is_joined_in_a_room_without_a_slot() {
     let (app, account, mut heard) =
         in_room("calls-ring-answer-no-slot", Vec::new(), STATE_ONLY, 0).await;
@@ -2556,7 +2556,7 @@ async fn a_call_a_push_rang_ahead_of_sync_is_joined_in_a_room_without_a_slot() {
     heard.next("/state/org.matrix.msc3401.call.member/").await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_answered_here_does_not_ring_again_when_hung_up_before_joining() {
     let mut state = open_slot();
     state.push(bobs_membership());
@@ -2574,7 +2574,7 @@ async fn a_call_answered_here_does_not_ring_again_when_hung_up_before_joining() 
     assert_eq!(answer_call(&account, ROOM, "$ring").await.ok(), Some(true));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_call_answered_after_its_caller_hung_up_does_not_go_on() {
     let mut state = open_slot();
     state.push(bobs_membership());

@@ -399,7 +399,7 @@ const NOT_RESTORED: &str = "session_restored:false";
 const SWITCHING: &str = "account_switching:{\"signedOut\":false}";
 const ACCOUNTS_CHANGED: &str = "accounts_changed:null";
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_fresh_data_directory_is_a_client_without_accounts() {
     let app = scratch_dir("fresh");
     let fixture = fixture(SyncPolicy::ForegroundOnly);
@@ -412,7 +412,7 @@ async fn a_fresh_data_directory_is_a_client_without_accounts() {
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn two_accounts_run_at_once_without_mixing_commands_events_or_snapshots() {
     let app = scratch_dir("two-accounts");
     signed_in(&app, "a", 1);
@@ -456,7 +456,7 @@ async fn two_accounts_run_at_once_without_mixing_commands_events_or_snapshots() 
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_command_without_an_account_runs_on_the_foreground_one() {
     let app = scratch_dir("foreground-command");
     signed_in(&app, "a", 1);
@@ -472,7 +472,7 @@ async fn a_command_without_an_account_runs_on_the_foreground_one() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_command_finds_no_account_the_way_the_protocol_says() {
     let app = scratch_dir("no-account");
     signed_in(&app, "a", 1);
@@ -490,7 +490,7 @@ async fn a_command_finds_no_account_the_way_the_protocol_says() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_command_without_an_account_does_not_go_to_the_one_in_front() {
     let app = scratch_dir("without-account");
     signed_in(&app, "a", 1);
@@ -503,7 +503,7 @@ async fn a_command_without_an_account_does_not_go_to_the_one_in_front() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_command_naming_an_account_that_ended_is_late_rather_than_wrong() {
     let app = scratch_dir("named-ended");
     signed_in(&app, "a", 1);
@@ -525,7 +525,7 @@ async fn a_command_naming_an_account_that_ended_is_late_rather_than_wrong() {
     assert!(fixture.manager.issue(Some(&id("a"))).account().is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn dart_hears_who_is_in_front_before_anything_else_about_a_switch() {
     let app = scratch_dir("foreground-order");
     signed_in(&app, "a", 1);
@@ -550,7 +550,7 @@ async fn dart_hears_who_is_in_front_before_anything_else_about_a_switch() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_switch_between_running_accounts_tells_who_is_in_front_as_well() {
     let app = scratch_dir("foreground-online");
     signed_in(&app, "a", 1);
@@ -577,7 +577,7 @@ async fn a_switch_between_running_accounts_tells_who_is_in_front_as_well() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_hot_restart_hears_who_is_in_front_before_the_session_is_reported() {
     let app = scratch_dir("foreground-restart");
     signed_in(&app, "a", 1);
@@ -597,7 +597,7 @@ async fn a_hot_restart_hears_who_is_in_front_before_the_session_is_reported() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_command_issued_for_an_account_never_lands_on_the_one_that_replaced_it() {
     let app = scratch_dir("issued-replaced");
     signed_in(&app, "a", 1);
@@ -614,7 +614,7 @@ async fn a_command_issued_for_an_account_never_lands_on_the_one_that_replaced_it
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("b"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_ended_account_is_silent_before_the_switch_is_announced() {
     let app = scratch_dir("ended-silent");
     signed_in(&app, "a", 1);
@@ -637,7 +637,7 @@ async fn the_ended_account_is_silent_before_the_switch_is_announced() {
     assert_eq!(fixture.sink.app_events(), [RESTORED, SWITCHING, RESTORED]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ending_account_takes_all_its_tasks_and_its_lock_with_it() {
     let app = scratch_dir("ending");
     signed_in(&app, "a", 1);
@@ -659,7 +659,7 @@ async fn an_ending_account_takes_all_its_tasks_and_its_lock_with_it() {
     assert!(b.lock().is_err());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_cannot_be_opened_twice_until_its_holder_lets_go() {
     let app = scratch_dir("opened-twice");
     signed_in(&app, "a", 1);
@@ -680,7 +680,7 @@ async fn an_account_cannot_be_opened_twice_until_its_holder_lets_go() {
     assert_eq!(foreground_of(&second.manager).as_deref(), Some("a"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hot_restart_tells_the_new_isolate_what_runs_and_touches_nothing() {
     let app = scratch_dir("hot-restart");
     signed_in(&app, "a", 1);
@@ -698,7 +698,7 @@ async fn hot_restart_tells_the_new_isolate_what_runs_and_touches_nothing() {
     assert!(running.is_running());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn hot_restart_without_an_account_says_so() {
     let app = scratch_dir("hot-restart-none");
     let fixture = fixture(SyncPolicy::ForegroundOnly);
@@ -707,7 +707,7 @@ async fn hot_restart_without_an_account_says_so() {
     assert_eq!(fixture.sink.app_events(), [NOT_RESTORED, NOT_RESTORED]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_launch_starts_the_active_account() {
     let app = scratch_dir("active");
     signed_in(&app, "a", 1);
@@ -722,7 +722,7 @@ async fn a_launch_starts_the_active_account() {
     assert!(fixture.manager.account(&id("a")).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_restored_account_no_longer_needs_a_sign_in() {
     let app = scratch_dir("needs-cleared");
     let a = signed_in(&app, "a", 1);
@@ -735,7 +735,7 @@ async fn a_restored_account_no_longer_needs_a_sign_in() {
     assert!(!a.card().needs_sign_in);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_launch_goes_on_with_another_account_when_the_main_one_lost_its_session() {
     let app = scratch_dir("lost-main");
     signed_in(&app, "a", 1);
@@ -749,7 +749,7 @@ async fn a_launch_goes_on_with_another_account_when_the_main_one_lost_its_sessio
     assert_eq!(fixture.sink.app_events(), [RESTORED]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_passing_failure_of_the_main_account_keeps_the_user_on_it() {
     let app = scratch_dir("transient-main");
     signed_in(&app, "a", 1);
@@ -763,7 +763,7 @@ async fn a_passing_failure_of_the_main_account_keeps_the_user_on_it() {
     assert_eq!(fixture.sink.app_events(), [NOT_RESTORED]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_switch_tells_the_end_of_one_account_and_the_start_of_the_next() {
     let app = scratch_dir("switch");
     signed_in(&app, "a", 1);
@@ -780,7 +780,7 @@ async fn a_switch_tells_the_end_of_one_account_and_the_start_of_the_next() {
     assert_eq!(layout::main_account_dir(&app), b);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn switching_to_the_account_in_front_does_nothing() {
     let app = scratch_dir("switch-same");
     signed_in(&app, "a", 1);
@@ -796,7 +796,7 @@ async fn switching_to_the_account_in_front_does_nothing() {
     assert_eq!(fixture.sink.app_events(), [RESTORED]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn switching_to_an_unknown_account_changes_nothing() {
     let app = scratch_dir("switch-unknown");
     signed_in(&app, "a", 1);
@@ -810,7 +810,7 @@ async fn switching_to_an_unknown_account_changes_nothing() {
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_switch_asked_for_before_another_one_finished_is_refused() {
     let app = scratch_dir("switch-stale");
     signed_in(&app, "a", 1);
@@ -830,7 +830,7 @@ async fn a_switch_asked_for_before_another_one_finished_is_refused() {
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("b"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_switch_goes_back_to_the_account_it_left() {
     let app = scratch_dir("switch-back");
     signed_in(&app, "a", 1);
@@ -851,7 +851,7 @@ async fn a_failed_switch_goes_back_to_the_account_it_left() {
     assert_eq!(layout::main_account_dir(&app).id(), Some("a"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_switch_to_an_account_that_just_failed_behind_tells_of_it_alone() {
     let app = scratch_dir("switch-to-failed-behind");
     signed_in(&app, "a", 1);
@@ -885,7 +885,7 @@ async fn a_switch_to_an_account_that_just_failed_behind_tells_of_it_alone() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_failing_behind_a_switch_is_told_of_after_the_switch() {
     let app = scratch_dir("failed-behind-a-switch");
     signed_in(&app, "a", 1);
@@ -919,7 +919,7 @@ async fn an_account_failing_behind_a_switch_is_told_of_after_the_switch() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_switch_goes_on_with_any_account_when_the_one_it_left_fails_too() {
     let app = scratch_dir("switch-other");
     signed_in(&app, "a", 1);
@@ -938,7 +938,7 @@ async fn a_failed_switch_goes_on_with_any_account_when_the_one_it_left_fails_too
     assert_eq!(layout::main_account_dir(&app).id(), Some("c"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_switch_with_nothing_to_go_on_with_ends_on_the_login_page() {
     let app = scratch_dir("switch-nothing");
     signed_in(&app, "a", 1);
@@ -959,7 +959,7 @@ async fn a_failed_switch_with_nothing_to_go_on_with_ends_on_the_login_page() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_switch_from_the_login_page_stays_there_when_it_fails() {
     let app = scratch_dir("switch-from-login");
     signed_in(&app, "a", 1);
@@ -981,7 +981,7 @@ async fn a_switch_from_the_login_page_stays_there_when_it_fails() {
     assert!(switched.is_ok(), "{switched:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_failing_to_run_leaves_nothing_running() {
     let app = scratch_dir("run-fails");
     let a = signed_in(&app, "a", 1);
@@ -997,7 +997,7 @@ async fn an_account_failing_to_run_leaves_nothing_running() {
     assert!(a.lock().is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn with_all_accounts_online_a_switch_stops_nothing() {
     let app = scratch_dir("all-online");
     signed_in(&app, "a", 1);
@@ -1028,7 +1028,7 @@ async fn with_all_accounts_online_a_switch_stops_nothing() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn with_all_accounts_online_one_failing_leaves_the_others_alone() {
     let app = scratch_dir("all-online-failing");
     signed_in(&app, "a", 1);
@@ -1049,7 +1049,7 @@ async fn with_all_accounts_online_one_failing_leaves_the_others_alone() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn with_all_accounts_online_a_failed_switch_returns_to_the_running_account() {
     let app = scratch_dir("all-online-back");
     signed_in(&app, "a", 1);
@@ -1069,7 +1069,7 @@ async fn with_all_accounts_online_a_failed_switch_returns_to_the_running_account
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 3);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_switcher_lists_accounts_in_order_with_what_it_needs() {
     let app = scratch_dir("list");
     let older = signed_in(&app, "z-older", 1);
@@ -1100,7 +1100,7 @@ async fn the_switcher_lists_accounts_in_order_with_what_it_needs() {
     drop(older);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_from_another_url_is_not_shown() {
     let app = scratch_dir("list-stale-avatar");
     let a = signed_in(&app, "a", 1);
@@ -1121,7 +1121,7 @@ async fn an_avatar_from_another_url_is_not_shown() {
     assert_eq!(listed[0].avatar_path, None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_that_lost_its_session_is_listed_from_its_card() {
     let app = scratch_dir("list-lost");
     let lost = signed_in(&app, "lost", 1);
@@ -1139,13 +1139,13 @@ async fn an_account_that_lost_its_session_is_listed_from_its_card() {
     assert!(listed[0].needs_sign_in);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nothing_is_listed_before_the_data_directory_is_known() {
     let fixture = fixture(SyncPolicy::ForegroundOnly);
     assert!(fixture.manager.list_accounts().await.accounts.is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn only_an_account_waiting_for_a_sign_in_can_be_removed() {
     let app = scratch_dir("remove");
     let waiting = signed_in(&app, "waiting", 1);
@@ -1172,7 +1172,7 @@ async fn only_an_account_waiting_for_a_sign_in_can_be_removed() {
     assert_eq!(code(gone), Some(ErrorCode::NotFound));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_open_account_is_not_removed_even_if_its_session_file_went_missing() {
     let app = scratch_dir("remove-open");
     let a = signed_in(&app, "a", 1);
@@ -1187,7 +1187,7 @@ async fn an_open_account_is_not_removed_even_if_its_session_file_went_missing() 
     assert!(a.store().exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_another_process_has_open_is_not_removed_and_stays_lockable_by_it() {
     let app = scratch_dir("remove-other-process");
     let a = signed_in(&app, "a", 1);
@@ -1210,7 +1210,7 @@ async fn an_account_another_process_has_open_is_not_removed_and_stays_lockable_b
     assert!(!waiting.path().exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_another_process_has_open_cannot_be_switched_to() {
     let app = scratch_dir("switch-other-process");
     signed_in(&app, "a", 1);
@@ -1230,7 +1230,7 @@ async fn an_account_another_process_has_open_cannot_be_switched_to() {
     assert_eq!(front, Some(AccountId::new("a")));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn shutting_down_ends_every_account_and_keeps_them_signed_in() {
     let app = scratch_dir("shutdown");
     let a = signed_in(&app, "a", 1);
@@ -1247,7 +1247,7 @@ async fn shutting_down_ends_every_account_and_keeps_them_signed_in() {
     assert!(a.lock().is_ok() && b.lock().is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_old_single_account_layout_moves_before_anything_starts() {
     let app = scratch_dir("legacy");
     let session = json!({
@@ -1269,7 +1269,7 @@ async fn the_old_single_account_layout_moves_before_anything_starts() {
     assert!(!app.join(layout::SESSION_FILE).exists());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_conflicting_old_layout_starts_nothing() {
     let app = scratch_dir("legacy-conflict");
     signed_in(&app, "a", 1);
@@ -1284,7 +1284,7 @@ async fn a_conflicting_old_layout_starts_nothing() {
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_card_recorded_while_running_is_kept_and_one_after_the_end_is_not() {
     let app = scratch_dir("card");
     let a = signed_in(&app, "a", 1);
@@ -1304,7 +1304,7 @@ async fn a_card_recorded_while_running_is_kept_and_one_after_the_end_is_not() {
     assert_eq!(a.card().display_name.as_deref(), Some("Running"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_avatar_file_follows_the_card() {
     let app = scratch_dir("avatar");
     let a = signed_in(&app, "a", 1);
@@ -1325,7 +1325,7 @@ async fn the_avatar_file_follows_the_card() {
     assert_eq!(card.avatar_file_url.as_deref(), Some("mxc://x/y"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn each_account_gets_its_own_chat_backgrounds_while_it_runs() {
     let app = scratch_dir("backgrounds");
     let a = signed_in(&app, "a", 1);
@@ -1344,7 +1344,7 @@ async fn each_account_gets_its_own_chat_backgrounds_while_it_runs() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_end_of_an_account_has_to_wait_for_its_chat_backgrounds_being_created() {
     let app = scratch_dir("backgrounds-admitted");
     signed_in(&app, "a", 1);
@@ -1364,7 +1364,7 @@ async fn the_end_of_an_account_has_to_wait_for_its_chat_backgrounds_being_create
     fixture.manager.shutdown().await;
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn dart_hears_of_each_account_that_came_up_behind_the_one_in_front() {
     let app = scratch_dir("background-started");
     signed_in(&app, "a", 1);
@@ -1385,7 +1385,7 @@ async fn dart_hears_of_each_account_that_came_up_behind_the_one_in_front() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_that_signs_out_behind_the_one_in_front_is_heard_of() {
     let app = scratch_dir("background-logout");
     signed_in(&app, "a", 1);
@@ -1410,7 +1410,7 @@ async fn an_account_that_signs_out_behind_the_one_in_front_is_heard_of() {
     assert!(fixture.manager.foreground().is_some());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_kept_waiting_holds_up_nothing_else() {
     let app = scratch_dir("kept-waiting");
     signed_in(&app, "a", 1);
@@ -1443,7 +1443,7 @@ async fn an_account_kept_waiting_holds_up_nothing_else() {
     assert_eq!(fixture.sink.app_events()[told_before..], [ACCOUNTS_CHANGED]);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn switching_to_an_account_kept_waiting_takes_over_its_start() {
     let app = scratch_dir("switch-to-waiting");
     signed_in(&app, "a", 1);
@@ -1461,7 +1461,7 @@ async fn switching_to_an_account_kept_waiting_takes_over_its_start() {
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn quitting_does_not_wait_for_an_account_kept_waiting() {
     let app = scratch_dir("quit-while-waiting");
     signed_in(&app, "a", 1);
@@ -1484,7 +1484,7 @@ async fn quitting_does_not_wait_for_an_account_kept_waiting() {
     assert!(waiting_ended.is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_signed_out_while_it_waited_does_not_come_up() {
     let app = scratch_dir("signed-out-waiting");
     signed_in(&app, "a", 1);
@@ -1511,7 +1511,7 @@ async fn an_account_signed_out_while_it_waited_does_not_come_up() {
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_kept_waiting_can_be_given_up_on() {
     let app = scratch_dir("remove-waiting");
     signed_in(&app, "a", 1);
@@ -1530,7 +1530,7 @@ async fn an_account_kept_waiting_can_be_given_up_on() {
     assert!(!waiting.is_signed_in());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn another_process_stays_out_of_an_upgrade_a_called_off_start_left_running() {
     let app = scratch_dir("called-off-upgrade");
     signed_in(&app, "a", 1);
@@ -1564,7 +1564,7 @@ async fn another_process_stays_out_of_an_upgrade_a_called_off_start_left_running
     assert!(switched.is_ok(), "{switched:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_account_given_up_on_during_an_upgrade_goes_once_that_is_over() {
     let app = scratch_dir("remove-upgrading");
     signed_in(&app, "a", 1);
@@ -1595,7 +1595,7 @@ async fn an_account_given_up_on_during_an_upgrade_goes_once_that_is_over() {
     assert!(!upgrading.is_signed_in());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_start_waiting_for_its_turn_can_be_called_off_by_the_move_ahead_of_it() {
     let app = scratch_dir("call-off-in-line");
     signed_in(&app, "a", 1);
@@ -1615,7 +1615,7 @@ async fn a_start_waiting_for_its_turn_can_be_called_off_by_the_move_ahead_of_it(
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_account_behind_comes_up_and_leaves_once_it_caught_up() {
     let app = scratch_dir("catches-up");
     signed_in(&app, "a", 1);
@@ -1643,7 +1643,7 @@ async fn on_a_phone_an_account_behind_comes_up_and_leaves_once_it_caught_up() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_the_card_keeps_the_unread_total_the_account_wound_down_with() {
     let app = scratch_dir("catches-up-card");
     signed_in(&app, "a", 1);
@@ -1673,7 +1673,7 @@ async fn on_a_phone_the_card_keeps_the_unread_total_the_account_wound_down_with(
     assert_eq!(b.card().unread, total);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_account_whose_list_grew_as_it_wound_down_catches_up_again() {
     let app = scratch_dir("catches-up-grew");
     signed_in(&app, "a", 1);
@@ -1700,7 +1700,7 @@ async fn on_a_phone_an_account_whose_list_grew_as_it_wound_down_catches_up_again
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_coming_back_does_not_start_an_account_that_is_still_coming_up() {
     let app = scratch_dir("catches-up-once");
     signed_in(&app, "a", 1);
@@ -1721,7 +1721,7 @@ async fn on_a_phone_coming_back_does_not_start_an_account_that_is_still_coming_u
     assert!(b.lock().is_ok());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_account_brought_to_the_front_while_catching_up_stays() {
     let app = scratch_dir("catches-up-in-front");
     signed_in(&app, "a", 1);
@@ -1742,7 +1742,7 @@ async fn on_a_phone_an_account_brought_to_the_front_while_catching_up_stays() {
     assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_an_account_ended_while_catching_up_is_let_go_of() {
     let app = scratch_dir("catches-up-ended");
     signed_in(&app, "a", 1);
@@ -1761,7 +1761,7 @@ async fn on_a_phone_an_account_ended_while_catching_up_is_let_go_of() {
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn on_a_phone_coming_back_lets_the_accounts_behind_catch_up_again() {
     let app = scratch_dir("catches-up-again");
     signed_in(&app, "a", 1);
@@ -1784,7 +1784,7 @@ async fn on_a_phone_coming_back_lets_the_accounts_behind_catch_up_again() {
     assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn with_all_accounts_online_one_that_caught_up_stays_and_coming_back_starts_nothing() {
     let app = scratch_dir("stays-online");
     signed_in(&app, "a", 1);

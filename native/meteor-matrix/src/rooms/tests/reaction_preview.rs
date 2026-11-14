@@ -31,7 +31,7 @@ fn shown(fixture: &Fixture) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(fixture.row(ROOM)?["lastMessage"].clone())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_to_an_own_message_shows_over_the_latest_message() -> TestResult {
     let fixture = answered("shown").await?;
     let counts = fixture.counts(ROOM)?;
@@ -62,7 +62,7 @@ async fn a_reaction_to_an_own_message_shows_over_the_latest_message() -> TestRes
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_to_a_message_of_someone_else_does_not_show() -> TestResult {
     let fixture = answered("others-message").await?;
     fixture
@@ -76,7 +76,7 @@ async fn a_reaction_to_a_message_of_someone_else_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_own_reaction_does_not_show() -> TestResult {
     let fixture = answered("own-reaction").await?;
     fixture
@@ -86,7 +86,7 @@ async fn an_own_reaction_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_newer_message_takes_the_preview_back() -> TestResult {
     let fixture = answered("covered").await?;
     fixture
@@ -101,7 +101,7 @@ async fn a_newer_message_takes_the_preview_back() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_newest_of_the_reactions_shows() -> TestResult {
     let fixture = answered("newest").await?;
     fixture
@@ -118,7 +118,7 @@ async fn the_newest_of_the_reactions_shows() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_taken_back_leaves_the_preview_as_if_it_never_was() -> TestResult {
     let fixture = answered("taken-back").await?;
     fixture
@@ -144,7 +144,7 @@ async fn a_reaction_taken_back_leaves_the_preview_as_if_it_never_was() -> TestRe
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_that_arrives_redacted_does_not_show() -> TestResult {
     let fixture = answered("redacted-copy").await?;
     fixture
@@ -154,7 +154,7 @@ async fn a_reaction_that_arrives_redacted_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_to_a_message_taken_back_does_not_show() -> TestResult {
     let fixture = answered("target-redacted").await?;
     fixture
@@ -168,7 +168,7 @@ async fn a_reaction_to_a_message_taken_back_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_to_a_message_in_a_thread_does_not_show() -> TestResult {
     let fixture = answered("thread").await?;
     let reply = event(
@@ -191,7 +191,7 @@ async fn a_reaction_to_a_message_in_a_thread_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_of_an_ignored_user_does_not_show() -> TestResult {
     let fixture = answered("ignored").await?;
     fixture
@@ -214,7 +214,7 @@ async fn a_reaction_of_an_ignored_user_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_encrypted_reaction_shows_once_it_is_decrypted() -> TestResult {
     let fixture = answered("encrypted").await?;
     let counts = fixture.counts(ROOM)?;
@@ -245,7 +245,7 @@ async fn an_encrypted_reaction_shows_once_it_is_decrypted() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_reacted_message_reads_as_its_latest_edit() -> TestResult {
     let fixture = answered("edited").await?;
     fixture
@@ -263,7 +263,7 @@ async fn the_reacted_message_reads_as_its_latest_edit() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_to_media_names_the_kind_of_message() -> TestResult {
     let fixture = Fixture::new("media").await?;
     let voice = event(
@@ -289,7 +289,7 @@ async fn a_reaction_to_media_names_the_kind_of_message() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_custom_image_reaction_carries_its_shortcode() -> TestResult {
     let fixture = answered("image").await?;
     let mut reaction = reaction_by(BOB, "$r", "$mine", "mxc://localhost/party");
@@ -301,7 +301,7 @@ async fn a_custom_image_reaction_carries_its_shortcode() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_without_a_key_does_not_show() -> TestResult {
     let fixture = answered("keyless").await?;
     fixture
@@ -311,7 +311,7 @@ async fn a_reaction_without_a_key_does_not_show() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reaction_without_a_key_leaves_the_one_before_it_showing() -> TestResult {
     let fixture = answered("keyless-over-older").await?;
     fixture

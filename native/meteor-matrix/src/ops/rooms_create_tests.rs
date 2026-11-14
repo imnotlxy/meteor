@@ -118,7 +118,7 @@ async fn direct(account: &Arc<Account>) -> String {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_is_created_as_described() {
     let (app, account) = signed_in("create-described").await;
     let described = NewRoom {
@@ -160,7 +160,7 @@ fn open_call_slot(encrypted: bool) -> serde_json::Value {
     slot
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_blank_topic_and_alias_stay_out_of_the_request() {
     let (app, account) = signed_in("create-blank").await;
     let described = NewRoom {
@@ -177,7 +177,7 @@ async fn a_blank_topic_and_alias_stay_out_of_the_request() {
     assert_eq!(body["initial_state"], json!([open_call_slot(false)]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_public_room_can_be_published() {
     let (app, account) = signed_in("create-public").await;
     let described = NewRoom {
@@ -200,7 +200,7 @@ async fn a_public_room_can_be_published() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_that_asks_to_join_says_so_in_its_state() {
     let (app, account) = signed_in("create-knock").await;
     let described = NewRoom {
@@ -219,7 +219,7 @@ async fn a_room_that_asks_to_join_says_so_in_its_state() {
     assert_eq!(body["initial_state"][0]["content"]["join_rule"], "knock");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_can_not_be_a_room_never_reaches_the_server() {
     let (app, account) = signed_in("create-invalid").await;
     let restricted = NewRoomAccessData {
@@ -250,7 +250,7 @@ async fn what_can_not_be_a_room_never_reaches_the_server() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limit_is_waited_out_and_makes_one_room() {
     let (app, account) = signed_in("create-rate-limited").await;
     answer(&app, "/createRoom", rate_limited(1));
@@ -263,7 +263,7 @@ async fn a_rate_limit_is_waited_out_and_makes_one_room() {
     assert_eq!(app.server.state().rooms_created, 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_rate_limited_direct_chat_is_created_once_it_may() {
     let (app, account) = signed_in("direct-rate-limited").await;
     answer(&app, "/createRoom", rate_limited(1));
@@ -273,7 +273,7 @@ async fn a_rate_limited_direct_chat_is_created_once_it_may() {
     assert_eq!(requests(&app, "/createRoom").len(), 2);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_server_error_could_have_made_the_room_so_it_is_not_sent_again() {
     let (app, account) = signed_in("create-server-error").await;
     let asks_to_wait = server_error().with_header("retry-after", "0");
@@ -285,7 +285,7 @@ async fn a_server_error_could_have_made_the_room_so_it_is_not_sent_again() {
     assert_eq!(requests(&app, "/createRoom").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ending_account_stops_waiting_out_a_rate_limit() {
     let (app, account) = signed_in("create-rate-limit-ended").await;
     let an_hour = 3_600_000;
@@ -307,7 +307,7 @@ async fn an_ending_account_stops_waiting_out_a_rate_limit() {
     assert_eq!(code, Some(ErrorCode::SessionEnded));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_taken_alias_is_told_apart_from_other_failures() {
     let (app, account) = signed_in("create-alias-taken").await;
     let taken = Route::with_status(
@@ -322,7 +322,7 @@ async fn a_taken_alias_is_told_apart_from_other_failures() {
     assert_eq!(row(&account, "!created1:localhost"), None);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_created_room_is_listed_when_the_command_returns() {
     let (app, account) = signed_in("create-listed").await;
     let described = NewRoom {
@@ -351,7 +351,7 @@ async fn a_created_room_is_listed_when_the_command_returns() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_takes_over_the_row_of_a_created_room() {
     let (app, account) = signed_in("create-sync-after").await;
     let created = create_room(&account, new_group("Before sync")).await;
@@ -374,7 +374,7 @@ async fn sync_takes_over_the_row_of_a_created_room() {
     assert_eq!(row["lastMessage"]["eventId"], "$own");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn sync_that_does_not_mention_encryption_leaves_a_created_room_encrypted() {
     let (app, account) = signed_in("create-stays-encrypted").await;
     let described = NewRoom {
@@ -396,7 +396,7 @@ async fn sync_that_does_not_mention_encryption_leaves_a_created_room_encrypted()
     assert_eq!(listed(&account, &room)["isEncrypted"], true);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_reply_that_arrives_with_the_first_sync_is_unread() {
     let (app, account) = signed_in("create-first-reply").await;
     let created = create_room(&account, new_group("Quick reply")).await;
@@ -412,7 +412,7 @@ async fn a_reply_that_arrives_with_the_first_sync_is_unread() {
     assert_eq!(listed(&account, &room)["unreadCount"], 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn what_sync_brought_first_stays() {
     let (app, account) = signed_in("create-sync-first").await;
     let room = "!raced:localhost";
@@ -434,7 +434,7 @@ async fn what_sync_brought_first_stays() {
 
 /// Sync stores the room ahead of the command, but has yet to list it when
 /// the command finds it stored.
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_sync_stored_but_did_not_list_yet_is_listed_when_the_command_returns() {
     let (app, account) = signed_in("create-sync-unlisted").await;
     let room = "!raced:localhost";
@@ -455,7 +455,7 @@ async fn a_room_sync_stored_but_did_not_list_yet_is_listed_when_the_command_retu
     assert_eq!(listed(&account, room)["name"], "From sync");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_direct_chat_invites_the_user_into_an_encrypted_room() {
     let (app, account) = signed_in("direct-created").await;
 
@@ -474,7 +474,7 @@ async fn a_direct_chat_invites_the_user_into_an_encrypted_room() {
     assert_eq!(row["name"], BOB);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn marking_a_direct_chat_keeps_what_only_the_server_knows() {
     let (app, account) = signed_in("direct-merge").await;
     let on_the_server =
@@ -493,7 +493,7 @@ async fn marking_a_direct_chat_keeps_what_only_the_server_knows() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_second_request_finds_the_chat_before_sync_echoes_it() {
     let (app, account) = signed_in("direct-again").await;
     let first = direct(&account).await;
@@ -505,7 +505,7 @@ async fn a_second_request_finds_the_chat_before_sync_echoes_it() {
     assert_eq!(requests(&app, "/createRoom").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn requests_at_the_same_time_end_up_in_one_chat() {
     let (app, account) = signed_in("direct-concurrent").await;
     members_on_server(&app, CREATED, BOB, "invite");
@@ -516,7 +516,7 @@ async fn requests_at_the_same_time_end_up_in_one_chat() {
     assert_eq!(requests(&app, "/createRoom").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_the_user_left_is_not_taken_up_again() {
     let (app, account) = signed_in("direct-left").await;
     sync_chat_with_bob(&app, "!left:localhost", "leave", 1).await;
@@ -527,7 +527,7 @@ async fn a_chat_the_user_left_is_not_taken_up_again() {
     assert_eq!(room, "!created1:localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_most_recent_live_chat_is_taken() {
     let (app, account) = signed_in("direct-recent").await;
     sync_chat_with_bob(&app, "!older:localhost", "join", 1).await;
@@ -542,7 +542,7 @@ async fn the_most_recent_live_chat_is_taken() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_latest_event_counts_before_the_recency_stamp() {
     let (app, account) = signed_in("direct-latest-event").await;
     let mut talked = new_room(
@@ -559,7 +559,7 @@ async fn the_latest_event_counts_before_the_recency_stamp() {
     assert_eq!(direct(&account).await, "!talked:localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_invited_to_is_not_one_to_write_in() {
     let (app, account) = signed_in("direct-invited").await;
     let invite_state = json!({ "invite_state": [{
@@ -576,7 +576,7 @@ async fn a_chat_invited_to_is_not_one_to_write_in() {
     assert_eq!(direct(&account).await, "!created1:localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn the_server_settles_a_member_sync_did_not_bring() {
     let (app, account) = signed_in("direct-unknown-member").await;
     let entry = new_room(vec![member(ALICE, "join", None)], false);
@@ -587,7 +587,7 @@ async fn the_server_settles_a_member_sync_did_not_bring() {
     assert_eq!(direct(&account).await, "!quiet:localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_member_the_server_does_not_know_is_gone() {
     let (app, account) = signed_in("direct-no-member").await;
     let entry = new_room(vec![member(ALICE, "join", None)], false);
@@ -597,7 +597,7 @@ async fn a_member_the_server_does_not_know_is_gone() {
     assert_eq!(direct(&account).await, "!created1:localhost");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_complete_member_list_needs_no_lookup() {
     let (app, account) = signed_in("direct-members-complete").await;
     let room = "!complete:localhost";
@@ -624,7 +624,7 @@ async fn a_complete_member_list_needs_no_lookup() {
     assert!(requests(&app, "/members").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ending_account_stops_waiting_for_the_members() {
     let (app, account) = signed_in("direct-members-ended").await;
     sync_chat_with_bob(&app, "!quiet:localhost", "join", 1).await;
@@ -648,7 +648,7 @@ async fn an_ending_account_stops_waiting_for_the_members() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_partner_who_left_unseen_is_found_out_before_the_chat_is_taken() {
     let (app, account) = signed_in("direct-stale-join").await;
     sync_chat_with_bob(&app, "!stale:localhost", "join", 1).await;
@@ -658,7 +658,7 @@ async fn a_partner_who_left_unseen_is_found_out_before_the_chat_is_taken() {
     assert_eq!(direct(&account).await, CREATED);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_partner_who_came_back_unseen_is_found_out_before_a_chat_is_created() {
     let (app, account) = signed_in("direct-stale-leave").await;
     sync_chat_with_bob(&app, "!stale:localhost", "leave", 1).await;
@@ -669,7 +669,7 @@ async fn a_partner_who_came_back_unseen_is_found_out_before_a_chat_is_created() 
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_listed_under_two_people_is_a_chat_with_neither() {
     let (app, account) = signed_in("direct-two-targets").await;
     sync_chat_with_bob(&app, "!both:localhost", "join", 1).await;
@@ -680,7 +680,7 @@ async fn a_chat_listed_under_two_people_is_a_chat_with_neither() {
     assert_eq!(direct(&account).await, CREATED);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_also_listed_under_an_email_address_is_not_a_chat_with_one() {
     let (app, account) = signed_in("direct-email-target").await;
     sync_chat_with_bob(&app, "!both:localhost", "join", 1).await;
@@ -691,7 +691,7 @@ async fn a_chat_also_listed_under_an_email_address_is_not_a_chat_with_one() {
     assert_eq!(direct(&account).await, CREATED);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_with_one_person_is_open_while_another_is_being_marked() {
     let (app, account) = signed_in("direct-mark-independent").await;
     let carols = "!carol:localhost";
@@ -723,7 +723,7 @@ async fn a_chat_with_one_person_is_open_while_another_is_being_marked() {
     assert_eq!(requests(&app, "/createRoom").len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn marks_made_at_the_same_time_all_stay() {
     let (app, account) = signed_in("direct-mark-together").await;
     let marking = app.server.requests.hold("/account_data/m.direct");
@@ -765,7 +765,7 @@ fn a_lock_is_shared_while_in_use_and_forgotten_after() {
     assert_eq!(locks.targets.remembered(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_sync_brought_first_still_turns_direct() {
     let (app, account) = signed_in("direct-sync-first").await;
     let room = "!raced:localhost";
@@ -778,7 +778,7 @@ async fn a_chat_sync_brought_first_still_turns_direct() {
     assert_eq!(listed(&account, room)["isDirect"], true);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_member_lookup_creates_no_second_chat() {
     let (app, account) = signed_in("direct-lookup-failed").await;
     let entry = new_room(vec![member(ALICE, "join", None)], false);
@@ -790,7 +790,7 @@ async fn a_failed_member_lookup_creates_no_second_chat() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_passing_server_failure_does_not_lose_the_mark() {
     let (app, account) = signed_in("direct-mark-retried").await;
     answer(&app, "/account_data/m.direct", server_error());
@@ -803,7 +803,7 @@ async fn a_passing_server_failure_does_not_lose_the_mark() {
     assert_eq!(stored, json!({ BOB: [room] }));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_chat_that_can_not_be_marked_is_still_opened() {
     let (app, account) = signed_in("direct-mark-refused").await;
     let forbidden = Route::with_status("403 Forbidden", json!({ "errcode": "M_FORBIDDEN" }));
@@ -814,7 +814,7 @@ async fn a_chat_that_can_not_be_marked_is_still_opened() {
     assert_eq!(listed(&account, &room)["isDirect"], false);
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn an_ending_account_stops_waiting_for_the_mark() {
     let (app, account) = signed_in("direct-mark-ended").await;
     for _ in 0..1000 {
@@ -835,7 +835,7 @@ async fn an_ending_account_stops_waiting_for_the_mark() {
     assert!(created.is_ok(), "{created:?}");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn nobody_chats_with_themselves() {
     let (app, account) = signed_in("direct-self").await;
 
@@ -853,7 +853,7 @@ async fn sync_space(app: &App, power_levels: Value) -> &'static str {
     space
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_of_a_space_links_both_ways() {
     let (app, account) = signed_in("create-in-space").await;
     let space = sync_space(&app, json!({ "users": { ALICE: 100 } })).await;
@@ -875,7 +875,7 @@ async fn a_room_of_a_space_links_both_ways() {
     assert_eq!(child["via"], json!(["localhost"]));
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_outside_a_space_of_too_little_power_is_not_created() {
     let (app, account) = signed_in("create-in-space-refused").await;
     let levels = json!({ "state_default": 50, "users_default": 0 });
@@ -891,7 +891,7 @@ async fn a_room_outside_a_space_of_too_little_power_is_not_created() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_space_the_user_is_not_in_takes_no_rooms() {
     let (app, account) = signed_in("create-in-unknown-space").await;
     let described = NewRoom {
@@ -905,7 +905,7 @@ async fn a_space_the_user_is_not_in_takes_no_rooms() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_space_the_user_left_takes_no_rooms() {
     let (app, account) = signed_in("create-in-left-space").await;
     let space = sync_space(&app, json!({ "users": { ALICE: 100 } })).await;
@@ -922,7 +922,7 @@ async fn a_space_the_user_left_takes_no_rooms() {
     assert!(requests(&app, "/createRoom").is_empty());
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failed_link_from_the_space_keeps_the_room() {
     let (app, account) = signed_in("create-in-space-unlinked").await;
     let space = sync_space(&app, json!({ "users": { ALICE: 100 } })).await;
@@ -942,7 +942,7 @@ async fn a_failed_link_from_the_space_keeps_the_room() {
     assert_eq!(listed(&account, &created.room_id)["name"], "Child");
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_passing_server_failure_does_not_lose_the_link() {
     let (app, account) = signed_in("create-in-space-retried").await;
     let space = sync_space(&app, json!({ "users": { ALICE: 100 } })).await;
@@ -988,7 +988,7 @@ fn call_membership_levels(body: &Value) -> (Value, Value) {
     )
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn every_new_room_lets_its_members_write_call_memberships() {
     let (app, account) = signed_in("create-call-levels").await;
     answer(&app, "/capabilities", room_versions("11"));
@@ -1022,7 +1022,7 @@ async fn every_new_room_lets_its_members_write_call_memberships() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn where_room_creators_outrank_admins_only_they_may_upgrade_a_new_room() {
     let (app, account) = signed_in("create-call-levels-v12").await;
     answer(&app, "/capabilities", room_versions("12"));
