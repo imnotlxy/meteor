@@ -18,6 +18,7 @@ import meteor_app_lock
 import meteor_media
 import meteor_screen_share
 import meteor_speech
+import package_info_plus
 import record_macos
 import url_launcher_macos
 import video_player_avfoundation
@@ -36,6 +37,7 @@ func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
   MeteorMediaPlugin.register(with: registry.registrar(forPlugin: "MeteorMediaPlugin"))
   MeteorScreenSharePlugin.register(with: registry.registrar(forPlugin: "MeteorScreenSharePlugin"))
   MeteorSpeechPlugin.register(with: registry.registrar(forPlugin: "MeteorSpeechPlugin"))
+  FPPPackageInfoPlusPlugin.register(with: registry.registrar(forPlugin: "FPPPackageInfoPlusPlugin"))
   RecordMacOsPlugin.register(with: registry.registrar(forPlugin: "RecordMacOsPlugin"))
   UrlLauncherPlugin.register(with: registry.registrar(forPlugin: "UrlLauncherPlugin"))
   VideoPlayerPlugin.register(with: registry.registrar(forPlugin: "VideoPlayerPlugin"))

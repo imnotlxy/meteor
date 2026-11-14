@@ -34,6 +34,14 @@ flatpak-sources:
 flatpak-sources-check:
     tool/flatpak_sources.py --check
 
+# Regenerate assets/licenses/rust_crates.json after changing the Rust dependencies; see docs/licenses.md
+rust-licenses:
+    dart run tool/rust_licenses.dart
+
+# Fail when assets/licenses/rust_crates.json differs from Cargo.lock, offline; `cargo fetch --locked` first downloads the crate sources it reads
+rust-licenses-check:
+    dart run tool/rust_licenses.dart --check
+
 # Download what builds would, checked against their pins, into the caches they read, e.g. `just prefetch flatpak`; see docs/mirrors.md
 prefetch *args:
     tool/prefetch.py {{ args }}

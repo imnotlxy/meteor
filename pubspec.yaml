@@ -74,6 +74,7 @@ dependencies:
   intl: ^0.20.3
   dynamic_color: ^2.1.0
   mime: ^2.1.0
+  package_info_plus: ^10.2.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -112,6 +113,8 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - assets/icon/monochrome.svg
+    - assets/licenses/rust_crates.json
     - assets/sounds/message.wav
     - assets/sounds/phone_incoming_call.m4a
     - assets/sounds/phone_incoming_call.ogg

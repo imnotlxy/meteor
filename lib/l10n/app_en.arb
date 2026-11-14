@@ -1330,6 +1330,24 @@
   "settingsGeneral": "General",
   "settingsNotifications": "Notifications",
   "settingsAbout": "About",
+  "aboutVersion": "Version",
+  "@aboutVersion": {
+    "description": "Row on the About page that shows the app version. Tapping it several times turns on the developer options."
+  },
+  "aboutLicenses": "Open source licenses",
+  "@aboutLicenses": {
+    "description": "Row on the About page that opens the licenses of the software and sounds the app is made of."
+  },
+  "licensesSounds": "Sounds",
+  "licensesDartPackages": "Flutter and Dart packages",
+  "licensesRustCrates": "Rust crates",
+  "licensesCount": "{count, plural, =1{1 license} other{{count} licenses}}",
+  "@licensesCount": {
+    "description": "Under a package in the license list: how many license texts it has.",
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
   "settingsLogout": "Logout",
   "settingsLogoutConfirmation": "Are you sure you want to logout? Your local chat history will be cleared.",
   "settingsLogoutFailed": "Logout failed",

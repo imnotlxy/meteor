@@ -1749,6 +1749,32 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAbout => 'About';
 
   @override
+  String get aboutVersion => 'Version';
+
+  @override
+  String get aboutLicenses => 'Open source licenses';
+
+  @override
+  String get licensesSounds => 'Sounds';
+
+  @override
+  String get licensesDartPackages => 'Flutter and Dart packages';
+
+  @override
+  String get licensesRustCrates => 'Rust crates';
+
+  @override
+  String licensesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count licenses',
+      one: '1 license',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get settingsLogout => 'Logout';
 
   @override
@@ -9161,6 +9187,31 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsAbout => '关于';
+
+  @override
+  String get aboutVersion => '版本';
+
+  @override
+  String get aboutLicenses => '开源许可';
+
+  @override
+  String get licensesSounds => '声音';
+
+  @override
+  String get licensesDartPackages => 'Flutter 和 Dart 包';
+
+  @override
+  String get licensesRustCrates => 'Rust crate';
+
+  @override
+  String licensesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 份许可',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get settingsLogout => '退出登录';

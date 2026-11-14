@@ -2805,6 +2805,42 @@ abstract class AppLocalizations {
   /// **'About'**
   String get settingsAbout;
 
+  /// Row on the About page that shows the app version. Tapping it several times turns on the developer options.
+  ///
+  /// In en, this message translates to:
+  /// **'Version'**
+  String get aboutVersion;
+
+  /// Row on the About page that opens the licenses of the software and sounds the app is made of.
+  ///
+  /// In en, this message translates to:
+  /// **'Open source licenses'**
+  String get aboutLicenses;
+
+  /// No description provided for @licensesSounds.
+  ///
+  /// In en, this message translates to:
+  /// **'Sounds'**
+  String get licensesSounds;
+
+  /// No description provided for @licensesDartPackages.
+  ///
+  /// In en, this message translates to:
+  /// **'Flutter and Dart packages'**
+  String get licensesDartPackages;
+
+  /// No description provided for @licensesRustCrates.
+  ///
+  /// In en, this message translates to:
+  /// **'Rust crates'**
+  String get licensesRustCrates;
+
+  /// Under a package in the license list: how many license texts it has.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 license} other{{count} licenses}}'**
+  String licensesCount(int count);
+
   /// No description provided for @settingsLogout.
   ///
   /// In en, this message translates to:

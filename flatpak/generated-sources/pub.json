@@ -1220,6 +1220,34 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://pub.dev/api/archives/package_info_plus-10.2.2.tar.gz",
+        "sha256": "73ef2cd5c11a7548f9b7f6fc2a4f6113de2e64aa2a70de63feede95548822908",
+        "strip-components": 0,
+        "dest": ".pub-cache/hosted/pub.dev/package_info_plus-10.2.2"
+    },
+    {
+        "type": "inline",
+        "contents": "73ef2cd5c11a7548f9b7f6fc2a4f6113de2e64aa2a70de63feede95548822908",
+        "dest": ".pub-cache/hosted-hashes/pub.dev",
+        "dest-filename": "package_info_plus-10.2.2.sha256"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://pub.dev/api/archives/package_info_plus_platform_interface-4.1.0.tar.gz",
+        "sha256": "db762cb2f4f25ee60fb6359773861b0f199e00b90d237bd85a76a1e806b46ef4",
+        "strip-components": 0,
+        "dest": ".pub-cache/hosted/pub.dev/package_info_plus_platform_interface-4.1.0"
+    },
+    {
+        "type": "inline",
+        "contents": "db762cb2f4f25ee60fb6359773861b0f199e00b90d237bd85a76a1e806b46ef4",
+        "dest": ".pub-cache/hosted-hashes/pub.dev",
+        "dest-filename": "package_info_plus_platform_interface-4.1.0.sha256"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://pub.dev/api/archives/path-1.9.1.tar.gz",
         "sha256": "75cca69d1490965be98c73ceaea117e8a04dd21217b37b292c9ddbec0d955bc5",
         "strip-components": 0,

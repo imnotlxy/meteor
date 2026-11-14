@@ -3,15 +3,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/pages/about_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
 
 final _developerOptions = find.widgetWithText(ListTile, 'Developer options');
 final _about = find.widgetWithText(ListTile, 'About');
+final _version = find.widgetWithText(ListTile, 'Version');
 final _moreErrors = find.widgetWithText(
   SwitchListTile,
   'Show more error messages',
@@ -22,6 +25,13 @@ void main() {
   late SignOutController signOut;
 
   setUp(() {
+    PackageInfo.setMockInitialValues(
+      appName: 'Meteor',
+      packageName: 'cc.lxy.meteor',
+      version: '1.2.3',
+      buildNumber: '4',
+      buildSignature: '',
+    );
     MeteorNative.instanceForTesting = FakeNative(
       responses: {
         'account_info': {'matrixId': '@me:example.org', 'displayName': 'Me'},
@@ -65,11 +75,23 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> tapAbout(WidgetTester tester, int times) async {
+  Future<void> openAbout(WidgetTester tester) async {
+    await tester.tap(_about);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapVersion(WidgetTester tester, int times) async {
     for (var tap = 0; tap < times; tap++) {
-      await tester.tap(_about);
+      await tester.tap(_version);
       await tester.pump();
     }
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> turnOnFromAbout(WidgetTester tester) async {
+    await openAbout(tester);
+    await tapVersion(tester, developerOptionsTaps);
+    await tester.pageBack();
     await tester.pumpAndSettle();
   }
 
@@ -79,13 +101,19 @@ void main() {
     await pumpPage(tester, const SettingsPage());
 
     expect(_developerOptions, findsNothing);
-    await tapAbout(tester, developerOptionsTaps - 1);
+    await openAbout(tester);
+    await tapVersion(tester, developerOptionsTaps - 1);
     expect(_developerOptions, findsNothing);
     expect(settings.developerOptionsEnabled, isFalse);
 
-    await tapAbout(tester, 1);
+    await tapVersion(tester, 1);
     expect(_developerOptions, findsOneWidget);
     expect(settings.developerOptionsEnabled, isTrue);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(_developerOptions, findsOneWidget);
   });
 
   testWidgets('general settings no longer hold the error messages switch', (
@@ -99,7 +127,7 @@ void main() {
 
   testWidgets('the page holds the error messages switch', (tester) async {
     await pumpPage(tester, const SettingsPage());
-    await tapAbout(tester, developerOptionsTaps);
+    await turnOnFromAbout(tester);
     await tester.tap(_developerOptions);
     await tester.pumpAndSettle();
 
@@ -113,7 +141,7 @@ void main() {
     tester,
   ) async {
     await pumpPage(tester, const SettingsPage());
-    await tapAbout(tester, developerOptionsTaps);
+    await turnOnFromAbout(tester);
     await tester.tap(_developerOptions);
     await tester.pumpAndSettle();
     await tester.tap(_moreErrors);

@@ -1749,6 +1749,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAbout => 'About';
 
   @override
+  String get aboutVersion => 'Version';
+
+  @override
+  String get aboutLicenses => 'Open source licenses';
+
+  @override
+  String get licensesSounds => 'Sounds';
+
+  @override
+  String get licensesDartPackages => 'Flutter and Dart packages';
+
+  @override
+  String get licensesRustCrates => 'Rust crates';
+
+  @override
+  String licensesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count licenses',
+      one: '1 license',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get settingsLogout => 'Logout';
 
   @override

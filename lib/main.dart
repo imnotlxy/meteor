@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart'
 import 'package:meteor/pages/app_lock/app_lock_gate.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/services/rust_licenses.dart';
 import 'package:meteor/services/sound_licenses.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/notification_coordinator.dart'
@@ -77,6 +78,7 @@ void shareExtensionMain() => share_extension.runShareExtension();
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerSoundLicenses();
+  registerRustLicenses();
   // Started first so the fc-match processes overlap the rest of startup; the
   // saved language usually follows the system.
   final systemFontLanguage = _fontLanguage(AppLanguage.system);
