@@ -23,14 +23,13 @@
 // that shell command starts a peer built with
 // --dart-define=RTC_PEER_CONTROL=127.0.0.1:$RTC_PEER_CONTROL_PORT, which
 // connects to that port here, and lasts as long as the peer, with its exit
-// status. The port is on 127.0.0.1, for a tunnel such as `adb reverse`, or on
-// RTC_PEER_CONTROL_HOST, one of the guest bridge addresses LiveKit listens on
-// as well, which the guest can forward its own 127.0.0.1 to. The checks that
-// stop this host's sound server are left out then. RTC_PEER_VIDEO=none has
-// the peer publish only audio, for a machine without a camera.
+// status. The port is on 127.0.0.1, for a tunnel such as `adb reverse` or
+// `ssh -R`. The checks that stop this host's sound server are left out then.
+// RTC_PEER_VIDEO=none has the peer publish only audio, for a machine without
+// a camera.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { createServer, isIPv4 } from 'node:net';
+import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setups, register, sharedRoom } from './matrix.mjs';
 import { launchBrowser, joinCall } from './element-call.mjs';
@@ -51,14 +50,11 @@ function record(ok, what, detail = '') {
 
 const peerLaunch = process.env.RTC_PEER_LAUNCH;
 const peerControlPort = Number(process.env.RTC_PEER_CONTROL_PORT);
-// The peer is handed tokens and media keys over the control port, so it may
-// only listen where the host's own guests are, never on every address.
-const peerControlHost = process.env.RTC_PEER_CONTROL_HOST || '127.0.0.1';
-const peerControlHosts = ['127.0.0.1', ...(process.env.RTC_GUEST_ADDRESSES ?? '').split(' ').filter(isIPv4)];
-if (peerLaunch && !peerControlHosts.includes(peerControlHost)) {
-  console.error(`RTC_PEER_CONTROL_HOST ${peerControlHost} is neither 127.0.0.1 nor an address of RTC_GUEST_BRIDGES`);
-  process.exit(64);
-}
+// The peer is handed tokens and media keys over the control port, so it
+// listens on 127.0.0.1 alone: Linux takes a packet for any of its addresses
+// in by any interface, so only the loopback one is out of other machines'
+// reach.
+const peerControlHost = '127.0.0.1';
 if (peerLaunch && !(Number.isInteger(peerControlPort) && peerControlPort > 0 && peerControlPort < 65536)) {
   console.error(`RTC_PEER_CONTROL_PORT ${process.env.RTC_PEER_CONTROL_PORT} is no port`);
   process.exit(64);

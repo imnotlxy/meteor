@@ -37,9 +37,9 @@ void main() {
       'an encrypted room does not by default', (scenario) async {
     final site = scenario.homeserver.pages;
     final picture = site.url('/picture.png');
-    site.serve('/picture.png', ContentType('image', 'png'), _picture);
+    await site.serve('/picture.png', ContentType('image', 'png'), _picture);
     for (final path in ['/first', '/second', '/secret']) {
-      site.serve(path, ContentType.html, _page(path, picture));
+      await site.serve(path, ContentType.html, _page(path, picture));
     }
     final me = await scenario.homeserver.register('me');
     final friend = await scenario.homeserver.register('friend');
@@ -86,7 +86,7 @@ void main() {
       isEmpty,
     );
     expect(previewsAsked, hasLength(2));
-    expect(site.asked, isNot(contains('/secret')));
+    expect(await site.asked(), isNot(contains('/secret')));
     expect(find.byType(LinkPreviewCard), findsNWidgets(2));
   });
 }

@@ -311,7 +311,7 @@ class VoiceRecorder extends ChangeNotifier {
     final tempDir = await getTemporaryDirectory();
     await tempDir.create(recursive: true);
     final timestamp = DateTime.now().microsecondsSinceEpoch;
-    return '${tempDir.path}/voice-$timestamp.$extension';
+    return '${tempDir.path}${Platform.pathSeparator}voice-$timestamp.$extension';
   }
 
   void _lockVoiceRecording() {

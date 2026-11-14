@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart' show Text;
 import 'package:material_ui/material_ui.dart' show Icons;
 
 import 'support/e2e_environment.dart';
@@ -15,6 +16,21 @@ const _stopLoss = 2 * 0.5;
 
 /// ffprobe counts the Opus pre-skip of 6.5 ms as playing time.
 const _opusPreSkip = 0.0065;
+
+/// The recording clock, which shows minutes and seconds of the whole
+/// recording, paused segments included.
+final _clock = find.textContaining(RegExp(r'^\d:\d\d$'));
+
+int _clockSeconds() {
+  final [minutes, seconds] = (_clock.evaluate().single.widget as Text).data!
+      .split(':')
+      .map(int.parse)
+      .toList();
+  return minutes * 60 + seconds;
+}
+
+String _clockText(int seconds) =>
+    '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
 
 Future<double> _playedSeconds(String path) async {
   final probe = await Process.run('ffprobe', [
@@ -49,6 +65,9 @@ void main() {
   scenario('a paused and continued recording arrives as one voice message', (
     scenario,
   ) async {
+    // Only the Linux recorder takes a microphone of the scenario's. Elsewhere
+    // the app records from the machine's own, so how much sound it got is
+    // known only from the clock, and the file only from what the app says.
     final microphone = await installFakeMicrophone();
     final me = await scenario.homeserver.register('me');
     final friend = await scenario.homeserver.register('friend');
@@ -61,10 +80,12 @@ void main() {
     await app.click(find.bySemanticsLabel('Voice message'));
     await app.waitFor(find.byTooltip('Pause recording'));
     await app.waitFor(find.text('0:02'));
-    await app.waitUntil(
-      'two seconds of sound',
-      () => microphone.capturedSeconds >= 2,
-    );
+    if (microphone != null) {
+      await app.waitUntil(
+        'two seconds of sound',
+        () => microphone.capturedSeconds >= 2,
+      );
+    }
     await app.shot('locked');
 
     await app.tap(find.byTooltip('Pause recording'));
@@ -78,13 +99,19 @@ void main() {
     // Counted from here: the first segment ran on through the screenshot, and
     // a second one that only fills up what is left of four seconds can be too
     // short to count, which leaves nothing to join.
-    final capturedBeforeContinuing = microphone.capturedSeconds;
+    final capturedBeforeContinuing = microphone?.capturedSeconds;
     await app.tap(find.byTooltip('Continue recording'));
     await app.waitFor(find.byTooltip('Pause recording'));
-    await app.waitUntil(
-      'two more seconds of sound',
-      () => microphone.capturedSeconds >= capturedBeforeContinuing + 2,
-    );
+    await app.waitFor(_clock);
+    final firstSegment = _clockSeconds();
+    if (microphone != null) {
+      await app.waitUntil(
+        'two more seconds of sound',
+        () => microphone.capturedSeconds >= capturedBeforeContinuing! + 2,
+      );
+    } else {
+      await app.waitFor(find.text(_clockText(firstSegment + 2)));
+    }
 
     await app.tap(find.byTooltip('Send message'));
     final event = await friend.waitForEvent(room, (event) {
@@ -94,16 +121,27 @@ void main() {
 
     final content = event['content']! as Map;
     final info = content['info'] as Map;
-    expect(info['mimetype'], 'audio/ogg');
+    // Media Foundation has no Opus encoder, so Windows records AAC in MP4.
+    final (mimeType, extension) = Platform.isWindows
+        ? ('audio/mp4', 'm4a')
+        : ('audio/ogg', 'ogg');
+    expect(info['mimetype'], mimeType);
+    expect(content['body'], matches(RegExp('^voice-\\d+\\.$extension\$')));
     final announced = (info['duration'] as int) / 1000;
-    final captured = microphone.capturedSeconds;
 
-    final file = File('${E2eEnvironment.outputDir.path}/received.ogg');
+    final file = File('${E2eEnvironment.outputDir.path}/received.$extension');
     await file.writeAsBytes(await friend.download(content['url'] as String));
-    await _expectDecodesCleanly(file.path);
-    final played = await _playedSeconds(file.path);
-    expect(played, closeTo(captured, _stopLoss));
-    expect(announced, closeTo(played, _opusPreSkip + 0.001));
+    if (microphone != null) {
+      final captured = microphone.capturedSeconds;
+      await _expectDecodesCleanly(file.path);
+      final played = await _playedSeconds(file.path);
+      expect(played, closeTo(captured, _stopLoss));
+      expect(announced, closeTo(played, _opusPreSkip + 0.001));
+    } else {
+      // The first segment alone lasts less than a second longer than the
+      // clock showed when it was continued, and the second one two seconds.
+      expect(announced, greaterThan(firstSegment + 1));
+    }
 
     final mics = find.byIcon(Icons.mic_none_rounded);
     Future<void> composerSettled() => app.waitUntil(

@@ -8,10 +8,6 @@
 : "${ELEMENT_CALL_IMAGE:=ghcr.io/element-hq/element-call:v0.28.2}"
 : "${PULSE_BASE_IMAGE:=docker.io/library/alpine:3.20}"
 : "${RTC_WORK:=${TMPDIR:-/tmp}/meteor-rtc-$RTC_PORT_BASE}"
-# Comma-separated host-only bridges, such as those of local VMs and
-# containers, on whose addresses LiveKit's UDP media listens as well; empty
-# keeps everything on 127.0.0.1. See docs/calls.md.
-: "${RTC_GUEST_BRIDGES:=}"
 # Non-empty adds a TURN server on 127.0.0.1 that takes clients over TCP only,
 # for a machine that reaches the environment through an ssh tunnel alone.
 : "${RTC_TURN_TCP:=}"
@@ -52,5 +48,5 @@ PULSE_SOCKET="$RTC_WORK/pulse/native"
 RTC_LABEL="meteor-rtc=$RTC_PORT_BASE"
 RTC_PREFIX="meteor-rtc-$RTC_PORT_BASE"
 RTC_SFU_CONTAINER="$RTC_PREFIX-livekit"
-export RTC_PORT_BASE RTC_WORK RTC_SFU_CONTAINER RTC_GUEST_BRIDGES RTC_TURN_TCP RTC_PEER_CONTROL_PORT RTC_CAMERA_LOCK RTC_SERVER_NAME LEGACY_SERVER_NAME RTC_HOMESERVER \
+export RTC_PORT_BASE RTC_WORK RTC_SFU_CONTAINER RTC_TURN_TCP RTC_PEER_CONTROL_PORT RTC_CAMERA_LOCK RTC_SERVER_NAME LEGACY_SERVER_NAME RTC_HOMESERVER \
     LEGACY_HOMESERVER LIVEKIT_URL LK_JWT_URL EC_MATRIX_2_0 EC_COMPATIBILITY EC_LEGACY PULSE_SOCKET

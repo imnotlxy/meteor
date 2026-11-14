@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dbus/dbus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
@@ -38,9 +40,13 @@ void main() {
     await me.join(quay);
     await friend.sendText(quay, 'Welcome');
 
-    final bus = DBusClient.session();
-    addTearDown(bus.close);
-    final notifications = await FakeNotificationServer.start(bus);
+    // Notifications are checked where they go over D-Bus, on Linux.
+    FakeNotificationServer? notifications;
+    if (Platform.isLinux) {
+      final bus = DBusClient.session();
+      addTearDown(bus.close);
+      notifications = await FakeNotificationServer.start(bus);
+    }
 
     final app = await scenario.launchApp(signedInAs: me);
     // The server only counts unread messages once the room has been read.
@@ -81,9 +87,12 @@ void main() {
       'Harbour above Quay',
       () => _isAbove(app, 'Harbour', 'Quay'),
     );
+    if (notifications == null) {
+      return;
+    }
     await app.waitUntil(
       'the notification of the message',
-      () => notifications.received.any(
+      () => notifications!.received.any(
         (notification) => notification.body.contains('Tide turned'),
       ),
     );

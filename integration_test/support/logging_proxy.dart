@@ -170,7 +170,7 @@ HttpClient unixSocketClient(String path) => HttpClient()
     0,
   );
 
-/// HTTP proxy in front of a homeserver's Unix socket.
+/// HTTP proxy in front of a homeserver, which [upstream] connects to.
 ///
 /// Its listening socket is the server's only port. The kernel picks it and
 /// the proxy holds it from then on, so concurrent runs can never collide.
@@ -180,11 +180,11 @@ class LoggingProxy {
   }
 
   static Future<LoggingProxy> start({
-    required String upstreamSocket,
+    required HttpClient upstream,
     required File logFile,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final upstream = unixSocketClient(upstreamSocket)..autoUncompress = false;
+    upstream.autoUncompress = false;
     return LoggingProxy._(server, upstream, RequestLog(logFile));
   }
 
@@ -340,7 +340,7 @@ class LoggingProxy {
       forwarded
         ..followRedirects = false
         // A kept-alive connection the server has just closed would fail
-        // the next request; a new Unix socket connection costs nothing.
+        // the next request; a new connection to the server costs little.
         ..persistentConnection = false
         ..contentLength = request.contentLength;
       request.headers.forEach((name, values) {

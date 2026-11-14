@@ -35,7 +35,12 @@ class FakeMicrophone {
   }
 }
 
-Future<FakeMicrophone> installFakeMicrophone() async {
+/// Null elsewhere than on Linux, whose recorder is the only one with a seam
+/// for another microphone: there the app records from the machine's own.
+Future<FakeMicrophone?> installFakeMicrophone() async {
+  if (!Platform.isLinux) {
+    return null;
+  }
   final directory = await Directory.systemTemp.createTemp('microphone');
   final reports = await Directory('${directory.path}/reports').create();
   final capture = File('${directory.path}/parecord');

@@ -2,77 +2,42 @@ import 'dart:async';
 import 'dart:io';
 
 import 'actor.dart';
+import 'continuwuity.dart';
 import 'e2e_environment.dart';
 import 'logging_proxy.dart';
+import 'remote_homeservers.dart';
 import 'web_pages.dart';
 
 /// A throwaway continuwuity for one scenario file, reachable only through a
 /// [LoggingProxy] on a port of its own.
 ///
+/// The server runs on this machine, or, when the app runs on another one, on
+/// the machine of `tool/e2e/windows.sh`, which starts it through its
+/// [RemoteHomeservers]. The proxy is always here, as its stand-ins are the
+/// scenario's own functions.
+///
 /// Another homeserver, such as Synapse for scenarios that need its features,
-/// fits by starting it on a Unix socket in [start] as well; nothing past that
-/// point depends on which server runs.
+/// fits by starting it on a Unix socket in [Continuwuity.start] as well;
+/// nothing past that point depends on which server runs.
 class TestHomeserver {
-  TestHomeserver._(this._process, this._proxy, this._logSink, this.pages);
-
-  static const registrationToken = 'meteor-e2e';
+  TestHomeserver._(this._proxy, this.pages, this._stopServer);
 
   static Future<TestHomeserver> start() async {
-    final dir = await Directory('${E2eEnvironment.workDir.path}/homeserver')
-        .create();
-    final socket = '${dir.path}/homeserver.sock';
-    final config = File('${dir.path}/continuwuity.toml');
-    final pages = await WebPages.start();
-    await config.writeAsString('''
-[global]
-server_name = "localhost"
-database_path = "${dir.path}/data"
-unix_socket_path = "$socket"
-allow_federation = false
-allow_registration = true
-registration_token = "$registrationToken"
-allow_encryption = true
-max_request_size = 1073741824
-allow_announcements_check = false
-force_disable_first_run_mode = true
-new_user_displayname_suffix = ""
-rocksdb_direct_io = false
-log = "warn"
-# Link previews read only the pages the scenarios serve themselves, never
-# the web.
-url_preview_domain_explicit_allowlist = ["${WebPages.host}"]
-ip_range_denylist = []
-
-[global.proxy]
-by_domain = [{ url = "${pages.proxy}", include = ["${WebPages.host}"] }]
-''');
-
-    final socketAppeared = dir
-        .watch(events: FileSystemEvent.create)
-        .firstWhere((event) => event.path == socket);
-    final process = await Process.start(E2eEnvironment.continuwuityBinary, [
-      '-c',
-      config.path,
-    ]);
-    final logSink = File('${E2eEnvironment.outputDir.path}/homeserver.log')
-        .openWrite();
-    process.stdout.listen(logSink.add);
-    process.stderr.listen(logSink.add);
-
+    final remote = E2eEnvironment.remoteHomeservers;
+    final (upstream, pages, stopServer) = remote == null
+        ? await _startHere()
+        : await _startThere(remote);
+    final LoggingProxy proxy;
     try {
-      await Future.any([socketAppeared, process.exitCode]);
-      await _untilServing(process, socket);
+      proxy = await LoggingProxy.start(
+        upstream: upstream,
+        logFile: File('${E2eEnvironment.outputDir.path}/requests.jsonl'),
+      );
     } catch (_) {
-      process.kill();
-      await pages.close();
+      await stopServer();
       rethrow;
     }
-
-    final proxy = await LoggingProxy.start(
-      upstreamSocket: socket,
-      logFile: File('${E2eEnvironment.outputDir.path}/requests.jsonl'),
-    );
-    final homeserver = TestHomeserver._(process, proxy, logSink, pages);
+    final homeserver = TestHomeserver._(proxy, pages, stopServer);
     // The first account on a new server becomes its admin and gets an admin
     // room, which must not show up in a scenario's room list.
     try {
@@ -84,38 +49,46 @@ by_domain = [{ url = "${pages.proxy}", include = ["${WebPages.host}"] }]
     return homeserver;
   }
 
-  /// A socket file only shows that the server has bound it, so readiness is
-  /// an answer to a real request. Until the server listens, connecting fails
-  /// at once, and no event marks the moment, so this retries back to back.
-  static Future<void> _untilServing(Process process, String socket) async {
-    int? exitCode;
-    unawaited(process.exitCode.then((code) => exitCode = code));
-    final client = unixSocketClient(socket);
+  static Future<(HttpClient, WebPages, Future<void> Function())>
+  _startHere() async {
+    final dir = await Directory('${E2eEnvironment.workDir.path}/homeserver')
+        .create();
+    final pages = await LocalWebPages.start();
+    final log = File('${E2eEnvironment.outputDir.path}/homeserver.log')
+        .openWrite();
+    final Continuwuity server;
     try {
-      while (exitCode == null) {
-        try {
-          final request = await client.getUrl(
-            Uri.parse('http://homeserver/_matrix/client/versions'),
-          );
-          final response = await request.close();
-          await response.drain<void>();
-          if (response.statusCode != HttpStatus.ok) {
-            throw StateError('homeserver answered ${response.statusCode}');
-          }
-          return;
-        } on IOException {
-          continue;
-        }
-      }
-      throw StateError('homeserver exited with $exitCode at startup');
-    } finally {
-      client.close(force: true);
+      server = await Continuwuity.start(
+        binary: E2eEnvironment.continuwuityBinary,
+        dir: dir,
+        pagesProxy: pages.proxy,
+        log: log,
+      );
+    } catch (_) {
+      await pages.close();
+      await log.close();
+      rethrow;
     }
+    return (
+      unixSocketClient(server.socket),
+      pages as WebPages,
+      () async {
+        await server.stop();
+        await pages.close();
+        await log.close();
+      },
+    );
   }
 
-  final Process _process;
+  static Future<(HttpClient, WebPages, Future<void> Function())> _startThere(
+    RemoteHomeservers remote,
+  ) async {
+    final server = await remote.start();
+    return (server.client(), server.pages as WebPages, server.stop);
+  }
+
   final LoggingProxy _proxy;
-  final IOSink _logSink;
+  final Future<void> Function() _stopServer;
 
   /// The web pages this homeserver previews.
   final WebPages pages;
@@ -245,14 +218,11 @@ by_domain = [{ url = "${pages.proxy}", include = ["${WebPages.host}"] }]
   Future<Actor> register(String localpart) => Actor.register(
     homeserver: url,
     localpart: localpart,
-    registrationToken: registrationToken,
+    registrationToken: Continuwuity.registrationToken,
   );
 
   Future<void> stop() async {
     await _proxy.stop();
-    _process.kill();
-    await _process.exitCode;
-    await pages.close();
-    await _logSink.close();
+    await _stopServer();
   }
 }

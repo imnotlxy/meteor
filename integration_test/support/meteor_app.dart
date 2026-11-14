@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -11,6 +12,7 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart'
     show Navigator, Offset, Size, SizedBox, ValueKey, Widget;
+import 'package:ffi/ffi.dart' show Utf16, calloc, StringUtf16Pointer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -64,6 +66,7 @@ class MeteorApp {
     String? appLockPin,
   }) async {
     final dataDir = await AppDataDirectory.resolve();
+    _requireScratch(dataDir);
     final accountDirs = {
       if (signedInAs != null)
         signedInAs.userId: await _seedAccount(
@@ -93,18 +96,58 @@ class MeteorApp {
     // The integration binding leaves text input to the real keyboard.
     tester.testTextInput.register();
     final semantics = tester.ensureSemantics();
-    final shown = await _WindowShown.watch();
+    // Scenarios find widgets by their English labels, whatever language
+    // the machine is set to.
+    tester.platformDispatcher.localesTestValue = const [ui.Locale('en')];
+    tester.platformDispatcher.localeTestValue = const ui.Locale('en');
+    final shown = Platform.isLinux ? await _WindowShown.watch() : null;
     await meteor.main();
     final app = MeteorApp._(tester, Stopwatch()..start(), semantics);
-    try {
-      await app.waitUntil('sway to show the window', () => shown.isShown);
-    } finally {
-      shown.stop();
+    if (shown != null) {
+      try {
+        await app.waitUntil('sway to show the window', () => shown.isShown);
+      } finally {
+        shown.stop();
+      }
+    } else if (Platform.isWindows) {
+      // The runner shows the window with the first frame the engine draws,
+      // and the engine draws no frame of another size than the window's.
+      await app.waitUntil('the window to show', () => _User32.ourWindow != 0);
+      // A user starts the app in the foreground. Started by a scheduled task,
+      // it is not, and focus changes would not reach it. Windows gives the
+      // foreground to a window the user clicks, whatever has it.
+      final window = _User32.ourWindow;
+      _User32.clickTitleBar(window);
+      await app.waitUntil(
+        'the window to be in the foreground',
+        () => _User32.foregroundWindow() == window,
+      );
     }
     // The size sway gave the window reached the app before sway showed it,
-    // and this lays the app out at it.
+    // and this lays the app out at it. Elsewhere the screen may be too small
+    // for the window, so the app lays out at the size of sway's screen
+    // regardless, which the window no longer shows.
+    if (!Platform.isLinux) {
+      app._layOutAtScreenSize();
+    }
     await tester.pump();
     return app;
+  }
+
+  /// Refuses to start an app that would find another app's data, such as
+  /// that of the user the scenario runs as.
+  static void _requireScratch(String dataDir) {
+    String pathOf(String path) {
+      final normalized = Uri.directory(path).path;
+      return Platform.isWindows ? normalized.toLowerCase() : normalized;
+    }
+
+    final scratch = pathOf(E2eEnvironment.workDir.absolute.path);
+    if (!pathOf(dataDir).startsWith(scratch)) {
+      throw StateError(
+        'the app would keep its data in $dataDir, outside $scratch',
+      );
+    }
   }
 
   static Future<Directory> _seedAccount(
@@ -192,6 +235,13 @@ class MeteorApp {
 
   /// Where [finder]'s widget is on the screen.
   Rect rectOf(Finder finder) => _tester.getRect(finder);
+
+  /// The size of the screen the scenarios are written for, the one of the
+  /// headless sway on Linux.
+  static const screenSize = Size(1280, 720);
+
+  void _layOutAtScreenSize() =>
+      _tester.view.physicalSize = screenSize * _tester.view.devicePixelRatio;
 
   /// Pumps frames until [finder] matches something.
   Future<void> waitFor(Finder finder) =>
@@ -406,6 +456,9 @@ class MeteorApp {
   Future<void> resize(Size? size) async {
     if (size == null) {
       _tester.view.resetPhysicalSize();
+      if (!Platform.isLinux) {
+        _layOutAtScreenSize();
+      }
     } else {
       _tester.view.physicalSize = size * _tester.view.devicePixelRatio;
     }
@@ -442,18 +495,30 @@ class MeteorApp {
   Future<void> scrollDown(Finder finder, double distance) =>
       scrollUp(finder, -distance);
 
-  /// Moves the keyboard focus to the session's empty second screen. Another
-  /// workspace would take the window off the screen, where it gets no frames
-  /// and [waitUntil] would never get to pump one.
+  /// Moves the keyboard focus away from the app's window: on Linux to the
+  /// session's empty second screen, as another workspace would take the
+  /// window off the screen, where it gets no frames and [waitUntil] would
+  /// never get to pump one; on Windows to a window of a process of its own.
   Future<void> loseWindowFocus() async {
-    await _focusOutput('HEADLESS-2');
+    if (Platform.isWindows) {
+      _focusTaker = await _FocusTaker.start();
+    } else {
+      await _focusOutput('HEADLESS-2');
+    }
     await _waitForLifecycle(ui.AppLifecycleState.inactive);
   }
 
   Future<void> regainWindowFocus() async {
-    await _focusOutput('HEADLESS-1');
+    if (Platform.isWindows) {
+      await _focusTaker?.stop();
+      _focusTaker = null;
+    } else {
+      await _focusOutput('HEADLESS-1');
+    }
     await _waitForLifecycle(ui.AppLifecycleState.resumed);
   }
+
+  _FocusTaker? _focusTaker;
 
   Future<void> _focusOutput(String output) async {
     final result = await Process.run('swaymsg', ['focus', 'output', output]);
@@ -585,5 +650,140 @@ class _WindowShown {
       ...?node['nodes'] as List<Object?>?,
       ...?node['floating_nodes'] as List<Object?>?,
     ].any(_holdsOurs);
+  }
+}
+
+/// A window that takes the focus from the app on Windows, and gives it back
+/// as it closes. A process the app starts may take the foreground, as the
+/// app has it.
+class _FocusTaker {
+  _FocusTaker._(this._process);
+
+  final Process _process;
+
+  static Future<_FocusTaker> start() async {
+    // Windows lets a process take the foreground only with the leave of the
+    // one that has it.
+    const anyProcess = 0xFFFFFFFF;
+    _User32.allowSetForegroundWindow(anyProcess);
+    final process = await Process.start('powershell', [
+      '-NoProfile',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      'Add-Type -AssemblyName System.Windows.Forms; '
+          r'$form = New-Object System.Windows.Forms.Form; '
+          r'$form.Text = "Focus taker"; '
+          r'$form.Add_Shown({ $form.Activate() }); '
+          r'[System.Windows.Forms.Application]::Run($form)',
+    ]);
+    final taker = _FocusTaker._(process);
+    addTearDown(taker.stop);
+    return taker;
+  }
+
+  Future<void> stop() async {
+    _process.kill();
+    await _process.exitCode;
+  }
+}
+
+/// The few window functions of Windows the scenarios need.
+abstract final class _User32 {
+  static final _library = DynamicLibrary.open('user32.dll');
+
+  static final allowSetForegroundWindow = _library
+      .lookupFunction<Int32 Function(Uint32), int Function(int)>(
+        'AllowSetForegroundWindow',
+      );
+
+  static final _findWindowEx = _library
+      .lookupFunction<
+        IntPtr Function(IntPtr, IntPtr, Pointer<Utf16>, Pointer<Utf16>),
+        int Function(int, int, Pointer<Utf16>, Pointer<Utf16>)
+      >('FindWindowExW');
+
+  static final _getWindowThreadProcessId = _library
+      .lookupFunction<
+        Uint32 Function(IntPtr, Pointer<Uint32>),
+        int Function(int, Pointer<Uint32>)
+      >('GetWindowThreadProcessId');
+
+  static final _isWindowVisible = _library
+      .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
+        'IsWindowVisible',
+      );
+
+  static final foregroundWindow = _library
+      .lookupFunction<IntPtr Function(), int Function()>('GetForegroundWindow');
+
+  static final _getWindowRect = _library
+      .lookupFunction<
+        Int32 Function(IntPtr, Pointer<Int32>),
+        int Function(int, Pointer<Int32>)
+      >('GetWindowRect');
+
+  static final _getSystemMetrics = _library
+      .lookupFunction<Int32 Function(Int32), int Function(int)>(
+        'GetSystemMetrics',
+      );
+
+  static final _setCursorPos = _library
+      .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
+        'SetCursorPos',
+      );
+
+  static final _mouseEvent = _library
+      .lookupFunction<
+        Void Function(Uint32, Uint32, Uint32, Uint32, UintPtr),
+        void Function(int, int, int, int, int)
+      >('mouse_event');
+
+  /// Clicks the middle of [window]'s title bar, where a click does nothing
+  /// but activate the window.
+  static void clickTitleBar(int window) {
+    final rect = calloc<Int32>(4);
+    try {
+      if (_getWindowRect(window, rect) == 0) {
+        throw StateError('GetWindowRect failed');
+      }
+      const captionHeight = 4;
+      const frameHeight = 33;
+      final x = (rect[0] + rect[2]) ~/ 2;
+      final y =
+          rect[1] +
+          _getSystemMetrics(frameHeight) +
+          _getSystemMetrics(captionHeight) ~/ 2;
+      if (_setCursorPos(x, y) == 0) {
+        throw StateError('SetCursorPos failed');
+      }
+      const leftDown = 0x0002;
+      const leftUp = 0x0004;
+      _mouseEvent(leftDown, 0, 0, 0, 0);
+      _mouseEvent(leftUp, 0, 0, 0, 0);
+    } finally {
+      calloc.free(rect);
+    }
+  }
+
+  /// This process's runner window once it is visible, or 0. Other processes
+  /// may have windows of the same class, such as the app the user runs.
+  static int get ourWindow {
+    final className = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
+    final owner = calloc<Uint32>();
+    try {
+      var window = 0;
+      while ((window = _findWindowEx(0, window, className, nullptr)) != 0) {
+        _getWindowThreadProcessId(window, owner);
+        if (owner.value == pid) {
+          return _isWindowVisible(window) != 0 ? window : 0;
+        }
+      }
+      return 0;
+    } finally {
+      calloc
+        ..free(className)
+        ..free(owner);
+    }
   }
 }

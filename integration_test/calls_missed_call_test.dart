@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:dbus/dbus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,10 +23,13 @@ void main() {
     await me.join(room);
     await friend.sendText(room, 'Calling you in a moment');
 
-    // Keeps the ring off the desktop's own notifications.
-    final bus = DBusClient.session();
-    addTearDown(bus.close);
-    await FakeNotificationServer.start(bus);
+    // Keeps the ring off the desktop's own notifications, where it has
+    // them on D-Bus.
+    if (Platform.isLinux) {
+      final bus = DBusClient.session();
+      addTearDown(bus.close);
+      await FakeNotificationServer.start(bus);
+    }
 
     final app = await scenario.launchApp(signedInAs: me);
     await app.waitFor(find.text('Friend'));

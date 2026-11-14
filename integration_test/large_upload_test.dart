@@ -34,13 +34,6 @@ Future<File> _largeFile(Directory directory, String name, int size) async {
   return file;
 }
 
-int _memoryStatus(String field) {
-  final line = File('/proc/self/status')
-      .readAsLinesSync()
-      .firstWhere((line) => line.startsWith('$field:'));
-  return int.parse(line.split(RegExp(r'\s+'))[1]) * 1024;
-}
-
 Future<void> _sendFile(MeteorApp app, File file) async {
   FileSelectorPlatform.instance = PickedFiles(
     file.path,
@@ -84,13 +77,13 @@ void main() {
     final app = await scenario.launchApp(signedInAs: me);
 
     await app.tap(find.text('Archive'));
-    final memoryBefore = _memoryStatus('VmRSS');
+    final memoryBefore = ProcessInfo.currentRss;
     await _sendFile(app, plainFile);
     final event = await friend.waitForEvent(
       plainRoom,
       (event) => (event['content'] as Map)['msgtype'] == 'm.file',
     );
-    final memoryGrowth = _memoryStatus('VmHWM') - memoryBefore;
+    final memoryGrowth = ProcessInfo.maxRss - memoryBefore;
     expect(memoryGrowth, lessThan(_maxMemoryGrowth));
 
     final content = (event['content'] as Map).cast<String, Object?>();

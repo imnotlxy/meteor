@@ -5,6 +5,7 @@ import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'actor.dart';
 import 'meteor_app.dart';
 import 'qr_frames.dart';
+import 'scenario_runner.dart' show skipHere;
 import 'test_homeserver.dart';
 
 /// What a scenario body works with: its server, and the app once launched.
@@ -44,8 +45,19 @@ const _hangLimit = Duration(minutes: 4);
 /// own that is gone again afterwards, whether the scenario passed or not.
 /// The app sees no camera unless the scenario hands it one, as the host's
 /// cameras would change what verification offers.
-void scenario(String description, Future<void> Function(Scenario) body) {
+///
+/// A scenario that checks what only some platforms have gives [skip] on the
+/// others, saying why.
+void scenario(
+  String description,
+  Future<void> Function(Scenario) body, {
+  String? skip,
+}) {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  if (skip != null) {
+    skipHere(skip);
+    return;
+  }
   testWidgets(description, (tester) async {
     final homeserver = await TestHomeserver.start();
     final scenario = Scenario._(tester, homeserver);

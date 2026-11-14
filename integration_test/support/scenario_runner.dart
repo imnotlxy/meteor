@@ -17,7 +17,8 @@ import 'package:test_api/src/backend/test.dart'; // ignore: implementation_impor
 /// The entry point of the app `tool/e2e/run.sh` builds once for all
 /// scenarios: runs the scenario file whose name `METEOR_E2E_SCENARIO` gives,
 /// out of [scenarios] by name, and ends the process with 0 only if it ran at
-/// least one test and every test passed, set-ups and tear-downs included.
+/// least one test and every test passed, set-ups and tear-downs included, or
+/// the scenario called [skipHere].
 Future<void> runScenario(Map<String, void Function()> scenarios) async {
   final name = Platform.environment['METEOR_E2E_SCENARIO'];
   final scenarioMain = scenarios[name];
@@ -42,6 +43,17 @@ Future<void> runScenario(Map<String, void Function()> scenarios) async {
   );
   await stdout.flush();
   exit(passed == true ? 0 : 1);
+}
+
+String? _skippedHere;
+
+/// Declares that the scenario checks nothing on this platform, for [reason],
+/// so that it passes without a test. Any other skip still fails it, as it
+/// would leave the scenario unchecked everywhere.
+void skipHere(String reason) {
+  _skippedHere = reason;
+  // The runners list this line.
+  stdout.writeln('skipped on ${Platform.operatingSystem}: $reason');
 }
 
 /// Runs the tests of a suite in the order `flutter test` does and keeps
@@ -115,6 +127,9 @@ class _SuiteRun {
     ];
     if (failed.isNotEmpty) {
       stdout.writeln('failed: ${failed.join(', ')}');
+    }
+    if (_skippedHere != null) {
+      return failed.isEmpty;
     }
     if (_testBodiesRun == 0) {
       stdout.writeln('$scenario ran no test');

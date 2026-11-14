@@ -25,6 +25,12 @@ void main() {
     expect(await _exitCode('passes'), 0);
   });
 
+  test('passes a scenario that skips itself on this platform', () async {
+    final result = await _run('skipped here');
+    expect(result.exitCode, 0);
+    expect(result.stdout, contains('skipped on '));
+  });
+
   for (final scenario in [
     'error after its test, during the next one',
     'error after its test, during tearDownAll',
@@ -45,6 +51,7 @@ void main() {
     'only set-up and tear-down',
     'only skipped tests',
     'no tests',
+    'skipped here, failing in tear-down',
   ]) {
     test('fails a scenario: $scenario', () async {
       expect(await _exitCode(scenario), 1);

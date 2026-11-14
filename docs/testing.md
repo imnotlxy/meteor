@@ -96,6 +96,22 @@ The app is built once per run, with every scenario in it (`build/e2e/scenarios.d
 - A checkout runs one `just e2e` at a time, since runs share `.dart_tool` and the build directory; a second one fails at once. Runs in different checkouts are independent, apart from waiting on Flutter's SDK lock.
 - Output goes to a new `build/e2e/<time>.<random>/` (or `E2E_OUT`): `build.log`, each sandbox's logs in `session-<n>/`, and per scenario `app.log`, `homeserver.log`, `requests.jsonl`, the screenshots, and on failure `failure.png` and `failure-widgets.txt`.
 
+### On Windows
+
+`just e2e-windows [filter]` runs the scenarios with the app on a Windows VM and the homeservers on this host, one scenario after another:
+
+```sh
+E2E_WINDOWS=user@vm E2E_WINDOWS_CHECKOUT=/c/src/meteor just e2e-windows
+```
+
+- The VM: Git Bash as the shell of its ssh server, with `flutter` and `cargo` on the `PATH` and what a Windows build of Meteor needs ([building](building.md)), and its user logged in at the console, as only an interactive session can draw the app. Each scenario starts the app there by the scheduled task `MeteorE2E`, which the run creates.
+- `E2E_WINDOWS_CHECKOUT` is the VM's copy of the checkout, in Git Bash form. The run copies the files whose content differs into it and builds there; the app replaces the debug build in `build\windows`. Files it copied there and that are gone here since are removed there, unless they changed there; nothing else is.
+- The homeservers, and the launcher that starts them for the scenarios (`tool/e2e/windows/launcher.dart`), listen on 127.0.0.1 here, and its ssh connection forwards them to 127.0.0.1 on the VM. Nothing listens on the address of the bridge to the VM, as Linux would take connections to it in from the LAN as well.
+- That ssh connection also holds a lock of the VM user's from before the copy until the run cleaned up, so a second run with the same user, from any checkout, stops at once. Windows lets go of it when the holding process ends, however the run ends.
+- Each scenario gets a Windows user profile of its own under `build\e2e\windows\work` on the VM, by `USERPROFILE`, so the app never sees the data of the user it runs as; the scenario fails at the start if the app would store anywhere else. The run removes that directory and the scenario's output there afterwards, and copies the output to `build/e2e/<time>.<random>/` here first, laid out as on Linux.
+- The app lays out at 1280×720, the size of the Linux scenarios' screen, whatever the size of the VM's. Once its window shows, a scenario clicks its title bar, as a process started by a task does not get the foreground otherwise, and the console must be unlocked for that. Nothing else should use the console during a run.
+- Scenarios that check something only Linux has, such as D-Bus or sway, skip themselves elsewhere and say why.
+
 ### Writing a scenario
 
 A scenario is one `integration_test/<name>_test.dart` with one `scenario(...)`, because a process holds one running hub. Each file gets its own server:

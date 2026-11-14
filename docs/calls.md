@@ -56,15 +56,14 @@ The host's camera can only be captured by one peer at a time, so local peers hol
 
 ## Calls with other machines
 
-Two opt-ins let other machines into calls, for checking call media on Windows, Android and macOS. Both are off by default; `up` restarts the environment when they change.
+Every service listens on 127.0.0.1 only: Linux takes a packet for any of its addresses in by any interface, so an address on a bridge to VMs would be reachable from the LAN too. Other machines get in through tunnels, for checking call media on Windows, Android and macOS.
 
-- `RTC_GUEST_BRIDGES=virbr0,podman0` is for VMs and containers on this host: LiveKit's UDP media and signalling port (base + 3) also listen on the IPv4 addresses of those interfaces. `up` refuses an interface that is not a host-only bridge with private addresses, i.e. one that has a physical or stacked port or carries a default route.
-- `RTC_TURN_TCP=1` is for a machine that reaches this host only through an ssh tunnel. It adds coturn on 127.0.0.1 at base + 10, TCP-only for clients and relaying only to 127.0.0.1. Forward base + 3 and base + 10 to the machine's own 127.0.0.1.
+- `RTC_TURN_TCP=1` is for a machine that reaches this host only through an ssh tunnel. It is off by default; `up` restarts the environment when it changes. It adds coturn on 127.0.0.1 at base + 10, TCP-only for clients and relaying only to 127.0.0.1. Forward base + 3 and base + 10 to the machine's own 127.0.0.1.
 
 `just rtc flutter-check` runs the peer elsewhere when `RTC_PEER_LAUNCH` is set: a shell command that starts the peer there and lasts as long as it does. Build that peer with `--dart-define=RTC_PEER_CONTROL=127.0.0.1:<base + 19>`.
 
 - Android: `adb reverse` base + 3 and base + 19.
-- A VM on a guest bridge: forward both ports to the bridge address and set `RTC_PEER_CONTROL_HOST=<bridge address>`. On Windows use `netsh interface portproxy add v4tov4 listenaddress=127.0.0.1 listenport=<port> connectaddress=<bridge address> connectport=<port>`, since Windows' `sshd` crashes forwarding with `ssh -R`.
+- A VM, Windows included: `ssh -R` base + 3, base + 10 and base + 19 to its own 127.0.0.1, with `RTC_TURN_TCP=1`.
 - `RTC_PEER_VIDEO=none` publishes only audio, for a machine without a camera.
 
 ## Phone audio

@@ -44,4 +44,9 @@ Future<void> main() => runScenario({
     tearDownAll(() {});
   },
   'no tests': () {},
+  'skipped here': () => skipHere('not on this platform'),
+  'skipped here, failing in tear-down': () {
+    skipHere('not on this platform');
+    tearDownAll(() => throw StateError('tear-down'));
+  },
 });
