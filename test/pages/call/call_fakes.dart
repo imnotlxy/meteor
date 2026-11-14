@@ -540,9 +540,12 @@ NotifiedCall notified(
 
 /// The desktop's notifications of calls, which tests press the buttons of.
 class FakeCallNotifications implements CallNotifications {
-  FakeCallNotifications(this.log);
+  FakeCallNotifications(this.log, {this.ringsForCalls = false});
 
   final List<String> log;
+
+  @override
+  final bool ringsForCalls;
 
   @override
   CallNotificationHandlers? callHandlers;
@@ -555,19 +558,29 @@ class FakeCallNotifications implements CallNotifications {
   /// The call each notification up names, by call.
   final named = <String, NotifiedCall>{};
 
+  /// Whether the desktop refuses the notifications, as one whose
+  /// notifications could not start.
+  bool refuses = false;
+
+  /// Holds each notification on its way to the desktop until completed.
+  Completer<void>? showGate;
+
   @override
-  Future<void> showCall({
+  Future<bool> showCall({
     required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
   }) async {
+    await showGate?.future;
+    if (refuses) return false;
     final callId = call.callId;
     log.add('notify $callId');
     lastLabels = labels;
     shown[callId] = (title: title, body: body, ringsHere: ringsHere);
     named[callId] = call;
+    return true;
   }
 
   @override
@@ -669,8 +682,15 @@ class FakeAccountsRinging extends ChangeNotifier implements AccountsRinging {
 
 /// Fake alert outlets, logging into one list.
 class AlertHarness {
+  /// [ringsForCalls] as the desktop's notifications of calls, as on Windows.
+  AlertHarness({this.ringsForCalls = false});
+
+  final bool ringsForCalls;
   final log = <String>[];
-  late final notifications = FakeCallNotifications(log);
+  late final notifications = FakeCallNotifications(
+    log,
+    ringsForCalls: ringsForCalls,
+  );
   late final ringtone = FakeRingtone(log);
   late final attention = FakeWindowAttention(log);
   late final panel = FakeCallPanel(log);

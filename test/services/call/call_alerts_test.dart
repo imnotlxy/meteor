@@ -142,6 +142,105 @@ void main() {
     expect(outlets.notifications.shown.keys, [r'$group']);
   });
 
+  group('where the desktop rings for calls', () {
+    late AlertHarness desktop;
+    late CallAlerts ringingOnDesktop;
+
+    setUp(() {
+      alerts.dispose();
+      desktop = AlertHarness(ringsForCalls: true);
+      ringingOnDesktop = CallAlerts(
+        center: calls.center,
+        outlets: desktop.outlets,
+        localizations: () => lookupAppLocalizations(const Locale('en')),
+        mayNotify: () => mayNotify,
+        onAnswer: (call) => actions.add('answer ${call.eventId}'),
+        onDecline: (call) => actions.add('decline ${call.eventId}'),
+        elsewhere: CallNotificationHandlers(
+          onOpened: (call, token) {},
+          onAnswered: (call, token) {},
+          onDeclined: (call) {},
+        ),
+      );
+    });
+
+    tearDown(() => ringingOnDesktop.dispose());
+
+    test('the app rings only until the notification is up', () async {
+      calls.directory.ring([incoming()]);
+      await settle();
+
+      expect(desktop.log, [
+        'ask attention',
+        'ring',
+        r'notify $ring',
+        'stop ringing',
+      ]);
+      expect(desktop.ringtone.playing, isFalse);
+    });
+
+    test(
+      'the app keeps ringing while the settings allow no notification',
+      () async {
+        mayNotify = false;
+        calls.directory.ring([incoming()]);
+        await settle();
+        expect(desktop.ringtone.playing, isTrue);
+
+        mayNotify = true;
+        ringingOnDesktop.reconsider();
+        await settle();
+        expect(desktop.ringtone.playing, isFalse);
+      },
+    );
+
+    test(
+      'the app keeps ringing when the desktop refuses the notification',
+      () async {
+        desktop.notifications.refuses = true;
+        calls.directory.ring([incoming()]);
+        await settle();
+
+        expect(desktop.ringtone.playing, isTrue);
+      },
+    );
+
+    test('a notification that comes up for a round of ringing that is over '
+        'does not silence the next round of the same call', () async {
+      final firstShow = Completer<void>();
+      desktop.notifications.showGate = firstShow;
+      calls.directory.ring([incoming()]);
+      await settle();
+      calls.directory.ring([]);
+      await settle();
+      final lookUp = Completer<void>();
+      calls.directory.memberGate = lookUp;
+      calls.directory.ring([incoming()]);
+      await settle();
+
+      firstShow.complete();
+      await settle();
+      expect(desktop.ringtone.playing, isTrue);
+
+      lookUp.complete();
+      await settle();
+      expect(desktop.ringtone.playing, isFalse);
+    });
+
+    test('a call that rings anew after its notification went rings in the '
+        'app until a notification is up again', () async {
+      calls.directory.ring([incoming()]);
+      await settle();
+      calls.directory.ring([]);
+      await settle();
+      mayNotify = false;
+      calls.directory.ring([incoming()]);
+      await settle();
+
+      expect(desktop.ringtone.playing, isTrue);
+    });
+  });
+
   test('a caller without a profile is named by the user ID', () async {
     calls.directory.members.clear();
     calls.directory.ring([incoming()]);

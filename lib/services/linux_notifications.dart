@@ -414,22 +414,30 @@ class LinuxNotifications implements CallNotifications {
   }
 
   @override
-  Future<void> showCall({
+  bool get ringsForCalls => false;
+
+  @override
+  Future<bool> showCall({
     required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
-  }) => _show(
-    _Notification(
-      key: _callKey(call.callId),
-      call: call,
-      title: title,
-      body: body,
-      callLabels: labels,
-      silently: ringsHere,
-    ),
-  );
+  }) async {
+    await _show(
+      _Notification(
+        key: _callKey(call.callId),
+        call: call,
+        title: title,
+        body: body,
+        callLabels: labels,
+        silently: ringsHere,
+      ),
+    );
+    // The notification server answers later, if at all; nothing waits on it
+    // here, as these notifications do not ring.
+    return true;
+  }
 
   Future<void> _show(_Notification notification) async {
     final call = _calls[notification.key];

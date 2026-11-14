@@ -7,7 +7,8 @@ import 'package:meteor/services/call/call_notifications.dart';
 /// Shows and takes back toasts by their ID, after the notifications plugin
 /// is ready, one call at a time.
 abstract interface class WindowsToasts {
-  Future<void> show(int id, String xml);
+  /// Completes with whether Windows took the toast.
+  Future<bool> show(int id, String xml);
 
   Future<void> cancel(int id);
 
@@ -88,8 +89,13 @@ class WindowsCallNotifications implements CallNotifications {
     }
   }
 
+  /// The toast of a ringing call plays the system's looping call sound,
+  /// the one the user picked for calls in the sound settings.
   @override
-  Future<void> showCall({
+  bool get ringsForCalls => true;
+
+  @override
+  Future<bool> showCall({
     required NotifiedCall call,
     required String title,
     required String body,
@@ -97,7 +103,7 @@ class WindowsCallNotifications implements CallNotifications {
     required bool ringsHere,
   }) async {
     _wanted[call.callId] = call;
-    await _toasts.show(
+    return _toasts.show(
       toastIdOf(call.accountId, call.callId),
       callToastXml(
         call: call,
@@ -164,8 +170,8 @@ class WindowsCallNotifications implements CallNotifications {
     return hash & 0x7fffffff;
   }
 
-  /// The toast of a ringing call. A call the app rings for itself is silent;
-  /// any other sounds once, rather than with the scenario's looping ring.
+  /// The toast of a call: one that [ringsHere] rings with the system's
+  /// looping call sound until it is taken away, any other sounds once.
   static String callToastXml({
     required NotifiedCall call,
     required String title,
@@ -180,7 +186,7 @@ class WindowsCallNotifications implements CallNotifications {
       _callIdKey: call.callId,
     });
     final audio = ringsHere
-        ? '<audio silent="true"/>'
+        ? '<audio src="ms-winsoundevent:Notification.Looping.Call" loop="true"/>'
         : '<audio src="ms-winsoundevent:Notification.Default" loop="false"/>';
     // Declining needs no window, so it does not bring the app forward.
     return '<toast scenario="incomingCall" useButtonStyle="true" '

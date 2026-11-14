@@ -160,7 +160,10 @@ class PortalCallNotifications implements CallNotifications {
   );
 
   @override
-  Future<void> showCall({
+  bool get ringsForCalls => false;
+
+  @override
+  Future<bool> showCall({
     required NotifiedCall call,
     required String title,
     required String body,
@@ -195,7 +198,9 @@ class PortalCallNotifications implements CallNotifications {
     // Taken back while on its way, after the take-back went out.
     if (added == true && !_wanted.containsKey(callId)) {
       await _remove(callId);
+      return false;
     }
+    return added == true;
   }
 
   @override

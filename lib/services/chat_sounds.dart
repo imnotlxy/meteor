@@ -17,8 +17,8 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor_media/meteor_media.dart';
 
 enum ChatSound {
-  send('assets/sounds/chat_send.wav'),
-  receive('assets/sounds/chat_receive.wav');
+  send('assets/sounds/message.wav'),
+  receive('assets/sounds/message.wav');
 
   const ChatSound(this.asset);
 

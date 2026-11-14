@@ -1121,9 +1121,9 @@ class NotificationService {
     await _serializePluginCall(_plugin.cancelAll);
   }
 
-  Future<void> _serializePluginCall(Future<void> Function() call) {
+  Future<T> _serializePluginCall<T>(Future<T> Function() call) {
     final result = _pluginCalls.then((_) => call());
-    _pluginCalls = result.catchError((Object _) {});
+    _pluginCalls = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
@@ -1318,11 +1318,18 @@ class _PluginToasts implements WindowsToasts {
       >();
 
   @override
-  Future<void> show(int id, String xml) =>
-      _run(() async => _windows?.showRawXml(id: id, xml: xml));
+  Future<bool> show(int id, String xml) => _run(() async {
+    final windows = _windows;
+    if (windows == null) return false;
+    await windows.showRawXml(id: id, xml: xml);
+    return true;
+  });
 
   @override
-  Future<void> cancel(int id) => _run(() async => _windows?.cancel(id: id));
+  Future<void> cancel(int id) => _run(() async {
+    await _windows?.cancel(id: id);
+    return true;
+  });
 
   /// From the runner, as the plugin tells only the IDs of delivered toasts.
   static const _history = MethodChannel('cc.lxy.meteor/toast_history');
@@ -1347,10 +1354,10 @@ class _PluginToasts implements WindowsToasts {
 
   /// Like other desktop integration, a toast that cannot be shown or taken
   /// back is not an error: the app's own incoming call view tells of it.
-  Future<void> _run(Future<void> Function() call) async {
+  Future<bool> _run(Future<bool> Function() call) async {
     try {
       await _service.init();
-      await _service._serializePluginCall(call);
+      return await _service._serializePluginCall(call);
     } on Exception {
       // As thrown when Windows refuses the toast.
     } on ArgumentError {
@@ -1358,5 +1365,6 @@ class _PluginToasts implements WindowsToasts {
     } on StateError {
       // As thrown when the plugin could not start.
     }
+    return false;
   }
 }

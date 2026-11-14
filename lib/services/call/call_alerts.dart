@@ -34,8 +34,8 @@ class AssetRingtone implements Ringtone {
   /// plays it on Apple platforms, knows no Ogg.
   AssetRingtone({this.asset = oggAsset});
 
-  static const oggAsset = 'assets/sounds/ringtone.ogg';
-  static const aacAsset = 'assets/sounds/ringtone.m4a';
+  static const oggAsset = 'assets/sounds/phone_incoming_call.ogg';
+  static const aacAsset = 'assets/sounds/phone_incoming_call.m4a';
 
   final String asset;
 
@@ -269,8 +269,15 @@ class CallAlerts {
   /// The calls ringing, by the event that rings them.
   var _ringing = <String, IncomingCall>{};
 
-  /// The calls with a notification up or on its way.
-  final Set<String> _notified = {};
+  /// The calls with a notification up or on its way, each with the round
+  /// of notifying it is in: a call that stops ringing and rings again under
+  /// the same event is notified of anew, and what the round before finds
+  /// out once it is over is no longer the call's.
+  final Map<String, Object> _notified = {};
+
+  /// The calls whose notification is up and rings with the system's sound,
+  /// where the desktop [CallNotifications.ringsForCalls].
+  final Set<String> _ringingOnDesktop = {};
   var _ringtonePlaying = false;
   var _disposed = false;
 
@@ -289,9 +296,7 @@ class CallAlerts {
     } else if (_ringing.isEmpty && before.isNotEmpty) {
       unawaited(_outlets.attention.clear());
     }
-    _setRingtone(
-      _ringing.values.any((call) => call.kind == IncomingCallKind.ring),
-    );
+    _refreshRingtone();
     reconsider();
     // An action may change what rings, and update anew before it returns.
     for (final callId in _waitingActions.keys.toList()) {
@@ -307,9 +312,21 @@ class CallAlerts {
   void reconsider() {
     if (_disposed || _outlets.notifications == null || !_mayNotify()) return;
     for (final call in _ringing.values) {
-      if (_notified.add(call.eventId)) unawaited(_notify(call));
+      if (_notified.containsKey(call.eventId)) continue;
+      final round = _notified[call.eventId] = Object();
+      unawaited(_notify(call, round));
     }
   }
+
+  /// Rings for the calls that ring here and that no notification rings for
+  /// already.
+  void _refreshRingtone() => _setRingtone(
+    _ringing.values.any(
+      (call) =>
+          call.kind == IncomingCallKind.ring &&
+          !_ringingOnDesktop.contains(call.eventId),
+    ),
+  );
 
   void _setRingtone(bool playing) {
     if (playing == _ringtonePlaying) return;
@@ -318,12 +335,13 @@ class CallAlerts {
     unawaited(playing ? ringtone.start() : ringtone.stop());
   }
 
-  Future<void> _notify(IncomingCall call) async {
+  Future<void> _notify(IncomingCall call, Object round) async {
     final notifications = _outlets.notifications;
     if (notifications == null) return;
+    bool isCurrent() => identical(_notified[call.eventId], round);
     final caller = await describeCaller(_center.directory, call);
     // The call may have stopped ringing while it was looked up.
-    if (!_notified.contains(call.eventId)) return;
+    if (!isCurrent()) return;
     // Nor may the settings or the app's state allow it any more, in which
     // case the next reconsideration that finds them allowing it tries again.
     if (_disposed || !_mayNotify()) {
@@ -331,7 +349,7 @@ class CallAlerts {
       return;
     }
     final l10n = _localizations();
-    await notifications.showCall(
+    final shown = await notifications.showCall(
       call: (
         accountId: _center.accountId,
         roomId: call.roomId,
@@ -346,12 +364,25 @@ class CallAlerts {
       ),
       ringsHere: call.kind == IncomingCallKind.ring,
     );
+    // A notification the desktop could not show leaves the ringing to the
+    // app, which rang until the notification was up, so the call is never
+    // silent in between.
+    if (_disposed ||
+        !shown ||
+        !notifications.ringsForCalls ||
+        call.kind != IncomingCallKind.ring ||
+        !isCurrent()) {
+      return;
+    }
+    _ringingOnDesktop.add(call.eventId);
+    _refreshRingtone();
   }
 
   /// Also for a call never notified of here, whose push the system may
   /// have shown all the same.
   void _withdraw(String callId) {
     _notified.remove(callId);
+    _ringingOnDesktop.remove(callId);
     unawaited(_outlets.notifications?.closeCall(callId));
   }
 
@@ -362,7 +393,7 @@ class CallAlerts {
     if (identical(notifications?.callHandlers, _handlers)) {
       notifications?.callHandlers = null;
     }
-    _notified.toList().forEach(_withdraw);
+    _notified.keys.toList().forEach(_withdraw);
     if (_ringing.isNotEmpty) unawaited(_outlets.attention.clear());
     _ringing = const {};
     _setRingtone(false);

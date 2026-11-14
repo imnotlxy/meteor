@@ -14,9 +14,10 @@ class FakeToasts implements WindowsToasts {
   final log = <String>[];
 
   @override
-  Future<void> show(int id, String xml) async {
+  Future<bool> show(int id, String xml) async {
     log.add('show $id');
     shown[id] = xml;
+    return true;
   }
 
   @override
@@ -106,8 +107,8 @@ void main() {
         },
       );
 
-  test('a call shows a silent incoming call toast with answer and decline '
-      'buttons', () async {
+  test('a ringing call shows an incoming call toast with answer and decline '
+      'buttons that rings with the system\'s call sound', () async {
     await showRing();
 
     final xml = toasts.shown[idOf(r'$ring')]!;
@@ -133,7 +134,16 @@ void main() {
         ),
       ),
     );
-    expect(xml, contains('<audio silent="true"/>'));
+    expect(
+      xml,
+      contains(
+        '<audio src="ms-winsoundevent:Notification.Looping.Call" loop="true"/>',
+      ),
+    );
+  });
+
+  test('the desktop rings for its calls', () {
+    expect(notifications.ringsForCalls, isTrue);
   });
 
   test('a call the app does not ring for sounds once', () async {

@@ -97,17 +97,21 @@ class DarwinCallNotifications implements CallNotifications {
   }
 
   @override
-  Future<void> showCall({
+  bool get ringsForCalls => false;
+
+  @override
+  Future<bool> showCall({
     required NotifiedCall call,
     required String title,
     required String body,
     required CallNotificationLabels labels,
     required bool ringsHere,
-  }) {
+  }) async {
     final callId = call.callId;
     _wanted.add(callId);
     _closed.remove(callId);
-    return _enqueue(() async {
+    var shown = false;
+    await _enqueue(() async {
       // Taken back while the calls before this one ran.
       if (!_wanted.contains(callId)) return;
       final buttons = (answer: labels.answer, decline: labels.decline);
@@ -134,8 +138,10 @@ class DarwinCallNotifications implements CallNotifications {
         // Not allowed to notify, which the app's own view of the call makes up for.
         return;
       }
+      shown = true;
       await _removePushes(callId);
     });
+    return shown;
   }
 
   /// Called for every call that stops ringing, notified of or not: the
