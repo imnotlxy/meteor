@@ -98,7 +98,7 @@ The app is built once per run, with every scenario in it (`build/e2e/scenarios.d
 
 ### On Windows
 
-`just e2e-windows [filter]` runs the scenarios with the app on a Windows VM and the homeservers on this host, one scenario after another:
+`just e2e-windows [filter]` runs the scenarios with the app on a Windows VM and the homeservers on this host, one scenario after another (`tool/e2e/remote.sh`):
 
 ```sh
 E2E_WINDOWS=user@vm E2E_WINDOWS_CHECKOUT=/c/src/meteor just e2e-windows
@@ -106,11 +106,25 @@ E2E_WINDOWS=user@vm E2E_WINDOWS_CHECKOUT=/c/src/meteor just e2e-windows
 
 - The VM: Git Bash as the shell of its ssh server, with `flutter` and `cargo` on the `PATH` and what a Windows build of Meteor needs ([building](building.md)), and its user logged in at the console, as only an interactive session can draw the app. Each scenario starts the app there by the scheduled task `MeteorE2E`, which the run creates.
 - `E2E_WINDOWS_CHECKOUT` is the VM's copy of the checkout, in Git Bash form. The run copies the files whose content differs into it and builds there; the app replaces the debug build in `build\windows`. Files it copied there and that are gone here since are removed there, unless they changed there; nothing else is.
-- The homeservers, and the launcher that starts them for the scenarios (`tool/e2e/windows/launcher.dart`), listen on 127.0.0.1 here, and its ssh connection forwards them to 127.0.0.1 on the VM. Nothing listens on the address of the bridge to the VM, as Linux would take connections to it in from the LAN as well.
+- The homeservers, and the launcher that starts them for the scenarios (`tool/e2e/remote/launcher.dart`), listen on 127.0.0.1 here, and its ssh connection forwards them to 127.0.0.1 on the VM. Nothing listens on the address of the bridge to the VM, as Linux would take connections to it in from the LAN as well.
 - That ssh connection also holds a lock of the VM user's from before the copy until the run cleaned up, so a second run with the same user, from any checkout, stops at once. Windows lets go of it when the holding process ends, however the run ends.
 - Each scenario gets a Windows user profile of its own under `build\e2e\windows\work` on the VM, by `USERPROFILE`, so the app never sees the data of the user it runs as; the scenario fails at the start if the app would store anywhere else. The run removes that directory and the scenario's output there afterwards, and copies the output to `build/e2e/<time>.<random>/` here first, laid out as on Linux.
 - The app lays out at 1280×720, the size of the Linux scenarios' screen, whatever the size of the VM's. Once its window shows, a scenario clicks its title bar, as a process started by a task does not get the foreground otherwise, and the console must be unlocked for that. Nothing else should use the console during a run.
 - Scenarios that check something only Linux has, such as D-Bus or sway, skip themselves elsewhere and say why.
+
+### On macOS
+
+`just e2e-macos [filter]` does the same with the app on a Mac:
+
+```sh
+E2E_MACOS=user@mac E2E_MACOS_CHECKOUT=/path/to/meteor-e2e just e2e-macos
+```
+
+- The Mac: Flutter, Xcode and Rust as for a macOS build of Meteor ([building](building.md)), on the `PATH` of a non-interactive ssh login (for zsh, `~/.zshenv`), and the ssh user logged in at the console, as the app draws on that desktop. No signing setup is needed. Give the run a checkout of its own, as it copies files into it and builds there.
+- The copy, the build and the forwarding of the homeservers work as for Windows, only on 127.0.0.1 of both machines. The copy sums files with `sha1sum` where there is one and with `shasum` otherwise.
+- The run holds `~/gui.lock` on the Mac (a directory, made by `mkdir`) from before the copy until it cleaned up, and fails at once if it exists, as something else then drives that desktop. It writes its process and the Mac's boot session into the lock, so that the next run takes over a lock left by a run that was killed or by a restart; a lock without that is never touched. It keeps the display awake with `caffeinate` while it runs, since the app does not become active on a sleeping display.
+- The app is a debug build signed for the Mac only, without the sandbox and without the app group (`tool/e2e/macos/E2E.entitlements`), with the signing identifier `cc.lxy.meteor.e2e` so that macOS keeps its saved window state apart from the Mac's own Meteor, and started from the ssh session. Each scenario gives it a home directory of its own under `build/e2e/macos/work` (`HOME` and `CFFIXED_USER_HOME`), so it neither sees the data of the Mac's own Meteor in the group container nor that of the user it runs as. The app keeps nothing in the keychain.
+- macOS gives no microphone to an app started from ssh, so the scenarios that record skip themselves there.
 
 ### Writing a scenario
 

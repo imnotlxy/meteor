@@ -160,5 +160,5 @@ void main() {
     await app.slide(finger, const Offset(-60, 0));
     await app.release(finger);
     await composerSettled();
-  });
+  }, skip: noMicrophoneHere);
 }

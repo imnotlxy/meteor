@@ -12,7 +12,7 @@ import 'web_pages.dart';
 /// [LoggingProxy] on a port of its own.
 ///
 /// The server runs on this machine, or, when the app runs on another one, on
-/// the machine of `tool/e2e/windows.sh`, which starts it through its
+/// the machine of `tool/e2e/remote.sh`, which starts it through its
 /// [RemoteHomeservers]. The proxy is always here, as its stand-ins are the
 /// scenario's own functions.
 ///

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The build of tool/e2e/windows.sh, on the Windows machine in its copy of the
+# The build of tool/e2e/remote.sh, on the Windows machine in its copy of the
 # checkout: the app with every scenario in it, as run.sh builds it on Linux,
 # and meteor-headless. Leaves their paths in build/e2e/windows.
 set -euo pipefail

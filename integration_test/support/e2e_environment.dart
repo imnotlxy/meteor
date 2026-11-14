@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'remote_homeservers.dart';
 
-/// What `tool/e2e/run.sh`, or `tool/e2e/windows.sh`, hands to a scenario
+/// What `tool/e2e/run.sh`, or `tool/e2e/remote.sh`, hands to a scenario
 /// through the environment.
 abstract final class E2eEnvironment {
   /// Scratch space for this scenario, removed after the run.

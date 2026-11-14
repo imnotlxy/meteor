@@ -62,5 +62,5 @@ void main() {
       () => !find.textContaining(RegExp(r'^0:\d\d$')).tryEvaluate(),
     );
     await app.shot('paused');
-  });
+  }, skip: noMicrophoneHere);
 }

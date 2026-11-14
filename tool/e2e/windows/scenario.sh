@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The part of tool/e2e/windows.sh on the Windows machine, in its copy of the
+# The part of tool/e2e/remote.sh on the Windows machine, in its copy of the
 # checkout. For one scenario, as the first argument says:
 #
 #   run <scenario> <homeservers>  starts the app built by build.sh on the

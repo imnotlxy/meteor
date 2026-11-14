@@ -1,6 +1,28 @@
 import Cocoa
 import FlutterMacOS
+import Security
 import UserNotifications
+
+/// The container of an app group this app belongs to. macOS hands out a
+/// container's path for any group, entitled or not, and an app without the
+/// entitlement, such as a build signed for running locally, would find the
+/// data of the Meteor signed with it there, or be refused by the system.
+enum AppGroupContainer {
+  static func path(of identifier: String) -> String? {
+    guard
+      let task = SecTaskCreateFromSelf(nil),
+      let groups = SecTaskCopyValueForEntitlement(
+        task, "com.apple.security.application-groups" as CFString, nil
+      ) as? [String],
+      groups.contains(identifier)
+    else {
+      return nil
+    }
+    return FileManager.default
+      .containerURL(forSecurityApplicationGroupIdentifier: identifier)?
+      .path
+  }
+}
 
 class MainFlutterWindow: NSWindow {
   private var systemLinks: SystemLinks?
@@ -100,11 +122,7 @@ class MainFlutterWindow: NSWindow {
           ))
           return
         }
-        result(
-          FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: identifier)?
-            .path
-        )
+        result(AppGroupContainer.path(of: identifier))
       case "excludeFromBackup":
         guard let path = (call.arguments as? [String: Any])?["path"] as? String else {
           result(FlutterError(

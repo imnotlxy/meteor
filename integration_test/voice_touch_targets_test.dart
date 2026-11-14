@@ -222,5 +222,5 @@ void main() {
     await _tabToARowOtherThan(app, 'Got it');
     await app.pressKey(LogicalKeyboardKey.space);
     await app.waitFor(find.text('已选择 2 条'));
-  });
+  }, skip: noMicrophoneHere);
 }

@@ -7,7 +7,7 @@ import 'web_pages.dart';
 /// A throwaway continuwuity on a Unix socket in a directory of its own.
 ///
 /// Pure `dart:io`, as it runs in the scenario's process when the server is on
-/// the same machine, and in `tool/e2e/windows/launcher.dart` when the app is
+/// the same machine, and in `tool/e2e/remote/launcher.dart` when the app is
 /// on another one.
 class Continuwuity {
   Continuwuity._(this._process, this.socket);

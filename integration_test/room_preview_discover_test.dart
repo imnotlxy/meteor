@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import 'support/scenario.dart';
 
@@ -23,7 +25,11 @@ void main() {
     await host.publishToDirectory(club);
 
     final app = await scenario.launchApp(signedInAs: me);
-    await app.tap(find.byTooltip('New Chat (Ctrl+N)'));
+    await app.tap(
+      find.byTooltip(
+        'New Chat (${primaryShortcutLabel('N', defaultTargetPlatform)})',
+      ),
+    );
     await app.tap(find.text('Discover'));
     await app.tap(find.widgetWithText(ListTile, 'Book Club'));
 

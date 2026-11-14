@@ -12,7 +12,8 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart'
     show Navigator, Offset, Size, SizedBox, ValueKey, Widget;
-import 'package:ffi/ffi.dart' show Utf16, calloc, StringUtf16Pointer;
+import 'package:ffi/ffi.dart'
+    show Utf16, Utf8, calloc, StringUtf16Pointer, StringUtf8Pointer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
@@ -122,6 +123,16 @@ class MeteorApp {
         'the window to be in the foreground',
         () => _User32.foregroundWindow() == window,
       );
+    } else if (Platform.isMacOS) {
+      // Started from a shell rather than by the Finder, the app is not
+      // activated on its own, and only an active app gets the keyboard and
+      // counts as resumed.
+      await app.waitUntil('the app to be active with its window', () {
+        if (!_AppKit.isActive) {
+          _AppKit.activate();
+        }
+        return _AppKit.isActive && _AppKit.hasKeyWindow;
+      });
     }
     // The size sway gave the window reached the app before sway showed it,
     // and this lays the app out at it. Elsewhere the screen may be too small
@@ -486,7 +497,7 @@ class MeteorApp {
 
   /// Drags the [finder]'s content up by [distance].
   Future<void> scrollUp(Finder finder, double distance) async {
-    await waitFor(finder);
+    await waitFor(finder.hitTestable());
     await _tester.drag(finder, Offset(0, -distance));
     await _tester.pump();
   }
@@ -498,10 +509,13 @@ class MeteorApp {
   /// Moves the keyboard focus away from the app's window: on Linux to the
   /// session's empty second screen, as another workspace would take the
   /// window off the screen, where it gets no frames and [waitUntil] would
-  /// never get to pump one; on Windows to a window of a process of its own.
+  /// never get to pump one; on Windows to a window of a process of its own;
+  /// on macOS to the Finder, which always runs.
   Future<void> loseWindowFocus() async {
     if (Platform.isWindows) {
       _focusTaker = await _FocusTaker.start();
+    } else if (Platform.isMacOS) {
+      _AppKit.activateFinder();
     } else {
       await _focusOutput('HEADLESS-2');
     }
@@ -512,6 +526,8 @@ class MeteorApp {
     if (Platform.isWindows) {
       await _focusTaker?.stop();
       _focusTaker = null;
+    } else if (Platform.isMacOS) {
+      _AppKit.activate();
     } else {
       await _focusOutput('HEADLESS-1');
     }
@@ -784,6 +800,126 @@ abstract final class _User32 {
       calloc
         ..free(className)
         ..free(owner);
+    }
+  }
+}
+
+/// The few calls into AppKit the scenarios need on macOS, made on the
+/// thread the Dart code runs on, which is the main thread there.
+abstract final class _AppKit {
+  static final _objc = DynamicLibrary.open('/usr/lib/libobjc.A.dylib');
+
+  static final _getClass = _objc
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Utf8>),
+        Pointer<Void> Function(Pointer<Utf8>)
+      >('objc_getClass');
+
+  static final _registerName = _objc
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Utf8>),
+        Pointer<Void> Function(Pointer<Utf8>)
+      >('sel_registerName');
+
+  static final _sendForObject = _objc
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>)
+      >('objc_msgSend');
+
+  static final _sendForBool = _objc
+      .lookupFunction<
+        Bool Function(Pointer<Void>, Pointer<Void>),
+        bool Function(Pointer<Void>, Pointer<Void>)
+      >('objc_msgSend');
+
+  static final _sendWithObject = _objc
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Void>)
+      >('objc_msgSend');
+
+  static final _sendWithString = _objc
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Utf8>),
+        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Utf8>)
+      >('objc_msgSend');
+
+  static final _sendWithOptions = _objc
+      .lookupFunction<
+        Bool Function(Pointer<Void>, Pointer<Void>, UnsignedLong),
+        bool Function(Pointer<Void>, Pointer<Void>, int)
+      >('objc_msgSend');
+
+  static final _sendWithBool = _objc
+      .lookupFunction<
+        Void Function(Pointer<Void>, Pointer<Void>, Bool),
+        void Function(Pointer<Void>, Pointer<Void>, bool)
+      >('objc_msgSend');
+
+  static Pointer<Void> _class(String name) {
+    final native = name.toNativeUtf8();
+    try {
+      return _getClass(native);
+    } finally {
+      calloc.free(native);
+    }
+  }
+
+  static Pointer<Void> _selector(String name) {
+    final native = name.toNativeUtf8();
+    try {
+      return _registerName(native);
+    } finally {
+      calloc.free(native);
+    }
+  }
+
+  static final Pointer<Void> _application = _sendForObject(
+    _class('NSApplication'),
+    _selector('sharedApplication'),
+  );
+
+  static bool get isActive => _sendForBool(_application, _selector('isActive'));
+
+  static bool get hasKeyWindow =>
+      _sendForObject(_application, _selector('keyWindow')) != nullptr;
+
+  static void activate() => _sendWithBool(
+    _application,
+    _selector('activateIgnoringOtherApps:'),
+    true,
+  );
+
+  /// Hands the activation over to the Finder, as an app can no longer
+  /// just step back: macOS keeps it active until another one takes over.
+  static void activateFinder() {
+    final identifier = 'com.apple.finder'.toNativeUtf8();
+    try {
+      final string = _sendWithString(
+        _class('NSString'),
+        _selector('stringWithUTF8String:'),
+        identifier,
+      );
+      final running = _sendWithObject(
+        _class('NSRunningApplication'),
+        _selector('runningApplicationsWithBundleIdentifier:'),
+        string,
+      );
+      final finder = _sendForObject(running, _selector('firstObject'));
+      if (finder == nullptr) {
+        throw StateError('the Finder does not run');
+      }
+      _sendWithObject(
+        _application,
+        _selector('yieldActivationToApplication:'),
+        finder,
+      );
+      if (!_sendWithOptions(finder, _selector('activateWithOptions:'), 0)) {
+        throw StateError('the Finder was not activated');
+      }
+    } finally {
+      calloc.free(identifier);
     }
   }
 }

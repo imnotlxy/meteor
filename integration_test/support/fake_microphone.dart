@@ -35,6 +35,14 @@ class FakeMicrophone {
   }
 }
 
+/// Why the scenarios that record skip themselves here, if they do. macOS
+/// asks the user before an app records, and answers no at once, without
+/// asking, for an app started from an ssh session as `tool/e2e/remote.sh`
+/// starts it.
+final String? noMicrophoneHere = Platform.isMacOS
+    ? 'macOS gives no microphone to an app started over ssh'
+    : null;
+
 /// Null elsewhere than on Linux, whose recorder is the only one with a seam
 /// for another microphone: there the app records from the machine's own.
 Future<FakeMicrophone?> installFakeMicrophone() async {

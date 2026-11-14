@@ -124,7 +124,11 @@ e2e filter="":
 
 # Run the end-to-end scenarios with the app on a Windows VM, e.g. `just e2e-windows search`; see docs/testing.md
 e2e-windows filter="":
-    tool/e2e/windows.sh {{ filter }}
+    tool/e2e/remote.sh windows {{ filter }}
+
+# Run the end-to-end scenarios with the app on a Mac, e.g. `just e2e-macos search`; see docs/testing.md
+e2e-macos filter="":
+    tool/e2e/remote.sh macos {{ filter }}
 
 # The throwaway MatrixRTC environment, see docs/calls.md: `just rtc up|down|status|env|check|probe`
 rtc *args:

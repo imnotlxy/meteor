@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The entitlements of the app tool/e2e/macos/build.sh builds for the
+  end-to-end scenarios: none. Without the sandbox the app keeps its data
+  under the home directory a scenario gives it, and without the app group it
+  never reaches the group container, which holds the data of the Meteor that
+  the Mac's user runs.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

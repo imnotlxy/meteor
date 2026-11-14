@@ -1,5 +1,5 @@
 // Starts throwaway homeservers for scenarios whose app runs on another
-// machine, see `tool/e2e/windows.sh`, and makes them reachable there through
+// machine, see `tool/e2e/remote.sh`, and makes them reachable there through
 // the ssh connection that script holds to it. Everything here listens on
 // 127.0.0.1 only and is forwarded to the other machine's 127.0.0.1 by
 // `ssh -R`: Linux takes a packet for any of its addresses in by any interface,
@@ -8,7 +8,7 @@
 // its standard input closes, which is when the run that started it ends,
 // however it ends.
 //
-//   dart tool/e2e/windows/launcher.dart <ssh control socket> <secret>
+//   dart tool/e2e/remote/launcher.dart <ssh control socket> <secret>
 //       <continuwuity> <work directory> <output directory>
 //
 // It prints the port it listens on there, then serves, under a secret path:

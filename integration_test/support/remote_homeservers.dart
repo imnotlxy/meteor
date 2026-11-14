@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'web_pages.dart';
 
-/// The homeservers `tool/e2e/windows/launcher.dart` starts on the machine
+/// The homeservers `tool/e2e/remote/launcher.dart` starts on the machine
 /// that runs the scenarios, for an app on another machine, which reaches
 /// them on its own 127.0.0.1 through an ssh connection between the two.
 class RemoteHomeservers {
