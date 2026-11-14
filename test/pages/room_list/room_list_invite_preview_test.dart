@@ -18,6 +18,7 @@ const _invite = {
   'name': 'Book Club',
   'isInvited': true,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

@@ -15,6 +15,7 @@ void main() {
     'avatarUrl': null,
     'isInvited': false,
     'isEncrypted': false,
+    'isEncryptionKnown': true,
     'isPinned': false,
     'isLowPriority': false,
     'isDirect': false,

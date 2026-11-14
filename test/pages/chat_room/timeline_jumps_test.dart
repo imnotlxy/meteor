@@ -56,6 +56,7 @@ Map<String, Object?> _summary({required int unreadMentionsCount}) => {
   'name': 'Room',
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

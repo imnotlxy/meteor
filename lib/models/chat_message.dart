@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/link_preview.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 
@@ -731,6 +732,10 @@ class ChatMessage {
   final String? transactionId;
   final ChatFailedChange? failedChange;
 
+  /// The previews of its links the sender's client bundled (MSC4095): null
+  /// where it bundled none, empty where the sender wants none shown.
+  final List<LinkPreview>? linkPreviews;
+
   /// System messages tell of the room rather than say something.
   bool get isSystem => switch (content) {
     CallContent() || RoomEventContent() || RedactedContent() => true,
@@ -931,6 +936,7 @@ class ChatMessage {
     this.sendFailure,
     this.transactionId,
     this.failedChange,
+    this.linkPreviews,
   });
 
   /// Decodes `ChatMessageData` from `native/meteor-dto/src/messages.rs`.
@@ -972,6 +978,9 @@ class ChatMessage {
       sendFailure: ChatSendFailure.fromJson(json.mapOrNull('sendFailure')),
       transactionId: json.stringOrNull('transactionId'),
       failedChange: ChatFailedChange.fromJson(json.mapOrNull('failedChange')),
+      linkPreviews: json['linkPreviews'] == null
+          ? null
+          : json.list('linkPreviews', LinkPreview.fromJson),
     );
   }
 }

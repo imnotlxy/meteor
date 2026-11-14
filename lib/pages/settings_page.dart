@@ -829,6 +829,28 @@ class _GeneralSettingsPage extends StatelessWidget {
                   () => settings.setSendTypingNotifications(value),
                 ),
               ),
+              SwitchListTile(
+                secondary: const Icon(Icons.link),
+                title: Text(l10n.settingsLinkPreviewsInUnencryptedRooms),
+                subtitle: Text(
+                  l10n.settingsLinkPreviewsInUnencryptedRoomsDescription,
+                ),
+                value: settings.linkPreviewsIn(encrypted: false),
+                onChanged: (value) => _saveSetting(
+                  () => settings.setLinkPreviewsIn(value, encrypted: false),
+                ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.enhanced_encryption_outlined),
+                title: Text(l10n.settingsLinkPreviewsInEncryptedRooms),
+                subtitle: Text(
+                  l10n.settingsLinkPreviewsInEncryptedRoomsDescription,
+                ),
+                value: settings.linkPreviewsIn(encrypted: true),
+                onChanged: (value) => _saveSetting(
+                  () => settings.setLinkPreviewsIn(value, encrypted: true),
+                ),
+              ),
             ],
           ),
           if (!settings.hasLoaded)

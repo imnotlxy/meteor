@@ -183,6 +183,7 @@ Map<String, Object?> _room({
     'avatarUrl': null,
     'isInvited': false,
     'isEncrypted': false,
+    'isEncryptionKnown': true,
     'isPinned': false,
     'isLowPriority': false,
     'isDirect': isDirect,

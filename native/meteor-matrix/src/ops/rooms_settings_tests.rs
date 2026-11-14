@@ -656,6 +656,78 @@ async fn unconfirmed_encryption_stays_unknown_when_the_homeserver_cannot_tell() 
     assert_eq!(security(&account).await.is_encrypted, None);
 }
 
+/// The room's row in the room list as last told, once `condition` holds
+/// for it.
+async fn listed_room(app: &App, condition: impl Fn(&Value) -> bool) -> Value {
+    let latest = |heard: &[crate::runtime::testing::Heard]| {
+        heard.iter().rev().find_map(|heard| {
+            let rows = match heard.name {
+                "room_list" => heard.data.as_array().cloned().unwrap_or_default(),
+                "room_summary" => vec![heard.data.clone()],
+                _ => return None,
+            };
+            rows.into_iter().find(|row| row["id"] == ROOM)
+        })
+    };
+    app.heard
+        .until(|heard| latest(heard).is_some_and(|row| condition(&row)))
+        .await;
+    latest(&app.heard.all()).unwrap_or_default()
+}
+
+fn encryption_asked(app: &App) -> usize {
+    app.server.requests.count("/state/m.room.encryption")
+}
+
+#[tokio::test]
+async fn encryption_sync_did_not_tell_is_listed_as_unknown_until_the_homeserver_tells() {
+    let (app, account) = unsettled_room("encryption_sync_did_not_tell_is_listed_as_unknown").await;
+    let unknown = listed_room(&app, |row| row["isEncryptionKnown"] == false).await;
+    assert_eq!(unknown["isEncrypted"], false);
+    let megolm = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    answer(&app, "/state/m.room.encryption", Route::ok(megolm));
+
+    assert_eq!(room_encryption(&account, ROOM).await, Ok(true));
+
+    let known = listed_room(&app, |row| row["isEncryptionKnown"] == true).await;
+    assert_eq!(known["isEncrypted"], true);
+    assert_eq!(encryption_asked(&app), 1);
+}
+
+#[tokio::test]
+async fn encryption_the_homeserver_has_no_state_of_is_none() {
+    let (app, account) = unsettled_room("encryption_the_homeserver_has_no_state_of").await;
+    answer(&app, "/state/m.room.encryption", not_found());
+
+    assert_eq!(room_encryption(&account, ROOM).await, Ok(false));
+
+    let known = listed_room(&app, |row| row["isEncryptionKnown"] == true).await;
+    assert_eq!(known["isEncrypted"], false);
+}
+
+#[tokio::test]
+async fn encryption_the_homeserver_could_not_tell_stays_unknown() {
+    let (app, account) = unsettled_room("encryption_the_homeserver_could_not_tell").await;
+    answer(&app, "/state/m.room.encryption", server_error());
+
+    assert!(room_encryption(&account, ROOM).await.is_err());
+    let megolm = json!({ "algorithm": "m.megolm.v1.aes-sha2" });
+    answer(&app, "/state/m.room.encryption", Route::ok(megolm));
+
+    assert_eq!(room_encryption(&account, ROOM).await, Ok(true));
+    assert_eq!(encryption_asked(&app), 2);
+}
+
+#[tokio::test]
+async fn encryption_sync_told_is_not_asked_of_the_homeserver() {
+    let (app, account) = admin_room("encryption_sync_told_is_not_asked", vec![]).await;
+
+    assert_eq!(room_encryption(&account, ROOM).await, Ok(false));
+    let listed = listed_room(&app, |row| row["isEncryptionKnown"] == true).await;
+    assert_eq!(listed["isEncrypted"], false);
+    assert_eq!(encryption_asked(&app), 0);
+}
+
 #[tokio::test]
 async fn join_rules_and_history_visibility_are_sent_as_state() {
     let (app, account) = admin_room(

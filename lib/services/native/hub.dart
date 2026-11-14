@@ -18,6 +18,7 @@ import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/interrupted_room_folder_save.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/knock_requests.dart';
+import 'package:meteor/models/link_preview.dart';
 import 'package:meteor/models/login_types.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/models/media_preview_config.dart';
@@ -467,6 +468,13 @@ abstract base class AccountCommands {
     'action': action.name,
     'powerLevel': powerLevel,
   });
+
+  /// Whether the room is encrypted, asked of the homeserver while sync has
+  /// not told yet; see `RoomSummary.isEncryptionKnown`.
+  Future<bool> roomEncryption(String roomId) async {
+    final result = await _run('room_encryption', {'roomId': roomId});
+    return result.value as bool;
+  }
 
   Future<RoomDetails> roomDetails(String roomId) =>
       _decode('room_details', {'roomId': roomId}, RoomDetails.fromJson);
@@ -1042,6 +1050,21 @@ abstract base class AccountCommands {
     'original': original,
     'refetch': refetch,
   });
+
+  /// What the homeserver reads of the web page at [url], linked to in a
+  /// message of [roomId], cached in Rust by URL. Its preview is null when
+  /// there is nothing to show, also where the server could not read the page
+  /// or has no previews. Rust refuses where the room is encrypted, unless
+  /// [inEncryptedRooms], or not known to be either.
+  Future<LinkPreviewAnswer> linkPreview(
+    String roomId,
+    String url, {
+    required bool inEncryptedRooms,
+  }) => _decode('link_preview', {
+    'roomId': roomId,
+    'url': url,
+    'inEncryptedRooms': inEncryptedRooms,
+  }, LinkPreviewAnswer.fromJson);
 
   /// Returns a local, decrypted copy of a message's media for playing it,
   /// fetching it first unless it is cached. The cache keeps the copy until

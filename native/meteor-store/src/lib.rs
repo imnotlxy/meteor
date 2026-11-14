@@ -33,6 +33,7 @@ pub use queries::{
     chunks::{ChunkEventPosition, ChunkRow},
     drafts::{DraftKind, DraftRow},
     events::{RedactedReply, SenderEncryptionInfo, StoredEvent, ThreadCountRow},
+    link_previews::LinkPreviewRow,
     members::{MemberRow, RoomMate},
     meta::{MetaKey, SyncConnection},
     receipts::{PendingReadProgressRow, PendingReadRow, ReceiptRow},

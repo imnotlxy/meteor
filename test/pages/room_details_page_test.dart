@@ -261,6 +261,7 @@ Map<String, Object?> _summary(String notificationMode) => {
   'name': 'Room',
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

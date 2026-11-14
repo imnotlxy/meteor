@@ -143,6 +143,49 @@ void main() {
     },
   );
 
+  testWidgets('link previews are on in unencrypted rooms and off in '
+      'encrypted ones, and each switch saves a change', (tester) async {
+    await pumpPhoneSizedPage(tester, const Locale('en'));
+
+    for (final (title, isEncrypted, startsOn) in [
+      ('Link previews in unencrypted rooms', false, true),
+      ('Link previews in encrypted rooms', true, false),
+    ]) {
+      final tile = find.widgetWithText(SwitchListTile, title);
+      await tester.dragUntilVisible(
+        tile,
+        find.byType(Scrollable).first,
+        const Offset(0, -200),
+      );
+      await tester.ensureVisible(tile);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(tile).value, startsOn);
+
+      await tester.tap(tile);
+      await tester.pump();
+
+      expect(settings.linkPreviewsIn(encrypted: isEncrypted), !startsOn);
+      expect(tester.widget<SwitchListTile>(tile).value, !startsOn);
+    }
+  });
+
+  testWidgets('the link preview switches are named in Chinese', (tester) async {
+    await pumpPhoneSizedPage(
+      tester,
+      const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+    );
+
+    for (final title in ['未加密房间的链接预览', '加密房间的链接预览']) {
+      final tile = find.widgetWithText(SwitchListTile, title);
+      await tester.dragUntilVisible(
+        tile,
+        find.byType(Scrollable).first,
+        const Offset(0, -200),
+      );
+      expect(tile, findsOneWidget);
+    }
+  });
+
   testWidgets('tapping a segment saves its skin tone', (tester) async {
     await pumpPhoneSizedPage(tester, const Locale('en'));
 

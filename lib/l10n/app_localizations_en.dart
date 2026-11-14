@@ -2019,6 +2019,27 @@ class AppLocalizationsEn extends AppLocalizations {
       'Let people see when you are typing a message';
 
   @override
+  String get settingsLinkPreviewsInUnencryptedRooms =>
+      'Link previews in unencrypted rooms';
+
+  @override
+  String get settingsLinkPreviewsInUnencryptedRoomsDescription =>
+      'Your homeserver loads the linked pages to show a card under messages';
+
+  @override
+  String get settingsLinkPreviewsInEncryptedRooms =>
+      'Link previews in encrypted rooms';
+
+  @override
+  String get settingsLinkPreviewsInEncryptedRoomsDescription =>
+      'Your homeserver learns the links people send you in encrypted rooms';
+
+  @override
+  String linkPreviewOpen(String title) {
+    return 'Open link: $title';
+  }
+
+  @override
   String get settingsShowMoreErrorMessages => 'Show more error messages';
 
   @override

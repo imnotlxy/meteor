@@ -10,6 +10,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/bubble/link_preview_card.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_header.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
@@ -40,6 +41,7 @@ import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/incoming_shares.dart';
+import 'package:meteor/services/link_previews.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
@@ -63,6 +65,7 @@ void clearChatRoomCaches() {
   SpoilerReveals.instance.clear();
   ExpandedDetails.instance.clear();
   MessageDocumentCache.instance.clear();
+  LinkPreviews.instance.clear();
   ImagePackStore.instance.clear();
   ThreadLatestReply.clearCache();
   clearTimelineCaches();
@@ -878,7 +881,16 @@ class _ChatRoomPageState extends State<ChatRoomPage>
           _messageActions.selection.clear();
         }
       },
-      child: _buildScaffold(context, colorScheme, chatFontScale),
+      child: LinkPreviewScope(
+        roomId: widget.roomId,
+        asksHomeserver: switch (_status.isEncrypted) {
+          final isEncrypted? => settings.linkPreviewsIn(encrypted: isEncrypted),
+          null => null,
+        },
+        inEncryptedRooms: settings.linkPreviewsIn(encrypted: true),
+        learnEncryption: _status.learnEncryption,
+        child: _buildScaffold(context, colorScheme, chatFontScale),
+      ),
     );
   }
 

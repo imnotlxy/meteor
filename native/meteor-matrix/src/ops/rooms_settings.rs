@@ -5,11 +5,11 @@
 
 use super::rooms_membership::finish_join;
 use super::support::{
-    StepError, avatar_mime, joined_room, known_membership, own_user, parse_room, send_state,
-    session_of, store_failure, upload_avatar, while_running,
+    StepError, avatar_mime, joined_room, known_membership, members_failure, own_user, parse_room,
+    send_state, session_of, store_failure, upload_avatar, while_running,
 };
 use crate::accounts::{Account, AccountEvent};
-use crate::rooms::{RoomAddresses, RoomDetails};
+use crate::rooms::{RoomAddresses, RoomDetails, stored_encryption};
 use crate::runtime::{Session, settle_room_encryption};
 use futures_util::future::join3;
 use meteor_dto::{
@@ -18,6 +18,7 @@ use meteor_dto::{
 };
 use meteor_net::SendOptions;
 use meteor_rules::text::trimmed_non_empty;
+use meteor_store::RoomEncryption;
 use ruma::{
     OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId, RoomAliasId, RoomId, RoomVersionId,
     api::client::{
@@ -460,6 +461,41 @@ pub async fn room_security_settings(
         joined_spaces: security.joined_spaces,
         permissions: security.permissions,
     })
+}
+
+/// Whether the room is encrypted, asked of the server while the store
+/// cannot tell yet, as right after joining. What would reveal the room's
+/// content to the homeserver waits for this rather than take it for clear.
+pub async fn room_encryption(account: &Account, room_id: &str) -> Result<bool, HubError> {
+    let session = session_of(account)?;
+    let room_id = joined_room(&session, room_id).await?;
+    match stored_room_encryption(&session, &room_id).await? {
+        RoomEncryption::Encrypted => Ok(true),
+        RoomEncryption::NotEncrypted => Ok(false),
+        RoomEncryption::Unknown => while_running(
+            account,
+            settle_room_encryption(&session, &room_id, SendOptions::default()),
+        )
+        .await?
+        .map_err(|error| members_failure(error, "Could not ask whether the room is encrypted")),
+    }
+}
+
+/// What the store knows of the room's encryption; a room it has no row of
+/// is not known to be either.
+pub(super) async fn stored_room_encryption(
+    session: &Session,
+    room_id: &RoomId,
+) -> Result<RoomEncryption, HubError> {
+    let room_id = room_id.to_owned();
+    session
+        .store
+        .read(move |tx| match tx.room(&room_id)? {
+            Some(room) => stored_encryption(tx, &room),
+            None => Ok(RoomEncryption::Unknown),
+        })
+        .await
+        .map_err(store_failure)
 }
 
 /// Right after joining the room's state may not have come yet. Reading that

@@ -54,6 +54,17 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
                 .await
                 .optional_bytes()
         })),
+        "link_preview" => Ok(Box::pin(async move {
+            let args: LinkPreviewArgs = parse(call.args)?;
+            let answer = meteor_matrix::ops::link_preview(
+                call.account()?,
+                &args.room_id,
+                &args.url,
+                args.in_encrypted_rooms,
+            )
+            .await?;
+            CommandOutput::json(&answer)
+        })),
         "message_media_file" => Ok(Box::pin(async move {
             let args: MediaFileArgs = parse(call.args)?;
             let session = session_of(call.account()?)?;
@@ -163,6 +174,15 @@ struct MessageImageArgs {
     animated: bool,
     #[serde(default)]
     refetch: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkPreviewArgs {
+    room_id: String,
+    url: String,
+    /// Whether the user lets messages in encrypted rooms have previews.
+    in_encrypted_rooms: bool,
 }
 
 #[derive(Deserialize)]

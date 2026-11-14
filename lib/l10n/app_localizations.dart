@@ -3279,6 +3279,36 @@ abstract class AppLocalizations {
   /// **'Let people see when you are typing a message'**
   String get settingsSendTypingNotificationsDescription;
 
+  /// No description provided for @settingsLinkPreviewsInUnencryptedRooms.
+  ///
+  /// In en, this message translates to:
+  /// **'Link previews in unencrypted rooms'**
+  String get settingsLinkPreviewsInUnencryptedRooms;
+
+  /// No description provided for @settingsLinkPreviewsInUnencryptedRoomsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Your homeserver loads the linked pages to show a card under messages'**
+  String get settingsLinkPreviewsInUnencryptedRoomsDescription;
+
+  /// No description provided for @settingsLinkPreviewsInEncryptedRooms.
+  ///
+  /// In en, this message translates to:
+  /// **'Link previews in encrypted rooms'**
+  String get settingsLinkPreviewsInEncryptedRooms;
+
+  /// No description provided for @settingsLinkPreviewsInEncryptedRoomsDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Your homeserver learns the links people send you in encrypted rooms'**
+  String get settingsLinkPreviewsInEncryptedRoomsDescription;
+
+  /// No description provided for @linkPreviewOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'Open link: {title}'**
+  String linkPreviewOpen(String title);
+
   /// No description provided for @settingsShowMoreErrorMessages.
   ///
   /// In en, this message translates to:

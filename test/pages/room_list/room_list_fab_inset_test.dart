@@ -19,6 +19,7 @@ Map<String, Object?> _room(int index) => {
   'name': 'Room $index',
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

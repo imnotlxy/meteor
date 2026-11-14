@@ -6,6 +6,7 @@ use super::{
     push::{self, RoomPush},
     row::active_members,
     rules::RoomRules,
+    settings::stored_encryption,
     state::{RoomStateView, power_levels_in},
     tags::{FAVOURITE_TAG, LOW_PRIORITY_TAG, USER_TAG_PREFIX, stored_tags},
     upgrades,
@@ -14,7 +15,9 @@ use meteor_dto::{
     AccountUnreadData, InviterData, MessagePreviewData, RoomMessageBriefData,
     RoomNotificationModeData, RoomSummaryData,
 };
-use meteor_store::{DraftKind, MemberRow, ReadTx, RoomRow as StoredRoom, StoreError};
+use meteor_store::{
+    DraftKind, MemberRow, ReadTx, RoomEncryption, RoomRow as StoredRoom, StoreError,
+};
 use ruma::{
     OwnedUserId,
     events::{MessageLikeEventType, room::member::MembershipState},
@@ -157,12 +160,15 @@ pub(crate) fn summary(
         last_message.iter_mut().for_each(hide_others_thumbnail);
     }
 
+    let encryption = stored_encryption(tx, room)?;
+
     Ok(Some(RoomSummaryData {
         id: room_id.to_string(),
         name: room.name.clone().unwrap_or_else(|| room_id.to_string()),
         avatar_url,
         is_invited,
-        is_encrypted: room.is_encrypted(),
+        is_encrypted: encryption == RoomEncryption::Encrypted,
+        is_encryption_known: encryption != RoomEncryption::Unknown,
         is_pinned: tags.is_pinned,
         is_low_priority: tags.is_low_priority,
         favourite_order: tags.favourite_order,

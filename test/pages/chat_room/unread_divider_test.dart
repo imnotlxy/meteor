@@ -101,6 +101,7 @@ Map<String, Object?> _room({required int unreadCount}) => {
   'name': 'Room',
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

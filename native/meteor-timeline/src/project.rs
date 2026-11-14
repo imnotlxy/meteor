@@ -11,8 +11,9 @@ use meteor_dto::{
     ChatFailedChangeData, ChatFileData, ChatImageData, ChatMessageData, ChatMessageReactionData,
     ChatMessageReactionSenderData, ChatMessageSendState, ChatPollAnswerData, ChatPollData,
     ChatPollVoterData, ChatReadReceiptData, ChatReplyDetailsData, ChatSpoilerData,
-    ChatThreadSummaryData, ChatVideoData, MessageContent, MessageContentKind, MessagePreviewData,
-    RoomMediaHistoryItemData, RoomMediaKind, ThreadEventPreviewData, plain_chat_message,
+    ChatThreadSummaryData, ChatVideoData, LinkPreviewData, MessageContent, MessageContentKind,
+    MessagePreviewData, RoomMediaHistoryItemData, RoomMediaKind, ThreadEventPreviewData,
+    plain_chat_message,
 };
 use meteor_rules::{
     animation::media_animation_hints,
@@ -24,6 +25,7 @@ use meteor_rules::{
         room_preview_from_msgtype, sticker_preview, visual_media,
     },
     html::{is_plain_text_html, shown_body_and_html},
+    link_previews::bundled_link_previews,
     names::name_without_profile,
     polls::ResolvedPoll,
     redactions::{Redaction, chat_redaction},
@@ -248,6 +250,7 @@ fn fill_message(data: &mut ChatMessageData, item: &ItemModel, msgtype: &MessageT
         &item.original,
         events_newest_first,
     );
+    data.link_previews = bundled_previews(item);
     data.preview = room_preview_from_msgtype(
         msgtype,
         item.is_edited,
@@ -271,6 +274,22 @@ fn keeps_reply_fallback(item: &ItemModel, msgtype: &MessageType) -> bool {
 /// The spoiler belongs to the media, so it comes from the original event:
 /// caption edits rebuild the content without it. Returns what the preview
 /// shows of the media.
+/// The previews the shown version of the message bundles: an edit's own
+/// content replaces the original's, and the previews with it.
+fn bundled_previews(item: &ItemModel) -> Option<Vec<LinkPreviewData>> {
+    let content = |event: &Raw<AnySyncTimelineEvent>| {
+        event
+            .get_field::<serde_json::Value>("content")
+            .ok()
+            .flatten()
+    };
+    let shown = match &item.latest_edit {
+        Some(edit) => content(edit)?.get("m.new_content")?.clone(),
+        None => content(&item.original)?,
+    };
+    bundled_link_previews(&shown)
+}
+
 fn fill_media<'a, Events>(
     content: &mut MessageContent,
     msgtype: &MessageType,

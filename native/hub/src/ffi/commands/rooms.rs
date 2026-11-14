@@ -314,6 +314,10 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             ops::delete_room_folder(call.account()?, &args.name).await?;
             unit()
         })),
+        "room_encryption" => Ok(Box::pin(async move {
+            let args: RoomArgs = parse(call.args)?;
+            CommandOutput::json(&ops::room_encryption(call.account()?, &args.room_id).await?)
+        })),
         "room_details" => Ok(Box::pin(async move {
             let args: RoomArgs = parse(call.args)?;
             CommandOutput::json(&ops::room_details(call.account()?, &args.room_id).await?)

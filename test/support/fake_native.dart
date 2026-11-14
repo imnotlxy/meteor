@@ -331,7 +331,8 @@ class _FakeRoomListRows implements RoomListRows {
 
 /// Answers for the commands every open chat room issues besides its
 /// timeline: no knock requests, joined, no member profiles, nothing pinned,
-/// no identity warnings and nobody typing.
+/// no identity warnings, nobody typing, an unencrypted room and no link
+/// previews.
 final Map<String, Object?> chatRoomResponses = {
   'knock_requests': (Map<String, Object?> args) => {
     'roomId': args['roomId'],
@@ -347,6 +348,8 @@ final Map<String, Object?> chatRoomResponses = {
     'historyComplete': false,
     'backfilling': false,
   },
+  'room_encryption': false,
+  'link_preview': {'preview': null, 'freshUntil': null},
   'room_details': (Map<String, Object?> args) => {
     'id': args['roomId'],
     'name': 'Room',

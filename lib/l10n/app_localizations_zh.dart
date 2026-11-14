@@ -2019,6 +2019,27 @@ class AppLocalizationsZh extends AppLocalizations {
       'Let people see when you are typing a message';
 
   @override
+  String get settingsLinkPreviewsInUnencryptedRooms =>
+      'Link previews in unencrypted rooms';
+
+  @override
+  String get settingsLinkPreviewsInUnencryptedRoomsDescription =>
+      'Your homeserver loads the linked pages to show a card under messages';
+
+  @override
+  String get settingsLinkPreviewsInEncryptedRooms =>
+      'Link previews in encrypted rooms';
+
+  @override
+  String get settingsLinkPreviewsInEncryptedRoomsDescription =>
+      'Your homeserver learns the links people send you in encrypted rooms';
+
+  @override
+  String linkPreviewOpen(String title) {
+    return 'Open link: $title';
+  }
+
+  @override
   String get settingsShowMoreErrorMessages => 'Show more error messages';
 
   @override
@@ -9393,6 +9414,25 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsSendTypingNotificationsDescription => '让他人看到你正在输入消息';
+
+  @override
+  String get settingsLinkPreviewsInUnencryptedRooms => '未加密房间的链接预览';
+
+  @override
+  String get settingsLinkPreviewsInUnencryptedRoomsDescription =>
+      '由你的主服务器读取链接的网页，在消息下显示卡片';
+
+  @override
+  String get settingsLinkPreviewsInEncryptedRooms => '加密房间的链接预览';
+
+  @override
+  String get settingsLinkPreviewsInEncryptedRoomsDescription =>
+      '你的主服务器会得知加密房间里别人发给你的链接';
+
+  @override
+  String linkPreviewOpen(String title) {
+    return '打开链接：$title';
+  }
 
   @override
   String get settingsShowMoreErrorMessages => '显示更多错误信息';

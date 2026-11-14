@@ -38,6 +38,7 @@ part 'message_document.dart';
 part 'message_markup.dart';
 part 'message_spoiler.dart';
 part 'message_large_emoji.dart';
+part 'message_links.dart';
 
 /// Renders Matrix formatted text, including horizontally scrollable tables.
 ///
@@ -798,22 +799,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
 
   TapGestureRecognizer _linkRecognizer(String url) {
     final recognizer = TapGestureRecognizer()
-      ..onTap = () {
-        switch (MatrixLink.tryParse(url)) {
-          case MatrixUserLink(:final userId) when widget.onMentionTap != null:
-            widget.onMentionTap!(userId);
-          case final link?:
-            MatrixLinkRouter.instance.open(link);
-          case null:
-            final webUrl = _messageLinkUrl(url);
-            if (webUrl != null) {
-              launchUrl(
-                Uri.parse(webUrl),
-                mode: LaunchMode.externalApplication,
-              );
-            }
-        }
-      };
+      ..onTap = () => openMessageLink(url, onMentionTap: widget.onMentionTap);
     _recognizers.add(recognizer);
     return recognizer;
   }

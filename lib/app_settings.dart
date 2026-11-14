@@ -321,6 +321,17 @@ class AppSettingsController extends ChangeNotifier {
     'sendTypingNotifications',
     defaultValue: true,
   );
+
+  /// Off in encrypted rooms by default: the homeserver reads the page, so
+  /// asking it gives away a link of a message it cannot read itself.
+  static final _linkPreviewsInEncryptedRooms = AppSetting<bool>.flag(
+    'linkPreviewsInEncryptedRooms',
+    defaultValue: false,
+  );
+  static final _linkPreviewsInUnencryptedRooms = AppSetting<bool>.flag(
+    'linkPreviewsInUnencryptedRooms',
+    defaultValue: true,
+  );
   static final _showMoreErrorMessages = AppSetting<bool>.flag(
     'showMoreErrorMessages',
     defaultValue: false,
@@ -374,6 +385,8 @@ class AppSettingsController extends ChangeNotifier {
     _shareOnlineStatus,
     _sendReadReceipts,
     _sendTypingNotifications,
+    _linkPreviewsInEncryptedRooms,
+    _linkPreviewsInUnencryptedRooms,
     _showMoreErrorMessages,
     _developerOptionsEnabled,
     _pushProviderKind,
@@ -492,6 +505,12 @@ class AppSettingsController extends ChangeNotifier {
   bool get sendReadReceipts => _get(_sendReadReceipts);
   bool get sendTypingNotifications => _get(_sendTypingNotifications);
   bool get showMoreErrorMessages => _get(_showMoreErrorMessages);
+
+  /// Whether messages show previews of the pages they link to, which the
+  /// homeserver reads, in rooms with or without encryption.
+  bool linkPreviewsIn({required bool encrypted}) => encrypted
+      ? _get(_linkPreviewsInEncryptedRooms)
+      : _get(_linkPreviewsInUnencryptedRooms);
 
   /// Whether settings show the developer options and messages offer "View
   /// source". Stays on this device.
@@ -698,6 +717,14 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> setSendTypingNotifications(bool sendTypingNotifications) =>
       _set(_sendTypingNotifications, sendTypingNotifications);
+
+  Future<void> setLinkPreviewsIn(bool enabled, {required bool encrypted}) =>
+      _set(
+        encrypted
+            ? _linkPreviewsInEncryptedRooms
+            : _linkPreviewsInUnencryptedRooms,
+        enabled,
+      );
 
   Future<void> setShowMoreErrorMessages(bool showMoreErrorMessages) =>
       _set(_showMoreErrorMessages, showMoreErrorMessages);

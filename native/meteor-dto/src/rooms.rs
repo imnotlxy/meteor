@@ -40,6 +40,11 @@ pub struct RoomSummaryData {
     pub avatar_url: Option<String>,
     pub is_invited: bool,
     pub is_encrypted: bool,
+    /// Whether [`Self::is_encrypted`] was proven either way. Right after
+    /// joining, or rejoining a room that may have turned encrypted meanwhile,
+    /// it is not, and what would reveal a room's content to the homeserver
+    /// must wait until it is.
+    pub is_encryption_known: bool,
     pub is_pinned: bool,
     /// Whether the room carries `m.lowpriority`. A room can carry it along
     /// with `m.favourite` when another client put both, or when a write of

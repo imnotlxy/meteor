@@ -760,6 +760,8 @@ void main() {
       'shareOnlineStatus': false,
       'sendReadReceipts': false,
       'sendTypingNotifications': false,
+      'linkPreviewsInEncryptedRooms': true,
+      'linkPreviewsInUnencryptedRooms': false,
       'showMoreErrorMessages': true,
       'developerOptionsEnabled': true,
       'pushProviderId': PushProviderKind.disabled,

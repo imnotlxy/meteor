@@ -11,6 +11,7 @@ pub mod emoticons;
 pub mod highlights;
 pub mod html;
 pub mod html_budget;
+pub mod link_previews;
 pub mod names;
 pub mod polls;
 pub mod reactions;

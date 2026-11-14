@@ -21,6 +21,7 @@ mod calls_memberships;
 mod calls_ringing;
 mod calls_view;
 mod direct;
+mod link_previews;
 mod locks;
 mod own_profile;
 mod rooms_create;
@@ -78,6 +79,7 @@ pub(crate) use calls_ringing::{
 };
 pub use calls_ringing::{answer_call, decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};
+pub use link_previews::{LinkPreviews, link_preview};
 pub use locks::{IssueOrder, KeyedLocks, Turn};
 #[cfg(test)]
 pub(crate) use own_profile::{NOTICING, SETTLING, WATCHING_SYNC};
@@ -108,9 +110,10 @@ pub use rooms_reads::{
 };
 pub use rooms_settings::{
     RoomVersions, add_room_alias, enable_room_encryption, join_successor_room, remove_room_alias,
-    remove_room_avatar, room_avatar, room_details, room_security_settings, send_typing_notice,
-    set_my_room_nickname, set_room_avatar, set_room_canonical_alias, set_room_directory_visibility,
-    set_room_history_visibility, set_room_join_rule, set_room_name, set_room_topic, upgrade_room,
+    remove_room_avatar, room_avatar, room_details, room_encryption, room_security_settings,
+    send_typing_notice, set_my_room_nickname, set_room_avatar, set_room_canonical_alias,
+    set_room_directory_visibility, set_room_history_visibility, set_room_join_rule, set_room_name,
+    set_room_topic, upgrade_room,
 };
 pub use rooms_spaces::{
     NewSpace, SpaceLists, add_rooms_to_space, close_space_room_list, create_space, join_space_room,

@@ -9,6 +9,7 @@ Map<String, Object?> _room(String id, [String? name]) => {
   'name': name ?? id,
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

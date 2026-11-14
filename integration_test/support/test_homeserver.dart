@@ -4,6 +4,7 @@ import 'dart:io';
 import 'actor.dart';
 import 'e2e_environment.dart';
 import 'logging_proxy.dart';
+import 'web_pages.dart';
 
 /// A throwaway continuwuity for one scenario file, reachable only through a
 /// [LoggingProxy] on a port of its own.
@@ -12,7 +13,7 @@ import 'logging_proxy.dart';
 /// fits by starting it on a Unix socket in [start] as well; nothing past that
 /// point depends on which server runs.
 class TestHomeserver {
-  TestHomeserver._(this._process, this._proxy, this._logSink);
+  TestHomeserver._(this._process, this._proxy, this._logSink, this.pages);
 
   static const registrationToken = 'meteor-e2e';
 
@@ -21,6 +22,7 @@ class TestHomeserver {
         .create();
     final socket = '${dir.path}/homeserver.sock';
     final config = File('${dir.path}/continuwuity.toml');
+    final pages = await WebPages.start();
     await config.writeAsString('''
 [global]
 server_name = "localhost"
@@ -36,6 +38,13 @@ force_disable_first_run_mode = true
 new_user_displayname_suffix = ""
 rocksdb_direct_io = false
 log = "warn"
+# Link previews read only the pages the scenarios serve themselves, never
+# the web.
+url_preview_domain_explicit_allowlist = ["${WebPages.host}"]
+ip_range_denylist = []
+
+[global.proxy]
+by_domain = [{ url = "${pages.proxy}", include = ["${WebPages.host}"] }]
 ''');
 
     final socketAppeared = dir
@@ -55,6 +64,7 @@ log = "warn"
       await _untilServing(process, socket);
     } catch (_) {
       process.kill();
+      await pages.close();
       rethrow;
     }
 
@@ -62,7 +72,7 @@ log = "warn"
       upstreamSocket: socket,
       logFile: File('${E2eEnvironment.outputDir.path}/requests.jsonl'),
     );
-    final homeserver = TestHomeserver._(process, proxy, logSink);
+    final homeserver = TestHomeserver._(process, proxy, logSink, pages);
     // The first account on a new server becomes its admin and gets an admin
     // room, which must not show up in a scenario's room list.
     try {
@@ -106,6 +116,9 @@ log = "warn"
   final Process _process;
   final LoggingProxy _proxy;
   final IOSink _logSink;
+
+  /// The web pages this homeserver previews.
+  final WebPages pages;
 
   /// The URL clients connect to.
   Uri get url => _proxy.url;
@@ -239,6 +252,7 @@ log = "warn"
     await _proxy.stop();
     _process.kill();
     await _process.exitCode;
+    await pages.close();
     await _logSink.close();
   }
 }

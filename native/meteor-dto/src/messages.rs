@@ -1,4 +1,4 @@
-use super::{CallIntentData, MessagePreviewData, RoomEventData};
+use super::{CallIntentData, LinkPreviewData, MessagePreviewData, RoomEventData};
 use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
 
@@ -263,6 +263,11 @@ pub struct ChatMessageData {
     /// keyword push rules, as it reads now. A notification for it is a
     /// mention regardless of older unread mentions in the room.
     pub is_highlighted: bool,
+    /// The previews of the links in the message that the sender's client
+    /// bundled (MSC4095). `None` where it bundled none, so the homeserver may
+    /// be asked; empty where the sender wants no previews shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_previews: Option<Vec<LinkPreviewData>>,
     /// `None` for anything search filters by kind never find, like stickers,
     /// polls and undecryptable events.
     #[serde(skip)]
@@ -791,6 +796,7 @@ pub fn plain_chat_message(
         transaction_id: None,
         preview: MessagePreviewData::Message,
         is_highlighted: false,
+        link_previews: None,
         content_kind: Some(MessageContentKind::Text),
     }
 }

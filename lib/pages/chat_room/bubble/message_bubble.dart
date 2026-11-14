@@ -20,6 +20,7 @@ import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/custom_emoji.dart';
+import 'package:meteor/models/link_preview.dart';
 import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_thread.dart';
@@ -56,6 +57,7 @@ import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/message_time.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/pages/chat_room/bubble/link_preview_card.dart';
 import 'package:meteor/pages/chat_room/bubble/reaction_motion.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
@@ -524,163 +526,217 @@ class MessageBubble extends StatelessWidget {
     final isBareSticker = message.isSticker && isImageOnly;
     final imageMaxWidth = isImageOnly ? maxBubbleWidth : bodyMaxWidth;
     final imageSize = MediaPreviewSize.image(message, imageMaxWidth);
+    final bubbleBody = message.bubbleBody(context.l10n);
+    final bubbleFormattedBody = message.bubbleFormattedBody(context.l10n);
+    final isText = message.content is TextContent;
+    final bundledPreviews = isText ? message.linkPreviews : null;
+    final previewedUrl = isText
+        ? previewableLinkOf(bubbleBody, bubbleFormattedBody)
+        : null;
+    const textInset = EdgeInsets.symmetric(
+      horizontal: LinkPreviewCard.bubbleInset,
+    );
+    // A preview reaches the bubble's edges, so the text keeps its distance
+    // from them by itself.
     final bubblePadding = isImageOnly
         ? EdgeInsets.zero
-        : const EdgeInsets.fromLTRB(14, 10, 14, 10);
-    final footerInlinesWithBody = MessageBubbleFooter.canInlineWithBody(
-      message,
-    );
-    final bodyTrailingInset = footerInlinesWithBody
-        ? MessageBubbleFooter.measureWidth(
-                message: message,
-                style: textStyles.timestampStyle,
-                textScaler: MediaQuery.textScalerOf(context),
-              ) +
-              MessageBubbleFooter.inlineGap
-        : null;
-    final messageContent = switch (message.content) {
-      ImageContent(:final image) ||
-      StickerContent(:final image) => ImageMessageContent(
-        roomId: roomId,
-        message: message,
-        image: image,
-        imageSize: imageSize,
-        imageBorderRadius: isImageOnly && !isBareSticker
-            ? BorderRadius.zero
-            : const BorderRadius.all(Radius.circular(12)),
-        bodyStyle: bodyStyle,
-        onOpenImage: actions.openImage,
-        onMentionTap: actions.openUserProfileByUserId,
-        mentionColors: mentionColors,
-        linkColor: linkColor,
-        bodyTrailingInset: bodyTrailingInset,
-      ),
-      final VideoContent content => VideoMessageContent(
-        roomId: roomId,
-        message: message,
-        content: content,
-        size: MediaPreviewSize.video(message, bodyMaxWidth),
-        bodyStyle: bodyStyle,
-        onMentionTap: actions.openUserProfileByUserId,
-        mentionColors: mentionColors,
-        linkColor: linkColor,
-        bodyTrailingInset: bodyTrailingInset,
-      ),
-      AudioContent(:final audio) => AudioMessageContent(
-        roomId: roomId,
-        message: message,
-        audio: audio,
-        bodyStyle: bodyStyle,
-        onMentionTap: actions.openUserProfileByUserId,
-        mentionColors: mentionColors,
-        linkColor: linkColor,
-        bodyTrailingInset: bodyTrailingInset,
-      ),
-      FileContent(:final file) => FileMessageContent(
-        roomId: roomId,
-        message: message,
-        file: file,
-        bodyStyle: bodyStyle,
-        onMentionTap: actions.openUserProfileByUserId,
-        mentionColors: mentionColors,
-        linkColor: linkColor,
-        bodyTrailingInset: bodyTrailingInset,
-      ),
-      PollContent() => _PollMessageContent(
-        message: message,
-        chatFontScale: chatFontScale,
-        onVote: switch (message.eventId) {
-          final eventId? when !isReadOnly => (answerIds) => actions.votePoll(
-            eventId,
-            answerIds,
-          ),
-          _ => null,
-        },
-        onEndPoll: () {
-          final eventId = message.eventId;
-          if (eventId != null) {
-            actions.endPoll(eventId);
-          }
-        },
-        onShowVoters: (answerId) => _showPollVoters(
-          context,
+        : previewedUrl != null
+        ? const EdgeInsets.symmetric(vertical: 10)
+        : textInset.add(const EdgeInsets.symmetric(vertical: 10));
+    Widget layOutContent(LinkPreview? preview, {bool loadsImage = false}) {
+      // A card under the text takes the place the footer would share with
+      // its last line.
+      final footerInlinesWithBody =
+          preview == null && MessageBubbleFooter.canInlineWithBody(message);
+      final bodyTrailingInset = footerInlinesWithBody
+          ? MessageBubbleFooter.measureWidth(
+                  message: message,
+                  style: textStyles.timestampStyle,
+                  textScaler: MediaQuery.textScalerOf(context),
+                ) +
+                MessageBubbleFooter.inlineGap
+          : null;
+      final messageContent = switch (message.content) {
+        ImageContent(:final image) ||
+        StickerContent(:final image) => ImageMessageContent(
           roomId: roomId,
-          poll: actions.watchPoll(message),
-          initialAnswerId: answerId,
-          onOpenProfile: actions.openUserProfileByUserId,
+          message: message,
+          image: image,
+          imageSize: imageSize,
+          imageBorderRadius: isImageOnly && !isBareSticker
+              ? BorderRadius.zero
+              : const BorderRadius.all(Radius.circular(12)),
+          bodyStyle: bodyStyle,
+          onOpenImage: actions.openImage,
+          onMentionTap: actions.openUserProfileByUserId,
+          mentionColors: mentionColors,
+          linkColor: linkColor,
+          bodyTrailingInset: bodyTrailingInset,
         ),
-      ),
-      TextContent() ||
-      CallContent() ||
-      RoomEventContent() ||
-      RedactedContent() ||
-      UndecryptableContent() => MessageText(
-        text: message.bubbleBody(context.l10n),
-        formattedText: message.bubbleFormattedBody(context.l10n),
-        style: bodyStyle,
-        onMentionTap: actions.openUserProfileByUserId,
-        mentionColors: mentionColors,
-        linkColor: linkColor,
-        selectable: true,
-        trailingInset: bodyTrailingInset,
-        spoilerScope: textSpoilerScope(message),
-        detailsScope: MessageDetailsScope.of(roomId, message),
-        quotableMessageId: message.id,
-      ),
-    };
-
-    final mainContent = hasReplyPreview
-        ? _ReplyQuoteOverBody(
-            gap: 8,
-            textDirection: Directionality.of(context),
-            quote: _BubbleReplyPreview(
-              message: repliedToMessage,
-              details: replyDetails,
-              isMe: isMe,
-              chatFontScale: chatFontScale,
-              onTap: () {
-                final replyToEventId = message.replyToEventId;
-                if (replyToEventId != null) {
-                  actions.jumpToEvent(replyToEventId);
-                }
-              },
+        final VideoContent content => VideoMessageContent(
+          roomId: roomId,
+          message: message,
+          content: content,
+          size: MediaPreviewSize.video(message, bodyMaxWidth),
+          bodyStyle: bodyStyle,
+          onMentionTap: actions.openUserProfileByUserId,
+          mentionColors: mentionColors,
+          linkColor: linkColor,
+          bodyTrailingInset: bodyTrailingInset,
+        ),
+        AudioContent(:final audio) => AudioMessageContent(
+          roomId: roomId,
+          message: message,
+          audio: audio,
+          bodyStyle: bodyStyle,
+          onMentionTap: actions.openUserProfileByUserId,
+          mentionColors: mentionColors,
+          linkColor: linkColor,
+          bodyTrailingInset: bodyTrailingInset,
+        ),
+        FileContent(:final file) => FileMessageContent(
+          roomId: roomId,
+          message: message,
+          file: file,
+          bodyStyle: bodyStyle,
+          onMentionTap: actions.openUserProfileByUserId,
+          mentionColors: mentionColors,
+          linkColor: linkColor,
+          bodyTrailingInset: bodyTrailingInset,
+        ),
+        PollContent() => _PollMessageContent(
+          message: message,
+          chatFontScale: chatFontScale,
+          onVote: switch (message.eventId) {
+            final eventId? when !isReadOnly => (answerIds) => actions.votePoll(
+              eventId,
+              answerIds,
             ),
-            body: messageContent,
-          )
-        : messageContent;
-    final footer = MessageBubbleFooter(
-      message: message,
-      isMe: isMe,
-      style: textStyles.timestampStyle,
-      overlaysImage: isImageOnly,
-      onShowEditHistory: message.hasEditHistory && !isReadOnly
-          ? () => actions.runMenuAction(
-              message,
-              MessageMenuAction.viewEditHistory,
+            _ => null,
+          },
+          onEndPoll: () {
+            final eventId = message.eventId;
+            if (eventId != null) {
+              actions.endPoll(eventId);
+            }
+          },
+          onShowVoters: (answerId) => _showPollVoters(
+            context,
+            roomId: roomId,
+            poll: actions.watchPoll(message),
+            initialAnswerId: answerId,
+            onOpenProfile: actions.openUserProfileByUserId,
+          ),
+        ),
+        TextContent() ||
+        CallContent() ||
+        RoomEventContent() ||
+        RedactedContent() ||
+        UndecryptableContent() => MessageText(
+          text: bubbleBody,
+          formattedText: bubbleFormattedBody,
+          style: bodyStyle,
+          onMentionTap: actions.openUserProfileByUserId,
+          mentionColors: mentionColors,
+          linkColor: linkColor,
+          selectable: true,
+          trailingInset: bodyTrailingInset,
+          spoilerScope: textSpoilerScope(message),
+          detailsScope: MessageDetailsScope.of(roomId, message),
+          quotableMessageId: message.id,
+        ),
+      };
+      final mainContent = hasReplyPreview
+          ? _ReplyQuoteOverBody(
+              gap: 8,
+              textDirection: Directionality.of(context),
+              quote: _BubbleReplyPreview(
+                message: repliedToMessage,
+                details: replyDetails,
+                isMe: isMe,
+                chatFontScale: chatFontScale,
+                onTap: () {
+                  final replyToEventId = message.replyToEventId;
+                  if (replyToEventId != null) {
+                    actions.jumpToEvent(replyToEventId);
+                  }
+                },
+              ),
+              body: messageContent,
             )
-          : null,
-    );
-    final bubbleContent = isImageOnly
-        ? Stack(
-            children: [
-              mainContent,
-              Positioned(right: 6, bottom: 6, child: footer),
-            ],
-          )
-        : footerInlinesWithBody
-        // The body text reserves [bodyTrailingInset] after its last character,
-        // so the footer can sit in that gap on the last line or on the extra
-        // line the paragraph wrapped it onto.
-        ? Stack(
-            children: [
-              mainContent,
-              PositionedDirectional(end: 0, bottom: 1, child: footer),
-            ],
-          )
-        : _ContentWithTrailingFooter(
-            gap: MessageBubbleFooter.topGap,
-            textDirection: Directionality.of(context),
-            children: [mainContent, footer],
+          : messageContent;
+      final footer = MessageBubbleFooter(
+        message: message,
+        isMe: isMe,
+        style: textStyles.timestampStyle,
+        overlaysImage: isImageOnly,
+        onShowEditHistory: message.hasEditHistory && !isReadOnly
+            ? () => actions.runMenuAction(
+                message,
+                MessageMenuAction.viewEditHistory,
+              )
+            : null,
+      );
+      if (preview != null) {
+        return _ContentWithTrailingFooter(
+          gap: MessageBubbleFooter.topGap,
+          textDirection: Directionality.of(context),
+          children: [
+            MessageWithLinkPreview(
+              gap: 8,
+              preferredWidth: math.min(
+                maxBubbleWidth,
+                LinkPreviewCard.preferredWidth + textInset.horizontal,
+              ),
+              textDirection: Directionality.of(context),
+              content: Padding(padding: textInset, child: mainContent),
+              preview: LinkPreviewCard(
+                roomId: roomId,
+                preview: preview,
+                isMe: isMe,
+                chatFontScale: chatFontScale,
+                onOpen: () => openMessageLink(preview.url),
+                loadsImage: loadsImage,
+              ),
+            ),
+            Padding(padding: textInset, child: footer),
+          ],
+        );
+      }
+      final content = isImageOnly
+          ? Stack(
+              children: [
+                mainContent,
+                Positioned(right: 6, bottom: 6, child: footer),
+              ],
+            )
+          : footerInlinesWithBody
+          // The body text reserves [bodyTrailingInset] after its last
+          // character, so the footer can sit in that gap on the last line or
+          // on the extra line the paragraph wrapped it onto.
+          ? Stack(
+              children: [
+                mainContent,
+                PositionedDirectional(end: 0, bottom: 1, child: footer),
+              ],
+            )
+          : _ContentWithTrailingFooter(
+              gap: MessageBubbleFooter.topGap,
+              textDirection: Directionality.of(context),
+              children: [mainContent, footer],
+            );
+      return previewedUrl == null
+          ? content
+          : Padding(padding: textInset, child: content);
+    }
+
+    final bubbleContent = previewedUrl == null
+        ? layOutContent(null)
+        : MessageLinkPreview(
+            url: previewedUrl,
+            bundled: bundledPreviews,
+            builder: (context, preview, loadsImage) =>
+                layOutContent(preview, loadsImage: loadsImage),
           );
     final outerTopSpacing = isFirstInGroup ? 12.0 : 2.0;
     const avatarSlotWidth = 32.0;

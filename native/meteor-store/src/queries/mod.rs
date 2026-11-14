@@ -6,6 +6,7 @@ pub(crate) mod call_log;
 pub(crate) mod chunks;
 pub(crate) mod drafts;
 pub(crate) mod events;
+pub(crate) mod link_previews;
 pub(crate) mod members;
 pub(crate) mod meta;
 pub(crate) mod receipts;

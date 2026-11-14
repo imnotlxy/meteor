@@ -45,6 +45,11 @@ class RoomSummary {
   final String? avatarUrl;
   final bool isInvited;
   final bool isEncrypted;
+
+  /// Whether [isEncrypted] was proven either way. Right after joining, or on
+  /// rejoining a room that may have turned encrypted meanwhile, it is not,
+  /// and what would reveal the room's content to the homeserver waits.
+  final bool isEncryptionKnown;
   final bool isPinned;
 
   /// Whether the room carries `m.lowpriority`; see [priority] for what counts
@@ -117,6 +122,7 @@ class RoomSummary {
     this.avatarUrl,
     this.isInvited = false,
     this.isEncrypted = false,
+    this.isEncryptionKnown = true,
     this.isPinned = false,
     this.isLowPriority = false,
     this.favouriteOrder,
@@ -155,6 +161,7 @@ class RoomSummary {
       avatarUrl: json.stringOrNull('avatarUrl'),
       isInvited: json.boolean('isInvited'),
       isEncrypted: json.boolean('isEncrypted'),
+      isEncryptionKnown: json.boolean('isEncryptionKnown'),
       isPinned: json.boolean('isPinned'),
       isLowPriority: json.boolean('isLowPriority'),
       favouriteOrder: json.doubleOrNull('favouriteOrder'),
@@ -237,6 +244,7 @@ class RoomSummary {
     String? avatarUrl,
     bool? isInvited,
     bool? isEncrypted,
+    bool? isEncryptionKnown,
     bool? isPinned,
     bool? isLowPriority,
     double? favouriteOrder,
@@ -268,6 +276,7 @@ class RoomSummary {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       isInvited: isInvited ?? this.isInvited,
       isEncrypted: isEncrypted ?? this.isEncrypted,
+      isEncryptionKnown: isEncryptionKnown ?? this.isEncryptionKnown,
       isPinned: isPinned ?? this.isPinned,
       isLowPriority: isLowPriority ?? this.isLowPriority,
       favouriteOrder: favouriteOrder ?? this.favouriteOrder,

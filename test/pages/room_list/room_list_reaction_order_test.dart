@@ -41,6 +41,7 @@ Map<String, Object?> _room(String name, Map<String, Object?> lastMessage) => {
   'name': name,
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

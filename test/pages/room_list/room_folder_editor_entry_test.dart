@@ -19,6 +19,7 @@ const _room = <String, Object?>{
   'name': 'General',
   'isInvited': false,
   'isEncrypted': false,
+  'isEncryptionKnown': true,
   'isPinned': false,
   'isLowPriority': false,
   'isDirect': false,

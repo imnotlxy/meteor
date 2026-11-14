@@ -10,7 +10,7 @@ use super::{
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
-    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, MemberRow, MetaKey,
+    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, LinkPreviewRow, MemberRow, MetaKey,
     PendingReadProgressRow, PendingReadRow, PreviewStatus, ReceiptRow, RoomEncryption, RoomRow,
     SendDependencyKind, SendKind, SendRow, SendStage, StateRow, StickyEventRow, Store, StoreError,
     StoredEvent, StrippedStateRow, SyncConnection,
@@ -1219,6 +1219,53 @@ async fn dependencies_read_from_both_ends_and_go_with_the_request() -> TestResul
         .await?;
     assert!(dependents.is_empty());
     assert!(parents.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn link_previews_are_kept_by_url_and_forgotten_by_age() -> TestResult {
+    let fixture = fixture().await?;
+    let at = |millis: u32| MilliSecondsSinceUnixEpoch(UInt::from(millis));
+    let row = move |url: &str, millis, open_graph: Option<&str>| LinkPreviewRow {
+        url: url.to_owned(),
+        fetched_at: at(millis),
+        open_graph: open_graph.map(ToOwned::to_owned),
+    };
+    let rows = [
+        row("https://old.example/", 10, Some(r#"{"og:title":"Old"}"#)),
+        row("https://new.example/", 30, Some(r#"{"og:title":"New"}"#)),
+        row("https://failed.example/", 30, None),
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for row in &rows {
+                tx.put_link_preview(row)?;
+            }
+            tx.put_link_preview(&row("https://new.example/", 40, Some("{}")))?;
+            tx.remove_link_previews_before(at(20))
+        })
+        .await?;
+
+    let read = fixture
+        .store
+        .read(|tx| {
+            Ok([
+                tx.link_preview("https://old.example/")?,
+                tx.link_preview("https://new.example/")?,
+                tx.link_preview("https://failed.example/")?,
+            ])
+        })
+        .await?;
+
+    assert_eq!(
+        read,
+        [
+            None,
+            Some(row("https://new.example/", 40, Some("{}"))),
+            Some(row("https://failed.example/", 30, None)),
+        ]
+    );
     Ok(())
 }
 

@@ -916,3 +916,45 @@ fn thread_previews_read_like_the_room_list() {
     };
     assert_eq!(body, "edited");
 }
+
+#[test]
+fn a_message_carries_the_previews_its_sender_bundled() {
+    let previews = |message: &ChatMessageData| {
+        message.link_previews.as_ref().map(|previews| {
+            previews
+                .iter()
+                .map(|preview| preview.title.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+        })
+    };
+    let bundled = shown(json!({
+        "msgtype": "m.text",
+        "body": "https://example.org/",
+        "m.url_previews": [{ "matched_url": "https://example.org/", "og:title": "Example" }],
+    }));
+    let plain = shown(json!({ "msgtype": "m.text", "body": "https://example.org/" }));
+
+    assert_eq!(previews(&bundled), Some(vec!["Example".to_owned()]));
+    assert_eq!(previews(&plain), None);
+}
+
+#[test]
+fn an_edit_brings_its_own_previews_and_drops_the_original_ones() {
+    let mut replacement = edit("$e", ALICE, 2, "$m", "https://example.net/");
+    replacement["content"]["m.new_content"]["m.url_previews"] = json!([]);
+    let room = Room::with(&[
+        message(
+            "$m",
+            ALICE,
+            1,
+            json!({
+                "msgtype": "m.text",
+                "body": "https://example.org/",
+                "m.url_previews": [{ "matched_url": "https://example.org/", "og:title": "Old" }],
+            }),
+        ),
+        replacement,
+    ]);
+
+    assert_eq!(room.message("$m").link_previews, Some(Vec::new()));
+}

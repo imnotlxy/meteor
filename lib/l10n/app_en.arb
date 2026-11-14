@@ -1459,6 +1459,16 @@
   "settingsSendReadReceiptsDescription": "Let people see which messages you have read. When off, only your own devices learn where you stopped reading",
   "settingsSendTypingNotifications": "Send typing notifications",
   "settingsSendTypingNotificationsDescription": "Let people see when you are typing a message",
+  "settingsLinkPreviewsInUnencryptedRooms": "Link previews in unencrypted rooms",
+  "settingsLinkPreviewsInUnencryptedRoomsDescription": "Your homeserver loads the linked pages to show a card under messages",
+  "settingsLinkPreviewsInEncryptedRooms": "Link previews in encrypted rooms",
+  "settingsLinkPreviewsInEncryptedRoomsDescription": "Your homeserver learns the links people send you in encrypted rooms",
+  "linkPreviewOpen": "Open link: {title}",
+  "@linkPreviewOpen": {
+    "placeholders": {
+      "title": {"type": "String"}
+    }
+  },
   "settingsShowMoreErrorMessages": "Show more error messages",
   "settingsShowMoreErrorMessagesDescription": "Also report background failures, with technical details",
   "settingsWindow": "Window",

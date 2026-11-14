@@ -94,10 +94,42 @@ class ChatRoomStatus extends ChangeNotifier {
   /// How the room notifies, as sync last told, else as the room list has it
   /// from before the page opened.
   RoomNotificationMode get notificationMode =>
-      (_syncedRoom ??
-              Hub.roomList()?.where((room) => room.id == roomId).firstOrNull)
-          ?.notificationMode ??
+      (_syncedRoom ?? _listedRoom)?.notificationMode ??
       RoomNotificationMode.allMessages;
+
+  /// Whether the room is encrypted, as sync last told, else as the room list
+  /// has it from before the page opened, else as the homeserver answered;
+  /// null while none of them knows, as right after joining.
+  bool? get isEncrypted {
+    final room = _syncedRoom ?? _listedRoom;
+    if (room != null && room.isEncryptionKnown) {
+      return room.isEncrypted;
+    }
+    return _isEncryptedByServer;
+  }
+
+  /// Asked of the homeserver while sync did not tell; see [learnEncryption].
+  bool? _isEncryptedByServer;
+  bool _isLearningEncryption = false;
+
+  /// Bumped when sync tells, so that an answer to an earlier question does
+  /// not count for a later one.
+  int _encryptionQuestion = 0;
+
+  /// Asks the homeserver whether the room is encrypted, once, if nothing
+  /// else told yet; only what needs to know asks, so opening a room does
+  /// not. Should the homeserver not tell, sync does with the room's next
+  /// update.
+  void learnEncryption() {
+    if (isEncrypted != null || _isLearningEncryption) {
+      return;
+    }
+    _isLearningEncryption = true;
+    unawaited(_loadEncryption());
+  }
+
+  RoomSummary? get _listedRoom =>
+      Hub.roomList()?.where((room) => room.id == roomId).firstOrNull;
 
   List<String> get typingUsers => _typingUsers;
   RoomKeyDownload? get keyDownload => _keyDownload;
@@ -127,16 +159,24 @@ class ChatRoomStatus extends ChangeNotifier {
         return;
       }
       _onUnreadMentionsCount(room.unreadMentionsCount);
+      final wasEncrypted = isEncrypted;
       final versionsChanged =
           room.successor != successor || room.predecessor != predecessor;
-      if (room.name != roomName ||
+      final changed =
+          room.name != roomName ||
           room.joinedMembersCount != joinedMembersCount ||
-          versionsChanged) {
+          versionsChanged;
+      _syncedRoom = room;
+      if (room.isEncryptionKnown) {
+        // What the homeserver said before goes stale once sync tells, and
+        // the room may lose it again on leaving, then be asked anew.
+        _isEncryptedByServer = null;
+        _isLearningEncryption = false;
+        _encryptionQuestion++;
+      }
+      if (changed || isEncrypted != wasEncrypted) {
         _syncedRoomName = room.name;
-        _syncedRoom = room;
         notifyListeners();
-      } else {
-        _syncedRoom = room;
       }
     });
   }
@@ -161,6 +201,19 @@ class ChatRoomStatus extends ChangeNotifier {
       }
     } on HubException {
       // The indicator appears with the next `typing_users` event instead.
+    }
+  }
+
+  Future<void> _loadEncryption() async {
+    final question = _encryptionQuestion;
+    try {
+      final isEncrypted = await Hub.roomEncryption(roomId);
+      if (context.mounted && question == _encryptionQuestion) {
+        _isEncryptedByServer = isEncrypted;
+        notifyListeners();
+      }
+    } on HubException {
+      // Sync tells with the room's next update instead.
     }
   }
 
