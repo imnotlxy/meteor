@@ -73,6 +73,7 @@ pub(crate) fn stage_imported(
         mime_type: attachment.mime_type,
         source: None,
         thumbnail,
+        blanks: Vec::new(),
         message,
     };
     outbox.write_recipe(&recipe)?;

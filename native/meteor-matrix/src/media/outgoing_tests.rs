@@ -368,6 +368,7 @@ async fn a_video_without_a_usable_thumbnail_goes_without_one() {
             width: 64,
             height: 48,
         }),
+        keep_metadata: KeepMetadata::Always,
     };
 
     let recipe = expect(rig.media.stage_video(destination(), video, json!({})).await);
@@ -376,6 +377,82 @@ async fn a_video_without_a_usable_thumbnail_goes_without_one() {
     assert_eq!(recipe.message()["msgtype"], "m.video");
     assert_eq!(recipe.message()["info"]["w"], 640);
     assert_eq!(recipe.message()["info"]["duration"], 2000);
+}
+
+async fn staged_video(
+    rig: &Rig,
+    bytes: &[u8],
+    keep_metadata: KeepMetadata,
+) -> Result<Recipe, HubError> {
+    let picked = rig.path("clip.mp4");
+    write(&picked, bytes);
+    let video = VideoAttachment {
+        file: file_attachment(&picked, "video/mp4", bytes.len() as u64, None),
+        width: 640,
+        height: 480,
+        duration_millis: None,
+        thumbnail: None,
+        keep_metadata,
+    };
+    rig.media.stage_video(destination(), video, json!({})).await
+}
+
+/// The smallest file a video's metadata can be found in.
+fn recorded_video() -> Vec<u8> {
+    let boxed = |kind: &[u8], content: &[u8]| {
+        [
+            &((content.len() + 8) as u32).to_be_bytes()[..],
+            kind,
+            content,
+        ]
+        .concat()
+    };
+    let location = boxed(b"\xA9xyz", b"+31.2304+121.4737/");
+    [
+        boxed(b"ftyp", b"isom"),
+        boxed(b"moov", &boxed(b"udta", &location)),
+        boxed(b"mdat", b"the pictures"),
+    ]
+    .concat()
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_video_says_what_of_it_stays_behind() {
+    let rig = Rig::start("stage-video-metadata").await;
+
+    let recipe = expect(staged_video(&rig, &recorded_video(), KeepMetadata::Never).await);
+
+    assert!(!recipe.blanks.is_empty());
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_video_whose_metadata_cannot_be_found_waits_for_the_user() {
+    let rig = Rig::start("stage-video-unknown").await;
+    let unknown = b"\x1A\x45\xDF\xA3 a WebM file";
+
+    let refused = staged_video(&rig, unknown, KeepMetadata::Never).await;
+    let shared = expect(staged_video(&rig, unknown, KeepMetadata::WhenNotRemovable).await);
+    let original = expect(staged_video(&rig, &recorded_video(), KeepMetadata::Always).await);
+
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::MetadataNotRemovable)
+    );
+    assert!(shared.blanks.is_empty());
+    assert!(original.blanks.is_empty());
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_video_too_large_to_send_says_so_before_anything_about_metadata() {
+    let rig = Rig::start("stage-video-too-large").await;
+    rig.server.set_max_upload_size(3);
+
+    let refused = staged_video(&rig, b"\x1A\x45\xDF\xA3", KeepMetadata::Never).await;
+
+    assert_eq!(
+        refused.err().map(|error| error.code),
+        Some(ErrorCode::TooLarge)
+    );
 }
 
 fn sparse_photo(rig: &Rig) -> AttachmentBytes {

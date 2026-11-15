@@ -30,6 +30,7 @@ pub(crate) use small_avatar::{AvatarReach, small_avatar, small_avatar_once};
 pub(crate) mod test_server;
 mod transfers;
 mod upload;
+mod video_metadata;
 
 pub use downloads::SaveRequest;
 pub use files::FileRequest;
@@ -37,7 +38,7 @@ pub use images::MessageImageFormat;
 pub(crate) use imported::{ImportedAttachment, stage_imported};
 pub use outbox::Recipe;
 pub use outgoing::{
-    AttachmentBytes, Destination, FileAttachment, ImageAttachment, PictureAttachment,
+    AttachmentBytes, Destination, FileAttachment, ImageAttachment, KeepMetadata, PictureAttachment,
     VideoAttachment, VideoThumbnailFile, VoiceAttachment,
 };
 pub use pack_copy::PackCopy;

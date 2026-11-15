@@ -12,6 +12,7 @@ use super::{
     outbox::{Recipe, SourceFile, folder_of_upload_row, upload_of_row},
     outgoing::file_changed,
     transfers::{Control, Step, TransferError, TransferMachine, UploadControl, upload_id},
+    video_metadata::{Blank, apply_blanks},
 };
 use crate::rooms::is_known_encrypted;
 use crate::send::{MediaUploader, SendFailure, UploadError, unsent_attachment};
@@ -79,9 +80,11 @@ fn changed() -> io::Error {
 
 /// Reads exactly the file the user sent, failing with [`SourceChanged`] on
 /// anything else, so a file cut short or grown is never sent as if complete.
+/// What `blanks` say comes out replaced.
 struct ExactFile<'a> {
     file: File,
     source: Option<&'a SourceFile>,
+    blanks: &'a [Blank],
     size: u64,
     remaining: u64,
 }
@@ -113,6 +116,7 @@ impl Read for ExactFile<'_> {
         if read == 0 {
             return Err(changed());
         }
+        apply_blanks(self.blanks, self.size - self.remaining, &mut buffer[..read]);
         self.remaining -= read as u64;
         Ok(read)
     }
@@ -165,6 +169,7 @@ struct UploadBody {
     size: u64,
     /// `None` for a file of the outbox, which nobody else touches.
     source: Option<SourceFile>,
+    blanks: Vec<Blank>,
     mime_type: String,
 }
 
@@ -206,6 +211,7 @@ fn read_file(body: &UploadBody, encrypt: bool, chunks: &ChunkSender) -> ReadOutc
     let mut reader = ExactFile {
         file,
         source: body.source.as_ref(),
+        blanks: &body.blanks,
         size: body.size,
         remaining: body.size,
     };
@@ -455,6 +461,7 @@ impl Media {
                     path: outbox.thumbnail_path(&recipe.id).map_err(unreadable)?,
                     size: thumbnail.size,
                     source: None,
+                    blanks: Vec::new(),
                     mime_type: thumbnail.mime_type.clone(),
                 };
                 Some(self.send_body(body, encrypt, Arc::new(|_| {})).await?)
@@ -465,6 +472,7 @@ impl Media {
             path: outbox.file_path(recipe).map_err(unreadable)?,
             size: recipe.size,
             source: recipe.source.clone(),
+            blanks: recipe.blanks.clone(),
             mime_type: recipe.mime_type.clone(),
         };
         let size = recipe.size;

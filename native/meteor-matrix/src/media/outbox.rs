@@ -6,7 +6,10 @@
 //! message is queued and what a user picked may move. A large file stays where
 //! it is, and has to look the same whenever it is read.
 
-use super::disk_cache::{create_private_file, create_private_folder};
+use super::{
+    disk_cache::{create_private_file, create_private_folder},
+    video_metadata::Blank,
+};
 use crate::send::unsent_attachment;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_store::{SendKind, SendRow};
@@ -79,6 +82,10 @@ pub struct Recipe {
     /// Where the file is when it isn't in the folder.
     pub(super) source: Option<SourceFile>,
     pub(super) thumbnail: Option<StagedThumbnail>,
+    /// What of the file is left out as it is read, such as the metadata of a
+    /// video.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) blanks: Vec<Blank>,
     /// The content of the message with local addresses.
     pub(super) message: Value,
 }

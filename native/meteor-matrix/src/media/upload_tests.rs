@@ -3,7 +3,7 @@
 
 use super::{
     super::{
-        Destination, FileAttachment, VideoAttachment, VideoThumbnailFile, fetch,
+        Destination, FileAttachment, KeepMetadata, VideoAttachment, VideoThumbnailFile, fetch,
         outbox::LARGE_FILE_BYTES,
         test_server::{Content, Rig, file_sha256, write_pattern_file},
     },
@@ -294,6 +294,7 @@ fn a_file_shorter_than_it_was_ends_the_body_with_an_error() {
         path,
         size: 10,
         source: None,
+        blanks: Vec::new(),
         mime_type: "text/plain".to_owned(),
     };
 
@@ -315,6 +316,7 @@ fn a_file_longer_than_it_was_ends_the_body_with_an_error() {
         path,
         size: 6,
         source: None,
+        blanks: Vec::new(),
         mime_type: "text/plain".to_owned(),
     };
 
@@ -368,6 +370,7 @@ async fn staged_video(rig: &Rig) -> Recipe {
             width: 64,
             height: 48,
         }),
+        keep_metadata: KeepMetadata::Always,
     };
     match rig
         .media
@@ -529,4 +532,91 @@ async fn what_is_yet_to_be_uploaded_shows_from_the_outbox() {
         Some(&b"the report"[..])
     );
     assert_eq!(rig.server.count("/download/"), 0);
+}
+
+fn boxed(kind: &[u8], content: &[u8]) -> Vec<u8> {
+    let size = u32::try_from(content.len() + 8).unwrap_or(u32::MAX);
+    [&size.to_be_bytes()[..], kind, content].concat()
+}
+
+/// Writes a video of `size` bytes, its media all zeros, that says where it was
+/// recorded, and answers with the digest of what may leave of it.
+fn write_recorded_video(path: &Path, size: u64) -> Vec<u8> {
+    let location = boxed(b"\xA9xyz", b"+31.2304+121.4737/");
+    let movie = boxed(b"moov", &boxed(b"udta", &location));
+    let file_type = boxed(b"ftyp", b"isom");
+    let media_size = size - (file_type.len() + movie.len()) as u64;
+    let media_header = [&(media_size as u32).to_be_bytes()[..], b"mdat"].concat();
+    let head = [&file_type[..], &movie, &media_header].concat();
+    write(path, &head);
+    let grown = File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_len(size));
+    assert!(grown.is_ok(), "{grown:?}");
+
+    let mut cleaned_movie = movie.clone();
+    cleaned_movie[12..16].copy_from_slice(b"free");
+    cleaned_movie[16..].fill(0);
+    let mut digest = Sha256::new();
+    digest.update(&file_type);
+    digest.update(&cleaned_movie);
+    digest.update(&media_header);
+    let mut left = size - head.len() as u64;
+    let zeros = vec![0; 1 << 20];
+    while left > 0 {
+        let piece = left.min(zeros.len() as u64) as usize;
+        digest.update(&zeros[..piece]);
+        left -= piece as u64;
+    }
+    digest.finalize().to_vec()
+}
+
+async fn staged_recorded_video(rig: &Rig, size: u64) -> (Recipe, Vec<u8>) {
+    let path = rig.path("recorded.mp4");
+    let expected = write_recorded_video(&path, size);
+    let attachment = VideoAttachment {
+        file: FileAttachment {
+            mime_type: "video/mp4".to_owned(),
+            ..attachment(&path, size)
+        },
+        width: 640,
+        height: 480,
+        duration_millis: None,
+        thumbnail: None,
+        keep_metadata: KeepMetadata::Never,
+    };
+    match rig
+        .media
+        .stage_video(destination(), attachment, json!({}))
+        .await
+    {
+        Ok(recipe) => (recipe, expected),
+        Err(error) => panic!("{error:?}"),
+    }
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_video_goes_without_the_place_it_was_recorded() {
+    let rig = Rig::start("upload-video-metadata").await;
+    let (recipe, expected) = staged_recorded_video(&rig, 4096).await;
+
+    uploaded(&rig, &recipe).await;
+
+    let uploads = rig.server.uploads();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].sha256, expected);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_large_video_is_cleaned_as_it_is_read_and_stays_as_it_was() {
+    let rig = Rig::start("upload-large-video-metadata").await;
+    let (recipe, expected) = staged_recorded_video(&rig, LARGE_FILE_BYTES).await;
+    let original = file_sha256(&rig.path("recorded.mp4"));
+    assert!(recipe.source.is_some(), "a large video is read where it is");
+
+    uploaded(&rig, &recipe).await;
+
+    assert_eq!(rig.server.uploads()[0].sha256, expected);
+    assert_eq!(file_sha256(&rig.path("recorded.mp4")), original);
 }

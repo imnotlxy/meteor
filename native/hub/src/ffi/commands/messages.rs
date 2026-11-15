@@ -10,8 +10,8 @@ use meteor_dto::{
 };
 use meteor_matrix::{
     media::{
-        AttachmentBytes, FileAttachment, ImageAttachment, VideoAttachment, VideoThumbnailFile,
-        VoiceAttachment,
+        AttachmentBytes, FileAttachment, ImageAttachment, KeepMetadata, VideoAttachment,
+        VideoThumbnailFile, VoiceAttachment,
     },
     send::{OutgoingMentions, OutgoingText, PollDraft, RoomMessages, SendOutcome, SendTarget},
 };
@@ -140,6 +140,8 @@ struct SendVideoArgs {
     reply_to_event_id: Option<String>,
     #[serde(default)]
     is_temporary: bool,
+    #[serde(default)]
+    send_original: bool,
 }
 
 #[derive(Deserialize)]
@@ -394,6 +396,11 @@ async fn send_video(messages: RoomMessages, args: &str) -> CommandResult {
             width: thumbnail.width,
             height: thumbnail.height,
         }),
+        keep_metadata: if args.send_original {
+            KeepMetadata::Always
+        } else {
+            KeepMetadata::Never
+        },
     };
     messages
         .send_video(&target, video, reply_to.as_deref())

@@ -11,6 +11,7 @@ use super::{
         EncodedImage, IMAGE_SIGNATURE_LENGTH, MAX_IMAGE_INPUT_BYTES, OutgoingImage, file_name_for,
         metadata_not_removable, preparation_slot, prepare_outgoing_image, starts_like_an_image,
     },
+    video_metadata::{Blank, find_video_metadata},
 };
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::SendOptions;
@@ -55,6 +56,13 @@ fn access_failure(file_name: &str, error: &std::io::Error) -> HubError {
 
 pub(super) fn file_changed() -> HubError {
     HubError::invalid("The selected file changed before it could be sent")
+}
+
+fn video_metadata_not_removable() -> HubError {
+    HubError::new(
+        ErrorCode::MetadataNotRemovable,
+        "Could not remove the metadata of this video",
+    )
 }
 
 fn is_empty() -> HubError {
@@ -159,6 +167,18 @@ pub struct VideoThumbnailFile {
     pub height: u32,
 }
 
+/// Whether a video goes out with its metadata, such as where it was recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepMetadata {
+    /// A video whose metadata cannot be removed is refused, so that the user
+    /// can decide.
+    Never,
+    /// For a sender nobody can ask: a video whose metadata cannot be removed
+    /// goes as it is.
+    WhenNotRemovable,
+    Always,
+}
+
 /// What the app says about a video it sends.
 pub struct VideoAttachment {
     pub file: FileAttachment,
@@ -166,6 +186,7 @@ pub struct VideoAttachment {
     pub height: u32,
     pub duration_millis: Option<u64>,
     pub thumbnail: Option<VideoThumbnailFile>,
+    pub keep_metadata: KeepMetadata,
 }
 
 /// A picture the platform made ready to send: scaled down, with its size
@@ -332,6 +353,7 @@ struct Prepared<'a> {
     mime_type: String,
     size: u64,
     file: StagedFile,
+    blanks: Vec<Blank>,
     thumbnail: Option<ThumbnailInfo>,
     shape: MessageShape<'a>,
     /// Adds the relation and mentions of the message.
@@ -445,6 +467,7 @@ impl Media {
             mime_type,
             size,
             file,
+            blanks,
             thumbnail,
             shape,
             frame,
@@ -467,6 +490,7 @@ impl Media {
             size,
             mime_type,
             source,
+            blanks,
             thumbnail: thumbnail.as_ref().map(|thumbnail| StagedThumbnail {
                 size: thumbnail.bytes.len() as u64,
                 mime_type: thumbnail.mime_type.clone(),
@@ -575,6 +599,7 @@ impl Media {
             mime_type: mime_type.clone(),
             size,
             file: StagedFile::Bytes(bytes),
+            blanks: Vec::new(),
             thumbnail: thumbnail.map(ThumbnailInfo::from),
             shape,
             frame,
@@ -584,14 +609,51 @@ impl Media {
 
     /// Checks a picked file, and says how its bytes go into the outbox.
     async fn staged_file(&self, file: &FileAttachment) -> Result<StagedFile, HubError> {
+        Ok(self.opened_staged_file(file).await?.0)
+    }
+
+    /// Like [`Self::staged_file`], along with the file it checked, whose
+    /// bytes are what goes out unless it changes.
+    async fn opened_staged_file(
+        &self,
+        file: &FileAttachment,
+    ) -> Result<(StagedFile, File), HubError> {
+        let failure = |error: std::io::Error| access_failure(&file.file_name, &error);
         let (opened, found_size) = open_attachment_file(&file.path, &file.file_name)?;
         self.ensure_sendable(found_size, Some(file.size)).await?;
-        if file.size < LARGE_FILE_BYTES || file.is_temporary {
-            return Ok(StagedFile::Copied(opened));
+        let staged = if file.size < LARGE_FILE_BYTES || file.is_temporary {
+            StagedFile::Copied(opened.try_clone().map_err(failure)?)
+        } else {
+            StagedFile::InPlace(SourceFile::inspect(&file.path).map_err(failure)?)
+        };
+        Ok((staged, opened))
+    }
+
+    /// What of a video is left out for its metadata to go. The file is read
+    /// from its start again afterwards.
+    async fn video_blanks(
+        &self,
+        file: File,
+        attachment: &FileAttachment,
+        keep_metadata: KeepMetadata,
+    ) -> Result<Vec<Blank>, HubError> {
+        if keep_metadata == KeepMetadata::Always {
+            return Ok(Vec::new());
         }
-        SourceFile::inspect(&file.path)
-            .map(StagedFile::InPlace)
-            .map_err(|error| access_failure(&file.file_name, &error))
+        let size = attachment.size;
+        let (found, rewound) = self
+            .blocking(move || {
+                let mut file = &file;
+                let found = find_video_metadata(&mut file, size);
+                (found, file.rewind())
+            })
+            .await?;
+        rewound.map_err(|error| access_failure(&attachment.file_name, &error))?;
+        match found {
+            Some(blanks) => Ok(blanks),
+            None if keep_metadata == KeepMetadata::WhenNotRemovable => Ok(Vec::new()),
+            None => Err(video_metadata_not_removable()),
+        }
     }
 
     /// Stages a file.
@@ -648,6 +710,7 @@ impl Media {
             mime_type,
             size: file.size,
             file: staged,
+            blanks: Vec::new(),
             thumbnail: None,
             shape,
             frame,
@@ -692,6 +755,7 @@ impl Media {
             mime_type,
             size: file.size,
             file: staged,
+            blanks: Vec::new(),
             thumbnail,
             shape,
             frame,
@@ -712,7 +776,10 @@ impl Media {
             None => (None, None),
         };
         let file = video.file;
-        let staged = self.staged_file(&file).await?;
+        let (staged, opened) = self.opened_staged_file(&file).await?;
+        let blanks = self
+            .video_blanks(opened, &file, video.keep_metadata)
+            .await?;
         let mime_type = mime_or_fallback(&file.mime_type);
         let is_large = file.size >= LARGE_FILE_BYTES;
         let mut info = Map::new();
@@ -740,6 +807,7 @@ impl Media {
             mime_type,
             size: file.size,
             file: staged,
+            blanks,
             thumbnail,
             shape,
             frame,
@@ -778,6 +846,7 @@ impl Media {
             mime_type,
             size,
             file: StagedFile::Copied(opened),
+            blanks: Vec::new(),
             thumbnail: None,
             shape,
             frame,

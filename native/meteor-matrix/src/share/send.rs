@@ -5,7 +5,7 @@ use super::{Session, scratch::Scratch};
 use crate::accounts::events::AccountEvent;
 use crate::crypto::{CryptoError, OutgoingHost, OutgoingRequests, pause};
 use crate::media::{
-    Destination, FileAttachment, Media, PictureAttachment, Recipe, VideoAttachment,
+    Destination, FileAttachment, KeepMetadata, Media, PictureAttachment, Recipe, VideoAttachment,
     VideoThumbnailFile,
 };
 use crate::rooms::stored_encryption;
@@ -389,6 +389,9 @@ async fn stage(
             height: file.height,
             duration_millis: file.duration_millis,
             thumbnail: file.thumbnail.clone(),
+            // A share has nobody to ask, and goes like a picture nothing here
+            // can process: as it is.
+            keep_metadata: KeepMetadata::WhenNotRemovable,
         };
         return media.stage_video(destination, video, json!({})).await;
     }

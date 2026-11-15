@@ -13,6 +13,7 @@ fn recipe(id: &str) -> Recipe {
         mime_type: "application/octet-stream".to_owned(),
         source: None,
         thumbnail: None,
+        blanks: Vec::new(),
         message: json!({ "url": local_file_uri(id) }),
     }
 }
