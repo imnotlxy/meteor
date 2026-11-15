@@ -443,6 +443,7 @@ class ComposerAttachments extends ChangeNotifier {
           caption: caption,
           replyToEventId: replyToEventId,
           isTemporary: isTemporary,
+          sendOriginal: sendOriginal,
         );
       case AttachmentFile(:final path, :final size, :final isTemporary):
         await Hub.sendFile(

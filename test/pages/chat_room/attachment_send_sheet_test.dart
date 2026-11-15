@@ -633,15 +633,44 @@ void main() {
     expect(sentAsOriginal, isEmpty);
   });
 
-  testWidgets('only images go out as originals', (tester) async {
-    await openSheet(tester, [_image('shot.png'), _file('a.pdf')]);
+  testWidgets('only images and videos go out as originals', (tester) async {
+    await openSheet(tester, [
+      _image('shot.png'),
+      _video('clip.mp4'),
+      _file('a.pdf'),
+    ]);
 
+    expect(
+      find.text(
+        'Full-size images; images and videos keep location and other details',
+      ),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.text('Send original'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Send original'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Send'));
     await tester.pumpAndSettle();
 
-    expect(sentAsOriginal, ['shot.png']);
+    expect(sentAsOriginal, ['shot.png', 'clip.mp4']);
+  });
+
+  testWidgets('videos alone offer to keep where they were recorded', (
+    tester,
+  ) async {
+    await openSheet(tester, [_video('clip.mp4')]);
+
+    expect(
+      find.text('With location and other recording details'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+
+    expect(sent.map((item) => item.name), ['clip.mp4']);
+    expect(sentAsOriginal, isEmpty);
   });
 
   group('an image whose metadata cannot be removed', () {
@@ -754,6 +783,53 @@ void main() {
 
       expect(sent.map((item) => item.name), ['shot.png']);
     });
+  });
+
+  testWidgets('a video whose metadata cannot be removed waits for the user', (
+    tester,
+  ) async {
+    await openSheet(
+      tester,
+      [_video('clip.webm')],
+      onSend:
+          (
+            attachment, {
+            required caption,
+            required isSpoiler,
+            required sendOriginal,
+            required video,
+          }) async {
+            if (!sendOriginal) {
+              throw const HubException(
+                'refused',
+                code: HubErrorCode.metadataNotRemovable,
+              );
+            }
+            sent.add((
+              name: attachment.name,
+              caption: caption,
+              isSpoiler: isSpoiler,
+            ));
+          },
+    );
+
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+
+    expect(sent, isEmpty);
+    expect(
+      find.textContaining('cannot be removed from this video'),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.text('Send original'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send original'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send'));
+    await tester.pumpAndSettle();
+
+    expect(sent.map((item) => item.name), ['clip.webm']);
   });
 
   testWidgets('files alone offer no original to send', (tester) async {

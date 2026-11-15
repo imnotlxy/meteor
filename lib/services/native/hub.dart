@@ -1246,7 +1246,10 @@ abstract base class AccountCommands {
   });
 
   /// Sends a video with the size, length and still frame the platform read
-  /// of it. Without a [thumbnail] it is sent without a still frame.
+  /// of it. Without a [thumbnail] it is sent without a still frame. Its
+  /// metadata, such as where it was recorded, is left out unless
+  /// [sendOriginal] asks for the file as it is; a video whose metadata cannot
+  /// be found fails with [HubErrorCode.metadataNotRemovable] then.
   ///
   /// A file [isTemporary] is copied before this returns, so the caller may
   /// delete it then; others may be read from where they are until uploaded.
@@ -1264,6 +1267,7 @@ abstract base class AccountCommands {
     String? caption,
     String? replyToEventId,
     bool isTemporary = false,
+    bool sendOriginal = false,
   }) => _call('send_video', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
@@ -1278,6 +1282,7 @@ abstract base class AccountCommands {
     'caption': caption,
     'replyToEventId': replyToEventId,
     'isTemporary': isTemporary,
+    'sendOriginal': sendOriginal,
   });
 
   Future<void> editMessage({

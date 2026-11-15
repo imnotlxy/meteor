@@ -70,6 +70,25 @@ void main() {
     expect(native.args?['sendOriginal'], isTrue);
   });
 
+  test('a video asks for its metadata to stay only as the original', () async {
+    Future<void> sendVideo({required bool sendOriginal}) => Hub.sendVideo(
+      roomId: '!room:localhost',
+      fileName: 'clip.mp4',
+      mimeType: 'video/mp4',
+      sourcePath: '/picked/clip.mp4',
+      fileSize: 10,
+      width: 4,
+      height: 3,
+      sendOriginal: sendOriginal,
+    );
+
+    await sendVideo(sendOriginal: false);
+    expect(native.args?['sendOriginal'], isFalse);
+
+    await sendVideo(sendOriginal: true);
+    expect(native.args?['sendOriginal'], isTrue);
+  });
+
   test('an image that only exists in memory is sent as the payload', () async {
     final bytes = Uint8List.fromList([1, 2, 3]);
 

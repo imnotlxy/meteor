@@ -745,13 +745,45 @@
   "@attachmentSendOriginal": {
     "description": "Switch in the attachment preview that sends images as they are instead of compressing them"
   },
-  "attachmentMetadataNotRemovable": "Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.",
+  "attachmentMetadataNotRemovable": "Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on {toggle}; otherwise remove it with ×.",
   "@attachmentMetadataNotRemovable": {
-    "description": "Shown on an image in the attachment preview that cannot be sent without its metadata; the user can only send it as the original"
+    "description": "Shown on an image in the attachment preview that cannot be sent without its metadata; the user can only send it as the original",
+    "placeholders": {
+      "toggle": {
+        "type": "String",
+        "description": "The title of the send original switch, as it reads right then"
+      }
+    }
   },
   "attachmentSendOriginalDescription": "Full size, with location and other photo data",
   "@attachmentSendOriginalDescription": {
     "description": "Explains the send original switch: the image is not scaled down and keeps its metadata"
+  },
+  "attachmentSendOriginalVideo": "Send original",
+  "@attachmentSendOriginalVideo": {
+    "description": "The send original switch in an attachment preview of videos and no images: videos go out with their metadata"
+  },
+  "attachmentSendOriginalVideoDescription": "With location and other recording details",
+  "@attachmentSendOriginalVideoDescription": {
+    "description": "Explains the send original switch for videos: they keep their metadata, such as where they were recorded"
+  },
+  "attachmentSendOriginalMedia": "Send original",
+  "@attachmentSendOriginalMedia": {
+    "description": "The send original switch in an attachment preview of both images and videos"
+  },
+  "attachmentSendOriginalMediaDescription": "Full-size images; images and videos keep location and other details",
+  "@attachmentSendOriginalMediaDescription": {
+    "description": "Explains the send original switch for images and videos: images are not scaled down, and both keep their metadata"
+  },
+  "attachmentVideoMetadataNotRemovable": "Location and other details cannot be removed from this video, so it cannot be sent yet. To send it as is, details included, turn on {toggle}; otherwise remove it with ×.",
+  "@attachmentVideoMetadataNotRemovable": {
+    "description": "Shown on a video in the attachment preview that cannot be sent without its metadata, such as one that is no MP4 or QuickTime file",
+    "placeholders": {
+      "toggle": {
+        "type": "String",
+        "description": "The title of the send original switch, as it reads right then"
+      }
+    }
   },
   "chatRoomMarkAsSpoiler": "Mark as spoiler",
   "chatRoomSpoilerDescription": "Blurred until tapped",

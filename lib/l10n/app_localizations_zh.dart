@@ -997,12 +997,32 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attachmentSendOriginal => 'Send original';
 
   @override
-  String get attachmentMetadataNotRemovable =>
-      'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.';
+  String attachmentMetadataNotRemovable(String toggle) {
+    return 'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on $toggle; otherwise remove it with ×.';
+  }
 
   @override
   String get attachmentSendOriginalDescription =>
       'Full size, with location and other photo data';
+
+  @override
+  String get attachmentSendOriginalVideo => 'Send original';
+
+  @override
+  String get attachmentSendOriginalVideoDescription =>
+      'With location and other recording details';
+
+  @override
+  String get attachmentSendOriginalMedia => 'Send original';
+
+  @override
+  String get attachmentSendOriginalMediaDescription =>
+      'Full-size images; images and videos keep location and other details';
+
+  @override
+  String attachmentVideoMetadataNotRemovable(String toggle) {
+    return 'Location and other details cannot be removed from this video, so it cannot be sent yet. To send it as is, details included, turn on $toggle; otherwise remove it with ×.';
+  }
 
   @override
   String get chatRoomMarkAsSpoiler => 'Mark as spoiler';
@@ -8475,11 +8495,30 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get attachmentSendOriginal => '发送原图';
 
   @override
-  String get attachmentMetadataNotRemovable =>
-      '这张图片里的位置等信息无法去除，现在还不能发送。要照原样发送（保留这些信息），请打开「发送原图」；不发这张图就点 × 移除。';
+  String attachmentMetadataNotRemovable(String toggle) {
+    return '这张图片里的位置等信息无法去除，现在还不能发送。要照原样发送（保留这些信息），请打开「$toggle」；不发这张图就点 × 移除。';
+  }
 
   @override
   String get attachmentSendOriginalDescription => '保持原始大小，并保留位置等照片信息';
+
+  @override
+  String get attachmentSendOriginalVideo => '发送原视频';
+
+  @override
+  String get attachmentSendOriginalVideoDescription => '保留位置等拍摄信息';
+
+  @override
+  String get attachmentSendOriginalMedia => '发送原图和原视频';
+
+  @override
+  String get attachmentSendOriginalMediaDescription =>
+      '图片保持原始大小，图片和视频都保留位置等拍摄信息';
+
+  @override
+  String attachmentVideoMetadataNotRemovable(String toggle) {
+    return '这个视频里的位置等信息无法去除，现在还不能发送。要照原样发送（保留这些信息），请打开「$toggle」；不发这个视频就点 × 移除。';
+  }
 
   @override
   String get chatRoomMarkAsSpoiler => '标记为剧透';

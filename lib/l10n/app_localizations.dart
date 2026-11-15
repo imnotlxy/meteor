@@ -1656,14 +1656,44 @@ abstract class AppLocalizations {
   /// Shown on an image in the attachment preview that cannot be sent without its metadata; the user can only send it as the original
   ///
   /// In en, this message translates to:
-  /// **'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.'**
-  String get attachmentMetadataNotRemovable;
+  /// **'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on {toggle}; otherwise remove it with ×.'**
+  String attachmentMetadataNotRemovable(String toggle);
 
   /// Explains the send original switch: the image is not scaled down and keeps its metadata
   ///
   /// In en, this message translates to:
   /// **'Full size, with location and other photo data'**
   String get attachmentSendOriginalDescription;
+
+  /// The send original switch in an attachment preview of videos and no images: videos go out with their metadata
+  ///
+  /// In en, this message translates to:
+  /// **'Send original'**
+  String get attachmentSendOriginalVideo;
+
+  /// Explains the send original switch for videos: they keep their metadata, such as where they were recorded
+  ///
+  /// In en, this message translates to:
+  /// **'With location and other recording details'**
+  String get attachmentSendOriginalVideoDescription;
+
+  /// The send original switch in an attachment preview of both images and videos
+  ///
+  /// In en, this message translates to:
+  /// **'Send original'**
+  String get attachmentSendOriginalMedia;
+
+  /// Explains the send original switch for images and videos: images are not scaled down, and both keep their metadata
+  ///
+  /// In en, this message translates to:
+  /// **'Full-size images; images and videos keep location and other details'**
+  String get attachmentSendOriginalMediaDescription;
+
+  /// Shown on a video in the attachment preview that cannot be sent without its metadata, such as one that is no MP4 or QuickTime file
+  ///
+  /// In en, this message translates to:
+  /// **'Location and other details cannot be removed from this video, so it cannot be sent yet. To send it as is, details included, turn on {toggle}; otherwise remove it with ×.'**
+  String attachmentVideoMetadataNotRemovable(String toggle);
 
   /// No description provided for @chatRoomMarkAsSpoiler.
   ///

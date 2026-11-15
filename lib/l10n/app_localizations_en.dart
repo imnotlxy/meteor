@@ -997,12 +997,32 @@ class AppLocalizationsEn extends AppLocalizations {
   String get attachmentSendOriginal => 'Send original';
 
   @override
-  String get attachmentMetadataNotRemovable =>
-      'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on Send original; otherwise remove it with ×.';
+  String attachmentMetadataNotRemovable(String toggle) {
+    return 'Location and other details cannot be removed from this image, so it cannot be sent yet. To send it as is, details included, turn on $toggle; otherwise remove it with ×.';
+  }
 
   @override
   String get attachmentSendOriginalDescription =>
       'Full size, with location and other photo data';
+
+  @override
+  String get attachmentSendOriginalVideo => 'Send original';
+
+  @override
+  String get attachmentSendOriginalVideoDescription =>
+      'With location and other recording details';
+
+  @override
+  String get attachmentSendOriginalMedia => 'Send original';
+
+  @override
+  String get attachmentSendOriginalMediaDescription =>
+      'Full-size images; images and videos keep location and other details';
+
+  @override
+  String attachmentVideoMetadataNotRemovable(String toggle) {
+    return 'Location and other details cannot be removed from this video, so it cannot be sent yet. To send it as is, details included, turn on $toggle; otherwise remove it with ×.';
+  }
 
   @override
   String get chatRoomMarkAsSpoiler => 'Mark as spoiler';

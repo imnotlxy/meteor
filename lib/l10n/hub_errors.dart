@@ -33,7 +33,9 @@ String describeHubErrorCode(AppLocalizations l10n, HubErrorCode code) {
     HubErrorCode.needsSignIn => l10n.accountsNeedsSignIn,
     HubErrorCode.wrongAccount => l10n.errorWrongAccount,
     HubErrorCode.folderExists => l10n.roomFolderNameTaken,
-    HubErrorCode.metadataNotRemovable => l10n.attachmentMetadataNotRemovable,
+    HubErrorCode.metadataNotRemovable => l10n.attachmentMetadataNotRemovable(
+      l10n.attachmentSendOriginal,
+    ),
     HubErrorCode.addressInUse => l10n.errorAddressInUse,
     HubErrorCode.invalidServerAddress => l10n.errorInvalidServerAddress,
     HubErrorCode.serverNotFound => l10n.errorServerNotFound,
