@@ -142,6 +142,10 @@ e2e-macos filter="":
 e2e-android filter="":
     tool/e2e/remote.sh android {{ filter }}
 
+# Run the end-to-end scenarios with the app on an iOS simulator of a Mac, e.g. `just e2e-ios search`; see docs/testing.md
+e2e-ios filter="":
+    tool/e2e/remote.sh ios {{ filter }}
+
 # The throwaway MatrixRTC environment, see docs/calls.md: `just rtc up|down|status|env|check|probe`
 rtc *args:
     tool/rtc/rtc.sh {{ args }}

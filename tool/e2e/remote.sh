@@ -3,30 +3,35 @@
 # with the app on another machine, one after another, and the homeservers
 # here, see docs/testing.md:
 #
-#   tool/e2e/remote.sh windows|macos|android [filter]
+#   tool/e2e/remote.sh windows|macos|android|ios [filter]
 #
 #   E2E_WINDOWS, E2E_MACOS,    ssh destination of that machine, whose shell
-#   E2E_ANDROID                starts bash with flutter and cargo on the PATH,
+#   E2E_ANDROID, E2E_IOS       starts bash with flutter and cargo on the PATH,
 #                              for Android a Mac with the Android SDK
 #   E2E_WINDOWS_CHECKOUT,      its copy of this checkout, for Windows as a
 #   E2E_MACOS_CHECKOUT,        Git Bash path
-#   E2E_ANDROID_CHECKOUT
+#   E2E_ANDROID_CHECKOUT,
+#   E2E_IOS_CHECKOUT
 #   E2E_ANDROID_AVD            the emulator's AVD, meteor-play by default
+#   E2E_IOS_DEVICE             the name of the simulator device the run has
+#                              to itself, Meteor E2E by default
 #
 # The homeservers listen on 127.0.0.1 here and the app reaches them on
 # 127.0.0.1 there, through the ssh connection of tool/e2e/remote/launcher.dart.
 # That connection also holds a lock there (tool/e2e/windows/hold.ps1,
 # tool/e2e/macos/hold.sh), so that only one run at a time uses the desktop of
 # the user it logs in as, or the Android emulator, which
-# tool/e2e/android/emulator.sh starts if needed; on to the emulator's
-# 127.0.0.1, the launcher forwards with adb.
+# tool/e2e/android/emulator.sh starts if needed, or the iOS simulator, which
+# tool/e2e/ios/simulator.sh boots if needed; on to the emulator's 127.0.0.1,
+# the launcher forwards with adb, while the simulator shares the Mac's.
 #
 # The copy gets this checkout's files (tool/e2e/remote/sync.sh), then
 # tool/e2e/<platform>/build.sh builds the app and meteor-headless there, and
-# tool/e2e/<platform>/scenario.sh runs each scenario with a user profile or
-# home directory of its own under build/e2e/<platform> there, which only that
-# script creates and removes. Screenshots and logs end up in E2E_OUT, by
-# default a new directory under build/e2e, laid out as with run.sh.
+# tool/e2e/<platform>/scenario.sh runs each scenario with a user profile,
+# home directory or app container of its own, under build/e2e/<platform> or in
+# the simulator there, which only that script creates and removes.
+# Screenshots and logs end up in E2E_OUT, by default a new directory under
+# build/e2e, laid out as with run.sh.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -34,9 +39,9 @@ cd "$repo"
 platform=${1:-}
 filter=${2:-}
 case $platform in
-  windows | macos | android) ;;
+  windows | macos | android | ios) ;;
   *)
-    echo "usage: remote.sh windows|macos|android [filter]" >&2
+    echo "usage: remote.sh windows|macos|android|ios [filter]" >&2
     exit 64
     ;;
 esac
@@ -97,7 +102,8 @@ on_there() {
 }
 # A scenario cut short leaves nothing running or stored on the other machine.
 current=
-# Which emulator adb on the other machine talks to, for Android.
+# Which emulator adb on the other machine talks to, for Android, or which
+# simulator device simctl does, for iOS.
 device_setting=
 
 work=$(mktemp -d)
@@ -126,6 +132,11 @@ case $platform in
       bash -c $(printf %q "$(cat tool/e2e/android/emulator.sh)") emulator.sh \
       $(printf %q "${E2E_ANDROID_AVD:-meteor-play}")"
     ;;
+  ios)
+    hold="bash -c $(printf %q "$(cat tool/e2e/macos/hold.sh)") hold.sh \
+      bash -c $(printf %q "$(cat tool/e2e/ios/simulator.sh)") simulator.sh \
+      $(printf %q "${E2E_IOS_DEVICE:-Meteor E2E}")"
+    ;;
 esac
 exec {tunnel}> >(exec ssh -q -o BatchMode=yes -M -S "$control" "$destination" "$hold" \
   >"$work/tunnel" 2>>"$E2E_OUT/tunnel.log" 9<&-)
@@ -133,7 +144,7 @@ tunnel_pid=$!
 # Kept open, as ssh would end on writing to a pipe no one reads.
 exec {tunnel_output}<"$work/tunnel"
 # Ready, and for Android the emulator's adb serial and the record of the
-# reverse forwards the launcher makes there.
+# reverse forwards the launcher makes there, or for iOS the simulator's udid.
 read -r ready device reverse_record <&"$tunnel_output" || ready=
 device=${device%$'\r'}
 reverse_record=${reverse_record%$'\r'}
@@ -150,7 +161,10 @@ if [ "${ready%$'\r'}" != ready ]; then
   exit 1
 fi
 
-[ -z "$device" ] || device_setting="ANDROID_SERIAL=$(printf %q "$device") "
+case $platform in
+  android) device_setting="ANDROID_SERIAL=$(printf %q "$device") " ;;
+  ios) device_setting="SIMULATOR_UDID=$(printf %q "$device") " ;;
+esac
 
 # The launcher lives in a PID namespace of its own, so that it and the
 # homeservers it started die with this script, however it ends. It ends by
@@ -158,7 +172,7 @@ fi
 secret=$(head -c 24 /dev/urandom | base64 | tr '+/' '-_')
 exec {launcher}> >(exec bwrap --die-with-parent --unshare-pid --dev-bind / / --proc /proc \
   dart tool/e2e/remote/launcher.dart "$control" "$secret" "$continuwuity" \
-  "$work" "$E2E_OUT" ${device:+"$device" "$reverse_record"} >"$work/launcher" 2>>"$E2E_OUT/launcher.log" 9<&- {tunnel}>&- {tunnel_output}<&-)
+  "$work" "$E2E_OUT" ${reverse_record:+"$device" "$reverse_record"} >"$work/launcher" 2>>"$E2E_OUT/launcher.log" 9<&- {tunnel}>&- {tunnel_output}<&-)
 launcher_pid=$!
 trap '[ -z "$current" ] || { on_there stop "$current"; on_there remove "$current"; }
   exec {launcher}>&-

@@ -91,20 +91,33 @@ class HeadlessBrowser extends UrlLauncherPlatform {
   Future<Socket> preconnect(Uri url) => Socket.connect(url.host, url.port);
 
   /// Fetches [url] and follows its redirects, and refreshes as a page without
-  /// scripts does, like a tab would.
+  /// scripts does, like a tab would. One to an address under the app's own
+  /// scheme the system's session hands to the app, see [comeBack], and the
+  /// page that led there is the last one.
   Future<VisitedPage> visit(Uri url) async {
     final client = HttpClient();
     try {
-      final response = await (await client.getUrl(url)).close();
-      final body = await response.transform(utf8.decoder).join();
-      final refresh = _refresh.firstMatch(body)?.group(1);
-      if (refresh != null) {
-        return await visit(
-          response.redirects.lastOrNull?.location.resolve(refresh) ??
-              url.resolve(refresh),
-        );
+      for (var page = url; ;) {
+        final request = await client.getUrl(page);
+        request.followRedirects = false;
+        final response = await request.close();
+        final body = await response.transform(utf8.decoder).join();
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        final refresh = _refresh.firstMatch(body)?.group(1);
+        final next = response.isRedirect && location != null
+            ? page.resolve(location)
+            : refresh != null
+            ? page.resolve(refresh)
+            : null;
+        if (next == null) {
+          return (status: response.statusCode, body: body);
+        }
+        if (!next.isScheme('http') && !next.isScheme('https')) {
+          comeBack(next);
+          return (status: response.statusCode, body: body);
+        }
+        page = next;
       }
-      return (status: response.statusCode, body: body);
     } finally {
       client.close(force: true);
     }

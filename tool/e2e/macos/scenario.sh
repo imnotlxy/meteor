@@ -46,6 +46,7 @@ case $action in
   run)
     remove
     mkdir -p "$work/home" "$work/tmp" "$out"
+    audio_input=$(tool/e2e/macos/audio_input.sh)
     status=0
     # Foundation takes the home directory from CFFIXED_USER_HOME, and with
     # it Application Support and the caches, so the app keeps away from the
@@ -56,6 +57,7 @@ case $action in
       METEOR_E2E_OUTPUT_DIR="$out" \
       METEOR_E2E_HOMESERVERS="$3" \
       METEOR_E2E_HEADLESS="$(cat "$state/headless")" \
+      METEOR_E2E_AUDIO_INPUT="$audio_input" \
       "$(executable)" </dev/null 2>&1 &
     echo $! >"$work/pid"
     wait $! || status=$?

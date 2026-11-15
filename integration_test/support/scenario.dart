@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 import 'actor.dart';
@@ -58,10 +63,17 @@ void scenario(
     skipHere(skip);
     return;
   }
+  setUpAll(_simulatorSemantics);
   testWidgets(description, (tester) async {
     final homeserver = await TestHomeserver.start();
     final scenario = Scenario._(tester, homeserver);
     QrCameraBackend.debugOverride = NoQrCamera();
+    // The simulator has no way to grant notifications ahead, as Android does
+    // with `pm grant`, and its prompt would leave the app inactive throughout,
+    // which counts nothing as read.
+    if (Platform.isIOS) {
+      NotificationService.debugPermissionRequest = () async => true;
+    }
     try {
       await body(scenario).timeout(_hangLimit);
     } catch (_) {
@@ -71,6 +83,28 @@ void scenario(
       await scenario._app?.close();
       await homeserver.stop();
       QrCameraBackend.debugOverride = null;
+      NotificationService.debugPermissionRequest = null;
     }
   });
+}
+
+/// Waits until the iOS simulator turned semantics on, which it does for
+/// every app once its view appeared, as a test that sees it happen would end
+/// with a semantics handle it did not open.
+Future<void> _simulatorSemantics() async {
+  if (!Platform.isIOS) {
+    return;
+  }
+  final binding = SemanticsBinding.instance;
+  final enabled = Completer<void>();
+  void check() {
+    if (binding.semanticsEnabled && !enabled.isCompleted) {
+      enabled.complete();
+    }
+  }
+
+  binding.addSemanticsEnabledListener(check);
+  check();
+  await enabled.future;
+  binding.removeSemanticsEnabledListener(check);
 }

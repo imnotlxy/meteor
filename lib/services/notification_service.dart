@@ -400,7 +400,15 @@ class NotificationService {
     );
   }
 
+  /// Answers the request for permission in place of the system, as
+  /// scenarios do where the permission cannot be granted beforehand.
+  @visibleForTesting
+  static Future<bool> Function()? debugPermissionRequest;
+
   Future<bool> requestPermission() async {
+    if (debugPermissionRequest case final request?) {
+      return request();
+    }
     await init();
 
     if (kIsWeb) {

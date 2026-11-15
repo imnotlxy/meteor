@@ -125,6 +125,7 @@ E2E_MACOS=user@mac E2E_MACOS_CHECKOUT=/path/to/meteor-e2e just e2e-macos
 - The run holds `~/gui.lock` on the Mac (a directory, made by `mkdir`) from before the copy until it cleaned up, and fails at once if it exists, as something else then drives that desktop. It writes its process and the Mac's boot session into the lock, so that the next run takes over a lock left by a run that was killed or by a restart; a lock without that is never touched. It keeps the display awake with `caffeinate` while it runs, since the app does not become active on a sleeping display.
 - The app is a debug build signed for the Mac only, without the sandbox and without the app group (`tool/e2e/macos/E2E.entitlements`), with the signing identifier `cc.lxy.meteor.e2e` so that macOS keeps its saved window state apart from the Mac's own Meteor, and started from the ssh session. Each scenario gives it a home directory of its own under `build/e2e/macos/work` (`HOME` and `CFFIXED_USER_HOME`), so it neither sees the data of the Mac's own Meteor in the group container nor that of the user it runs as. The app keeps nothing in the keychain.
 - macOS gives no microphone to an app started from ssh, so the scenarios that record skip themselves there.
+- Each scenario learns from `tool/e2e/macos/audio_input.sh` whether the Mac has an audio input, and those that check recorded sound skip themselves if it has none.
 
 ### On Android
 
@@ -140,6 +141,23 @@ E2E_ANDROID=user@mac E2E_ANDROID_CHECKOUT=/path/to/meteor-e2e-android just e2e-a
 - The homeservers reach the emulator's 127.0.0.1 through the ssh connection and then `adb reverse`. The run records each forward it made and, at its end or once it is stopped, removes those that still lead where it made them lead; the adb server's other forwards stay.
 - Sign-ins come back to the scheme `com.github.imnotlxy.meteor.e2e` rather than Meteor's.
 - An Android app gets no environment, so the scenario's settings are its arguments (`dart_entrypoint_args`), and its standard output goes nowhere, so it prints to the system log. `app.log` is the log of the app's process, and the exit status is the last line it prints. A headless device or notification process runs `meteor-headless` from the app's extracted libraries, as Android lets an app execute nothing else it brought.
+
+### On iOS
+
+`just e2e-ios [filter]` does the same with the app on an iOS simulator of a Mac:
+
+```sh
+E2E_IOS=user@mac E2E_IOS_CHECKOUT=/path/to/meteor-e2e-ios just e2e-ios
+```
+
+- The Mac: as for macOS, plus Xcode's iOS simulator runtime and the Rust target `aarch64-apple-ios-sim` ([building](building.md)). Give the run a checkout of its own; it builds there, a debug build of the app for the simulator and `meteor-headless` for the simulator.
+- The run has a simulator device of its own, named by `E2E_IOS_DEVICE` (`Meteor E2E` by default), which it makes with `simctl create` if the Mac has none, as other devices there hold the data of whatever else used them. It boots the device if it is shut down, without a window, and shuts it down again at the end. It holds `~/gui.lock` as on macOS, and fails at once if a device session of agent-device, such as one of T3 Code, claimed the device.
+- The app is one of its own, `cc.lxy.meteor.e2e`, labelled Meteor E2E: Meteor's simulator build with that bundle identifier, without the app extensions and without entitlements, so it never reaches the app group container. The Xcode project and Meteor's own builds stay as they are. It is installed anew before each scenario and uninstalled after it, which takes its data along, and gets the microphone, camera and photos permissions after each install.
+- The simulator shares the Mac's 127.0.0.1, so the homeservers forwarded there need nothing more.
+- simctl hands the scenario's settings to the app as its environment, which Dart on iOS reads only through `getenv`, and passes on what the app prints but not its exit status, which the last line it prints says.
+- Dart starts no processes on iOS, so the scenarios start `meteor-headless` there with `posix_spawn` (`integration_test/support/processes.dart`), with its standard streams through named pipes.
+- The simulator turns semantics on for every app once its view appeared, so the scenarios wait for that before they start.
+- The simulator records from the Mac's audio input, so scenarios that check recorded sound skip themselves if the Mac has none, as on macOS.
 
 ### Writing a scenario
 

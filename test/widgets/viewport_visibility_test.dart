@@ -105,4 +105,54 @@ void main() {
     await tester.pump();
     expect(isVisible, isFalse);
   });
+
+  testWidgets('a widget moved into a box not laid out yet is not in view', (
+    tester,
+  ) async {
+    final key = GlobalKey();
+    final seen = <bool>[];
+    Widget probe() => _ViewportProbe(key: key, onUpdate: seen.add);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(child: SizedBox.square(dimension: 10, child: probe())),
+      ),
+    );
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: FractionalTranslation(
+            translation: const Offset(0.5, 0),
+            child: SizedBox.square(dimension: 10, child: probe()),
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(seen, [false]);
+  });
+}
+
+/// Asks [isInScrollViewport] each time it is built anew.
+class _ViewportProbe extends StatefulWidget {
+  const _ViewportProbe({super.key, required this.onUpdate});
+
+  final ValueChanged<bool> onUpdate;
+
+  @override
+  State<_ViewportProbe> createState() => _ViewportProbeState();
+}
+
+class _ViewportProbeState extends State<_ViewportProbe> {
+  @override
+  void didUpdateWidget(_ViewportProbe oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    widget.onUpdate(isInScrollViewport(context));
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }

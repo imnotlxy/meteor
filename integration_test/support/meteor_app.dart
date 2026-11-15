@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart'
         Brightness,
         FilledButton,
         ListTile,
+        MenuItemButton,
         Scaffold,
         TextFormField,
         Theme,
@@ -503,7 +504,8 @@ class MeteorApp {
     await _tester.pump();
   }
 
-  /// Goes back as Android's back gesture or button does.
+  /// Goes back as Android's back gesture or button does, or the escape
+  /// gesture of VoiceOver on iOS, which the engine passes on as the same.
   Future<void> pressSystemBack() async {
     await _tester.binding.handlePopRoute();
     await _tester.pump();
@@ -511,10 +513,24 @@ class MeteorApp {
 
   /// Leaves what is open on top as the user of the platform would: with
   /// Escape, which on Android goes back only as the system's fallback for a
-  /// key the app leaves alone, so there by going back.
-  Future<void> dismiss() => Platform.isAndroid
-      ? pressSystemBack()
-      : pressKey(LogicalKeyboardKey.escape);
+  /// key the app leaves alone, so there by going back. On iOS, where the
+  /// app's keyboard shortcuts are left out and a tap gives a menu no focus
+  /// for Escape, a menu closes with a tap beside it, in the screen's corner,
+  /// and anything else by going back.
+  Future<void> dismiss() async {
+    if (Platform.isAndroid) {
+      await pressSystemBack();
+    } else if (Platform.isIOS) {
+      if (find.byType(MenuItemButton).hitTestable().tryEvaluate()) {
+        await _tester.tapAt(const Offset(1, 1));
+        await _tester.pump();
+      } else {
+        await pressSystemBack();
+      }
+    } else {
+      await pressKey(LogicalKeyboardKey.escape);
+    }
+  }
 
   /// Drags the [finder]'s content up by [distance].
   Future<void> scrollUp(Finder finder, double distance) async {
@@ -531,12 +547,12 @@ class MeteorApp {
   /// session's empty second screen, as another workspace would take the
   /// window off the screen, where it gets no frames and [waitUntil] would
   /// never get to pump one; on Windows to a window of a process of its own;
-  /// on macOS to the Finder, which always runs. An Android app can put
-  /// nothing in front of itself, so there it gets the message the system
-  /// sends while something covers it without hiding it, such as the
+  /// on macOS to the Finder, which always runs. A phone app can put nothing
+  /// in front of itself, so on Android and iOS it gets the message the
+  /// system sends while something covers it without hiding it, such as the
   /// notification shade.
   Future<void> loseWindowFocus() async {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       await _sendLifecycle(ui.AppLifecycleState.inactive);
     } else if (Platform.isWindows) {
       _focusTaker = await _FocusTaker.start();
@@ -549,7 +565,7 @@ class MeteorApp {
   }
 
   Future<void> regainWindowFocus() async {
-    if (Platform.isAndroid) {
+    if (Platform.isAndroid || Platform.isIOS) {
       await _sendLifecycle(ui.AppLifecycleState.resumed);
     } else if (Platform.isWindows) {
       await _focusTaker?.stop();

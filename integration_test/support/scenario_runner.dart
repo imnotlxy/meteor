@@ -68,10 +68,10 @@ void say(String text) {
   }
 }
 
-/// Where the exit status of the process can't be seen, as on Android, the
-/// last line says it.
+/// Where the exit status of the process can't be seen, as on Android and on
+/// the iOS simulator, the last line says it.
 Never _exit(int status) {
-  if (Platform.isAndroid) {
+  if (Platform.isAndroid || Platform.isIOS) {
     say('$_exitStatusLine$status');
   }
   exit(status);

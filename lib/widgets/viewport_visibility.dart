@@ -86,7 +86,7 @@ class _ViewportVisibilityBuilderState extends State<ViewportVisibilityBuilder> {
 
   bool _measure() {
     final box = context.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize) {
+    if (box is! RenderBox || !box.attached || !_isLaidOut(box)) {
       return false;
     }
     final bounds = _globalBounds(box);
@@ -108,17 +108,29 @@ class _ViewportVisibilityBuilderState extends State<ViewportVisibilityBuilder> {
 
 /// Whether any part of the widget of [context] lay inside the viewport of the
 /// nearest scrollable when it was last laid out. Outside a scrollable it only
-/// has to have been laid out.
+/// has to have been laid out, and so does every box it is placed in: one
+/// that moved into a box that is new since then is placed nowhere yet.
 bool isInScrollViewport(BuildContext context) {
   final box = context.findRenderObject();
-  if (box is! RenderBox || !box.attached || !box.hasSize) {
+  if (box is! RenderBox || !box.attached || !_isLaidOut(box)) {
     return false;
   }
   final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
-  if (viewport is! RenderBox || !viewport.attached || !viewport.hasSize) {
+  if (viewport is! RenderBox || !viewport.attached || !_isLaidOut(viewport)) {
     return true;
   }
   return _globalBounds(box).overlaps(_globalBounds(viewport));
+}
+
+/// Whether [box] and the boxes it is in have a size, which placing it on the
+/// screen asks them for.
+bool _isLaidOut(RenderBox box) {
+  for (RenderObject? object = box; object != null; object = object.parent) {
+    if (object is RenderBox && !object.hasSize) {
+      return false;
+    }
+  }
+  return true;
 }
 
 Rect _globalBounds(RenderBox box) =>

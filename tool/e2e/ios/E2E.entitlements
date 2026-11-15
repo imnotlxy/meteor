@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  The entitlements of the app tool/e2e/ios/build.sh builds for the
+  end-to-end scenarios: none. Without the app group it never reaches the
+  group container, which holds the data of any Meteor on the same simulator.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

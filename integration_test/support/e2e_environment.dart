@@ -1,4 +1,7 @@
+import 'dart:ffi';
 import 'dart:io';
+
+import 'package:ffi/ffi.dart' show Utf8, Utf8Pointer, StringUtf8Pointer, malloc;
 
 import 'remote_homeservers.dart';
 
@@ -24,6 +27,16 @@ abstract final class E2eEnvironment {
 
   static String get headlessBinary => _require('METEOR_E2E_HEADLESS');
 
+  /// Whether the machine the app records from has an audio input, as
+  /// `tool/e2e/macos/audio_input.sh` finds for a Mac; null where the run does
+  /// not look, as nothing there records from the machine's own.
+  static bool? get audioInput => switch (_value('METEOR_E2E_AUDIO_INPUT')) {
+    'yes' => true,
+    'no' => false,
+    null => null,
+    final other => throw StateError('METEOR_E2E_AUDIO_INPUT is "$other"'),
+  };
+
   /// Where homeservers start when they can't on this machine.
   static RemoteHomeservers? get remoteHomeservers =>
       switch (_value('METEOR_E2E_HOMESERVERS')) {
@@ -33,6 +46,7 @@ abstract final class E2eEnvironment {
 
   static String? _value(String name) =>
       Platform.environment[name] ??
+      (Platform.isIOS ? _getenv(name) : null) ??
       arguments
           .where((argument) => argument.startsWith('$name='))
           .map((argument) => argument.substring(name.length + 1))
@@ -45,4 +59,23 @@ abstract final class E2eEnvironment {
     }
     return value;
   }
+
+  /// The variable of the process's environment, which Dart leaves out of
+  /// [Platform.environment] on iOS, where simctl hands a scenario's settings
+  /// to the app.
+  static String? _getenv(String name) {
+    final nameInC = name.toNativeUtf8();
+    try {
+      final value = _libcGetenv(nameInC);
+      return value == nullptr ? null : value.toDartString();
+    } finally {
+      malloc.free(nameInC);
+    }
+  }
+
+  static final _libcGetenv = DynamicLibrary.process()
+      .lookupFunction<
+        Pointer<Utf8> Function(Pointer<Utf8>),
+        Pointer<Utf8> Function(Pointer<Utf8>)
+      >('getenv');
 }

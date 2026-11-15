@@ -8,6 +8,8 @@ import 'package:record_linux/src/capture_pipeline.dart';
 import 'package:record_linux/src/linux_recorder.dart';
 import 'package:record_platform_interface/record_platform_interface.dart';
 
+import 'e2e_environment.dart';
+
 /// A microphone for a session that has no sound server: a tone in real time,
 /// in place of parecord. Encoding and the file on disk stay the real
 /// recorder's, so what gets sent is what a user's recording would be.
@@ -42,6 +44,13 @@ class FakeMicrophone {
 final String? noMicrophoneHere = Platform.isMacOS
     ? 'macOS gives no microphone to an app started over ssh'
     : null;
+
+/// Why the scenarios that check what was recorded skip themselves here, if
+/// they do. The app on macOS and the iOS simulator record from the audio
+/// input of the Mac, if it has one, and otherwise write no sound.
+final String? noSoundToRecordHere = E2eEnvironment.audioInput == false
+    ? 'the host has no audio input'
+    : noMicrophoneHere;
 
 /// Null elsewhere than on Linux, whose recorder is the only one with a seam
 /// for another microphone: there the app records from the machine's own.

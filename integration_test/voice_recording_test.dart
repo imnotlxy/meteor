@@ -121,8 +121,12 @@ void main() {
 
     final content = event['content']! as Map;
     final info = content['info'] as Map;
-    // Media Foundation has no Opus encoder, so Windows records AAC in MP4.
-    final (mimeType, extension) = Platform.isWindows
+    // Media Foundation has no Opus encoder, so Windows records AAC in MP4,
+    // as the app does on Apple's systems.
+    final (
+      mimeType,
+      extension,
+    ) = Platform.isWindows || Platform.isIOS || Platform.isMacOS
         ? ('audio/mp4', 'm4a')
         : ('audio/ogg', 'ogg');
     expect(info['mimetype'], mimeType);
@@ -160,5 +164,5 @@ void main() {
     await app.slide(finger, const Offset(-60, 0));
     await app.release(finger);
     await composerSettled();
-  }, skip: noMicrophoneHere);
+  }, skip: noSoundToRecordHere);
 }
