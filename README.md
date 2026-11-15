@@ -27,6 +27,10 @@ Build it from source. You need [Flutter](https://docs.flutter.dev/get-started/in
 - **Windows**: `just msix` builds the package; see [Packaging](docs/packaging.md) for signing.
 - **Android, iOS, macOS**: `flutter build apk`, `flutter build ipa` or `flutter build macos`. On iOS and macOS, set up your Team ID first, as [Building](docs/building.md) describes. Notifications while the app is closed need the Firebase build, see [Push notifications](docs/push.md).
 
+## Privacy
+
+Meteor has no analytics, ads or tracking. The [privacy policy](PRIVACY.md), also in the app under Settings → About, tells what it stores on your device and what it sends where.
+
 ## Development
 
 Developer documentation is in [`docs/`](docs/README.md).
