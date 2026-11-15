@@ -2817,6 +2817,12 @@ abstract class AppLocalizations {
   /// **'Open source licenses'**
   String get aboutLicenses;
 
+  /// Row on the About page that opens the app's privacy policy, and the title of the page that shows it.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy policy'**
+  String get aboutPrivacyPolicy;
+
   /// No description provided for @licensesSounds.
   ///
   /// In en, this message translates to:

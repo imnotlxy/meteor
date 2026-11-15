@@ -1338,6 +1338,10 @@
   "@aboutLicenses": {
     "description": "Row on the About page that opens the licenses of the software and sounds the app is made of."
   },
+  "aboutPrivacyPolicy": "Privacy policy",
+  "@aboutPrivacyPolicy": {
+    "description": "Row on the About page that opens the app's privacy policy, and the title of the page that shows it."
+  },
   "licensesSounds": "Sounds",
   "licensesDartPackages": "Flutter and Dart packages",
   "licensesRustCrates": "Rust crates",

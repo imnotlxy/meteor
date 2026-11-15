@@ -451,6 +451,7 @@
   "settingsAbout": "关于",
   "aboutVersion": "版本",
   "aboutLicenses": "开源许可",
+  "aboutPrivacyPolicy": "隐私政策",
   "licensesSounds": "声音",
   "licensesDartPackages": "Flutter 和 Dart 包",
   "licensesRustCrates": "Rust crate",

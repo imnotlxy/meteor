@@ -6,6 +6,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/developer_options_page.dart';
 import 'package:meteor/pages/licenses_page.dart';
+import 'package:meteor/pages/privacy_policy_page.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/unsaved_settings_notice.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -14,9 +15,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 @visibleForTesting
 const developerOptionsTaps = 7;
 
-/// The app's name and version, and the way to the licenses of what it is made
-/// of. Like in Element X, a run of taps on the version turns on the developer
-/// options, which then show up below it and on the settings page.
+/// The app's name and version, and the way to its privacy policy and to the
+/// licenses of what it is made of. Like in Element X, a run of taps on the
+/// version turns on the developer options, which then show up below it and on
+/// the settings page.
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
 
@@ -68,6 +70,18 @@ class _AboutPageState extends State<AboutPage> {
                 onTap: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => const LicensesPage()),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.privacy_tip_outlined),
+                title: Text(l10n.aboutPrivacyPolicy),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const PrivacyPolicyPage(),
+                    ),
                   );
                 },
               ),

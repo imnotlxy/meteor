@@ -1755,6 +1755,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aboutLicenses => 'Open source licenses';
 
   @override
+  String get aboutPrivacyPolicy => 'Privacy policy';
+
+  @override
   String get licensesSounds => 'Sounds';
 
   @override
@@ -9193,6 +9196,9 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get aboutLicenses => '开源许可';
+
+  @override
+  String get aboutPrivacyPolicy => '隐私政策';
 
   @override
   String get licensesSounds => '声音';

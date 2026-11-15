@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/about_page.dart';
 import 'package:meteor/pages/developer_options_page.dart';
 import 'package:meteor/pages/licenses_page.dart';
+import 'package:meteor/pages/privacy_policy_page.dart';
 import 'package:meteor/services/rust_licenses.dart';
 import 'package:meteor/services/sound_licenses.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -14,6 +15,7 @@ import '../support/test_settings.dart';
 
 final _version = find.widgetWithText(ListTile, 'Version');
 final _licenses = find.widgetWithText(ListTile, 'Open source licenses');
+final _privacyPolicy = find.widgetWithText(ListTile, 'Privacy policy');
 final _developerOptions = find.widgetWithText(ListTile, 'Developer options');
 
 void _mockVersion(String version, String buildNumber) {
@@ -113,6 +115,16 @@ void main() {
     await tester.tap(_developerOptions);
     await tester.pumpAndSettle();
     expect(find.byType(DeveloperOptionsPage), findsOneWidget);
+  });
+
+  testWidgets('opens the privacy policy', (tester) async {
+    await pumpAbout(tester);
+
+    await tester.tap(_privacyPolicy);
+    await settleLoading(tester);
+
+    expect(find.byType(PrivacyPolicyPage), findsOneWidget);
+    expect(find.byType(MarkdownDocumentView), findsOneWidget);
   });
 
   testWidgets('the licenses list the credits of the sounds', (tester) async {

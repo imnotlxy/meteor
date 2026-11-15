@@ -113,6 +113,7 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - PRIVACY.md
     - assets/icon/monochrome.svg
     - assets/licenses/rust_crates.json
     - assets/sounds/message.wav

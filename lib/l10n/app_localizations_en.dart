@@ -1755,6 +1755,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutLicenses => 'Open source licenses';
 
   @override
+  String get aboutPrivacyPolicy => 'Privacy policy';
+
+  @override
   String get licensesSounds => 'Sounds';
 
   @override

@@ -48,6 +48,27 @@ void main() {
     await app.settle();
     await app.shot('license-text');
   });
+
+  scenario('the about page shows the privacy policy', (scenario) async {
+    final me = await scenario.homeserver.register('me');
+    final app = await scenario.launchApp(
+      signedInAs: me,
+      settings: {'notificationsEnabled': false},
+    );
+    await app.tap(find.byTooltip('Settings'));
+    await app.waitFor(find.text('About'));
+    await _scrollTo(app, find.byType(Scrollable).last, find.text('About'));
+    await app.tap(find.text('About'));
+
+    await app.tap(find.text('Privacy policy'));
+    await app.waitFor(find.text('Summary'));
+    await app.settle();
+    await _shootThemes(app, 'privacy-policy');
+
+    await _scrollTo(app, find.byType(Scrollable).last, find.text('Contact'));
+    await app.settle();
+    await app.shot('privacy-policy-end');
+  });
 }
 
 /// The test binding leaves out the NOTICES Flutter bundles, which the app's
