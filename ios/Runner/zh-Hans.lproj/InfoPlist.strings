@@ -1,6 +1,6 @@
-NSCameraUsageDescription = "Meteor 使用相机拍摄你要发送的照片和视频，以及扫描二维码。";
+NSCameraUsageDescription = "Meteor 使用相机进行视频通话、拍摄你要发送的照片和视频，以及扫描二维码。";
 NSFaceIDUsageDescription = "Meteor 会在你开启后使用面容 ID 解锁应用。";
-NSMicrophoneUsageDescription = "Meteor 使用麦克风录制语音消息，以及你要发送的视频的声音。";
+NSMicrophoneUsageDescription = "Meteor 使用麦克风进行通话、录制语音消息，以及录制你要发送的视频的声音。";
 NSPhotoLibraryAddUsageDescription = "Meteor 会把编辑后的图片保存到你的照片图库。";
 NSPhotoLibraryUsageDescription = "Meteor 会发送你从图库中选择的照片和视频。";
 NSSpeechRecognitionUsageDescription = "Meteor 会在你请求时使用 Apple 语音识别转写语音消息。";
