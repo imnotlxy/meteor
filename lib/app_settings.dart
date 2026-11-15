@@ -484,8 +484,6 @@ class AppSettingsController extends ChangeNotifier {
   /// player bar on top to control it.
   bool get keepVoicePlayingOutsideRoom => _get(_keepVoicePlayingOutsideRoom);
 
-  /// Whether voice messages may leave this device to be transcribed, which
-  /// otherwise happens on it alone.
   VoicePlaybackSpeed get voicePlaybackSpeed => _get(_voicePlaybackSpeed);
   EmojiSkinTone get emojiSkinTone => _get(_emojiSkinTone);
 
