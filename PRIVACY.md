@@ -2,7 +2,7 @@
 
 Last updated: November 15, 2026
 
-Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android, iOS, macOS, Windows and Linux. Meteor is developed by LIU Xinyu ("we", "us").
+Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android, iOS, macOS, Windows and Linux. Meteor is developed by LIU Xinyu and DING Yicui ("we", "us").
 
 ## Summary
 
@@ -42,7 +42,7 @@ With push notifications on:
 - When a message arrives, your homeserver sends our push gateway the push token, the room ID, the message ID and your unread count, together with what Meteor registered with the token: the app's ID, your kind of device (Android or Apple) and the random identifier of the account on your device. It never sends the content of the message, its sender or the room name. The gateway passes this on to FCM, so Google receives it too, and FCM delivers it to your device, on iOS and macOS through Apple Push Notification service.
 - Meteor then fetches the message from your homeserver and decrypts it on your device to show the notification.
 
-Our push gateway uses this information only to deliver notifications. Google's handling of FCM data is described in the [Firebase privacy information](https://firebase.google.com/support/privacy). Meteor uses no Firebase product other than Cloud Messaging, and turns off Firebase's analytics collection.
+Our push gateway uses this information only to deliver notifications. It keeps logs of the pushes it handles, which contain this information, to run the service and fix problems with it, and deletes them once they are no longer needed for that. Google's handling of FCM data is described in the [Firebase privacy information](https://firebase.google.com/support/privacy). Meteor uses no Firebase product other than Cloud Messaging, and turns off Firebase's analytics collection.
 
 Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On iOS, Meteor tells the system who sent a message, so that it can show the sender's picture with the notification; this stays on your device.
 
