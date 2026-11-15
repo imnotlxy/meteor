@@ -10,7 +10,7 @@ import 'support/meteor_app.dart';
 import 'support/scenario.dart';
 
 void main() {
-  scenario('the about page shows the version and every kind of license', (
+  scenario('the about page shows the version, privacy policy and licenses', (
     scenario,
   ) async {
     final me = await scenario.homeserver.register('me');
@@ -33,6 +33,15 @@ void main() {
     await app.settle();
     await _shootThemes(app, 'about');
 
+    await app.tap(find.text('Privacy policy'));
+    await app.waitFor(find.text('Summary'));
+    await app.settle();
+    await _shootThemes(app, 'privacy-policy');
+    await _scrollTo(app, find.byType(Scrollable).last, find.text('Contact'));
+    await app.settle();
+    await app.shot('privacy-policy-end');
+    await app.tap(find.byTooltip('Back'));
+
     await app.tap(find.text('Open source licenses'));
     await app.waitFor(find.text('Sounds'));
     await app.waitFor(find.text('Flutter and Dart packages'));
@@ -47,27 +56,6 @@ void main() {
     await app.waitFor(find.textContaining('Permission is hereby granted'));
     await app.settle();
     await app.shot('license-text');
-  });
-
-  scenario('the about page shows the privacy policy', (scenario) async {
-    final me = await scenario.homeserver.register('me');
-    final app = await scenario.launchApp(
-      signedInAs: me,
-      settings: {'notificationsEnabled': false},
-    );
-    await app.tap(find.byTooltip('Settings'));
-    await app.waitFor(find.text('About'));
-    await _scrollTo(app, find.byType(Scrollable).last, find.text('About'));
-    await app.tap(find.text('About'));
-
-    await app.tap(find.text('Privacy policy'));
-    await app.waitFor(find.text('Summary'));
-    await app.settle();
-    await _shootThemes(app, 'privacy-policy');
-
-    await _scrollTo(app, find.byType(Scrollable).last, find.text('Contact'));
-    await app.settle();
-    await app.shot('privacy-policy-end');
   });
 }
 
