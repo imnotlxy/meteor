@@ -6,6 +6,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 
+import 'close_menu_on_back.dart';
+
 /// An avatar as it will be after saving, with a camera button on its corner
 /// to choose a new image or remove the current one: a menu on desktops, a
 /// bottom sheet on phones. Shared by the account, room and new space editors
@@ -95,44 +97,46 @@ class AvatarEditor extends StatelessWidget {
         final onTap = onPick != null && !isPicking
             ? () => unawaited(_chooseAction(context, menu, onPick))
             : null;
-        return Semantics(
-          button: canEdit,
-          enabled: onTap != null,
-          label: label,
-          onTap: onTap,
-          excludeSemantics: true,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              InkWell(
-                customBorder: isSpace
-                    ? RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(radius / 2),
-                      )
-                    : const CircleBorder(),
-                onTap: onTap,
-                child: pickedBytes != null
-                    ? PickedAvatarImage(
-                        bytes: pickedBytes,
-                        radius: radius,
-                        isSpace: isSpace,
-                      )
-                    : avatar,
-              ),
-              if (canEdit)
-                PositionedDirectional(
-                  end: -6,
-                  bottom: -6,
-                  child: _AvatarEditBadge(
-                    tooltip: label,
-                    isPicking: isPicking,
-                    ringColor:
-                        backgroundColor ??
-                        Theme.of(context).colorScheme.surfaceContainerHigh,
-                    onTap: onTap,
-                  ),
+        return CloseMenuOnBack(
+          child: Semantics(
+            button: canEdit,
+            enabled: onTap != null,
+            label: label,
+            onTap: onTap,
+            excludeSemantics: true,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                InkWell(
+                  customBorder: isSpace
+                      ? RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(radius / 2),
+                        )
+                      : const CircleBorder(),
+                  onTap: onTap,
+                  child: pickedBytes != null
+                      ? PickedAvatarImage(
+                          bytes: pickedBytes,
+                          radius: radius,
+                          isSpace: isSpace,
+                        )
+                      : avatar,
                 ),
-            ],
+                if (canEdit)
+                  PositionedDirectional(
+                    end: -6,
+                    bottom: -6,
+                    child: _AvatarEditBadge(
+                      tooltip: label,
+                      isPicking: isPicking,
+                      ringColor:
+                          backgroundColor ??
+                          Theme.of(context).colorScheme.surfaceContainerHigh,
+                      onTap: onTap,
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },

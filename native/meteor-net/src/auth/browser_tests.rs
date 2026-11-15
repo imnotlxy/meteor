@@ -4,7 +4,7 @@
 
 use super::{
     APP_REDIRECT_URI, BrowserLoginHost, BrowserLogins, Installing, OAuthIntent, System, WayBack,
-    WaysBack, oauth::CLIENT_URI, sso_provider_icon,
+    WaysBack, app_redirect_uri, oauth::CLIENT_URI, sso_provider_icon,
 };
 use crate::{
     auth::LoggedIn,
@@ -584,19 +584,93 @@ fn the_scheme_of_the_app_is_the_reverse_of_where_the_client_lives() {
     assert_eq!(redirect.query(), None);
 }
 
-/// The browser can only come back to a scheme Android knows to be Meteor's.
+/// The browser can only come back to a scheme Android knows to be Meteor's:
+/// the manifest claims the one the app's build sets, and tells the app which.
 #[test]
 fn android_claims_the_scheme_of_the_app() {
     let manifest =
         include_str!("../../../../packages/meteor_files/android/src/main/AndroidManifest.xml");
-    let redirect = parsed(APP_REDIRECT_URI);
+    let build = include_str!("../../../../android/app/build.gradle.kts");
     let claimed: Vec<_> = manifest
         .split("android:scheme=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
         .collect();
+    let told: Vec<_> = manifest
+        .split("android:name=\"cc.lxy.meteor.files.SIGN_IN_SCHEME\"")
+        .skip(1)
+        .filter_map(|rest| rest.split("android:value=\"").nth(1))
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    let set: Vec<_> = build
+        .split("manifestPlaceholders[\"meteorSignInScheme\"] = \"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
 
-    assert_eq!(claimed, [redirect.scheme()]);
+    assert_eq!(claimed, ["${meteorSignInScheme}"]);
+    assert_eq!(told, ["${meteorSignInScheme}"]);
+    let [meteor, e2e] = set.as_slice() else {
+        panic!("{set:?}");
+    };
+    assert_eq!(*meteor, parsed(APP_REDIRECT_URI).scheme());
+    let Ok(e2e) = app_redirect_uri(e2e) else {
+        panic!("{e2e} is no scheme of the app");
+    };
+    assert_ne!(e2e.as_str(), APP_REDIRECT_URI);
+}
+
+/// Authorization servers take the app's scheme with further labels, but
+/// nothing else.
+#[test]
+fn another_build_comes_back_to_the_scheme_with_further_labels() {
+    let Ok(uri) = app_redirect_uri("com.github.imnotlxy.meteor.e2e") else {
+        panic!("no redirect URI");
+    };
+    assert_eq!(
+        uri.as_str(),
+        "com.github.imnotlxy.meteor.e2e:/login/callback"
+    );
+    let Ok(uri) = app_redirect_uri("com.github.imnotlxy.meteor") else {
+        panic!("no redirect URI");
+    };
+    assert_eq!(uri.as_str(), APP_REDIRECT_URI);
+
+    for scheme in [
+        "com.github.imnotlxy",
+        "com.github.imnotlxy.meteorite",
+        "com.github.imnotlxy.meteor.",
+        "com.github.imnotlxy.meteor..e2e",
+        "com.github.imnotlxy.meteor.E2E",
+        "com.github.imnotlxy.meteor.e2e:/x",
+        "org.example.meteor",
+    ] {
+        let Err(error) = app_redirect_uri(scheme) else {
+            panic!("{scheme} was taken");
+        };
+        assert_eq!(error.code, ErrorCode::Invalid, "{scheme}");
+    }
+}
+
+#[tokio::test]
+async fn a_login_comes_back_to_the_scheme_the_app_claims() {
+    let (_, logins) = logins_on(System::Android);
+    let (homeserver, requests) = oauth_server().await;
+    let e2e = "com.github.imnotlxy.meteor.e2e:/login/callback";
+
+    if let Err(error) = logins.come_back_to("com.github.imnotlxy.meteor.e2e") {
+        panic!("{error:?}");
+    }
+    let login = started_login(&logins, &homeserver).await;
+
+    assert_eq!(login.redirect_uri.as_deref(), Some(e2e));
+    let auth_url = parsed(&login.auth_url);
+    assert_eq!(query_value(&auth_url, "redirect_uri"), e2e);
+    let Some(registration) = requests.json_body("/oauth2/registration") else {
+        panic!("no registration");
+    };
+    assert_eq!(registration["redirect_uris"], json!([e2e]));
+    logins.abort(login.attempt);
 }
 
 #[tokio::test]

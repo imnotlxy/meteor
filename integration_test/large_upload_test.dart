@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/services/native/native_timeline.dart';
@@ -35,10 +34,7 @@ Future<File> _largeFile(Directory directory, String name, int size) async {
 }
 
 Future<void> _sendFile(MeteorApp app, File file) async {
-  FileSelectorPlatform.instance = PickedFiles(
-    file.path,
-    mimeType: 'application/octet-stream',
-  );
+  PickedFiles(file.path, mimeType: 'application/octet-stream').install();
   await app.tap(find.byTooltip('Attach'));
   await app.tap(find.text('File'));
   await app.waitFor(find.text('Send'));

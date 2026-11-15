@@ -27,7 +27,9 @@ void main() {
     final app = await scenario.launchApp(signedInAs: me);
     await app.tap(
       find.byTooltip(
-        'New Chat (${primaryShortcutLabel('N', defaultTargetPlatform)})',
+        isDesktopPlatform(defaultTargetPlatform)
+            ? 'New Chat (${primaryShortcutLabel('N', defaultTargetPlatform)})'
+            : 'New Chat',
       ),
     );
     await app.tap(find.text('Discover'));

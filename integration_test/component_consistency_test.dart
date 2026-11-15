@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -21,7 +20,7 @@ void main() {
 
     final picture = File('${E2eEnvironment.outputDir.path}/picture.jpg');
     await picture.writeAsBytes(img.encodeJpg(img.Image(width: 64, height: 64)));
-    FileSelectorPlatform.instance = PickedFiles(picture.path);
+    PickedFiles(picture.path).install();
 
     final app = await scenario.launchApp(
       signedInAs: me,

@@ -9,15 +9,23 @@
 // however it ends.
 //
 //   dart tool/e2e/remote/launcher.dart <ssh control socket> <secret>
-//       <continuwuity> <work directory> <output directory>
+//       <continuwuity> <work directory> <output directory> [<adb serial>]
 //
-// It prints the port it listens on there, then serves, under a secret path:
+// With an adb serial, the app runs on that Android device of the other
+// machine, and each port forwarded there is forwarded on to a port of the
+// device's 127.0.0.1 by `adb reverse`, which is the one the app is given:
+// one free there may be taken on the device. Each forward it made is written
+// to the record file there that tool/e2e/android/emulator.sh made, so that
+// one it could not remove itself is removed when the run ends, and only one
+// that still leads where it made it lead: the adb server is shared.
+//
+// It prints the port it is reached on there, then serves, under a secret path:
 //   POST   /<secret>/homeservers                 {"scenario": name} ->
 //                                                {"id": id, "port": port}
 //   PUT    /<secret>/homeservers/<id>/pages/...  a page to preview
 //   GET    /<secret>/homeservers/<id>/asked      the paths previews asked for
 //   DELETE /<secret>/homeservers/<id>
-// The port each homeserver answers is one there as well.
+// The port each homeserver answers is one there as well, or the device's.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -26,15 +34,18 @@ import '../../../integration_test/support/continuwuity.dart';
 import '../../../integration_test/support/web_pages.dart';
 
 Future<void> main(List<String> arguments) async {
-  if (arguments.length != 5) {
+  if (arguments.length != 5 && arguments.length != 7) {
     stderr.writeln(
       'usage: launcher.dart <ssh control socket> <secret> <continuwuity> '
-      '<work directory> <output directory>',
+      '<work directory> <output directory> [<adb serial> <reverse record>]',
     );
     exit(64);
   }
-  final [control, secret, binary, work, output] = arguments;
-  final tunnel = _Tunnel(control);
+  final [control, secret, binary, work, output, ...android] = arguments;
+  final tunnel = _Tunnel(
+    control,
+    android.isEmpty ? null : (serial: android[0], record: android[1]),
+  );
   final launcher = _Launcher(
     secret,
     binary,
@@ -44,42 +55,157 @@ Future<void> main(List<String> arguments) async {
   );
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) => unawaited(launcher.answer(request)));
-  stdout.writeln(await tunnel.forward('127.0.0.1:${server.port}'));
+  final address = '127.0.0.1:${server.port}';
+  stdout.writeln(await tunnel.forward(address));
   await stdout.flush();
   await stdin.drain<void>();
   await server.close(force: true);
   await launcher.stopAll();
+  await tunnel.cancel(address);
   exit(0);
 }
 
 /// The ssh connection to the other machine, a master that forwards are added
-/// to as homeservers start.
+/// to as homeservers start, and on to [_device] there, if any.
 class _Tunnel {
-  _Tunnel(this._control);
+  _Tunnel(this._control, this._device);
 
   final String _control;
+  final ({String serial, String record})? _device;
+  final _ports = <String, ({int there, int? device})>{};
 
-  /// Forwards a port on the other machine's 127.0.0.1 to [target], a host
-  /// and port or a Unix socket here, and returns that port.
+  /// Ports on the device are taken from above the range its system hands
+  /// out to sockets that bind none in particular, which the app's own may.
+  /// adb could pick one itself, but its server then refuses, and dies of,
+  /// every connection to it.
+  var _nextDevicePort = 61000;
+
+  /// Forwards a port on the other machine's 127.0.0.1, and one of the
+  /// device's, to [target], a host and port or a Unix socket here, and
+  /// returns the port the app reaches it on.
   Future<int> forward(String target) async {
-    final result = await _ask('forward', target);
-    return int.parse((result.stdout as String).trim());
+    final result = await _ssh(['-O', 'forward', '-R', '0:$target', 'e2e']);
+    final there = int.parse((result.stdout as String).trim());
+    _ports[target] = (there: there, device: null);
+    final device = _device;
+    if (device == null) {
+      return there;
+    }
+    final taken = await _listeningOn(device.serial);
+    while (taken.contains(_nextDevicePort)) {
+      _nextDevicePort++;
+    }
+    if (_nextDevicePort > 65535) {
+      throw StateError('no port left on $device');
+    }
+    final onDevice = _nextDevicePort++;
+    await _ssh([
+      'e2e',
+      'adb',
+      '-s',
+      device.serial,
+      'reverse',
+      '--no-rebind',
+      'tcp:$onDevice',
+      'tcp:$there',
+    ]);
+    _ports[target] = (there: there, device: onDevice);
+    await _ssh(['e2e', "echo 'tcp:$onDevice tcp:$there' >>'${device.record}'"]);
+    return onDevice;
   }
 
-  Future<void> cancel(String target) => _ask('cancel', target);
+  /// The TCP ports something listens on on [device].
+  Future<Set<int>> _listeningOn(String device) async {
+    final result = await _ssh([
+      'e2e',
+      'adb',
+      '-s',
+      device,
+      'shell',
+      'cat',
+      '/proc/net/tcp',
+      '/proc/net/tcp6',
+    ]);
+    // Lines of `sl local_address rem_address st ...`, in which a listening
+    // socket's state is 0A.
+    return {
+      for (final line in (result.stdout as String).split('\n'))
+        if (line.trim().split(RegExp(r'\s+')) case [
+          _,
+          final local,
+          _,
+          '0A',
+          ...,
+        ])
+          int.parse(local.split(':').last, radix: 16),
+    };
+  }
+
+  Future<void> cancel(String target) async {
+    final ports = _ports.remove(target);
+    if ((_device, ports) case (
+      final device?,
+      (:final there, device: final onDevice?),
+    )) {
+      await _removeReverse(device, 'tcp:$onDevice', 'tcp:$there');
+    }
+    await _ssh(['-O', 'cancel', '-R', '0:$target', 'e2e']);
+  }
+
+  /// Removes the reverse forward of [forward] on the device if it still
+  /// leads to [target], and drops it from the record either way.
+  Future<void> _removeReverse(
+    ({String serial, String record}) device,
+    String forward,
+    String target,
+  ) async {
+    final list = await _ssh([
+      'e2e',
+      'adb',
+      '-s',
+      device.serial,
+      'reverse',
+      '--list',
+    ]);
+    // Lines of `<transport> <device port> <target>`.
+    final isOurs = (list.stdout as String)
+        .split('\n')
+        .map((line) => line.trim().split(RegExp(r'\s+')))
+        .any(
+          (fields) =>
+              fields.length == 3 && fields[1] == forward && fields[2] == target,
+        );
+    if (isOurs) {
+      await _ssh([
+        'e2e',
+        'adb',
+        '-s',
+        device.serial,
+        'reverse',
+        '--remove',
+        forward,
+      ]);
+    }
+    final record = device.record;
+    await _ssh([
+      'e2e',
+      "grep -vxF '$forward $target' '$record' >'$record.new'; "
+          "mv '$record.new' '$record'",
+    ]);
+  }
 
   // No configuration is read: the control socket says where to, and in the
   // launcher's user namespace the system's files belong to nobody, which
   // ssh refuses.
-  Future<ProcessResult> _ask(String command, String target) async {
-    final arguments = ['-O', command, '-R', '0:$target'];
+  Future<ProcessResult> _ssh(List<String> arguments) async {
     final result = await Process.run('ssh', [
       '-F',
       '/dev/null',
+      '-o',
+      'BatchMode=yes',
       '-S',
       _control,
       ...arguments,
-      'e2e',
     ]);
     if (result.exitCode != 0) {
       throw ProcessException(

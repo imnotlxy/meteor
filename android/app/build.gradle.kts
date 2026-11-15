@@ -20,6 +20,14 @@ if (usesFirebase) {
     apply(plugin = "com.google.gms.google-services")
 }
 
+// The app of the end-to-end scenarios, which tool/e2e/android/build.sh builds
+// with `-P meteorE2eJniLibs=<directory>`: an app of its own next to Meteor on
+// the same device, so that clearing its data between scenarios never touches
+// Meteor's, carrying meteor-headless from that directory for the scenarios to
+// start. Android only lets an app execute files from where it extracted its
+// libraries, so they are extracted.
+val e2eJniLibs = project.findProperty("meteorE2eJniLibs") as String?
+
 android {
     namespace = "cc.lxy.meteor"
     compileSdk = flutter.compileSdkVersion
@@ -40,6 +48,14 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Meteor"
+        // The scheme sign-ins come back to (meteor_files' manifest).
+        manifestPlaceholders["meteorSignInScheme"] = "com.github.imnotlxy.meteor"
+        if (e2eJniLibs != null) {
+            applicationIdSuffix = ".e2e"
+            manifestPlaceholders["appLabel"] = "Meteor E2E"
+            manifestPlaceholders["meteorSignInScheme"] = "com.github.imnotlxy.meteor.e2e"
+        }
 
         // `--target-platform` only limits Flutter's own libraries, so plugin
         // AARs would still bring every ABI they ship. Narrowing the filters
@@ -55,6 +71,11 @@ android {
             val targetAbis = targetPlatform.split(",").mapNotNull { abiOfPlatform[it] }
             ndk.abiFilters.retainAll(targetAbis)
         }
+    }
+
+    if (e2eJniLibs != null) {
+        sourceSets["main"].jniLibs.directories.add(e2eJniLibs)
+        packaging.jniLibs.useLegacyPackaging = true
     }
 
     buildTypes {

@@ -4,12 +4,18 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 
 import 'meteor_app.dart';
 
-/// Answers the file dialog, which a headless session cannot show.
+/// Answers the file dialog, which a headless session cannot show, and the
+/// photo picker that phones pick media with instead.
 class PickedFiles extends FileSelectorPlatform {
   PickedFiles(this.path, {this.mimeType = 'image/jpeg'});
 
   final String path;
   final String mimeType;
+
+  void install() {
+    FileSelectorPlatform.instance = this;
+    ImagePickerPlatform.instance = _PickedMedia(this);
+  }
 
   @override
   Future<List<XFile>> openFiles({
@@ -17,6 +23,17 @@ class PickedFiles extends FileSelectorPlatform {
     String? initialDirectory,
     String? confirmButtonText,
   }) async => [XFile(path, mimeType: mimeType)];
+}
+
+class _PickedMedia extends ImagePickerPlatform {
+  _PickedMedia(this._files);
+
+  final PickedFiles _files;
+
+  @override
+  Future<List<XFile>> getMedia({required MediaOptions options}) async => [
+    XFile(_files.path, mimeType: _files.mimeType),
+  ];
 }
 
 /// Answers the image picker, whose Linux implementation opens a dialog of its

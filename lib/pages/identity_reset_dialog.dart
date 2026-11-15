@@ -11,6 +11,7 @@ import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/widgets/back_scope.dart';
 
 /// Opens [url] outside the app, telling whether a browser took it.
 typedef OpenApprovalUrl = Future<bool> Function(Uri url);
@@ -254,13 +255,13 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
   /// button, and a reset or a new recovery key in flight cannot be dropped.
   @override
   Widget build(BuildContext context) {
-    return PopScope(
+    return BackScope(
       canPop: switch (_stage) {
         _Stage.confirm || _Stage.done || _Stage.failed => true,
         _ => false,
       },
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _awaitsAuthentication) unawaited(_cancel());
+      onBack: () {
+        if (_awaitsAuthentication) unawaited(_cancel());
       },
       child: _buildStage(context),
     );

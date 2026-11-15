@@ -1,9 +1,17 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 
 import 'support/scenario.dart';
 
 const _text = 'The quick brown fox jumps over the lazy dog';
+
+/// Phones select a message's text in its menu, not in its bubble
+/// (`_supportsInlineMessageSelection` in message_text.dart).
+final String? _noSelectionInBubbles = Platform.isAndroid || Platform.isIOS
+    ? 'phones select message text in the message menu, not in the bubble'
+    : null;
 
 void main() {
   scenario('dragging the mouse over a message selects, not replies', (
@@ -41,5 +49,5 @@ void main() {
     expect(content['formatted_body'], contains('<blockquote>'));
     expect(content['formatted_body'], contains('fox'));
     expect(content['formatted_body'], isNot(contains(_text)));
-  });
+  }, skip: _noSelectionInBubbles);
 }

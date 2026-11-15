@@ -126,6 +126,21 @@ E2E_MACOS=user@mac E2E_MACOS_CHECKOUT=/path/to/meteor-e2e just e2e-macos
 - The app is a debug build signed for the Mac only, without the sandbox and without the app group (`tool/e2e/macos/E2E.entitlements`), with the signing identifier `cc.lxy.meteor.e2e` so that macOS keeps its saved window state apart from the Mac's own Meteor, and started from the ssh session. Each scenario gives it a home directory of its own under `build/e2e/macos/work` (`HOME` and `CFFIXED_USER_HOME`), so it neither sees the data of the Mac's own Meteor in the group container nor that of the user it runs as. The app keeps nothing in the keychain.
 - macOS gives no microphone to an app started from ssh, so the scenarios that record skip themselves there.
 
+### On Android
+
+`just e2e-android [filter]` does the same with the app on the Android emulator of a Mac:
+
+```sh
+E2E_ANDROID=user@mac E2E_ANDROID_CHECKOUT=/path/to/meteor-e2e-android just e2e-android
+```
+
+- The Mac: as for macOS, plus the Android SDK with the emulator, `adb`, the NDK and the Rust target `aarch64-linux-android` ([building](building.md)), and `ANDROID_HOME` set for a non-interactive ssh login. Give the run a checkout of its own; it builds there, an arm64 debug APK and `meteor-headless` for Android.
+- The emulator is that of the AVD `E2E_ANDROID_AVD` (`meteor-play` by default). The run uses it if it runs and otherwise starts it without a window, and stops it again at the end. It holds `~/gui.lock` as on macOS, and fails at once if a device session of agent-device, such as one of T3 Code, claimed the emulator.
+- The app is a package of its own, `cc.lxy.meteor.e2e`, labelled Meteor E2E, which the build installs next to any Meteor on the emulator, so that clearing its data before and after each scenario leaves Meteor's alone. It gets the microphone, camera and notification permissions after each clearing.
+- The homeservers reach the emulator's 127.0.0.1 through the ssh connection and then `adb reverse`. The run records each forward it made and, at its end or once it is stopped, removes those that still lead where it made them lead; the adb server's other forwards stay.
+- Sign-ins come back to the scheme `com.github.imnotlxy.meteor.e2e` rather than Meteor's.
+- An Android app gets no environment, so the scenario's settings are its arguments (`dart_entrypoint_args`), and its standard output goes nowhere, so it prints to the system log. `app.log` is the log of the app's process, and the exit status is the last line it prints. A headless device or notification process runs `meteor-headless` from the app's extracted libraries, as Android lets an app execute nothing else it brought.
+
 ### Writing a scenario
 
 A scenario is one `integration_test/<name>_test.dart` with one `scenario(...)`, because a process holds one running hub. Each file gets its own server:

@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support/headless_browser.dart';
 import 'support/scenario.dart';
@@ -31,8 +30,7 @@ void main() {
       loginToken: await me.mintLoginToken(),
       icons: {_rocketIconUri: _rocketIcon},
     );
-    final browser = HeadlessBrowser();
-    UrlLauncherPlatform.instance = browser;
+    final browser = HeadlessBrowser()..install();
     final app = await scenario.launchApp();
     await app.enterText(
       find.widgetWithText(TextFormField, 'Server Name or URL'),

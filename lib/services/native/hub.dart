@@ -2231,6 +2231,11 @@ final class ForegroundHub extends AccountCommands {
   Future<void> setSendReadReceipts(bool send) =>
       _noAccount._call('set_send_read_receipts', {'send': send});
 
+  /// Makes logins that come back to the app's scheme come back to
+  /// [scheme], the one Android's manifest claims for this build.
+  Future<void> setBrowserLoginScheme(String scheme) =>
+      _noAccount._call('set_browser_login_scheme', {'scheme': scheme});
+
   Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) =>
       _noAccount._decode('probe_login_types', {
         'serverNameOrUrl': serverNameOrUrl,

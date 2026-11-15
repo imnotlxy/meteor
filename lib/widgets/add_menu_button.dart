@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'close_menu_on_back.dart';
+
 /// One way to add something, offered by an [AddMenuButton].
 class AddMenuEntry {
   final IconData icon;
@@ -105,21 +107,23 @@ class AddMenuButtonState extends State<AddMenuButton> {
             focusNode: index == 0 ? _firstEntryFocusNode : null,
           ),
       ],
-      child: Focus(
-        canRequestFocus: false,
-        skipTraversal: true,
-        onKeyEvent: _onButtonKeyEvent,
-        child: IconButton.filledTonal(
-          focusNode: _buttonFocusNode,
-          tooltip: widget.tooltip,
-          style: IconButton.styleFrom(
-            fixedSize: Size.square(dimension),
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.all(Radius.circular(12)),
+      child: CloseMenuOnBack(
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _onButtonKeyEvent,
+          child: IconButton.filledTonal(
+            focusNode: _buttonFocusNode,
+            tooltip: widget.tooltip,
+            style: IconButton.styleFrom(
+              fixedSize: Size.square(dimension),
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.all(Radius.circular(12)),
+              ),
             ),
+            onPressed: _toggle,
+            icon: Icon(widget.icon),
           ),
-          onPressed: _toggle,
-          icon: Icon(widget.icon),
         ),
       ),
     );

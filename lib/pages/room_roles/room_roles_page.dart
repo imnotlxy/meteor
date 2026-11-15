@@ -13,6 +13,7 @@ import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/close_menu_on_back.dart';
 
 /// A room's admins and moderators, and the role each room action needs.
 ///
@@ -581,8 +582,9 @@ class PowerLevelThresholdTile extends StatelessWidget {
             child: Text(powerLevelLabel(l10n, level)),
           ),
       ],
-      builder: (context, controller, child) =>
-          tile(isSaving ? null : () => toggleMenu(controller)),
+      builder: (context, controller, child) => CloseMenuOnBack(
+        child: tile(isSaving ? null : () => toggleMenu(controller)),
+      ),
     );
   }
 }

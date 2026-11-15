@@ -22,6 +22,7 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/close_menu_on_back.dart';
 
 import 'call_media_select.dart';
 import 'call_peer.dart';
@@ -1256,10 +1257,12 @@ class _RouteButton extends StatelessWidget {
             child: Text(_routeName(l10n, route)),
           ),
       ],
-      builder: (context, controller, _) => button(
-        icon,
-        label,
-        () => controller.isOpen ? controller.close() : controller.open(),
+      builder: (context, controller, _) => CloseMenuOnBack(
+        child: button(
+          icon,
+          label,
+          () => controller.isOpen ? controller.close() : controller.open(),
+        ),
       ),
     );
   }
@@ -1391,10 +1394,12 @@ class _DeviceMenu extends StatelessWidget {
           ),
         if (withCameras) ...section(l10n.callCamera, CallDeviceKind.videoInput),
       ],
-      builder: (context, controller, _) => button(
-        withCameras ? Icons.tune : Icons.volume_up,
-        withCameras ? l10n.callDevices : l10n.callAudioDevices,
-        () => controller.isOpen ? controller.close() : controller.open(),
+      builder: (context, controller, _) => CloseMenuOnBack(
+        child: button(
+          withCameras ? Icons.tune : Icons.volume_up,
+          withCameras ? l10n.callDevices : l10n.callAudioDevices,
+          () => controller.isOpen ? controller.close() : controller.open(),
+        ),
       ),
     );
   }

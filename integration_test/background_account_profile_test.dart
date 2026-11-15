@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -54,6 +56,11 @@ void main() {
         _near(await app.colorAt(app.rectOf(avatar).center), color);
     await app.waitUntil('the first avatar on the screen', () => shows(_green));
     await app.shot('switcher');
+    // A phone syncs only the account in front (SyncPolicy), and hears of the
+    // others only through push, which carries no profile changes.
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
 
     await other.setAvatar(
       await other.uploadMedia(_solidAvatar(_red), contentType: 'image/png'),

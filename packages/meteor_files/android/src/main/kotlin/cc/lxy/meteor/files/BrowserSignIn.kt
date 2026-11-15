@@ -1,8 +1,11 @@
 package cc.lxy.meteor.files
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.net.URI
@@ -71,6 +74,25 @@ internal data class ExpectedRedirect(val uri: String, val state: String) {
             }
         }
     }
+}
+
+/**
+ * The scheme the manifest claims for [BrowserSignInRedirectActivity], which
+ * its meta-data names: the app's build chooses it, so that another build on
+ * the same device claims one of its own.
+ */
+internal fun signInScheme(context: Context): String? {
+    val activity = ComponentName(context, BrowserSignInRedirectActivity::class.java)
+    val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.packageManager.getActivityInfo(
+            activity,
+            PackageManager.ComponentInfoFlags.of(PackageManager.GET_META_DATA.toLong()),
+        )
+    } else {
+        @Suppress("DEPRECATION")
+        context.packageManager.getActivityInfo(activity, PackageManager.GET_META_DATA)
+    }
+    return info.metaData?.getString("cc.lxy.meteor.files.SIGN_IN_SCHEME")
 }
 
 /** How the page of a sign-in gets back to the app. */
@@ -151,6 +173,8 @@ internal class RedirectWait {
  * listens on, for which [BrowserSignInService] keeps the process running.
  */
 internal class BrowserSignIn : MethodChannel.MethodCallHandler {
+    /** What `scheme` answers, [signInScheme]. */
+    var scheme: String? = null
     private var activity: Activity? = null
     private var pending: MethodChannel.Result? = null
     private val redirectWait = RedirectWait()
@@ -199,6 +223,7 @@ internal class BrowserSignIn : MethodChannel.MethodCallHandler {
                 close()
                 result.success(null)
             }
+            "scheme" -> result.success(scheme)
             else -> result.notImplemented()
         }
     }

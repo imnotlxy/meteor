@@ -9,9 +9,9 @@ import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerEvent, kSecondaryButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter/widgets.dart'
-    show Navigator, Offset, Size, SizedBox, ValueKey, Widget;
+    show Navigator, Offset, Scrollable, Size, SizedBox, ValueKey, Widget;
 import 'package:ffi/ffi.dart'
     show Utf16, Utf8, calloc, StringUtf16Pointer, StringUtf8Pointer;
 import 'package:flutter_test/flutter_test.dart';
@@ -289,6 +289,14 @@ class MeteorApp {
     await _tester.pump();
   }
 
+  /// Scrolls [finder]'s widget into view, for a screen too small to show
+  /// all of what holds it, as a phone's is.
+  Future<void> reveal(Finder finder) async {
+    await waitFor(finder);
+    await Scrollable.ensureVisible(finder.evaluate().single);
+    await _tester.pump();
+  }
+
   /// Clicks [finder] with the mouse, for what tells it from a touch.
   Future<void> click(Finder finder) async {
     await waitFor(finder.hitTestable());
@@ -495,6 +503,19 @@ class MeteorApp {
     await _tester.pump();
   }
 
+  /// Goes back as Android's back gesture or button does.
+  Future<void> pressSystemBack() async {
+    await _tester.binding.handlePopRoute();
+    await _tester.pump();
+  }
+
+  /// Leaves what is open on top as the user of the platform would: with
+  /// Escape, which on Android goes back only as the system's fallback for a
+  /// key the app leaves alone, so there by going back.
+  Future<void> dismiss() => Platform.isAndroid
+      ? pressSystemBack()
+      : pressKey(LogicalKeyboardKey.escape);
+
   /// Drags the [finder]'s content up by [distance].
   Future<void> scrollUp(Finder finder, double distance) async {
     await waitFor(finder.hitTestable());
@@ -510,9 +531,14 @@ class MeteorApp {
   /// session's empty second screen, as another workspace would take the
   /// window off the screen, where it gets no frames and [waitUntil] would
   /// never get to pump one; on Windows to a window of a process of its own;
-  /// on macOS to the Finder, which always runs.
+  /// on macOS to the Finder, which always runs. An Android app can put
+  /// nothing in front of itself, so there it gets the message the system
+  /// sends while something covers it without hiding it, such as the
+  /// notification shade.
   Future<void> loseWindowFocus() async {
-    if (Platform.isWindows) {
+    if (Platform.isAndroid) {
+      await _sendLifecycle(ui.AppLifecycleState.inactive);
+    } else if (Platform.isWindows) {
       _focusTaker = await _FocusTaker.start();
     } else if (Platform.isMacOS) {
       _AppKit.activateFinder();
@@ -523,7 +549,9 @@ class MeteorApp {
   }
 
   Future<void> regainWindowFocus() async {
-    if (Platform.isWindows) {
+    if (Platform.isAndroid) {
+      await _sendLifecycle(ui.AppLifecycleState.resumed);
+    } else if (Platform.isWindows) {
       await _focusTaker?.stop();
       _focusTaker = null;
     } else if (Platform.isMacOS) {
@@ -535,6 +563,13 @@ class MeteorApp {
   }
 
   _FocusTaker? _focusTaker;
+
+  Future<void> _sendLifecycle(ui.AppLifecycleState state) =>
+      _tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.lifecycle.name,
+        SystemChannels.lifecycle.codec.encodeMessage('$state'),
+        (_) {},
+      );
 
   Future<void> _focusOutput(String output) async {
     final result = await Process.run('swaymsg', ['focus', 'output', output]);
@@ -555,7 +590,9 @@ class MeteorApp {
     await _tester.pump();
     final renderView = _tester.binding.renderViews.first;
     final layer = renderView.debugLayer! as OffsetLayer;
-    final image = await layer.toImage(position & const Size.square(1));
+    final image = await layer.toImage(
+      _physical(position) & const Size.square(1),
+    );
     final pixel = await image.toByteData();
     image.dispose();
     final [red, green, blue, alpha] = pixel!.buffer.asUint8List();
@@ -570,15 +607,19 @@ class MeteorApp {
     await waitFor(finder);
     final renderView = _tester.binding.renderViews.first;
     final layer = renderView.debugLayer! as OffsetLayer;
+    final rect = _tester.getRect(finder);
     final image = await layer.toImage(
-      _tester.getRect(finder),
-      pixelRatio: _tester.view.devicePixelRatio,
+      Rect.fromPoints(_physical(rect.topLeft), _physical(rect.bottomRight)),
     );
     final pixels = await image.toByteData();
     final (width, height) = (image.width, image.height);
     image.dispose();
     return (rgba: pixels!.buffer.asUint8List(), width: width, height: height);
   }
+
+  /// [position] in the coordinates of the root layer, which are physical
+  /// pixels.
+  Offset _physical(Offset position) => position * _tester.view.devicePixelRatio;
 
   /// Renders the app to `<name>.png` in the output directory.
   Future<void> shot(String name) async {
@@ -587,7 +628,7 @@ class MeteorApp {
     final layer = renderView.debugLayer! as OffsetLayer;
     final image = await layer.toImage(
       renderView.paintBounds,
-      pixelRatio: _shotPixelRatio,
+      pixelRatio: _shotPixelRatio / _tester.view.devicePixelRatio,
     );
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();

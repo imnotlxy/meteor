@@ -7,7 +7,7 @@ import 'package:test_api/scaffolding.dart';
 
 import '../../integration_test/support/scenario_runner.dart';
 
-Future<void> main() => runScenario({
+Future<void> main(List<String> arguments) => runScenario(arguments, {
   'passes': () => test('passes', () {}),
   'body fails': () => test('fails', () => throw StateError('body')),
   'tear-down fails': () {

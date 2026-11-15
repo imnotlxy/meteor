@@ -14,7 +14,9 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode" />
         <!-- Exported for the browser to come back to at the end of a sign-in.
-             The scheme is the one of APP_REDIRECT_URI in meteor-net. -->
+             The app's build sets the scheme, that of APP_REDIRECT_URI in
+             meteor-net or one with further labels (app_redirect_uri), which
+             the meta-data tells the app at run time. -->
         <activity
             android:name="cc.lxy.meteor.files.BrowserSignInRedirectActivity"
             android:exported="true"
@@ -25,8 +27,11 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.github.imnotlxy.meteor" />
+                <data android:scheme="${meteorSignInScheme}" />
             </intent-filter>
+            <meta-data
+                android:name="cc.lxy.meteor.files.SIGN_IN_SCHEME"
+                android:value="${meteorSignInScheme}" />
         </activity>
         <!-- No other type covers waiting for a browser on a loopback address. -->
         <service

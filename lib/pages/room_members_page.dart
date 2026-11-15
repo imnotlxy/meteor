@@ -17,6 +17,7 @@ import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/widgets/close_menu_on_back.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
 /// left) along with their room-level roles, and offers moderators the
@@ -798,10 +799,12 @@ class _MemberActionsButton extends StatelessWidget {
             onPressed: () => onAction(action),
           ),
       ],
-      builder: (context, menu, child) => IconButton(
-        tooltip: context.l10n.membersActions,
-        icon: const Icon(Icons.more_vert),
-        onPressed: () => unawaited(_open(context, menu)),
+      builder: (context, menu, child) => CloseMenuOnBack(
+        child: IconButton(
+          tooltip: context.l10n.membersActions,
+          icon: const Icon(Icons.more_vert),
+          onPressed: () => unawaited(_open(context, menu)),
+        ),
       ),
     );
   }

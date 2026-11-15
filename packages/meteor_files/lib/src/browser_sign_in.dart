@@ -75,6 +75,15 @@ class BrowserSignIn {
     );
   }
 
+  /// The scheme Android's manifest claims for pages to come back to, which
+  /// the app's build chooses, or null where nothing claims one.
+  static Future<String?> appScheme() {
+    return withPlatformErrors(
+      () => _channel.invokeMethod<String>('scheme'),
+      _errorOf,
+    );
+  }
+
   /// Ends the open sign-in, if there is one, as if the user had closed its
   /// page.
   static Future<void> close() {

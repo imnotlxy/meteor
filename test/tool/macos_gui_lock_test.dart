@@ -32,16 +32,22 @@ class _Hold {
   final _stderr = StringBuffer();
   late final Stream<String> _lines;
 
-  static Future<_Hold> start() async => _Hold._(
-    await Process.start(
-      'bash',
-      ['-c', _script],
-      environment: {
-        'HOME': _home.path,
-        'PATH': '${_bin.path}:${Platform.environment['PATH']}',
-      },
-    ),
-  );
+  /// With [command], the script runs that under the lock.
+  static Future<_Hold> start([List<String> command = const []]) async =>
+      _Hold._(
+        await Process.start(
+          'bash',
+          [
+            '-c',
+            _script,
+            if (command.isNotEmpty) ...['hold.sh', ...command],
+          ],
+          environment: {
+            'HOME': _home.path,
+            'PATH': '${_bin.path}:${Platform.environment['PATH']}',
+          },
+        ),
+      );
 
   /// Whether it took the lock.
   Future<bool> get ready async =>
@@ -106,6 +112,24 @@ void main() {
     expect(_holder.existsSync(), isTrue);
 
     expect(await first.end(), 0);
+    expect(_lock.existsSync(), isFalse);
+  });
+
+  test('runs a command under the lock, which says when it is ready, and '
+      'ends with it', () async {
+    final hold = await _Hold.start([
+      'bash',
+      '-c',
+      'test -f "\$HOME/gui.lock/meteor-e2e-holder" || exit 1; '
+          'echo ready; cat >/dev/null; exit 7',
+    ]);
+    expect(await hold.ready, isTrue, reason: hold.stderr);
+    expect(await hold.end(), 7);
+    expect(_lock.existsSync(), isFalse);
+
+    final refused = await _Hold.start(['bash', '-c', 'exit 75']);
+    expect(await refused.ready, isFalse);
+    expect(await refused.end(), 75);
     expect(_lock.existsSync(), isFalse);
   });
 

@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 import 'support/headless_browser.dart';
 import 'support/meteor_app.dart';
@@ -28,8 +27,7 @@ void main() {
       ],
       loginToken: await me.mintLoginToken(),
     );
-    final browser = HeadlessBrowser();
-    UrlLauncherPlatform.instance = browser;
+    final browser = HeadlessBrowser()..install();
     final app = await scenario.launchApp();
     Uri redirectOf(Uri opened) =>
         Uri.parse(opened.queryParameters['redirectUrl']!);
@@ -39,6 +37,7 @@ void main() {
     await app.waitUntil('the browser to open', () => browser.opened.isNotEmpty);
     final left = redirectOf(browser.opened.single);
     expect(await browser.isListening(left), isTrue);
+    browser.leave();
     await app.tap(find.byType(BackButton));
     await app.waitFor(find.text('Server Name or URL'));
     await app.waitUntil(
@@ -53,6 +52,7 @@ void main() {
       () => browser.opened.length == 2,
     );
     final overtaken = redirectOf(browser.opened.last);
+    browser.leave();
     await app.enterText(
       find.widgetWithText(TextFormField, 'Username'),
       me.localpart,

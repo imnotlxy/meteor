@@ -17,6 +17,7 @@ import 'package:meteor/widgets/decline_invite_dialog.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/back_scope.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
 /// Spaces tab: the joined top-level spaces and pending space invites, from
@@ -221,13 +222,9 @@ class SpacesPaneState extends State<SpacesPane> {
   Widget build(BuildContext context) {
     final depth = _openSpaces.length;
 
-    return PopScope(
+    return BackScope(
       canPop: !widget.isActive || _openSpaces.isEmpty,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
-          _closeSpace();
-        }
-      },
+      onBack: _closeSpace,
       child: AnimatedSwitcher(
         duration: Motion.of(context).short4,
         switchInCurve: Motion.enter,

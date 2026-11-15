@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
+import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import 'support/scenario.dart';
 
@@ -29,10 +31,19 @@ void main() {
     await app.shot('tab-from-the-start');
 
     await app.tap(find.text('Harbour watch'));
-    await app.waitUntil(
-      'the composer of the opened room to take the focus',
-      () =>
-          _isFocusedWithin<EditableText>() && _isFocusedWithin<ChatRoomPage>(),
-    );
+    if (isDesktopPlatform(defaultTargetPlatform)) {
+      await app.waitUntil(
+        'the composer of the opened room to take the focus',
+        () =>
+            _isFocusedWithin<EditableText>() &&
+            _isFocusedWithin<ChatRoomPage>(),
+      );
+    } else {
+      // A focused composer would bring up the on-screen keyboard over a room
+      // the user only meant to read.
+      await app.waitFor(find.byType(ChatRoomPage));
+      await app.settle();
+      expect(_isFocusedWithin<EditableText>(), isFalse);
+    }
   });
 }

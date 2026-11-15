@@ -54,6 +54,7 @@ import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/back_scope.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
@@ -874,13 +875,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
     final isSelecting = _messageActions.selection.isActive;
 
-    return PopScope(
+    return BackScope(
       canPop: !isSelecting,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _messageActions.selection.clear();
-        }
-      },
+      onBack: _messageActions.selection.clear,
       child: LinkPreviewScope(
         roomId: widget.roomId,
         asksHomeserver: switch (_status.isEncrypted) {

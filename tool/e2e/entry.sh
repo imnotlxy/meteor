@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prints the entry point of the app built once for every scenario: it runs
-# the scenario file METEOR_E2E_SCENARIO names. It imports all of them,
+# the scenario file METEOR_E2E_SCENARIO names, in the environment or, on
+# Android, in the arguments the app is started with. It imports all of them,
 # whatever the filter of a run, so that another filter needs no new build.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -11,7 +12,7 @@ for scenario_file in integration_test/*_test.dart; do
   scenario=$(basename "$scenario_file" _test.dart)
   echo "import '../../$scenario_file' as scenario_$scenario;"
 done
-echo "void main() => runScenario({"
+echo "void main(List<String> arguments) => runScenario(arguments, {"
 for scenario_file in integration_test/*_test.dart; do
   scenario=$(basename "$scenario_file" _test.dart)
   echo "  '$scenario': scenario_$scenario.main,"

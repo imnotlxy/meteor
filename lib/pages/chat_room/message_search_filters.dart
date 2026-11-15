@@ -7,6 +7,7 @@ import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
+import 'package:meteor/widgets/close_menu_on_back.dart';
 
 export 'package:meteor/pages/chat_room/message_search_sender_picker.dart'
     show RoomMembersLoader;
@@ -264,15 +265,17 @@ class _KindMenu extends StatelessWidget {
             child: Text(messageContentKindLabel(l10n, kind)),
           ),
       ],
-      builder: (context, controller, child) => _FilterChipButton(
-        icon: Icons.category_outlined,
-        label: selected.isEmpty
-            ? l10n.messageSearchFilterType
-            : _summary(l10n, selected),
-        isActive: selected.isNotEmpty,
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
-        onRemoved: () => onChanged(const {}),
+      builder: (context, controller, child) => CloseMenuOnBack(
+        child: _FilterChipButton(
+          icon: Icons.category_outlined,
+          label: selected.isEmpty
+              ? l10n.messageSearchFilterType
+              : _summary(l10n, selected),
+          isActive: selected.isNotEmpty,
+          onPressed: () =>
+              controller.isOpen ? controller.close() : controller.open(),
+          onRemoved: () => onChanged(const {}),
+        ),
       ),
     );
   }
@@ -303,9 +306,11 @@ class _LookBackMenu extends StatelessWidget {
             child: Text(_formatBackwardsLimit(l10n, option)),
           ),
       ],
-      builder: (context, controller, child) => Tooltip(
-        message: l10n.messageSearchRange,
-        child: InkWell(onTap: () => toggleMenu(controller), child: child),
+      builder: (context, controller, child) => CloseMenuOnBack(
+        child: Tooltip(
+          message: l10n.messageSearchRange,
+          child: InkWell(onTap: () => toggleMenu(controller), child: child),
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),

@@ -1,5 +1,4 @@
 import 'package:flutter/rendering.dart' show RenderParagraph;
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -59,7 +58,7 @@ Future<_RowLook> _measureAndShoot(
   await app.shot('$shotName-dark');
   final look = _rowLook(app, label);
 
-  await app.pressKey(LogicalKeyboardKey.escape);
+  await app.dismiss();
   await app.waitUntil('the menu to close', () => !label.tryEvaluate());
   return look;
 }

@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
@@ -36,7 +35,7 @@ void main() {
     addTearDown(() => directory.delete(recursive: true));
     final path = '${directory.path}/secret.png';
     await File(path).writeAsBytes(_solidImage(160));
-    FileSelectorPlatform.instance = PickedFiles(path, mimeType: 'image/png');
+    PickedFiles(path, mimeType: 'image/png').install();
 
     final app = await scenario.launchApp(signedInAs: me);
     await app.tap(find.text('Vault'));

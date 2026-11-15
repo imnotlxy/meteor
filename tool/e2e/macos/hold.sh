@@ -5,6 +5,10 @@
 # window does not become active on a sleeping one. It runs until its input
 # ends, or the ssh connection does.
 #
+# Given a command, as `bash -c <this script> hold.sh <command>...`, it runs
+# that under the lock instead, which then says when it is ready, and ends
+# with it, as tool/e2e/android/emulator.sh does for the Android emulator.
+#
 # The lock is a directory made by mkdir, which others take and remove by hand
 # as well. This script writes who holds it into it, so that a lock left by a
 # run that was killed, or by a Mac that restarted, is taken over by the next
@@ -105,6 +109,10 @@ printf '%s' "$me" >"$written" && take
 status=$?
 rm -f "$written"
 [ $status = 0 ] || exit $status
+if [ $# != 0 ]; then
+  "$@"
+  exit
+fi
 # Wakes the display and keeps it on, and ends with this shell even if it is
 # killed without a word.
 caffeinate -d -u -w $$ &

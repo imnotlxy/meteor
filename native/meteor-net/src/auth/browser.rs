@@ -38,13 +38,42 @@ use url::Url;
 /// has to claim the same one.
 pub const APP_REDIRECT_URI: &str = "com.github.imnotlxy.meteor:/login/callback";
 
+/// The redirect URI of [`APP_REDIRECT_URI`]'s path under `scheme`, which has
+/// to be its scheme or that with further labels: authorization servers take
+/// those as well, and another app on the same device, such as the one of the
+/// end-to-end scenarios, claims one of its own so that Android brings each
+/// app its own logins.
+pub fn app_redirect_uri(scheme: &str) -> HubResult<Url> {
+    let mut uri = Url::parse(APP_REDIRECT_URI)
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+    let further = scheme.strip_prefix(uri.scheme()).map(|rest| {
+        rest.is_empty()
+            || rest.strip_prefix('.').is_some_and(|labels| {
+                labels.split('.').all(|label| {
+                    !label.is_empty()
+                        && label
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                })
+            })
+    });
+    if further != Some(true) || uri.set_scheme(scheme).is_err() {
+        return Err(HubError::new(
+            ErrorCode::Invalid,
+            format!("{scheme} is no scheme of {APP_REDIRECT_URI}"),
+        ));
+    }
+    Ok(uri)
+}
+
 /// How the browser gets back to the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WayBack {
     /// To a server on a loopback port, which lives as long as the attempt.
     Loopback,
-    /// To [`APP_REDIRECT_URI`], which whoever opened the browser passes on
-    /// with [`BrowserLogins::complete_from_redirect`].
+    /// To [`APP_REDIRECT_URI`], or the one [`BrowserLogins::come_back_to`]
+    /// set, which whoever opened the browser passes on with
+    /// [`BrowserLogins::complete_from_redirect`].
     AppScheme,
 }
 
@@ -166,6 +195,7 @@ struct Attempts {
 pub struct BrowserLogins {
     host: Arc<dyn BrowserLoginHost>,
     ways_back: WaysBack,
+    app_redirect_uri: Mutex<Option<Url>>,
     attempts: Mutex<Attempts>,
 }
 
@@ -178,8 +208,32 @@ impl BrowserLogins {
         Arc::new(Self {
             host,
             ways_back,
+            app_redirect_uri: Mutex::default(),
             attempts: Mutex::default(),
         })
+    }
+
+    /// Makes logins that come back to the app's scheme come back to
+    /// `scheme`, the one the app claims (see [`app_redirect_uri`]).
+    pub fn come_back_to(&self, scheme: &str) -> HubResult<()> {
+        let uri = app_redirect_uri(scheme)?;
+        *self.app_redirect_uri_slot() = Some(uri);
+        Ok(())
+    }
+
+    fn app_redirect_uri_slot(&self) -> MutexGuard<'_, Option<Url>> {
+        match self.app_redirect_uri.lock() {
+            Ok(uri) => uri,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    fn app_redirect_uri(&self) -> HubResult<Url> {
+        match self.app_redirect_uri_slot().clone() {
+            Some(uri) => Ok(uri),
+            None => Url::parse(APP_REDIRECT_URI)
+                .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string())),
+        }
     }
 
     fn attempts(&self) -> MutexGuard<'_, Attempts> {
@@ -202,7 +256,7 @@ impl BrowserLogins {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
-        let (redirect_uri, listener) = self.ways_back.oauth.bind().await?;
+        let (redirect_uri, listener) = self.ways_back.oauth.bind(self.app_redirect_uri()?).await?;
         let authorization = oauth::authorize(auth.net(), &redirect_uri, intent)
             .await
             .map_err(|error| NetError::from(error).to_hub("Failed to start OAuth login"))?;
@@ -233,7 +287,11 @@ impl BrowserLogins {
         self.discard_all();
         let auth = AuthFlow::discover(server_name_or_url).await?;
         auth.ensure_sliding_sync_supported().await?;
-        let (redirect_uri, listener) = self.ways_back.legacy_sso.bind().await?;
+        let (redirect_uri, listener) = self
+            .ways_back
+            .legacy_sso
+            .bind(self.app_redirect_uri()?)
+            .await?;
         // The server keeps the query of the URL it redirects to, and
         // `m.login.sso` has no state of its own to tell this attempt's
         // redirect by.
@@ -493,16 +551,14 @@ impl BrowserLogins {
 }
 
 impl WayBack {
-    /// The redirect URI of a new attempt, and the listener behind a loopback
-    /// one.
-    async fn bind(self) -> HubResult<(Url, Option<TcpListener>)> {
+    /// The redirect URI of a new attempt, `app_redirect_uri` or a loopback
+    /// one, and the listener behind a loopback one.
+    async fn bind(self, app_redirect_uri: Url) -> HubResult<(Url, Option<TcpListener>)> {
         let failed = |context: &str, error: &dyn std::fmt::Display| {
             HubError::new(ErrorCode::Unknown, format!("{context}: {error}"))
         };
         if self == Self::AppScheme {
-            let uri = Url::parse(APP_REDIRECT_URI)
-                .map_err(|error| failed("Failed to parse redirect URI", &error))?;
-            return Ok((uri, None));
+            return Ok((app_redirect_uri, None));
         }
         let listener = TcpListener::bind("127.0.0.1:0")
             .await

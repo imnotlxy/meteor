@@ -51,6 +51,7 @@ class MeteorFilesPlugin :
         attachmentClipboardChannel = MethodChannel(messenger, "cc.lxy.meteor/attachment_transfer").also {
             it.setMethodCallHandler(AttachmentClipboard(context))
         }
+        browserSignIn.scheme = signInScheme(context)
         browserSignInChannel = MethodChannel(messenger, "cc.lxy.meteor/browser_sign_in").also {
             it.setMethodCallHandler(browserSignIn)
         }

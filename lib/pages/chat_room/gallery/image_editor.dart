@@ -1205,13 +1205,9 @@ class _ImageEditorPageState extends State<ImageEditorPage> {
     final foregroundColor = scrims.onScrim;
     final image = _baseImage;
 
-    return PopScope(
+    return BackScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
-          _handleBack();
-        }
-      },
+      onBack: () => unawaited(_handleBack()),
       child: Scaffold(
         backgroundColor: colorScheme.scrim,
         body: Stack(

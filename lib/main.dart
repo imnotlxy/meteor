@@ -58,6 +58,7 @@ import 'package:meteor/widgets/page_depth_observer.dart';
 import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/share_extension/main.dart' as share_extension;
+import 'package:meteor_files/meteor_files.dart' show BrowserSignIn;
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/root_page_switcher.dart';
@@ -355,6 +356,10 @@ class _MainAppState extends State<MainApp> {
   /// A failure here is the end of startup: no `session_restored` follows it.
   Future<void> _configureStorage() async {
     try {
+      if (Platform.isAndroid) {
+        final scheme = await BrowserSignIn.appScheme();
+        if (scheme != null) await Hub.setBrowserLoginScheme(scheme);
+      }
       await Hub.configureStorage(
         widget.dataDir,
         hideUnknownEvents: _hideUnknownEvents,

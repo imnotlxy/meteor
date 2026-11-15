@@ -34,6 +34,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor_media/meteor_media.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/widgets/back_scope.dart';
 
 part 'image_editor.dart';
 

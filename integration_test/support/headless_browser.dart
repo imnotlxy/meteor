@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
@@ -16,6 +19,60 @@ class HeadlessBrowser extends UrlLauncherPlatform {
   );
 
   final opened = <Uri>[];
+
+  /// Stands in for the browser of desktops, which the app opens through
+  /// url_launcher, and for the sign-in page phones open in a session of the
+  /// system (`BrowserSignIn` of meteor_files), which ends when the app
+  /// closes it.
+  void install() {
+    UrlLauncherPlatform.instance = this;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_signInChannel, _answerSignIn);
+  }
+
+  static const _signInChannel = MethodChannel('cc.lxy.meteor/browser_sign_in');
+  Completer<String?>? _signIn;
+
+  Future<Object?> _answerSignIn(MethodCall call) async {
+    switch (call.method) {
+      case 'open':
+        if (_signIn != null) {
+          throw PlatformException(code: 'sign_in_in_progress');
+        }
+        final arguments = call.arguments as Map<Object?, Object?>;
+        opened.add(Uri.parse(arguments['url']! as String));
+        final signIn = _signIn = Completer<String?>();
+        try {
+          return await signIn.future;
+        } finally {
+          _signIn = null;
+        }
+      case 'close':
+        _signIn?.complete(null);
+        return null;
+      default:
+        // What the session claims, such as its scheme, the real one answers.
+        final reply = await TestDefaultBinaryMessengerBinding
+            .instance
+            .defaultBinaryMessenger
+            .delegate
+            .send(
+              _signInChannel.name,
+              _signInChannel.codec.encodeMethodCall(call),
+            );
+        if (reply == null) throw MissingPluginException();
+        return _signInChannel.codec.decodeEnvelope(reply);
+    }
+  }
+
+  /// The page goes to [url], an address under the app's own scheme, which
+  /// the system's session hands to the app instead of loading it.
+  void comeBack(Uri url) => _signIn!.complete('$url');
+
+  /// The user goes back to the app without finishing the page. A phone's
+  /// sign-in page lies over the app, so it closes on the way, while a
+  /// desktop's browser stays open beside it.
+  void leave() => _signIn?.complete(null);
 
   @override
   LinkDelegate? get linkDelegate => null;

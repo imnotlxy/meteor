@@ -3,7 +3,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart' show RawImage;
@@ -54,6 +53,7 @@ void _expectThumbnail(Map<String, Object?> info, Uint8List thumbnail) {
 Future<void> _sendPicked(MeteorApp app, {bool original = false}) async {
   await pickAttachment(app);
   if (original) {
+    await app.reveal(find.text('Send original'));
     await app.tap(find.text('Send original'));
   }
   await app.shot(original ? 'preview-original' : 'preview');
@@ -118,7 +118,7 @@ void main() {
     final directory = await Directory.systemTemp.createTemp('e2e-photo');
     final path = '${directory.path}/holiday.jpg';
     await File(path).writeAsBytes(original);
-    FileSelectorPlatform.instance = PickedFiles(path);
+    PickedFiles(path).install();
 
     final app = await scenario.launchApp(signedInAs: me);
 

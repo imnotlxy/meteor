@@ -66,6 +66,18 @@ class _NewRoomPageState extends State<NewRoomPage> {
     }
   }
 
+  /// Brings the address field and its error into view: the focus may
+  /// already be on it, left there when the user scrolled on to the button
+  /// on a screen too small for the whole form, and then nothing moves.
+  void _revealAliasField() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final field = _aliasFocusNode.context;
+      if (field != null && field.mounted) {
+        unawaited(Scrollable.ensureVisible(field, alignment: 0.5));
+      }
+    });
+  }
+
   @override
   void dispose() {
     _searchDebounce?.cancel();
@@ -155,6 +167,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
       });
       if (isAliasTaken) {
         _aliasFocusNode.requestFocus();
+        _revealAliasField();
       }
       return;
     }

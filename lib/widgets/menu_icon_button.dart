@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'menu_row.dart';
+import 'close_menu_on_back.dart';
 
 /// An icon button opening a Material 3 menu of [MenuItemButton]s just below
 /// itself, so the menu never covers the button that opened it.
@@ -22,10 +23,12 @@ class MenuIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return MenuAnchor(
       menuChildren: menuChildren,
-      builder: (context, controller, child) => IconButton(
-        icon: icon,
-        tooltip: tooltip ?? MaterialLocalizations.of(context).showMenuTooltip,
-        onPressed: enabled ? () => toggleMenu(controller) : null,
+      builder: (context, controller, child) => CloseMenuOnBack(
+        child: IconButton(
+          icon: icon,
+          tooltip: tooltip ?? MaterialLocalizations.of(context).showMenuTooltip,
+          onPressed: enabled ? () => toggleMenu(controller) : null,
+        ),
       ),
     );
   }

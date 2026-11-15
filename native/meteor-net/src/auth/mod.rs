@@ -11,7 +11,7 @@ mod sso;
 
 pub use browser::{
     APP_REDIRECT_URI, BrowserLoginHost, BrowserLogins, Installing, System, WayBack, WaysBack,
-    sso_provider_icon,
+    app_redirect_uri, sso_provider_icon,
 };
 pub use oauth::{OAuthIntent, account_management_url, device_delete_url};
 

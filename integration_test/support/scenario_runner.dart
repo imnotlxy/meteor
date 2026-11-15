@@ -14,17 +14,26 @@ import 'package:test_api/src/backend/suite.dart'; // ignore: implementation_impo
 import 'package:test_api/src/backend/suite_platform.dart'; // ignore: implementation_imports
 import 'package:test_api/src/backend/test.dart'; // ignore: implementation_imports
 
+import 'e2e_environment.dart';
+
 /// The entry point of the app `tool/e2e/run.sh` builds once for all
 /// scenarios: runs the scenario file whose name `METEOR_E2E_SCENARIO` gives,
 /// out of [scenarios] by name, and ends the process with 0 only if it ran at
 /// least one test and every test passed, set-ups and tear-downs included, or
-/// the scenario called [skipHere].
-Future<void> runScenario(Map<String, void Function()> scenarios) async {
-  final name = Platform.environment['METEOR_E2E_SCENARIO'];
+/// the scenario called [skipHere]. [arguments] are those of the app's `main`,
+/// which carry the settings of [E2eEnvironment] where the app is started
+/// without an environment of its own.
+Future<void> runScenario(
+  List<String> arguments,
+  Map<String, void Function()> scenarios,
+) async {
+  E2eEnvironment.arguments = arguments;
+  final name = E2eEnvironment.scenarioOrNull;
   final scenarioMain = scenarios[name];
   if (scenarioMain == null) {
-    stderr.writeln('no scenario "$name"; run scenarios with `just e2e`');
-    exit(2);
+    final complaint = 'no scenario "$name"; run scenarios with `just e2e`';
+    Platform.isAndroid ? say(complaint) : stderr.writeln(complaint);
+    _exit(2);
   }
   // Errors a test leaves behind go to that test, as with `flutter test`;
   // only those of no test end the process at once.
@@ -37,13 +46,38 @@ Future<void> runScenario(Map<String, void Function()> scenarios) async {
       return run.finish(name!);
     }),
     (error, stack) {
-      stdout.writeln('uncaught error:\n$error\n$stack');
-      exit(1);
+      say('uncaught error:\n$error\n$stack');
+      _exit(1);
     },
   );
   await stdout.flush();
-  exit(passed == true ? 0 : 1);
+  _exit(passed == true ? 0 : 1);
 }
+
+/// Writes a line of the scenario's output. An Android app's standard output
+/// goes nowhere, so there it goes to the system log, which
+/// `tool/e2e/android/scenario.sh` reads, a line of text per entry; the root
+/// zone's print, as a test's own prints are its messages.
+void say(String text) {
+  if (Platform.isAndroid) {
+    for (final line in text.split('\n')) {
+      Zone.root.print(line);
+    }
+  } else {
+    stdout.writeln(text);
+  }
+}
+
+/// Where the exit status of the process can't be seen, as on Android, the
+/// last line says it.
+Never _exit(int status) {
+  if (Platform.isAndroid) {
+    say('$_exitStatusLine$status');
+  }
+  exit(status);
+}
+
+const _exitStatusLine = 'scenario ended with exit status ';
 
 String? _skippedHere;
 
@@ -53,7 +87,7 @@ String? _skippedHere;
 void skipHere(String reason) {
   _skippedHere = reason;
   // The runners list this line.
-  stdout.writeln('skipped on ${Platform.operatingSystem}: $reason');
+  say('skipped on ${Platform.operatingSystem}: $reason');
 }
 
 /// Runs the tests of a suite in the order `flutter test` does and keeps
@@ -99,21 +133,18 @@ class _SuiteRun {
     final liveTest = test.load(suite, groups: parents);
     _liveTests.add(liveTest);
     final testName = liveTest.test.name;
-    stdout.writeln('== $testName');
+    say('== $testName');
     // A test's prints arrive as messages, and its errors only as events.
     _subscriptions
-      ..add(liveTest.onMessage.listen((m) => stdout.writeln(m.text)))
+      ..add(liveTest.onMessage.listen((m) => say(m.text)))
       ..add(
         liveTest.onError.listen(
-          (error) => stdout.writeln(
-            'error in $testName:\n${error.error}\n${error.stackTrace}',
-          ),
+          (error) =>
+              say('error in $testName:\n${error.error}\n${error.stackTrace}'),
         ),
       );
     await liveTest.run();
-    stdout.writeln(
-      liveTest.state.result.isPassing ? 'passed' : 'FAILED: $testName',
-    );
+    say(liveTest.state.result.isPassing ? 'passed' : 'FAILED: $testName');
     return liveTest;
   }
 
@@ -126,13 +157,13 @@ class _SuiteRun {
         if (!liveTest.state.result.isPassing) liveTest.test.name,
     ];
     if (failed.isNotEmpty) {
-      stdout.writeln('failed: ${failed.join(', ')}');
+      say('failed: ${failed.join(', ')}');
     }
     if (_skippedHere != null) {
       return failed.isEmpty;
     }
     if (_testBodiesRun == 0) {
-      stdout.writeln('$scenario ran no test');
+      say('$scenario ran no test');
     }
     return failed.isEmpty && _testBodiesRun > 0;
   }

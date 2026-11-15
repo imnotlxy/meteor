@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/attachment_picking.dart';
@@ -23,7 +22,7 @@ void main() {
     final directory = await Directory.systemTemp.createTemp('e2e-photo');
     final path = '${directory.path}/holiday.heic';
     await File(path).writeAsBytes(heic);
-    FileSelectorPlatform.instance = PickedFiles(path, mimeType: 'image/heic');
+    PickedFiles(path, mimeType: 'image/heic').install();
 
     final app = await scenario.launchApp(signedInAs: me);
 
@@ -34,6 +33,7 @@ void main() {
     await app.tap(find.text('Send'));
     expect(find.text('Send original'), findsOneWidget, reason: 'it went out');
 
+    await app.reveal(find.text('Send original'));
     await app.tap(find.text('Send original'));
     await sendAndWaitForClose(app);
 

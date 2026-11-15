@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -79,5 +81,11 @@ void main() {
     await app.resize(null);
     await app.switchTo(other);
     await app.waitFor(find.text('Telescope club'));
-  });
+  }, skip: _onlyForegroundOnline);
 }
+
+/// Phones keep only the account in front online (`SyncPolicy`) and hear of
+/// the others' news through push, which the scenarios have no server for.
+final String? _onlyForegroundOnline = Platform.isAndroid || Platform.isIOS
+    ? 'a phone hears of news for an account in the background only by push'
+    : null;

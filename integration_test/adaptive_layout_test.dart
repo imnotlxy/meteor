@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -45,7 +44,7 @@ void main() {
     expect(otherRoomInList, findsOneWidget);
     await app.shot('settings-beside-list');
 
-    await app.pressKey(LogicalKeyboardKey.escape);
+    await app.dismiss();
     await app.settle();
     expect(find.byType(SettingsPage), findsNothing);
     expect(find.byType(RoomDetailsPage).hitTestable(), findsOneWidget);

@@ -62,6 +62,11 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let icon = meteor_net::sso_provider_icon(&a.homeserver_url, a.mxc_uri).await;
             Ok(optional_bytes(icon))
         })),
+        "set_browser_login_scheme" => Ok(Box::pin(async move {
+            let a: BrowserLoginSchemeArgs = parse(call.args)?;
+            browser_logins().come_back_to(&a.scheme)?;
+            unit()
+        })),
         "oauth_abort_login" => Ok(Box::pin(async move {
             let a: BrowserLoginAttemptArgs = parse(call.args)?;
             browser_logins().abort(a.attempt);
@@ -255,6 +260,12 @@ struct SsoLoginArgs {
     idp_id: Option<String>,
     expected_user_id: Option<String>,
     callback_page: BrowserLoginPage,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BrowserLoginSchemeArgs {
+    scheme: String,
 }
 
 #[derive(Deserialize)]

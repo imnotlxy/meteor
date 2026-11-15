@@ -66,6 +66,7 @@ import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/veil_transition.dart';
+import 'package:meteor/widgets/back_scope.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
@@ -681,12 +682,9 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Widget _buildSinglePaneDetail() {
-    return PopScope(
+    return BackScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) {
-          return;
-        }
+      onBack: () {
         if (_detailPaneHandlesBack) {
           unawaited(_detailNavigator?.maybePop());
         } else {
@@ -1095,13 +1093,9 @@ class _RoomListPageState extends State<RoomListPage>
                   shape: const RoundedRectangleBorder(
                     borderRadius: BorderRadius.all(Radius.circular(24)),
                   ),
-                  child: PopScope(
+                  child: BackScope(
                     canPop: !_detailPaneHandlesBack,
-                    onPopInvokedWithResult: (didPop, result) {
-                      if (!didPop) {
-                        unawaited(_detailNavigator?.maybePop());
-                      }
-                    },
+                    onBack: () => unawaited(_detailNavigator?.maybePop()),
                     child: _buildDetailPaneNavigator(),
                   ),
                 ),

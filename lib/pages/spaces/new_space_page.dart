@@ -56,6 +56,18 @@ class _NewSpacePageState extends State<NewSpacePage> {
     }
   }
 
+  /// Brings the address field and its error into view: the focus may
+  /// already be on it, left there when the user scrolled on to the button
+  /// on a screen too small for the whole form, and then nothing moves.
+  void _revealAliasField() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final field = _aliasFocusNode.context;
+      if (field != null && field.mounted) {
+        unawaited(Scrollable.ensureVisible(field, alignment: 0.5));
+      }
+    });
+  }
+
   @override
   void dispose() {
     _nameController.dispose();
@@ -124,6 +136,7 @@ class _NewSpacePageState extends State<NewSpacePage> {
       });
       if (isAliasTaken) {
         _aliasFocusNode.requestFocus();
+        _revealAliasField();
         return;
       }
       showHubErrorSnackBar(

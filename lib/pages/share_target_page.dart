@@ -15,6 +15,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/widgets/back_scope.dart';
 
 /// Opens [ShareTargetPage] as a full-screen page on compact layouts and as a
 /// large dialog on wide ones. Completes with the room picked for the share,
@@ -120,11 +121,9 @@ class _ShareTargetPageState extends State<ShareTargetPage> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return PopScope(
+    return BackScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _discard();
-      },
+      onBack: _discard,
       child: ScaffoldMessenger(
         key: _scaffoldMessengerKey,
         child: Scaffold(
