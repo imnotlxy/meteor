@@ -30,7 +30,7 @@ Besides your messages, Meteor sends your homeserver the following:
 
 ### Files and photos
 
-Before sending a photo, Meteor removes its metadata, such as the location where it was taken and the camera model, and scales it down. If you turn on "Send original", or the metadata of a photo cannot be removed and you choose to send it anyway, the photo is sent as it is, metadata included. Videos and other files are sent as they are, along with their file names, so remove any metadata you do not want to share before sending them. In encrypted rooms, files are encrypted before they are uploaded.
+Before sending a photo, Meteor removes its metadata, such as the location where it was taken and the camera model, and scales it down. Before sending a video in the MP4 or QuickTime format, Meteor removes its metadata too, such as the location where it was recorded, the device and when it was made; the video itself is not changed. What some cameras, such as action cameras, record along with the picture and sound, such as their position second by second, stays in the video. If you turn on "Send original", or the metadata of a photo or video cannot be removed and you choose to send it anyway, it is sent as it is, metadata included. A video shared to Meteor from another app whose metadata cannot be removed is sent as it is, as there is nobody to ask. Other files are sent as they are, along with their file names, so remove any metadata you do not want to share before sending them. In encrypted rooms, files are encrypted before they are uploaded.
 
 ## Push notifications
 
