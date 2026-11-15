@@ -3,15 +3,15 @@
 # downloading and verifying it into the cache on first use.
 set -euo pipefail
 
-version=26.9.1
+version=26.11.0-alpha.2
 case "$(uname -m)" in
   aarch64)
     arch=arm64
-    sha256=f70e20f17a3032b37db3f00eee3814b125dd0f9ab8c5dc72812c8264dc2548c5
+    sha256=20889aa933055e0f24fdc13f9f728ac2d386de9bd517437780353b8e0ae12539
     ;;
   x86_64)
     arch=amd64
-    sha256=7beff208482cf9c7bb35c4a393cb7a7b2f241d2e2c0c7fe3c0b6a8d4add6b2d7
+    sha256=478bc4fe23db0bca5729e8777555f9127a820cf3d484454e79ffe60805b01a7f
     ;;
   *)
     echo "no continuwuity release for $(uname -m)" >&2

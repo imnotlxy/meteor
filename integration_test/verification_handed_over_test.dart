@@ -65,7 +65,9 @@ void main() {
       'the notification process to have taken in the request',
       () => syncsOf(_keyNewsConnection).isNotEmpty,
     );
-    expect(find.text('Accept'), findsNothing);
+    // The server gives the request to nobody else, and the app takes what
+    // was handed over to it before each of its refused requests.
+    await app.waitFor(find.text('Accept'));
     cutOff.stop();
 
     await app.tap(find.text('Accept').hitTestable());
