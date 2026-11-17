@@ -92,12 +92,10 @@ class _MarkdownDocumentViewState extends State<MarkdownDocumentView> {
       theme: Theme.of(context),
       linkRecognizer: _linkRecognizer,
     ).build(widget.nodes);
-    return SelectionArea(
-      child: ContentWidthPadding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        builder: (context, padding) =>
-            ListView(padding: padding, children: blocks),
-      ),
+    return ContentWidthPadding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      builder: (context, padding) =>
+          ListView(padding: padding, children: blocks),
     );
   }
 }
@@ -232,7 +230,6 @@ class _Blocks {
         children,
         const TextStyle(fontWeight: FontWeight.bold),
       ),
-      'em' => _inline(children, const TextStyle(fontStyle: FontStyle.italic)),
       'code' => TextSpan(
         text: node.textContent,
         style: fonts.monospaceStyle(
