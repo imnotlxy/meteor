@@ -12,7 +12,10 @@ use ruma::{
     events::room::message::{
         FormattedBody, MessageFormat, MessageType, sanitize::remove_plain_reply_fallback,
     },
-    html::{HtmlSanitizerMode, RemoveReplyFallback, SanitizerConfig},
+    html::{
+        Html, HtmlSanitizerMode, ListBehavior, NodeData, PropertiesNames, RemoveReplyFallback,
+        SanitizerConfig, StrTendril,
+    },
 };
 
 /// Elements whose content is code or metadata rather than message text.
@@ -23,6 +26,20 @@ const CONTENT_FREE_ELEMENTS: [&str; 10] = [
 
 /// Keeps the deprecated tags and attributes old clients still send.
 const SANITIZER_MODE: HtmlSanitizerMode = HtmlSanitizerMode::Compat;
+
+/// The spec allows no attributes on table cells, but the column alignment of
+/// a Markdown table only travels in `align`, which this and other clients
+/// render from GFM tables.
+const TABLE_CELL_ATTRIBUTES: [PropertiesNames<'static>; 2] = [
+    PropertiesNames {
+        parent: "th",
+        properties: &["align"],
+    },
+    PropertiesNames {
+        parent: "td",
+        properties: &["align"],
+    },
+];
 
 /// [body] as HTML that shows the same text.
 pub fn plain_text_html(body: &str) -> String {
@@ -44,17 +61,50 @@ pub fn is_plain_text_html(html: &str, body: &str) -> bool {
 /// [raw] as a message bubble shows it, or `None` when it is over the
 /// [`html_budget`] and the plain body is shown instead.
 pub fn sanitized_message_html(raw: &str, reply_fallback: RemoveReplyFallback) -> Option<String> {
-    let mut config =
-        SanitizerConfig::with_mode(SANITIZER_MODE).remove_elements(CONTENT_FREE_ELEMENTS);
+    let mut config = SanitizerConfig::with_mode(SANITIZER_MODE)
+        .remove_elements(CONTENT_FREE_ELEMENTS)
+        .allow_attributes(TABLE_CELL_ATTRIBUTES, ListBehavior::Add);
     if reply_fallback == RemoveReplyFallback::Yes {
         config = config.remove_reply_fallback();
     }
     let html = html_budget::parse(raw)?;
     html.sanitize_with(&config);
+    keep_known_table_cell_alignments(&html);
     // What is shown is parsed again, and is not the HTML that was measured:
     // serializing escapes and closes what was left open, and an element that
     // is gone no longer keeps the formatting around it out of what it held.
     Some(html.to_string()).filter(|html| html_budget::parse(html).is_some())
+}
+
+/// Leaves the `align` of table cells only when it is one a Markdown table
+/// gives, written the one way, as the sanitizer lets any value through.
+fn keep_known_table_cell_alignments(html: &Html) {
+    let mut pending: Vec<_> = html.children().collect();
+    while let Some(node) = pending.pop() {
+        pending.extend(node.children());
+        let NodeData::Element(element) = node.data() else {
+            continue;
+        };
+        if !matches!(&*element.name.local, "td" | "th") {
+            continue;
+        }
+        let mut attrs = element.attrs.borrow_mut();
+        let Some(align) = attrs
+            .iter()
+            .find(|attr| &*attr.name.local == "align")
+            .cloned()
+        else {
+            continue;
+        };
+        attrs.remove(&align);
+        let value = align.value.trim().to_ascii_lowercase();
+        if matches!(value.as_str(), "left" | "center" | "right") {
+            attrs.insert(ruma::html::Attribute {
+                value: StrTendril::from(value),
+                ..align
+            });
+        }
+    }
 }
 
 /// What is shown of a text sent as `body` and `raw_html`: the sanitized HTML,
@@ -141,6 +191,46 @@ mod tests {
         assert_eq!(
             sanitized_message_html(raw, RemoveReplyFallback::No).as_deref(),
             Some("<p>ab</p>")
+        );
+    }
+
+    #[test]
+    fn table_cells_keep_their_alignment_and_nothing_else() {
+        let raw = "<table><tr><th align=\"right\" style=\"color:red\">a</th>\
+                   <td align=\"center\" onclick=\"x\">b</td></tr></table>";
+
+        assert_eq!(
+            sanitized_message_html(raw, RemoveReplyFallback::No).as_deref(),
+            Some(
+                "<table><tbody><tr><th align=\"right\">a</th>\
+                 <td align=\"center\">b</td></tr></tbody></table>"
+            )
+        );
+    }
+
+    #[test]
+    fn table_cells_keep_only_the_alignments_of_markdown_tables() {
+        let raw = "<table><tr><th align=\" Right \">a</th><th align=\"CENTER\">b</th>\
+                   <td align=\"justify\">c</td><td align=\"left;color:red\">d</td>\
+                   <td align=\"\">e</td></tr></table>";
+
+        assert_eq!(
+            sanitized_message_html(raw, RemoveReplyFallback::No).as_deref(),
+            Some(
+                "<table><tbody><tr><th align=\"right\">a</th><th align=\"center\">b</th>\
+                 <td>c</td><td>d</td><td>e</td></tr></tbody></table>"
+            )
+        );
+    }
+
+    #[test]
+    fn only_table_cells_keep_an_alignment() {
+        let raw = "<p align=\"right\">a</p><div align=\"center\">b</div>\
+                   <table align=\"left\"><tr align=\"left\"><td>c</td></tr></table>";
+
+        assert_eq!(
+            sanitized_message_html(raw, RemoveReplyFallback::No).as_deref(),
+            Some("<p>a</p><div>b</div><table><tbody><tr><td>c</td></tr></tbody></table>")
         );
     }
 

@@ -196,6 +196,8 @@ class _PlaceholderContexts {
     'ul',
     'ol',
     'hr',
+    'th',
+    'td',
   };
 
   void visit(List<md.Node> nodes, {bool insideCodeOrLink = false}) {
@@ -446,10 +448,10 @@ void _wrapSpoileredCodeBlocks(
   }
 }
 
-/// Chat-oriented Markdown: CommonMark plus `~~strikethrough~~`, where every
-/// line break is kept. Raw HTML, indented code blocks, setext headings and
-/// link reference definitions are left out because they mostly trigger by
-/// accident in chat messages.
+/// Chat-oriented Markdown: CommonMark plus GFM tables and `~~strikethrough~~`,
+/// where every line break is kept. Raw HTML, indented code blocks, setext
+/// headings and link reference definitions are left out because they mostly
+/// trigger by accident in chat messages.
 List<md.Node> _parseMarkdown(String source) {
   final document = md.Document(
     extensionSet: md.ExtensionSet.none,
@@ -462,6 +464,7 @@ List<md.Node> _parseMarkdown(String source) {
       md.HorizontalRuleSyntax(),
       md.UnorderedListSyntax(),
       md.OrderedListSyntax(),
+      md.TableSyntax(),
       md.ParagraphSyntax(),
     ],
     inlineSyntaxes: [

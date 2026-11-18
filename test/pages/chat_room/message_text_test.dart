@@ -384,9 +384,9 @@ void main() {
       expect(styles['Monday']!.decoration, TextDecoration.lineThrough);
       expect(styles['Monday']!.decorationColor, onPrimary);
       expect(styles['Monday']!.decorationThickness, greaterThan(1));
-      expect(styles['link']!.decoration, TextDecoration.underline);
+      expect(styles['link']!.decoration, TextDecoration.none);
       expect(styles['link']!.color, onPrimary);
-      expect(styles['link']!.decorationColor, onPrimary);
+      expect(_paragraphPainter(tester), paints..rect(color: onPrimary));
     });
 
     testWidgets('shows nothing of a body whose HTML came out empty', (
@@ -460,8 +460,7 @@ void main() {
           .primary;
 
       expect(styles['link']!.color, primary);
-      expect(styles['link']!.decoration, TextDecoration.underline);
-      expect(styles['link']!.decorationColor, primary);
+      expect(_paragraphPainter(tester), paints..rect(color: primary));
       expect(styles['bold']!.color, isNot(primary));
     });
 
@@ -495,11 +494,8 @@ void main() {
           .colorScheme
           .onPrimary;
 
-      expect(
-        styles['https://matrix.org']!.decoration,
-        TextDecoration.underline,
-      );
-      expect(styles['https://matrix.org']!.decorationColor, onPrimary);
+      expect(styles['https://matrix.org']!.decoration, TextDecoration.none);
+      expect(_paragraphPainter(tester), paints..rect(color: onPrimary));
     });
   });
 
@@ -598,8 +594,13 @@ void main() {
         return true;
       });
 
+      expect(
+        _paragraphPainter(tester),
+        paints
+          ..rect()
+          ..rect(),
+      );
       for (final text in ['room', 'event']) {
-        expect(spans[text]!.style!.decoration, TextDecoration.underline);
         (spans[text]!.recognizer! as TapGestureRecognizer).onTap!();
       }
 
@@ -1018,6 +1019,16 @@ Future<void> _pumpMessageText(
 }
 
 Finder _richText(String text) => find.text(text, findRichText: true);
+
+/// The decoration painter of the first paragraph, which draws underlines.
+RenderObject _paragraphPainter(WidgetTester tester) => tester.renderObject(
+  find
+      .ancestor(
+        of: find.byType(RichText).first,
+        matching: find.byType(CustomPaint),
+      )
+      .first,
+);
 
 void richHtmlTests() {
   group('Plain-text messages', () {

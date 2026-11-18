@@ -285,6 +285,8 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   final List<_CodeBlockHighlight> _awaitedHighlights = [];
   late _MessageParagraphContent _content;
   late TextSpan _span;
+  List<_PaintedUnderline> _underlines = const [];
+  final _UnderlineLayout _underlineLayout = _UnderlineLayout();
   Set<int> _revealedSpoilers = const {};
   AppLocalizations? _l10n;
   AppFonts? _fonts;
@@ -386,7 +388,12 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     _revealedSpoilers = _resolveRevealedSpoilers();
     _awaitHighlights();
     final fonts = _fonts!;
-    _span = withEmojiFont(_buildSpan(_content, fonts), fonts.emoji) as TextSpan;
+    final underlines = <_PaintedUnderline>[];
+    _span = withEmojiFont(
+      _buildSpan(_content, fonts, underlines),
+      fonts.emoji,
+    ) as TextSpan;
+    _underlines = List.unmodifiable(underlines);
   }
 
   void _awaitHighlights() {
@@ -426,8 +433,23 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     final verticalInset = content.codeBlockRanges.isNotEmpty
         ? _MessageParagraphContent.codeBlockVerticalInset
         : 0.0;
+    final underlines = _underlines;
+    final strutTextStyle = underlines.isEmpty
+        ? null
+        : DefaultTextStyle.of(context).style.merge(widget.style);
     final text = LineSelectionHighlight(
-      child: Text.rich(_span, key: _paragraphKey, textAlign: widget.textAlign),
+      child: Text.rich(
+        _span,
+        key: _paragraphKey,
+        textAlign: widget.textAlign,
+        // A bubble as wide as the longest line keeps the same distance to
+        // the text on both sides.
+        textWidthBasis: TextWidthBasis.longestLine,
+        // Lets the underline painter find each line's baseline.
+        strutStyle: strutTextStyle == null
+            ? null
+            : StrutStyle.fromTextStyle(strutTextStyle),
+      ),
     );
     final hiddenSpoilers = [
       for (final spoiler in content.spoilerRanges)
@@ -464,6 +486,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         content.inlineCodeRanges.isEmpty &&
         content.mentionRanges.isEmpty &&
         content.horizontalRules.isEmpty &&
+        underlines.isEmpty &&
         hiddenSpoilers.isEmpty) {
       return paragraph;
     }
@@ -471,6 +494,15 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     final paragraphOffset = Offset(leftInset, verticalInset);
     final foreground =
         widget.style.color ?? Theme.of(context).colorScheme.onSurface;
+    final paddedParagraph = Padding(
+      padding: EdgeInsets.fromLTRB(
+        leftInset,
+        verticalInset,
+        rightInset,
+        verticalInset,
+      ),
+      child: paragraph,
+    );
     return CustomPaint(
       painter: _MessageParagraphDecorationPainter(
         paragraphKey: _paragraphKey,
@@ -480,6 +512,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
         inlineCodeBackground: _inlineCodeBackground(foreground),
         mentionBackground: _mentionColors.background,
       ),
+      // Over the underlines, which are over the text.
       foregroundPainter: hiddenSpoilers.isEmpty
           ? null
           : _SpoilerMaskPainter(
@@ -488,19 +521,31 @@ class _MessageParagraphState extends State<_MessageParagraph> {
               spoilers: maskedSpoilers,
               color: foreground,
             ),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          leftInset,
-          verticalInset,
-          rightInset,
-          verticalInset,
-        ),
-        child: paragraph,
-      ),
+      child: strutTextStyle == null
+          ? paddedParagraph
+          : CustomPaint(
+              foregroundPainter: _UnderlinePainter(
+                paragraphKey: _paragraphKey,
+                paragraphOffset: paragraphOffset,
+                content: content,
+                underlines: underlines,
+                strutTextStyle: strutTextStyle,
+                textScaler: MediaQuery.textScalerOf(context),
+                devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+                layout: _underlineLayout,
+              ),
+              child: paddedParagraph,
+            ),
     );
   }
 
-  TextSpan _buildSpan(_MessageParagraphContent content, AppFonts fonts) {
+  /// The spans of [content]. The underlines they need are added to
+  /// [underlines] instead, for [_UnderlinePainter].
+  TextSpan _buildSpan(
+    _MessageParagraphContent content,
+    AppFonts fonts,
+    List<_PaintedUnderline> underlines,
+  ) {
     final style = widget.style;
     final text = content.text;
     final trailingInset = widget.trailingInset;
@@ -541,7 +586,16 @@ class _MessageParagraphState extends State<_MessageParagraph> {
                     segment.start <= run.start && segment.end >= run.end,
               );
         if (segment == null) {
-          children.add(_runSpan(content, run, style, fonts, spoilerLabels));
+          children.add(
+            _runSpan(
+              content,
+              run,
+              style,
+              fonts,
+              spoilerLabels,
+              underlines: underlines,
+            ),
+          );
           cursor = run.end;
           index++;
           continue;
@@ -594,10 +648,22 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     } else {
       for (final link in content.linkRanges) {
         _addTextWithInlineImages(children, content, cursor, link.start);
+        final linkStyle = _linkStyle(style, widget.linkColor);
+        underlines.add(
+          _PaintedUnderline(
+            start: link.start,
+            end: link.end,
+            color:
+                linkStyle.decorationColor ??
+                linkStyle.color ??
+                Theme.of(context).colorScheme.onSurface,
+            fontSize: style.fontSize ?? 14,
+          ),
+        );
         children.add(
           TextSpan(
             text: text.substring(link.start, link.end),
-            style: _linkStyle(style, widget.linkColor),
+            style: _withoutUnderline(linkStyle),
             mouseCursor: SystemMouseCursors.click,
             recognizer: _linkRecognizer(link.url),
           ),
@@ -656,13 +722,17 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       widget.mentionColors ??
       MentionColors.regular(Theme.of(context).colorScheme);
 
+  /// With [underlines], the run's underline is left to
+  /// [_UnderlinePainter] and added there; a script is a
+  /// paragraph of its own out of the painter's reach and keeps the engine's.
   TextSpan _runSpan(
     _MessageParagraphContent content,
     _MessageMarkupRun run,
     TextStyle style,
     AppFonts fonts,
-    Set<int> spoilerLabels,
-  ) {
+    Set<int> spoilerLabels, {
+    List<_PaintedUnderline>? underlines,
+  }) {
     final text = content.text;
     final foreground = style.color ?? Theme.of(context).colorScheme.onSurface;
     var runStyle = _styleForMarkupRun(
@@ -693,6 +763,18 @@ class _MessageParagraphState extends State<_MessageParagraph> {
       runStyle = runStyle.copyWith(
         backgroundColor: foreground.withValues(alpha: 0.1),
       );
+    }
+    if (underlines != null &&
+        (runStyle.decoration?.contains(TextDecoration.underline) ?? false)) {
+      underlines.add(
+        _PaintedUnderline(
+          start: run.start,
+          end: run.end,
+          color: runStyle.decorationColor ?? runStyle.color ?? foreground,
+          fontSize: (style.fontSize ?? 14) * _headingScale(run.headingLevel),
+        ),
+      );
+      runStyle = _withoutUnderline(runStyle);
     }
     final tokens = spoilerIndex == null
         ? _tokenSpans(content, run, foreground)
@@ -974,6 +1056,42 @@ class _MessageParagraphContent {
       horizontalRules.isNotEmpty && horizontalRules.last == text.length;
 }
 
+/// An underline of the text from [start] to [end] that
+/// [_UnderlinePainter] draws in place of the engine.
+///
+/// The engine takes the thickness and position of an underline from the font
+/// of each run, so it steps where a link falls back to another font, as for
+/// CJK, emoji or U+2011 beside Latin text, and its fractional thickness covers
+/// one or two pixels depending on where a line lands.
+@immutable
+class _PaintedUnderline {
+  final int start;
+  final int end;
+  final Color color;
+
+  /// The unscaled font size the underline is measured from, which a run's
+  /// code or spoiler label shrinking leaves alone.
+  final double fontSize;
+
+  const _PaintedUnderline({
+    required this.start,
+    required this.end,
+    required this.color,
+    required this.fontSize,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PaintedUnderline &&
+      other.start == start &&
+      other.end == end &&
+      other.color == color &&
+      other.fontSize == fontSize;
+
+  @override
+  int get hashCode => Object.hash(start, end, color, fontSize);
+}
+
 class _MessageParagraphDecorationPainter extends CustomPainter {
   final GlobalKey paragraphKey;
   final Offset paragraphOffset;
@@ -1026,17 +1144,6 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
         paint,
       );
     }
-  }
-
-  RenderParagraph? _findRenderParagraph(RenderObject? root) {
-    if (root == null || root is RenderParagraph) {
-      return root as RenderParagraph?;
-    }
-    RenderParagraph? found;
-    root.visitChildren((child) {
-      found ??= _findRenderParagraph(child);
-    });
-    return found;
   }
 
   List<TextBox> _boxesFor(RenderParagraph paragraph, int start, int end) {
@@ -1144,6 +1251,219 @@ class _MessageParagraphDecorationPainter extends CustomPainter {
   }
 }
 
+RenderParagraph? _findRenderParagraph(RenderObject? root) {
+  if (root == null || root is RenderParagraph) {
+    return root as RenderParagraph?;
+  }
+  RenderParagraph? found;
+  root.visitChildren((child) {
+    found ??= _findRenderParagraph(child);
+  });
+  return found;
+}
+
+/// Draws the [underlines] of a paragraph over its text, so that the
+/// background of a run doesn't cover them, each a whole number of device
+/// pixels thick, without antialiasing, at the same distance below each
+/// line's baseline.
+class _UnderlinePainter extends CustomPainter {
+  /// Of the font size, like the underline metrics of common text fonts.
+  static const double underlineThickness = 0.075;
+  static const double underlineCenterBelowBaseline = 0.125;
+
+  final GlobalKey paragraphKey;
+  final Offset paragraphOffset;
+  final _MessageParagraphContent content;
+  final List<_PaintedUnderline> underlines;
+
+  /// The style of the paragraph's strut, which tells each line's baseline.
+  final TextStyle strutTextStyle;
+  final TextScaler textScaler;
+  final double devicePixelRatio;
+  final _UnderlineLayout layout;
+
+  const _UnderlinePainter({
+    required this.paragraphKey,
+    required this.paragraphOffset,
+    required this.content,
+    required this.underlines,
+    required this.strutTextStyle,
+    required this.textScaler,
+    required this.devicePixelRatio,
+    required this.layout,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paragraph = _findRenderParagraph(
+      paragraphKey.currentContext?.findRenderObject(),
+    );
+    if (paragraph == null || !paragraph.hasSize) {
+      return;
+    }
+    final paint = Paint()..isAntiAlias = false;
+    for (final (:rect, :color) in layout.rectsFor(paragraph, this)) {
+      canvas.drawRect(rect.shift(paragraphOffset), paint..color = color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _UnderlinePainter oldDelegate) {
+    return oldDelegate.paragraphKey != paragraphKey ||
+        oldDelegate.paragraphOffset != paragraphOffset ||
+        oldDelegate.content != content ||
+        !listEquals(oldDelegate.underlines, underlines) ||
+        oldDelegate.strutTextStyle != strutTextStyle ||
+        oldDelegate.textScaler != textScaler ||
+        oldDelegate.devicePixelRatio != devicePixelRatio ||
+        oldDelegate.layout != layout;
+  }
+}
+
+/// How often [_UnderlineLayout] measured a paragraph or a strut.
+@visibleForTesting
+int underlineMeasurementsForTesting = 0;
+
+/// The underline rects of a laid-out paragraph, kept while its text, size and
+/// underlines stay the same so that repaints, as while selecting, don't
+/// measure the text again.
+class _UnderlineLayout {
+  /// How far apart two boxes on a line may be and still get one underline.
+  static const double _touching = 0.5;
+
+  TextStyle? _strutTextStyle;
+  TextScaler? _strutTextScaler;
+  double? _strutAscent;
+
+  Size? _size;
+  InlineSpan? _text;
+  List<_PaintedUnderline>? _underlines;
+  double? _devicePixelRatio;
+  List<({Rect rect, Color color})> _rects = const [];
+
+  List<({Rect rect, Color color})> rectsFor(
+    RenderParagraph paragraph,
+    _UnderlinePainter painter,
+  ) {
+    final strutAscent = _strutAscentOf(
+      painter.strutTextStyle,
+      painter.textScaler,
+    );
+    if (paragraph.size == _size &&
+        identical(paragraph.text, _text) &&
+        identical(painter.underlines, _underlines) &&
+        painter.devicePixelRatio == _devicePixelRatio) {
+      return _rects;
+    }
+    _size = paragraph.size;
+    _text = paragraph.text;
+    _underlines = painter.underlines;
+    _devicePixelRatio = painter.devicePixelRatio;
+    underlineMeasurementsForTesting++;
+    if (strutAscent == null) {
+      return _rects = const [];
+    }
+    final devicePixelRatio = painter.devicePixelRatio;
+    final rects = <({Rect rect, Color color})>[];
+    for (final underline in painter.underlines) {
+      final fontSize = painter.textScaler.scale(underline.fontSize);
+      final devicePixels = math.max(
+        1.0,
+        (fontSize * _UnderlinePainter.underlineThickness * devicePixelRatio)
+            .roundToDouble(),
+      );
+      final thickness = devicePixels / devicePixelRatio;
+      final boxes = paragraph.getBoxesForSelection(
+        painter.content.paragraphSelection(underline.start, underline.end),
+        boxHeightStyle: ui.BoxHeightStyle.strut,
+      );
+      for (final segment in _underlineSegments(boxes, touching: _touching)) {
+        final center =
+            segment.top +
+            strutAscent +
+            fontSize * _UnderlinePainter.underlineCenterBelowBaseline;
+        rects.add((
+          rect: Rect.fromLTRB(
+            segment.left,
+            center - thickness / 2,
+            segment.right,
+            center + thickness / 2,
+          ),
+          color: underline.color,
+        ));
+      }
+    }
+    return _rects = rects;
+  }
+
+  /// How far each line's baseline is below the top of its strut boxes,
+  /// which is the same on every line: a line of the strut's own text tells.
+  double? _strutAscentOf(TextStyle style, TextScaler textScaler) {
+    if (style == _strutTextStyle && textScaler == _strutTextScaler) {
+      return _strutAscent;
+    }
+    underlineMeasurementsForTesting++;
+    final template = TextPainter(
+      text: TextSpan(text: ' ', style: style),
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      strutStyle: StrutStyle.fromTextStyle(style),
+    )..layout();
+    final boxes = template.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: 1),
+      boxHeightStyle: ui.BoxHeightStyle.strut,
+    );
+    final baseline = template.computeDistanceToActualBaseline(
+      TextBaseline.alphabetic,
+    );
+    template.dispose();
+    _strutTextStyle = style;
+    _strutTextScaler = textScaler;
+    // Measured anew, the cached rects may sit at the old baseline.
+    _size = null;
+    return _strutAscent = boxes.isEmpty ? null : baseline - boxes.first.top;
+  }
+}
+
+/// The visually continuous stretches of [boxes] on each line, with the top
+/// of that line: the logical range of a link can be split on a line by text
+/// in the other direction, which its underline must leave out.
+///
+/// Sorted once rather than searched box by box, as a link can span thousands
+/// of lines.
+List<({double left, double right, double top})> _underlineSegments(
+  List<TextBox> boxes, {
+  required double touching,
+}) {
+  final sorted = [
+    for (final box in boxes)
+      if (box.right > box.left) box,
+  ]..sort((a, b) => a.top.compareTo(b.top));
+  final segments = <({double left, double right, double top})>[];
+  var lineStart = 0;
+  while (lineStart < sorted.length) {
+    final top = sorted[lineStart].top;
+    var lineEnd = lineStart + 1;
+    while (lineEnd < sorted.length && sorted[lineEnd].top - top < 1) {
+      lineEnd++;
+    }
+    final line = sorted.sublist(lineStart, lineEnd)
+      ..sort((a, b) => a.left.compareTo(b.left));
+    var left = line.first.left;
+    var right = line.first.right;
+    for (final box in line.skip(1)) {
+      if (box.left > right + touching) {
+        segments.add((left: left, right: right, top: top));
+        left = box.left;
+      }
+      right = math.max(right, box.right);
+    }
+    segments.add((left: left, right: right, top: top));
+    lineStart = lineEnd;
+  }
+  return segments;
+}
+
 /// The inline code rects of a laid-out paragraph, kept while its size and
 /// text stay the same so that repaints don't measure the text again.
 class _InlineCodeLayout {
@@ -1232,6 +1552,28 @@ TextStyle _linkStyle(TextStyle baseStyle, Color? linkColor) {
   );
 }
 
+double _headingScale(int? level) => switch (level) {
+  1 => 1.6,
+  2 => 1.45,
+  3 => 1.3,
+  4 => 1.18,
+  5 => 1.08,
+  _ => 1.0,
+};
+
+/// [style] with its underline left to [_UnderlinePainter].
+TextStyle _withoutUnderline(TextStyle style) {
+  final decoration = style.decoration;
+  if (decoration == null || !decoration.contains(TextDecoration.underline)) {
+    return style;
+  }
+  return style.copyWith(
+    decoration: decoration.contains(TextDecoration.lineThrough)
+        ? TextDecoration.lineThrough
+        : TextDecoration.none,
+  );
+}
+
 TextStyle _styleForMarkupRun(
   TextStyle baseStyle,
   _MessageMarkupRun run, {
@@ -1239,15 +1581,7 @@ TextStyle _styleForMarkupRun(
   required AppFonts fonts,
 }) {
   final baseFontSize = baseStyle.fontSize ?? 14;
-  final headingScale = switch (run.headingLevel) {
-    1 => 1.6,
-    2 => 1.45,
-    3 => 1.3,
-    4 => 1.18,
-    5 => 1.08,
-    6 => 1.0,
-    _ => 1.0,
-  };
+  final headingScale = _headingScale(run.headingLevel);
   final decoration = <TextDecoration>[
     if (run.strike) TextDecoration.lineThrough,
     if (run.link || run.underline) TextDecoration.underline,
@@ -1381,7 +1715,7 @@ class _MessageDocumentView extends StatelessWidget {
     final children = <Widget>[];
     for (var index = 0; index < document.blocks.length; index++) {
       if (children.isNotEmpty) {
-        children.add(const SizedBox(height: _MessageDocument.blockSpacing));
+        children.add(_BlankLine(style: style));
       }
       final block = document.blocks[index];
       final blockScope = spoilerScope == null ? null : '$spoilerScope/$index';
@@ -1457,6 +1791,21 @@ class _MessageDocumentView extends StatelessWidget {
       spoilerScope: scope,
       detailsScope: detailsScope,
       quoteDepth: quoteDepth,
+    );
+  }
+}
+
+/// The empty line that parts paragraphs within a text block, which keeps
+/// blocks as far apart as the paragraphs around them.
+class _BlankLine extends StatelessWidget {
+  final TextStyle style;
+
+  const _BlankLine({required this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+      child: SelectionContainer.disabled(child: Text('', style: style)),
     );
   }
 }
@@ -1945,6 +2294,7 @@ class _MessageTable extends StatelessWidget {
       style: cell.isHeader
           ? style.copyWith(fontWeight: FontWeight.w700)
           : style,
+      textAlign: cell.textAlign,
       onMentionTap: onMentionTap,
       mentionColors: mentionColors,
       linkColor: linkColor,

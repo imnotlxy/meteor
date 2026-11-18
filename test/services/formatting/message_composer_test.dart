@@ -338,6 +338,68 @@ void main() {
       );
     });
 
+    test('turns GFM tables into tables with their column alignment', () {
+      expect(
+        markdownToHtml(
+          'Prices:\n'
+          '| Item | Time | Price |\n'
+          '|---|:---:|---:|\n'
+          '| Tour | 1 h | **\$4** |',
+        ),
+        '<p>Prices:</p>\n'
+        '<table>\n<thead>\n<tr>\n'
+        '<th>Item</th>\n<th align="center">Time</th>\n'
+        '<th align="right">Price</th>\n'
+        '</tr>\n</thead>\n<tbody>\n<tr>\n'
+        '<td>Tour</td>\n<td align="center">1 h</td>\n'
+        '<td align="right"><strong>\$4</strong></td>\n'
+        '</tr>\n</tbody>\n</table>',
+      );
+    });
+
+    group('leaves text with pipes that is no table alone:', () {
+      for (final (name, source) in [
+        ('a shell pipeline', 'ps aux | grep meteor | wc -l'),
+        ('pipelines on two lines', 'sort a.txt | uniq -c\nhead b | tail'),
+        ('a single line of cells', '| left | middle | right |'),
+        ('rows without a delimiter row', '| a | b |\n| c | d |'),
+      ]) {
+        test(name, () {
+          final message = composeMessage(FormattedText(source), markdown: true);
+          expect(message.body, source);
+          expect(message.formattedBody, isNull);
+        });
+      }
+
+      test('a table in a fenced code block', () {
+        const table = '| a | b |\n|---|---|\n| 1 | 2 |';
+        const source = '```\n$table\n```';
+        final message = composeMessage(FormattedText(source), markdown: true);
+        expect(message.body, source);
+        expect(
+          message.formattedBody,
+          '<pre><code>| a | b |\n|---|---|\n| 1 | 2 |\n</code></pre>',
+        );
+      });
+    });
+
+    test('keeps rich spans and mentions inside table cells', () {
+      final message = composeMessage(
+        FormattedText('| Who | Note |\n|---|---|\n| @Bob | hi |', [
+          const FormatSpan(TextFormat.bold, 34, 36),
+        ]),
+        mentions: [bob],
+        markdown: true,
+      );
+      expect(
+        message.formattedBody,
+        contains(
+          '<td><a href="https://matrix.to/#/@bob:localhost">Bob</a></td>\n'
+          '<td><strong>hi</strong></td>',
+        ),
+      );
+    });
+
     test('raw HTML is escaped instead of passed through', () {
       expect(
         markdownToHtml('**<img src=x>**'),

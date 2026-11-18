@@ -144,11 +144,12 @@ void main() {
     return settings;
   }
 
-  /// The widest a bubble's content gets, from a long message that wraps.
+  /// The widest a bubble's content gets: the width a long message wraps at,
+  /// though the message itself is only as wide as its longest line.
   double widestContent(WidgetTester tester) => _paragraph(
     tester,
     _inMessage('wide', find.textContaining('Please')),
-  ).size.width;
+  ).constraints.maxWidth;
 
   double bodyWidth(WidgetTester tester, String id, String body) =>
       _paragraph(tester, _inMessage(id, find.textContaining(body))).size.width;
@@ -210,7 +211,6 @@ void main() {
         ]);
 
         expect(_quoteIsCut(tester, 'long'), isFalse);
-        expect(_quoteWidth(tester, 'long'), widestContent(tester));
         expect(
           _quoteWidth(tester, 'long'),
           bodyWidth(tester, 'long', 'Please'),

@@ -56,7 +56,8 @@ class _MessageDocument {
     if (!hasBlocks) {
       return 0;
     }
-    var height = math.max(0, blocks.length - 1) * blockSpacing;
+    // The blank line between blocks is in [estimatedText].
+    var height = 0.0;
     for (final block in blocks) {
       if (block.quote case final quote?) {
         height += quote.additionalEstimatedHeight;
@@ -143,7 +144,22 @@ class _MessageTableCell {
   final _MessageMarkup markup;
   final bool isHeader;
 
-  const _MessageTableCell({required this.markup, required this.isHeader});
+  /// The column alignment of a Markdown table, which travels in `align`.
+  final TextAlign textAlign;
+
+  const _MessageTableCell({
+    required this.markup,
+    required this.isHeader,
+    this.textAlign = TextAlign.start,
+  });
+
+  static TextAlign alignOf(dom.Element cell) =>
+      switch (cell.attributes['align']?.trim().toLowerCase()) {
+        'left' => TextAlign.left,
+        'center' => TextAlign.center,
+        'right' => TextAlign.right,
+        _ => TextAlign.start,
+      };
 }
 
 /// The parsed documents of message HTML that the bubbles, the history
@@ -227,14 +243,33 @@ class _MessageDocumentBuilder {
     if (nodes == null) {
       return null;
     }
-    if (_needsBlocks(nodes)) {
+    final markup = (_MessageMarkupBuilder()..visitAll(nodes)).takeMarkup();
+    if (_needsBlocks(nodes) || _hasTextBesideQuotes(markup)) {
       final blocks = _blocks(nodes, const _MessageMarkupStyle());
       if (blocks.any((block) => block.markup == null)) {
         return _MessageDocument(List.unmodifiable(blocks));
       }
     }
-    final markup = (_MessageMarkupBuilder()..visitAll(nodes)).takeMarkup();
     return _MessageDocument([_MessageDocumentBlock.text(markup)]);
+  }
+
+  /// A paragraph with a quote is indented as a whole to make room for the
+  /// quote bar, so the text around a quote would be indented with it.
+  static bool _hasTextBesideQuotes(_MessageMarkup markup) {
+    if (markup.quoteRanges.isEmpty) {
+      return false;
+    }
+    final quotes = [...markup.quoteRanges]
+      ..sort((a, b) => a.start.compareTo(b.start));
+    var cursor = 0;
+    for (final quote in quotes) {
+      if (quote.start > cursor &&
+          markup.text.substring(cursor, quote.start).trim().isNotEmpty) {
+        return true;
+      }
+      cursor = math.max(cursor, quote.end);
+    }
+    return markup.text.substring(cursor).trim().isNotEmpty;
   }
 
   /// A single paragraph paints quote bars beside its lines but cannot indent
@@ -364,6 +399,7 @@ class _MessageDocumentBuilder {
               _MessageTableCell(
                 markup: _markup(cell.nodes, style),
                 isHeader: isHeaderRow || cell.localName == 'th',
+                textAlign: _MessageTableCell.alignOf(cell),
               ),
         ];
         if (cells.isNotEmpty) {
