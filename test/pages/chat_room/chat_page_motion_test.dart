@@ -642,8 +642,6 @@ void main() {
     Future<void> startSelecting(WidgetTester tester) async {
       await tester.longPress(_text(29));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('More'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text(l10n.messageActionSelect));
       await tester.pump();
     }

@@ -68,6 +68,8 @@ class MessageMenuActions {
         if (message.isSticker) MessageMenuAction.addToMyStickers,
         if (message.content is AudioContent && canTranscribe)
           MessageMenuAction.transcribeAudio,
+        if (MessageSelectionController.isSelectable(message))
+          MessageMenuAction.select,
         if (message.canDelete && hasEvent) MessageMenuAction.delete,
       ],
       more: [
@@ -79,8 +81,6 @@ class MessageMenuActions {
         if (hasCopyableText) MessageMenuAction.selectText,
         if (isSent) MessageMenuAction.copyLink,
         if (message.hasEditHistory) MessageMenuAction.viewEditHistory,
-        if (MessageSelectionController.isSelectable(message))
-          MessageMenuAction.select,
         if (message.canPin && hasEvent)
           message.isPinned ? MessageMenuAction.unpin : MessageMenuAction.pin,
         if (!message.isMe && !message.isSystem && hasEvent)

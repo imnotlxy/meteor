@@ -543,35 +543,6 @@ void main() {
     });
   });
 
-  testWidgets('the context menu reports the room', (tester) async {
-    var reports = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Scaffold(
-          body: RoomTile(
-            room: const RoomSummary(id: '!room:localhost', name: 'Room'),
-            actions: RoomTileActions(
-              onPinToggle: () {},
-              onTap: () {},
-              onLeaveRoom: () {},
-              onReportRoom: () => reports++,
-            ),
-          ),
-        ),
-      ),
-    );
-
-    await tester.longPress(find.text('Room'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Report room'));
-    await tester.pumpAndSettle();
-
-    expect(reports, 1);
-  });
-
   group('typing', () {
     const roomId = '!typing:localhost';
     final room = RoomSummary(

@@ -64,7 +64,7 @@ Future<void> _openMoreMenu(MeteorApp app, String message) async {
 }
 
 Future<void> _selectMessage(MeteorApp app, String message) async {
-  await _openMoreMenu(app, message);
+  await _openMenuOf(app, message);
   await app.tap(find.text('选择'));
   await app.waitFor(find.text('已选择 1 条'));
   await app.settle();

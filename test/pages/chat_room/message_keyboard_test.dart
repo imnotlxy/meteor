@@ -528,8 +528,6 @@ void main() {
     await pumpRoom(tester);
     await tester.longPress(find.textContaining('newest', findRichText: true));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('More'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Select'));
     await tester.pumpAndSettle();
     expect(find.text('1 selected'), findsOne);

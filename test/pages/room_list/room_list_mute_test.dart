@@ -176,4 +176,14 @@ void main() {
     expect(find.byType(SnackBar), findsNothing);
     expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
   });
+
+  testWidgets('the menu leaves reporting the room to its details page', (
+    tester,
+  ) async {
+    await pumpPage(tester, 'allMessages');
+    await openMenu(tester);
+
+    expect(find.text('Leave room'), findsOneWidget);
+    expect(find.text('Report room'), findsNothing);
+  });
 }

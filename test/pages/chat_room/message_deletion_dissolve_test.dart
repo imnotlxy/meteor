@@ -286,8 +286,6 @@ void main() {
 
     await tester.longPress(find.textContaining('First to go'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('More'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Select'));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('Second to go'));

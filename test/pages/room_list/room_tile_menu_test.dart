@@ -42,7 +42,6 @@ void main() {
       onDirectToggle: () => chosen.add('direct'),
       onMuteToggle: () => chosen.add('mute'),
       onMarkUnreadToggle: () => chosen.add('unread'),
-      onReportRoom: () => chosen.add('report'),
       onLeaveRoom: () => chosen.add('leave'),
     ),
     pending: RoomTilePending(
@@ -89,7 +88,6 @@ void main() {
       'Mark as DM',
       'Mute',
       'Mark as unread',
-      'Report room',
       'Leave room',
     ]);
     expect(find.byType(PopupMenuDivider), findsOneWidget);
@@ -98,10 +96,7 @@ void main() {
       tester.getTopLeft(find.text('Mark as unread')).dy,
       lessThan(divider),
     );
-    expect(
-      tester.getTopLeft(find.text('Report room')).dy,
-      greaterThan(divider),
-    );
+    expect(tester.getTopLeft(find.text('Leave room')).dy, greaterThan(divider));
   });
 
   for (final (label, action) in [
@@ -111,7 +106,6 @@ void main() {
     ('Mark as DM', 'direct'),
     ('Mute', 'mute'),
     ('Mark as unread', 'unread'),
-    ('Report room', 'report'),
     ('Leave room', 'leave'),
   ]) {
     testWidgets('"$label" runs its action alone', (tester) async {
@@ -180,7 +174,6 @@ void main() {
       'Unmark as DM',
       'Unmute',
       'Remove unread mark',
-      'Report room',
       'Leave room',
     ]);
     for (final icon in [
@@ -216,7 +209,6 @@ void main() {
       'Marking as DM…',
       'Mute',
       'Mark as unread',
-      'Report room',
       'Leaving room…',
     ]);
     for (final label in [
@@ -230,7 +222,6 @@ void main() {
       expect(entry(tester, label).enabled, isFalse, reason: label);
     }
     expect(entry(tester, 'Add to folder').enabled, isTrue);
-    expect(entry(tester, 'Report room').enabled, isTrue);
   });
 
   testWidgets('actions without a handler or use are left out', (tester) async {
@@ -256,7 +247,7 @@ void main() {
     expect(find.byType(PopupMenuDivider), findsNothing);
   });
 
-  testWidgets('either of report and leave brings the divider', (tester) async {
+  testWidgets('leaving brings the divider', (tester) async {
     await pumpTile(
       tester,
       RoomTile(

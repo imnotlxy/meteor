@@ -62,7 +62,6 @@ import 'package:meteor/widgets/fab_clearance.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
-import 'package:meteor/widgets/report_room_dialog.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/veil_transition.dart';
@@ -1511,7 +1510,6 @@ class _RoomListPageState extends State<RoomListPage>
       onDirectToggle: () => _toggle(_direct, room.id),
       onMuteToggle: () => _toggle(_notificationMode, room.id),
       onMarkUnreadToggle: isOpen ? null : () => _toggle(_markedUnread, room.id),
-      onReportRoom: () => _reportRoom(room),
       onLeaveRoom: () => _leaveRoom(room),
     );
   }
@@ -1592,17 +1590,6 @@ class _RoomListPageState extends State<RoomListPage>
       failureMessage: failureMessage,
     );
     return error == null;
-  }
-
-  Future<void> _reportRoom(RoomSummary room) async {
-    final outcome = await reportRoom(
-      context,
-      roomId: room.id,
-      roomName: room.name,
-      offerLeave: true,
-    );
-    if (!mounted || outcome == null || !outcome.leave) return;
-    await _leaveRoom(room, confirmed: true);
   }
 
   Future<void> _leaveRoom(

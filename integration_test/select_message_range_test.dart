@@ -25,7 +25,6 @@ void main() {
     );
 
     await app.secondaryTap(bubble('Bread'));
-    await app.tap(find.text('More'));
     await app.tap(find.text('Select'));
     await app.waitFor(find.text('1 selected'));
     // The messages follow the bottom down while the composer makes way.

@@ -70,12 +70,12 @@ void main() {
       MessageMenuAction.edit,
       MessageMenuAction.copy,
       MessageMenuAction.forward,
+      MessageMenuAction.select,
       MessageMenuAction.delete,
     ]);
     expect(actions.more, [
       MessageMenuAction.selectText,
       MessageMenuAction.copyLink,
-      MessageMenuAction.select,
       MessageMenuAction.pin,
     ]);
   });
@@ -90,11 +90,11 @@ void main() {
       MessageMenuAction.reply,
       MessageMenuAction.copy,
       MessageMenuAction.forward,
+      MessageMenuAction.select,
     ]);
     expect(actions.more, [
       MessageMenuAction.selectText,
       MessageMenuAction.copyLink,
-      MessageMenuAction.select,
       MessageMenuAction.unpin,
       MessageMenuAction.report,
     ]);
@@ -152,6 +152,7 @@ void main() {
       MessageMenuAction.saveImage,
       MessageMenuAction.copyImage,
       MessageMenuAction.forward,
+      MessageMenuAction.select,
     ]);
   });
 

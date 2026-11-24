@@ -137,8 +137,6 @@ class RoomTile extends StatelessWidget {
           isMarkedUnread: room.isMarkedUnread,
           isPending: pending.markUnread,
         ),
-      if (actions.onReportRoom case final onReportRoom?)
-        RoomMenuReport(onReportRoom),
       if (actions.onLeaveRoom case final onLeaveRoom?)
         RoomMenuLeave(onLeaveRoom, isPending: pending.leave),
     ];
@@ -166,7 +164,6 @@ class RoomTileActions {
   /// Toggles the manual unread mark; null e.g. for the room that is open
   /// right now.
   final VoidCallback? onMarkUnreadToggle;
-  final VoidCallback? onReportRoom;
   final VoidCallback? onLeaveRoom;
   final VoidCallback? onAcceptInvite;
   final VoidCallback? onRejectInvite;
@@ -180,7 +177,6 @@ class RoomTileActions {
     this.onDirectToggle,
     this.onMuteToggle,
     this.onMarkUnreadToggle,
-    this.onReportRoom,
     this.onLeaveRoom,
     this.onAcceptInvite,
     this.onRejectInvite,
@@ -385,13 +381,6 @@ final class RoomMenuMarkUnread extends RoomMenuOption {
   });
 }
 
-final class RoomMenuReport extends RoomMenuOption {
-  const RoomMenuReport(super.onChosen);
-
-  @override
-  bool get isDestructive => true;
-}
-
 final class RoomMenuLeave extends RoomMenuOption {
   final bool isPending;
 
@@ -475,7 +464,6 @@ class ContextMenuRegion extends StatelessWidget {
             : l10n.roomTileMarkUnread,
         isPending,
       ),
-      RoomMenuReport() => (Icons.flag_outlined, l10n.roomReport, false),
       RoomMenuLeave(:final isPending) => (
         Icons.logout,
         isPending ? l10n.roomTileLeavingRoom : l10n.roomTileLeaveRoom,
