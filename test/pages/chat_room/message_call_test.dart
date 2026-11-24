@@ -89,6 +89,7 @@ void main() {
         center: calls.center,
         showCallScreen: showCallScreen ?? () {},
         placement: CallScreenPlacement(),
+        offersCalls: calls.center.enabled,
         child: tile,
       );
     }
@@ -199,31 +200,60 @@ void main() {
     expect(find.text('Join'), findsNothing);
   });
 
-  testWidgets('an ongoing call can be joined with its intent', (tester) async {
-    native.responses['call_session'] = _session(participants: [_carol.userId]);
+  for (final (why, calls) in [
+    ('without calls set up', null),
+    ('with calls off', CallHarness()..center.enabled = false),
+  ]) {
+    testWidgets('$why, an ongoing call reads as one but offers no joining', (
+      tester,
+    ) async {
+      native.responses['call_session'] = _session(
+        participants: [_carol.userId],
+      );
+      await pumpTile(
+        tester,
+        ChatCall(
+          intent: CallIntent.video,
+          outcome: ChatCallOutcome.missed,
+          isOpen: true,
+          startedAt: _startedAt,
+          participants: const [_carol],
+        ),
+        calls: calls,
+      );
+
+      expect(find.text('Video call in progress'), findsOneWidget);
+      expect(find.text('Join'), findsNothing);
+      expect(find.byType(FilledButton), findsNothing);
+    });
+  }
+
+  testWidgets('with calls off, the call this device is still in can be '
+      'hung up', (tester) async {
+    final calls = CallHarness()..center.enabled = false;
+    native.responses['call_session'] = _session(
+      participants: [_carol.userId, _me.userId],
+      own: OwnCallState.joined,
+    );
     await pumpTile(
       tester,
       ChatCall(
-        intent: CallIntent.video,
-        outcome: ChatCallOutcome.missed,
+        intent: CallIntent.audio,
+        outcome: ChatCallOutcome.ended,
         isOpen: true,
         startedAt: _startedAt,
         participants: const [_carol],
       ),
+      calls: calls,
     );
 
-    expect(find.text('Video call in progress'), findsOneWidget);
-    await tester.tap(find.text('Join'));
-    await tester.pumpAndSettle();
-
-    expect(native.argsOf('join_call'), [
-      {'roomId': _roomId, 'intent': 'video'},
-    ]);
+    expect(find.text('Hang up'), findsOneWidget);
   });
 
   testWidgets('the live call decides when the call goes on', (tester) async {
     await pumpTile(
       tester,
+      calls: CallHarness(),
       ChatCall(
         intent: CallIntent.audio,
         outcome: ChatCallOutcome.ended,

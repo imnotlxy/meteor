@@ -2446,14 +2446,16 @@ async fn a_call_answered_here_does_not_ring_again_when_the_server_names_no_sfu()
     state.push(bobs_membership());
     let (app, account, _heard) = in_room("calls-ring-answer-no-sfu", state, STATE_ONLY, 0).await;
     answering(&app, |line, _| {
-        line.contains("/rtc/transports")
-            .then(|| {
-                Some(Route::with_status(
-                    "200 OK",
-                    json!({ "rtc_transports": [] }),
-                ))
-            })
-            .flatten()
+        if line.contains("/rtc/transports") {
+            Some(Route::with_status(
+                "200 OK",
+                json!({ "rtc_transports": [] }),
+            ))
+        } else if line.contains("/.well-known/") {
+            Some(Route::page("404 Not Found", ""))
+        } else {
+            None
+        }
     });
     app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
         .await;
@@ -2588,4 +2590,42 @@ async fn a_call_answered_after_its_caller_hung_up_does_not_go_on() {
         .await;
 
     assert_eq!(answer_call(&account, ROOM, "$ring").await.ok(), Some(false));
+}
+
+/// Failing to read the `.well-known` of the server name says nothing of
+/// whether the server names an SFU: what it offers stays unknown and is
+/// asked again.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_sfu_lookup_that_failed_is_asked_again() {
+    let (app, account, _heard) =
+        in_room("calls-sfu-lookup-fails", open_slot(), STATE_ONLY, 0).await;
+    let mut lookups = 0;
+    answering(&app, move |line, _| {
+        if line.contains("/rtc/transports") {
+            Some(Route::with_status(
+                "200 OK",
+                json!({ "rtc_transports": [] }),
+            ))
+        } else if line.contains("/name/.well-known/") {
+            lookups += 1;
+            Some(if lookups == 1 {
+                Route::page("502 Bad Gateway", "")
+            } else {
+                Route::page("404 Not Found", "")
+            })
+        } else if line.contains("/.well-known/") {
+            Some(Route::page("404 Not Found", ""))
+        } else {
+            None
+        }
+    });
+
+    assert_eq!(session(&account).await.capabilities, None);
+    assert_eq!(
+        session(&account)
+            .await
+            .capabilities
+            .map(|capabilities| capabilities.sfu),
+        Some(false)
+    );
 }

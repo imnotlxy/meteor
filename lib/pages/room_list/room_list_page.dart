@@ -268,6 +268,9 @@ class _RoomListPageState extends State<RoomListPage>
     curve: Motion.enter,
   );
   var _callsShown = false;
+
+  /// Whether calls are on, which the calls section is there for.
+  var _offersCalls = false;
   NotificationCoordinator? _notificationCoordinator;
 
   @override
@@ -361,7 +364,12 @@ class _RoomListPageState extends State<RoomListPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final callPlacement = CallScope.maybeOf(context)?.placement;
+    final callScope = CallScope.maybeOf(context);
+    _offersCalls = callScope?.offersCalls ?? false;
+    if (!_offersCalls && _shownSection == _RoomListSection.calls) {
+      _shownSection = _RoomListSection.chats;
+    }
+    final callPlacement = callScope?.placement;
     if (callPlacement != _callPlacement) {
       _callPlacement?.detach(_callScreenNavigator);
       _callPlacement = callPlacement?..attach(_callScreenNavigator);
@@ -723,8 +731,8 @@ class _RoomListPageState extends State<RoomListPage>
 
     return NavigationRail(
       backgroundColor: backgroundColor,
-      selectedIndex: _section.index,
-      onDestinationSelected: _selectSection,
+      selectedIndex: _sections.indexOf(_section),
+      onDestinationSelected: (index) => _selectSection(_sections[index]),
       labelType: NavigationRailLabelType.all,
       groupAlignment: -1,
       destinations: [
@@ -744,14 +752,15 @@ class _RoomListPageState extends State<RoomListPage>
           ),
           label: Text(l10n.roomListSpaces),
         ),
-        NavigationRailDestination(
-          icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
-          selectedIcon: _CallsIcon(
-            unseenMissed: _unseenMissedCalls,
-            isSelected: true,
+        if (_offersCalls)
+          NavigationRailDestination(
+            icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
+            selectedIcon: _CallsIcon(
+              unseenMissed: _unseenMissedCalls,
+              isSelected: true,
+            ),
+            label: Text(l10n.roomListCalls),
           ),
-          label: Text(l10n.roomListCalls),
-        ),
       ],
     );
   }
@@ -817,8 +826,9 @@ class _RoomListPageState extends State<RoomListPage>
           ? const CallMiniBarSlot(bottomSafeArea: true)
           : _withCallMiniBar(
               NavigationBar(
-                selectedIndex: _section.index,
-                onDestinationSelected: _selectSection,
+                selectedIndex: _sections.indexOf(_section),
+                onDestinationSelected: (index) =>
+                    _selectSection(_sections[index]),
                 destinations: [
                   NavigationDestination(
                     icon: _ChatsIcon(waitingCount: _waitingChatsCount),
@@ -836,14 +846,15 @@ class _RoomListPageState extends State<RoomListPage>
                     ),
                     label: l10n.roomListSpaces,
                   ),
-                  NavigationDestination(
-                    icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
-                    selectedIcon: _CallsIcon(
-                      unseenMissed: _unseenMissedCalls,
-                      isSelected: true,
+                  if (_offersCalls)
+                    NavigationDestination(
+                      icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
+                      selectedIcon: _CallsIcon(
+                        unseenMissed: _unseenMissedCalls,
+                        isSelected: true,
+                      ),
+                      label: l10n.roomListCalls,
                     ),
-                    label: l10n.roomListCalls,
-                  ),
                 ],
               ),
             ),
@@ -945,7 +956,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   Widget _buildCallsPane({required bool isTwoPane, required bool hasRail}) {
     // The call log loads once the calls are first shown, not with the app.
-    if (!_callsShown) return const SizedBox.shrink();
+    if (!_callsShown || !_offersCalls) return const SizedBox.shrink();
     return CallsPane(
       roomOf: _findRoom,
       isTwoPane: isTwoPane,
@@ -1001,8 +1012,14 @@ class _RoomListPageState extends State<RoomListPage>
     }
   }
 
-  void _selectSection(int index) {
-    final section = _RoomListSection.values[index];
+  /// The sections the navigation offers, in its order.
+  List<_RoomListSection> get _sections => [
+    _RoomListSection.chats,
+    _RoomListSection.spaces,
+    if (_offersCalls) _RoomListSection.calls,
+  ];
+
+  void _selectSection(_RoomListSection section) {
     if (section == _RoomListSection.calls && _unseenMissedCalls > 0) {
       unawaited(_markMissedCallsSeen());
     }

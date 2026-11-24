@@ -1760,6 +1760,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAppGroup => 'App';
 
   @override
+  String get settingsExperimentalGroup => 'Experimental features';
+
+  @override
+  String get settingsCalls => 'Voice and video calls';
+
+  @override
+  String get settingsCallsDescription =>
+      'Experimental, may not work reliably. While off, calls don\'t ring and there are no call buttons';
+
+  @override
   String get settingsGeneral => 'General';
 
   @override
@@ -4676,9 +4686,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get callTileHangUp => 'Hang up';
-
-  @override
-  String get callTileJoinFailed => 'Couldn\'t join the call';
 
   @override
   String get messagePreviewSending => 'Sending…';

@@ -27,7 +27,10 @@ void main() {
       addTearDown(bus.close);
       final server = await FakeNotificationServer.start(bus);
 
-      final app = await scenario.launchApp(signedInAs: me);
+      final app = await scenario.launchApp(
+        signedInAs: me,
+        settings: {'callsEnabled': true},
+      );
       await app.waitFor(find.text('Friend'));
 
       List<ReceivedNotification> callNotifications() => server.received

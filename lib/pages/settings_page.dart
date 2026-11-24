@@ -318,6 +318,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
+      const _ExperimentalFeaturesGroup(),
     ];
   }
 
@@ -470,7 +471,8 @@ class _NotificationSettingsPage extends StatelessWidget {
               ),
             ],
           ),
-          if (Platform.isAndroid) const FullScreenCallsSetting(),
+          if (Platform.isAndroid && settings.callsEnabled)
+            const FullScreenCallsSetting(),
         ],
       ),
     );
@@ -1470,6 +1472,30 @@ class _AccountHeader extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Features that are not ready yet, off until the user turns them on.
+class _ExperimentalFeaturesGroup extends StatelessWidget {
+  const _ExperimentalFeaturesGroup();
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = AppSettingsScope.of(context);
+    final l10n = context.l10n;
+    return SettingsGroup(
+      title: l10n.settingsExperimentalGroup,
+      children: [
+        SwitchListTile(
+          secondary: const Icon(Icons.call_outlined),
+          title: Text(l10n.settingsCalls),
+          subtitle: Text(l10n.settingsCallsDescription),
+          value: settings.callsEnabled,
+          onChanged: (value) =>
+              saveSetting(() => settings.setCallsEnabled(value)),
+        ),
+      ],
     );
   }
 }

@@ -41,7 +41,6 @@ import 'package:meteor/widgets/anchored_context_menu.dart';
 import 'package:meteor/widgets/anchored_overlay_layout.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/min_tap_target.dart';
 import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_switcher.dart';

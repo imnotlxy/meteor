@@ -24,6 +24,7 @@ import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/camera_question_exit.dart';
@@ -210,13 +211,16 @@ class _MainAppState extends State<MainApp> {
   bool _isVerificationDialogOpen = false;
   AppAuthState _authState = AppAuthState.checking;
 
-  /// The calls of the account in front, while one is.
+  /// The calls of the account in front, while one is and calls are on, or
+  /// were when it came in front.
   CallCenter? _callCenter;
-  late final CallSystem _callSystem = TelecomCallSystem.platform(
-    () => appLocalizationsFor(_language),
-  );
+  bool _callsEnabled = false;
+
+  /// Set up once calls are first turned on, so that with calls off nothing
+  /// of them reaches the system.
+  CallSystem? _callSystem;
   StreamSubscription<TelecomAction>? _callSystemActions;
-  final _callAlertOutlets = CallAlertOutlets.forPlatform();
+  CallAlertOutlets? _callAlertOutlets;
   final _cameraQuestionExit = CameraQuestionExit(
     portal: NativeCameraPortal.native,
   );
@@ -287,6 +291,9 @@ class _MainAppState extends State<MainApp> {
     _settings.addListener(_handleHideUnknownEventsChanged);
     _sendReadReceipts = _settings.sendReadReceipts;
     _settings.addListener(_handleSendReadReceiptsChanged);
+    _callsEnabled = _settings.callsEnabled;
+    if (_callsEnabled) _setUpCallSystem();
+    _settings.addListener(_handleCallsEnabledChanged);
     unawaited(_pushManager.start());
     unawaited(_notificationCoordinator.start());
     _listener = AppLifecycleListener(
@@ -333,18 +340,51 @@ class _MainAppState extends State<MainApp> {
     _verificationStatusSubscription = HubEvents.verificationStatus.listen(
       _handleVerificationStatus,
     );
-    _callSystemActions = _callSystem.actions.listen(_handleCallSystemAction);
     unawaited(_configureStorage());
   }
+
+  void _setUpCallSystem() {
+    if (_callSystem != null) return;
+    final system = _callSystem = TelecomCallSystem.platform(
+      () => appLocalizationsFor(_language),
+    );
+    _callSystemActions = system.actions.listen(_handleCallSystemAction);
+    _callAlertOutlets = CallAlertOutlets.forPlatform();
+  }
+
+  /// Takes effect at once. Turned off, the call this device is in goes on,
+  /// with only the ways into a call and the ringing gone.
+  void _handleCallsEnabledChanged() {
+    final enabled = _settings.callsEnabled;
+    if (_callsEnabled == enabled || !mounted) return;
+    setState(() {
+      _callsEnabled = enabled;
+      if (enabled) {
+        _setUpCallSystem();
+        if (_authState == AppAuthState.authenticated) {
+          _callCenter ??= _startCallCenter();
+        }
+      }
+      _callCenter?.enabled = enabled;
+    });
+  }
+
+  CallCenter _startCallCenter() => CallCenter.forAccount(
+    Hub.current,
+    system: _callSystem!,
+    dataDir: widget.dataDir,
+  )..start();
 
   /// An answer from a call's notification for an account not in front
   /// brings that account in front, whose call center then answers it.
   Future<void> _handleCallSystemAction(TelecomAction action) async {
-    if (action is! TelecomAnswerPending) return;
-    final accountId = action.call.accountId;
+    final accountId = accountToAnswerIn(
+      action,
+      callsEnabled: _callsEnabled,
+      inFront: Hub.accountId,
+    );
     if (accountId == null ||
         _authState != AppAuthState.authenticated ||
-        accountId == Hub.accountId ||
         _isSwitchingAccount) {
       return;
     }
@@ -399,6 +439,7 @@ class _MainAppState extends State<MainApp> {
     _settings.removeListener(_handleAppearanceSettingsChanged);
     _settings.removeListener(_handleHideUnknownEventsChanged);
     _settings.removeListener(_handleSendReadReceiptsChanged);
+    _settings.removeListener(_handleCallsEnabledChanged);
     bindVoicePlaybackSettings(null);
     _settings.dispose();
     super.dispose();
@@ -565,13 +606,17 @@ class _MainAppState extends State<MainApp> {
       _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     }
     _callCenter?.dispose();
-    _callCenter = state == AppAuthState.authenticated
-        ? (CallCenter.forAccount(
-            Hub.current,
-            system: _callSystem,
-            dataDir: widget.dataDir,
-          )..start())
+    _callCenter = state == AppAuthState.authenticated && _callsEnabled
+        ? _startCallCenter()
         : null;
+    if (state == AppAuthState.authenticated && !_callsEnabled) {
+      unawaited(
+        leaveOwnCalls(
+          HubCallDirectory(Hub.current),
+          HubCallSessionLink(Hub.current),
+        ),
+      );
+    }
     _setAuthState(state);
     final authenticated = state == AppAuthState.authenticated;
     _notificationCoordinator.setAuthenticated(authenticated);
@@ -717,7 +762,9 @@ class _MainAppState extends State<MainApp> {
                           center: _callCenter,
                           navigatorKey: _navigatorKey,
                           pageDepth: _pageDepthObserver.depth,
-                          alertOutlets: _callAlertOutlets,
+                          alertOutlets: _callsEnabled
+                              ? _callAlertOutlets
+                              : null,
                           openInAccount: _notificationTaps.open,
                           child: SnapshotBoundary(
                             key: _screenBoundary,

@@ -48,6 +48,10 @@ class NotificationCoordinator {
   final Map<String, _RoomNotificationSnapshot> _snapshots = {};
   final Set<String> _pendingReadRoomIds = <String>{};
 
+  /// The rooms whose latest message is a call that rings, as last summed up.
+  final Map<String, RoomSummary> _ringingRooms = {};
+  late bool _callsEnabled = _settings.callsEnabled;
+
   StreamSubscription<List<RoomSummary>>? _roomListSubscription;
   StreamSubscription<RoomSummary>? _roomSummarySubscription;
   StreamSubscription<SyncStatus>? _syncSubscription;
@@ -82,6 +86,8 @@ class NotificationCoordinator {
     _tapSubscription = _notifications.onNotificationTapped.listen(_taps.open);
     _settings.addListener(_applyNotificationLanguage);
     _applyNotificationLanguage();
+    _callsEnabled = _settings.callsEnabled;
+    _settings.addListener(_handOverRingsOnCallsSwitch);
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
     _syncSubscription = HubEvents.syncState.listen(_handleSyncStatus);
@@ -92,12 +98,14 @@ class NotificationCoordinator {
   Future<void> stop() async {
     _started = false;
     _settings.removeListener(_applyNotificationLanguage);
+    _settings.removeListener(_handOverRingsOnCallsSwitch);
     _isAuthenticated = false;
     _session++;
     _baselineReady = false;
     _roomsAreFresh = false;
     _activeRoomId = null;
     _snapshots.clear();
+    _ringingRooms.clear();
     _pendingReadRoomIds.clear();
     _unreadBadge.clear();
     NotificationAvatarLoader.instance.clear();
@@ -131,6 +139,7 @@ class NotificationCoordinator {
       _baselineReady = false;
       _activeRoomId = null;
       _snapshots.clear();
+      _ringingRooms.clear();
       _pendingReadRoomIds.clear();
       unawaited(_notifications.cancelAll());
       _unreadBadge.clear();
@@ -277,6 +286,7 @@ class NotificationCoordinator {
 
   void _forgetRoom(String roomId) {
     _snapshots.remove(roomId);
+    _ringingRooms.remove(roomId);
     _pendingReadRoomIds.remove(roomId);
     _unreadBadge.forgetRoom(roomId);
     NotificationAvatarLoader.instance.forgetRoom(roomId);
@@ -312,6 +322,11 @@ class NotificationCoordinator {
       notificationShown: previous?.notificationShown ?? false,
     );
     _snapshots[room.id] = next;
+    if (room.latestMessage?.ringing != null) {
+      _ringingRooms[room.id] = room;
+    } else {
+      _ringingRooms.remove(room.id);
+    }
 
     if (previous == null) {
       return;
@@ -347,7 +362,7 @@ class NotificationCoordinator {
       return;
     }
 
-    if (lastMessage.ringing case final kind? when _callAlertsTellOf(kind)) {
+    if (lastMessage.ringing case final kind? when _alertsTellOf(kind)) {
       _snapshots[room.id] = next.withNotified(
         lastMessage.eventId,
         undecrypted: false,
@@ -431,6 +446,22 @@ class NotificationCoordinator {
       return;
     }
 
+    // The room's mention count stays above zero while any older mention is
+    // unread, so it cannot tell whether this update brought a new one.
+    _tellOf(
+      room,
+      lastMessage,
+      next,
+      isMention: lastMessage.isMention || mentionIncreased,
+    );
+  }
+
+  void _tellOf(
+    RoomSummary room,
+    RoomMessageBrief lastMessage,
+    _RoomNotificationSnapshot snapshot, {
+    required bool isMention,
+  }) {
     if (!_settings.notificationsEnabled) {
       return;
     }
@@ -441,14 +472,11 @@ class NotificationCoordinator {
       return;
     }
 
-    // The room's mention count stays above zero while any older mention is
-    // unread, so it cannot tell whether this update brought a new one.
-    final isMention = lastMessage.isMention || mentionIncreased;
     if (!_roomAllows(room.notificationMode, isMention: isMention)) {
       return;
     }
 
-    _snapshots[room.id] = next.withNotified(
+    _snapshots[room.id] = snapshot.withNotified(
       lastMessage.eventId,
       undecrypted: _isUndecrypted(lastMessage),
       shown: true,
@@ -459,6 +487,51 @@ class NotificationCoordinator {
         _notificationOf(room, lastMessage, isMention: isMention),
       ),
     );
+  }
+
+  bool _alertsTellOf(IncomingCallKind kind) =>
+      _settings.callsEnabled && _callAlertsTellOf(kind);
+
+  /// Turned on, calls tell of a ringing call with alerts of their own, which
+  /// take over from the message told of it; turned off, those alerts are
+  /// gone and the message is told of instead.
+  void _handOverRingsOnCallsSwitch() {
+    final enabled = _settings.callsEnabled;
+    if (enabled == _callsEnabled) return;
+    _callsEnabled = enabled;
+    if (!_isAuthenticated || !_baselineReady) return;
+    for (final room in [..._ringingRooms.values]) {
+      _handOverRing(room);
+    }
+  }
+
+  void _handOverRing(RoomSummary room) {
+    final snapshot = _snapshots[room.id];
+    final lastMessage = room.latestMessage;
+    final kind = lastMessage?.ringing;
+    if (snapshot == null ||
+        lastMessage == null ||
+        kind == null ||
+        lastMessage.eventId != snapshot.notifiedEventId) {
+      return;
+    }
+    if (_alertsTellOf(kind)) {
+      if (!snapshot.notificationShown) return;
+      _snapshots[room.id] = snapshot.withNotified(
+        lastMessage.eventId,
+        undecrypted: false,
+        shown: false,
+      );
+      unawaited(
+        _notifications.withdrawMessage(
+          _notificationOf(room, lastMessage, isMention: lastMessage.isMention),
+        ),
+      );
+    } else if (!snapshot.notificationShown &&
+        room.unreadCount > 0 &&
+        !(room.id == _activeRoomId && _isAppInForeground)) {
+      _tellOf(room, lastMessage, snapshot, isMention: lastMessage.isMention);
+    }
   }
 
   RoomNotification _notificationOf(

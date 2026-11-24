@@ -242,6 +242,112 @@ void main() {
     },
   );
 
+  test('an answer from a notification of another account brings that '
+      'account in front only while calls are on', () {
+    final answer = TelecomAnswerPending(
+      const TelecomCall(roomId: dm, accountId: 'other', name: 'Bob'),
+    );
+    expect(accountToAnswerIn(answer, callsEnabled: true, inFront: me), 'other');
+    expect(accountToAnswerIn(answer, callsEnabled: false, inFront: me), isNull);
+    expect(
+      accountToAnswerIn(answer, callsEnabled: true, inFront: 'other'),
+      isNull,
+    );
+  });
+
+  group('turning calls off', () {
+    Future<void> settled() async {
+      for (var i = 0; i < 5; i++) {
+        await settle();
+      }
+    }
+
+    test('ends a ring the push holds as well', () async {
+      await harness.center.start();
+      harness.system.holdElsewhere(r'$ring');
+      harness.directory.ring([incoming()]);
+      await settle();
+      expect(harness.system.holds[r'$ring'], hasLength(2));
+
+      harness.center.enabled = false;
+      await settled();
+      expect(harness.system.holds, isEmpty);
+      expect(harness.system.log, [
+        'ring $dm \$ring Bob',
+        'ring stopped $dm \$ring missed',
+      ]);
+    });
+
+    test('and on again rings in the system once more', () async {
+      await harness.center.start();
+      harness.directory.ring([incoming()]);
+      await settle();
+
+      harness.center
+        ..enabled = false
+        ..enabled = true;
+      await settled();
+      expect(harness.system.holds[r'$ring'], hasLength(1));
+      expect(harness.system.log, [
+        'ring $dm \$ring Bob',
+        'ring stopped $dm \$ring missed',
+        'ring $dm \$ring Bob',
+      ]);
+
+      harness.center.enabled = false;
+      await settled();
+      expect(harness.system.holds, isEmpty);
+    });
+
+    test('and on again while the system is told of the ring rings it once '
+        'more', () async {
+      await harness.center.start();
+      final ringing = Completer<void>();
+      harness.system.ringing = ringing.future;
+      harness.directory.ring([incoming()]);
+      await settle();
+      harness.system.ringing = null;
+
+      harness.center
+        ..enabled = false
+        ..enabled = true;
+      await settled();
+      ringing.complete();
+      await settled();
+      expect(harness.system.holds[r'$ring'], hasLength(1));
+    });
+
+    test('while the caller is looked up rings nothing in the system', () async {
+      await harness.center.start();
+      final lookup = Completer<void>();
+      harness.directory.roomLookup = lookup.future;
+      harness.directory.ring([incoming()]);
+      await settle();
+
+      harness.center.enabled = false;
+      lookup.complete();
+      await settled();
+      expect(harness.system.log, isEmpty);
+    });
+
+    test('while the system is told of the ring ends it after', () async {
+      await harness.center.start();
+      final ringing = Completer<void>();
+      harness.system.ringing = ringing.future;
+      harness.directory.ring([incoming()]);
+      await settle();
+
+      harness.center.enabled = false;
+      ringing.complete();
+      await settled();
+      expect(harness.system.holds, isEmpty);
+      expect(harness.system.log, [
+        'ring $dm \$ring Bob',
+        'ring stopped $dm \$ring missed',
+      ]);
+    });
+  });
+
   test(
     'a decline of a ring the ended call center still holds reaches Rust',
     () async {
@@ -367,6 +473,20 @@ void main() {
         expect(screens, hasLength(1));
       },
     );
+
+    test('with calls off, an answer left from before is not taken', () async {
+      harness.system.pending = const TelecomCall(
+        roomId: dm,
+        accountId: me,
+        name: 'Bob',
+        eventId: r'$ring',
+      );
+      harness.center.enabled = false;
+      await harness.center.start();
+      await act(TelecomAnswerPending(harness.system.pending!));
+      expect(harness.center.active, isNull);
+      expect(harness.system.log, isEmpty);
+    });
 
     test('leaves an answer for another account to that account', () async {
       harness.system.pending = const TelecomCall(

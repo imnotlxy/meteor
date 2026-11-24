@@ -279,6 +279,20 @@ void main() {
     },
   );
 
+  test('calls are off by default and the choice persists', () async {
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+    expect(settings.callsEnabled, isFalse);
+
+    await settings.setCallsEnabled(true);
+    final saved = jsonDecode(await settingsFile().readAsString());
+    expect(saved['callsEnabled'], isTrue);
+
+    final restored = AppSettingsController(dataDir: dataDir.path);
+    await restored.load();
+    expect(restored.callsEnabled, isTrue);
+  });
+
   group('developer options', () {
     test('are off by default and the choice persists', () async {
       final settings = AppSettingsController(dataDir: dataDir.path);
@@ -764,6 +778,7 @@ void main() {
       'linkPreviewsInUnencryptedRooms': false,
       'showMoreErrorMessages': true,
       'developerOptionsEnabled': true,
+      'callsEnabled': true,
       'pushProviderId': PushProviderKind.disabled,
       'lastLoginServer': 'example.org',
     };

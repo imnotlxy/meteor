@@ -341,9 +341,14 @@ class FakeDirectory implements CallDirectory {
     return const CallSlotOpened(membersMayPublish: true);
   }
 
+  /// What looking a room up waits for, if anything.
+  Future<void>? roomLookup;
+
   @override
-  Future<CallRoomInfo> room(String roomId) async =>
-      rooms[roomId] ?? (throw const HubException('no such room'));
+  Future<CallRoomInfo> room(String roomId) async {
+    await roomLookup;
+    return rooms[roomId] ?? (throw const HubException('no such room'));
+  }
 
   final roomChanges = StreamController<(String, CallRoomInfo)>.broadcast();
 
@@ -438,12 +443,22 @@ class FakeCallSystem implements CallSystem {
   /// What the system answers a ring after, if not at once.
   Future<void>? ringing;
 
+  /// The holds on each call ringing in the system, by its event: as in
+  /// Telecom, a call rings until it is stopped or nobody holds it.
+  final holds = <String, Set<int>>{};
+
+  /// Another engine, such as the push's, holds the ring of [eventId].
+  void holdElsewhere(String eventId) =>
+      holds.putIfAbsent(eventId, () => {}).add(0);
+
   @override
   Future<TelecomRing?> ring(TelecomCall call) async {
     log.add('ring ${call.roomId} ${call.eventId} ${call.name}');
     await ringing;
     rang.add(call);
-    return TelecomRing(call, ++_claims, isNew: true);
+    final claim = ++_claims;
+    holds.putIfAbsent(call.eventId ?? '', () => {}).add(claim);
+    return TelecomRing(call, claim, isNew: true);
   }
 
   @override
@@ -469,13 +484,20 @@ class FakeCallSystem implements CallSystem {
       log.add('end $roomId ${end.name}');
 
   @override
-  Future<void> ringStopped(TelecomRing ring, TelecomEnd end) async => log.add(
-    'ring stopped ${ring.call.roomId} ${ring.call.eventId} ${end.name}',
-  );
+  Future<void> ringStopped(TelecomRing ring, TelecomEnd end) async {
+    log.add(
+      'ring stopped ${ring.call.roomId} ${ring.call.eventId} ${end.name}',
+    );
+    holds.remove(ring.call.eventId);
+  }
 
   @override
-  Future<void> release(TelecomRing ring) async =>
-      log.add('release ${ring.call.roomId} ${ring.call.eventId}');
+  Future<void> release(TelecomRing ring) async {
+    log.add('release ${ring.call.roomId} ${ring.call.eventId}');
+    final eventId = ring.call.eventId;
+    final held = holds[eventId]?..remove(ring.claim);
+    if (held != null && held.isEmpty) holds.remove(eventId);
+  }
 
   @override
   Future<TelecomCall?> pendingAnswer() async => pending;

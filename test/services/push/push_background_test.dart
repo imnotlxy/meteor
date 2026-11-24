@@ -85,8 +85,9 @@ void main() {
   /// too.
   Future<void> present(
     PushNotificationContent first,
-    Future<PushNotificationContent> read,
-  ) async {
+    Future<PushNotificationContent> read, {
+    bool callsEnabled = true,
+  }) async {
     final later = <Future<void>>[];
     await presentPush(
       push,
@@ -94,6 +95,7 @@ void main() {
       notifications: notifications,
       l10n: l10n,
       mentionsOnly: false,
+      callsEnabled: callsEnabled,
       ringsInSystem: (content) =>
           content.ringing?.kind == IncomingCallKind.ring,
       ring: (content) async => log.add('ring ${content.eventId}'),
@@ -129,6 +131,24 @@ void main() {
     );
 
     expect(log, [r'ring $call']);
+  });
+
+  test('with calls off, a ring is told of as a message, also once its key '
+      'comes', () async {
+    await present(
+      call(IncomingCallKind.ring),
+      Completer<PushNotificationContent>().future,
+      callsEnabled: false,
+    );
+    await present(
+      unreadable(),
+      Future.value(call(IncomingCallKind.ring)),
+      callsEnabled: false,
+    );
+
+    expect(log, isNot(contains(r'ring $call')));
+    expect(log.first, startsWith('show '));
+    expect(log, contains('show ${l10n.messagePreviewUnableToDecrypt}'));
   });
 
   test('a call that only notifies stays a message once readable', () async {

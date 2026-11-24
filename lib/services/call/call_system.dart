@@ -212,6 +212,19 @@ TelecomEnd telecomEndOf(CallEnd end) => switch (end) {
   CallEnd.removedElsewhere => TelecomEnd.other,
 };
 
+/// The account an answer from a call's notification brings in front, for
+/// its call center to answer: none while calls are off, as no call center
+/// answers then, nor for the account already in front.
+String? accountToAnswerIn(
+  TelecomAction action, {
+  required bool callsEnabled,
+  required String? inFront,
+}) {
+  if (!callsEnabled || action is! TelecomAnswerPending) return null;
+  final accountId = action.call.accountId;
+  return accountId == inFront ? null : accountId;
+}
+
 /// How Telecom tells of a ring that stopped before the user answered it
 /// here.
 TelecomEnd telecomEndOfRing(RingEnd end) => switch (end) {

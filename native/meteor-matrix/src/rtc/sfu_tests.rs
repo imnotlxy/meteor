@@ -695,3 +695,87 @@ async fn a_remembered_path_the_server_no_longer_knows_is_found_again() -> TestRe
     assert!(fixture.lines("/.well-known/").is_empty());
     Ok(())
 }
+
+/// Neither `.well-known` file is there: the server offers no transport.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn well_known_files_that_are_not_there_name_no_transport() -> TestResult {
+    let fixture = Fixture::new().await;
+    fixture.script(|line, _| {
+        if line.contains("/rtc/transports") || line.contains("/.well-known/") {
+            Some(bare_404())
+        } else {
+            None
+        }
+    });
+
+    assert_eq!(livekit_of(&fixture).discover().await?, None);
+    assert_eq!(fixture.lines(SERVER_NAME_WELL_KNOWN).len(), 1);
+    assert_eq!(fixture.lines(HOMESERVER_WELL_KNOWN).len(), 1);
+    Ok(())
+}
+
+/// The server name's `.well-known` may name the transport even where the
+/// homeserver's has none, so failing to read it leaves it unknown.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_well_known_of_the_server_name_that_failed_is_no_absence_of_a_transport() -> TestResult {
+    for failure in [
+        Route::page("502 Bad Gateway", "<html>bad gateway</html>"),
+        Route::with_status(
+            "500 Internal Server Error",
+            json!({ "errcode": "M_UNKNOWN" }),
+        ),
+        Route::page("200 OK", "<html>not json</html>"),
+    ] {
+        let fixture = Fixture::new().await;
+        fixture.script(move |line, _| {
+            if line.contains("/rtc/transports") || line.starts_with(HOMESERVER_WELL_KNOWN) {
+                Some(bare_404())
+            } else if line.starts_with(SERVER_NAME_WELL_KNOWN) {
+                Some(failure.clone())
+            } else {
+                None
+            }
+        });
+
+        let found = livekit_of(&fixture).discover().await;
+        assert!(found.is_err(), "{found:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_well_known_of_the_server_name_out_of_reach_is_no_absence_of_a_transport() -> TestResult {
+    let fixture = Fixture::new().await;
+    fixture.script(|line, _| {
+        if line.contains("/rtc/transports") || line.starts_with(HOMESERVER_WELL_KNOWN) {
+            Some(bare_404())
+        } else {
+            None
+        }
+    });
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let server_url = Url::parse(&format!("http://{closed}/name"))?;
+    let livekit = LiveKit::with_server_url(fixture.device.net.clone(), Some(server_url));
+
+    let found = livekit.discover().await;
+    assert!(matches!(found, Err(NetError::Transport(_))), "{found:?}");
+    Ok(())
+}
+
+/// The homeserver's `.well-known` failing is no answer either.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_well_known_of_the_homeserver_that_failed_is_no_absence_of_a_transport() -> TestResult {
+    let fixture = Fixture::new().await;
+    fixture.script(|line, _| {
+        if line.contains("/rtc/transports") || line.starts_with(SERVER_NAME_WELL_KNOWN) {
+            Some(bare_404())
+        } else if line.starts_with(HOMESERVER_WELL_KNOWN) {
+            Some(Route::page("503 Service Unavailable", ""))
+        } else {
+            None
+        }
+    });
+
+    assert!(livekit_of(&fixture).discover().await.is_err());
+    Ok(())
+}

@@ -2,17 +2,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/call/call_center.dart';
 
 /// Hands the account's [CallCenter] to the pages, and lets them bring up the
-/// call screen. Absent while nobody is signed in.
+/// call screen. Absent while nobody is signed in, or calls were not on since.
 class CallScope extends InheritedWidget {
   const CallScope({
     super.key,
     required this.center,
     required this.showCallScreen,
     required this.placement,
+    required this.offersCalls,
     required super.child,
   });
 
   final CallCenter center;
+
+  /// Whether calls are on, which the ways into a call show for; off, only
+  /// the call this device is still in shows.
+  final bool offersCalls;
   final VoidCallback showCallScreen;
   final CallScreenPlacement placement;
 
@@ -23,7 +28,8 @@ class CallScope extends InheritedWidget {
   bool updateShouldNotify(CallScope oldWidget) =>
       center != oldWidget.center ||
       showCallScreen != oldWidget.showCallScreen ||
-      placement != oldWidget.placement;
+      placement != oldWidget.placement ||
+      offersCalls != oldWidget.offersCalls;
 }
 
 /// Lets a page with a detail pane take the call screen into that pane, so

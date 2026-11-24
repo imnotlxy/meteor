@@ -298,6 +298,28 @@ TelecomRoute? defaultRouteOf(List<TelecomRoute> routes, {required bool video}) {
 
 typedef CallMediaFactory = CallMediaController Function(String roomId);
 
+/// Takes this device out of the calls Rust kept it in from before a hot
+/// restart, while calls are off: no call center takes them over then, and
+/// nothing would show the user they are in one.
+Future<void> leaveOwnCalls(
+  CallDirectory directory,
+  CallSessionLink link,
+) async {
+  final List<CallSession> own;
+  try {
+    own = await directory.ownCalls();
+  } on HubException {
+    return;
+  }
+  for (final session in own) {
+    try {
+      await link.leave(session.roomId);
+    } on HubException {
+      // The delayed leave takes this device out.
+    }
+  }
+}
+
 /// Follows a ringing call until it stops ringing.
 typedef RingWatcher = ({Future<RingEnd> end, void Function() cancel}) Function(
   IncomingCall call,
@@ -314,6 +336,7 @@ class CallCenter extends ChangeNotifier {
     this._system = const NoCallSystem(),
     this.accountId,
     this._watchRing,
+    this._enabled = true,
   }) : _media =
            media ??
            ((roomId) => CallMediaController(roomId: roomId, link: link));
@@ -353,10 +376,15 @@ class CallCenter extends ChangeNotifier {
 
   /// Without one the system hears of no ring, as nothing would end it.
   final RingWatcher? _watchRing;
-  final _ringWatches = <String, void Function()>{};
+  final _ringWatches = <String, _RingHold>{};
 
   /// The rings this center holds in the system, until it let go of them.
   final _ringsInSystem = <Future<void>>{};
+
+  /// The holds calls turned off, by their event, until the system heard
+  /// their ring stopped: a ring held anew waits for that, which would end it
+  /// otherwise.
+  final _ringsSwitchedOff = <String, Future<void>>{};
 
   /// The rings the user answered here that the system has yet to hear are
   /// answered, by their event.
@@ -372,10 +400,40 @@ class CallCenter extends ChangeNotifier {
   ActiveCall? get active => _active;
   ActiveCall? _active;
 
-  /// The calls ringing for the account, but for the one this device is in.
-  List<IncomingCall> get ringing => List.unmodifiable(
-    _ringing.where((call) => call.roomId != _active?.roomId),
-  );
+  /// Whether calls are on for the user. Off, no call rings, and those the
+  /// system rang for stop; the call this device is in goes on.
+  bool get enabled => _enabled;
+  bool _enabled;
+  set enabled(bool enabled) {
+    if (_disposed || _enabled == enabled) return;
+    _enabled = enabled;
+    if (enabled) {
+      _ringInSystemWhatRings();
+    } else {
+      for (final MapEntry(key: eventId, value: hold) in _ringWatches.entries) {
+        hold.switchOff(_system);
+        final held = hold.held;
+        _ringsSwitchedOff[eventId] = held;
+        unawaited(
+          held.whenComplete(() {
+            if (_ringsSwitchedOff[eventId] == held) {
+              _ringsSwitchedOff.remove(eventId);
+            }
+          }),
+        );
+      }
+      _ringWatches.clear();
+    }
+    notifyListeners();
+  }
+
+  /// The calls ringing for the account, but for the one this device is in;
+  /// none while calls are off.
+  List<IncomingCall> get ringing => _enabled
+      ? List.unmodifiable(
+          _ringing.where((call) => call.roomId != _active?.roomId),
+        )
+      : const [];
   var _ringing = const <IncomingCall>[];
 
   /// Whether [ringing] has come from Rust yet, rather than being empty for
@@ -472,13 +530,17 @@ class CallCenter extends ChangeNotifier {
     if (_disposed) return;
     _ringing = calls;
     _ringingKnown = true;
-    for (final call in calls) {
+    if (_enabled) _ringInSystemWhatRings();
+    notifyListeners();
+  }
+
+  void _ringInSystemWhatRings() {
+    for (final call in _ringing) {
       if (call.kind == IncomingCallKind.ring &&
           !_ringWatches.containsKey(call.eventId)) {
         _ringInSystem(call);
       }
     }
-    notifyListeners();
   }
 
   /// Rings in the system until Rust tells the ring is over, for the user to
@@ -488,15 +550,23 @@ class CallCenter extends ChangeNotifier {
   void _ringInSystem(IncomingCall call) {
     final watch = _watchRing?.call(call);
     if (watch == null) return;
-    _ringWatches[call.eventId] = watch.cancel;
-    final end = watch.end.whenComplete(() => _ringWatches.remove(call.eventId));
-    final held = _holdRing(call, end);
+    final hold = _RingHold(watch.cancel);
+    _ringWatches[call.eventId] = hold;
+    final end = watch.end.whenComplete(() {
+      if (_ringWatches[call.eventId] == hold) _ringWatches.remove(call.eventId);
+    });
+    final held = hold.held = _holdRing(call, hold, end);
     _ringsInSystem.add(held);
     unawaited(held.whenComplete(() => _ringsInSystem.remove(held)));
   }
 
-  Future<void> _holdRing(IncomingCall call, Future<RingEnd> end) async {
-    final ring = await _systemRing(call);
+  Future<void> _holdRing(
+    IncomingCall call,
+    _RingHold hold,
+    Future<RingEnd> end,
+  ) async {
+    await _ringsSwitchedOff[call.eventId];
+    final ring = await _systemRing(call, hold);
     var why = RingEnd.untold;
     try {
       why = await end;
@@ -505,7 +575,7 @@ class CallCenter extends ChangeNotifier {
       // the very call the system is about to be told is answered.
       if (why == RingEnd.answered) await _answersToTell[call.eventId]?.future;
     } finally {
-      if (ring != null) {
+      if (ring != null && !hold.switchedOff) {
         await (why == RingEnd.untold
             ? _system.release(ring)
             : _system.ringStopped(ring, telecomEndOfRing(why)));
@@ -513,19 +583,22 @@ class CallCenter extends ChangeNotifier {
     }
   }
 
-  Future<TelecomRing?> _systemRing(IncomingCall call) async {
+  Future<TelecomRing?> _systemRing(IncomingCall call, _RingHold hold) async {
     final name = await _callerName(call);
-    if (_disposed) return null;
+    if (_disposed || hold.switchedOff) return null;
     try {
-      return await _system.ring(
-        TelecomCall(
-          roomId: call.roomId,
-          accountId: accountId,
-          name: name,
-          eventId: call.eventId,
-          callerId: call.caller,
-          video: call.intent == CallIntent.video,
-          expiresAt: call.expiresAt,
+      return await hold.take(
+        _system,
+        await _system.ring(
+          TelecomCall(
+            roomId: call.roomId,
+            accountId: accountId,
+            name: name,
+            eventId: call.eventId,
+            callerId: call.caller,
+            video: call.intent == CallIntent.video,
+            expiresAt: call.expiresAt,
+          ),
         ),
       );
     } on PlatformException {
@@ -555,7 +628,7 @@ class CallCenter extends ChangeNotifier {
       return;
     }
     final eventId = pending?.eventId;
-    if (pending == null || eventId == null || _disposed) return;
+    if (pending == null || eventId == null || _disposed || !_enabled) return;
     if (pending.accountId != null && pending.accountId != accountId) return;
     final answering = answer(
       IncomingCall(
@@ -958,8 +1031,8 @@ class CallCenter extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     unawaited(_ringingUpdates?.cancel());
-    for (final cancel in [..._ringWatches.values]) {
-      cancel();
+    for (final hold in [..._ringWatches.values]) {
+      hold.cancelWatch();
     }
     // The rings stay this center's until it let go of them.
     unawaited(
@@ -968,5 +1041,39 @@ class CallCenter extends ChangeNotifier {
     unawaited(_screenRequests.close());
     unawaited(hangUp());
     super.dispose();
+  }
+}
+
+/// A ring a [CallCenter] holds in the system while it watches the call.
+class _RingHold {
+  _RingHold(this.cancelWatch);
+
+  final void Function() cancelWatch;
+  late final Future<void> held;
+  TelecomRing? _ring;
+
+  /// Whether calls were turned off, which ended the ring in the system.
+  bool get switchedOff => _switchedOff;
+  bool _switchedOff = false;
+
+  /// Ends the ring in the system whoever else holds it, such as the push
+  /// that rang it first, which would ring on otherwise.
+  void switchOff(CallSystem system) {
+    _switchedOff = true;
+    cancelWatch();
+    if (_ring case final ring?) {
+      unawaited(system.ringStopped(ring, TelecomEnd.missed));
+    }
+  }
+
+  /// [ring] while this hold rings on, or ended at once if calls were
+  /// turned off while the system rang it.
+  Future<TelecomRing?> take(CallSystem system, TelecomRing? ring) async {
+    if (ring == null) return null;
+    if (_switchedOff) {
+      await system.ringStopped(ring, TelecomEnd.missed);
+      return null;
+    }
+    return _ring = ring;
   }
 }

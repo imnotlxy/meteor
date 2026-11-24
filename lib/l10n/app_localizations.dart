@@ -2817,6 +2817,24 @@ abstract class AppLocalizations {
   /// **'App'**
   String get settingsAppGroup;
 
+  /// Heading of the settings group of features that are not ready yet and off by default.
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental features'**
+  String get settingsExperimentalGroup;
+
+  /// Switch in the experimental features group that turns calls on.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice and video calls'**
+  String get settingsCalls;
+
+  /// Subtitle of the calls switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental, may not work reliably. While off, calls don\'t ring and there are no call buttons'**
+  String get settingsCallsDescription;
+
   /// No description provided for @settingsGeneral.
   ///
   /// In en, this message translates to:
@@ -7626,12 +7644,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Hang up'**
   String get callTileHangUp;
-
-  /// Error shown when joining a call from the timeline fails.
-  ///
-  /// In en, this message translates to:
-  /// **'Couldn\'t join the call'**
-  String get callTileJoinFailed;
 
   /// Room list preview while the user's own message is being sent.
   ///

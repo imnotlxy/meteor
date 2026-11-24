@@ -340,6 +340,10 @@ class AppSettingsController extends ChangeNotifier {
     'developerOptionsEnabled',
     defaultValue: false,
   );
+  static final _callsEnabled = AppSetting<bool>.flag(
+    'callsEnabled',
+    defaultValue: false,
+  );
 
   /// `null` until the user picks one, so the default follows what this
   /// platform supports instead of being fixed by the first save.
@@ -389,6 +393,7 @@ class AppSettingsController extends ChangeNotifier {
     _linkPreviewsInUnencryptedRooms,
     _showMoreErrorMessages,
     _developerOptionsEnabled,
+    _callsEnabled,
     _pushProviderKind,
     _lastLoginServer,
   ];
@@ -513,6 +518,11 @@ class AppSettingsController extends ChangeNotifier {
   /// Whether settings show the developer options and messages offer "View
   /// source". Stays on this device.
   bool get developerOptionsEnabled => _get(_developerOptionsEnabled);
+
+  /// Whether the experimental voice and video calls are on: the ways into a
+  /// call, and calls ringing. A call this device is in goes on when they are
+  /// turned off.
+  bool get callsEnabled => _get(_callsEnabled);
   PushProviderKind get pushProviderKind =>
       _get(_pushProviderKind) ?? PushProviderKind.platformDefault;
 
@@ -735,6 +745,8 @@ class AppSettingsController extends ChangeNotifier {
     }
     return _set(_developerOptionsEnabled, enabled);
   }
+
+  Future<void> setCallsEnabled(bool enabled) => _set(_callsEnabled, enabled);
 
   Future<void> setPushProviderKind(PushProviderKind pushProviderKind) async {
     if (this.pushProviderKind == pushProviderKind) {

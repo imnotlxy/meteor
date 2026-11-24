@@ -55,6 +55,7 @@ Future<void> handleBackgroundPush(
     notifications: NotificationService.instance,
     l10n: l10n,
     mentionsOnly: settings.notifyMentionsOnly,
+    callsEnabled: settings.callsEnabled,
     ringsInSystem: ringsInSystem,
     ring: (content) => ringFromPush(
       content: content,
@@ -66,9 +67,9 @@ Future<void> handleBackgroundPush(
 }
 
 /// Tells of the event of [push] as what [fetch] reads of it says: a ring
-/// where [ringsInSystem], a notification otherwise. An event whose key is yet
-/// to come is told of again once it is readable, which goes on in
-/// [readingLater] after this returns.
+/// where [ringsInSystem] while calls are on, a notification otherwise. An
+/// event whose key is yet to come is told of again once it is readable, which
+/// goes on in [readingLater] after this returns.
 @visibleForTesting
 Future<void> presentPush(
   PushMessage push, {
@@ -77,12 +78,15 @@ Future<void> presentPush(
   required NotificationService notifications,
   required AppLocalizations l10n,
   required bool mentionsOnly,
+  required bool callsEnabled,
   required bool Function(PushNotificationContent content) ringsInSystem,
   required Future<void> Function(PushNotificationContent content) ring,
   void Function(Future<void> reading) readingLater = unawaited,
 }) async {
+  bool rings(PushNotificationContent content) =>
+      callsEnabled && ringsInSystem(content);
   final content = await fetch(waitForKey: false);
-  if (ringsInSystem(content)) {
+  if (rings(content)) {
     await ring(content);
     return;
   }
@@ -107,7 +111,7 @@ Future<void> presentPush(
         moment,
         mentionsOnly: mentionsOnly,
         shown: shown,
-        ringsInSystem: ringsInSystem,
+        ringsInSystem: rings,
         ring: ring,
       ),
     );

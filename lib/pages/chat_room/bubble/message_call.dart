@@ -2,8 +2,9 @@ part of 'message_bubble.dart';
 
 /// The timeline item of one call: how it went, who started it, when, for how
 /// long and with whom. The last call of the room asks the hub whether it
-/// still goes on, and while it does offers to join it or to hang up, through
-/// the call center when signed in, so that the call screen and media follow.
+/// still goes on, and while it does offers to join it, while calls are on, or
+/// to hang up, through the call center when signed in, so that the call
+/// screen and media follow.
 class MessageCallTile extends StatefulWidget {
   final String roomId;
   final ChatMessage message;
@@ -78,28 +79,9 @@ class _MessageCallTileState extends State<MessageCallTile> {
     _ => false,
   };
 
-  Future<void> _join() async {
-    final scope = CallScope.maybeOf(context);
-    if (scope != null) {
-      unawaited(scope.center.call(widget.roomId));
-      scope.showCallScreen();
-      return;
-    }
-    final l10n = context.l10n;
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _isBusy = true);
-    try {
-      await Hub.joinCall(widget.roomId, widget.call.intent ?? CallIntent.audio);
-    } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.callTileJoinFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
-    } finally {
-      if (mounted) setState(() => _isBusy = false);
-    }
+  void _join(CallScope scope) {
+    unawaited(scope.center.call(widget.roomId));
+    scope.showCallScreen();
   }
 
   Future<void> _hangUp() async {
@@ -124,6 +106,10 @@ class _MessageCallTileState extends State<MessageCallTile> {
     final colorScheme = Theme.of(context).colorScheme;
     final call = widget.call;
     final isOngoing = _isOngoing;
+    final callScope = CallScope.maybeOf(context);
+    final VoidCallback? join = callScope != null && callScope.offersCalls
+        ? () => _join(callScope)
+        : null;
     final isBad = !isOngoing && _isMissedOrDeclined(call.outcome);
     final titleStyle = widget.textStyle.copyWith(
       color: isBad ? colorScheme.error : colorScheme.onSurface,
@@ -172,7 +158,7 @@ class _MessageCallTileState extends State<MessageCallTile> {
                       ],
                     ),
                   ),
-                  if (isOngoing) ...[
+                  if (isOngoing && (_isOwnDeviceIn || join != null)) ...[
                     const SizedBox(width: 8),
                     _isOwnDeviceIn
                         ? FilledButton.tonal(
@@ -184,7 +170,7 @@ class _MessageCallTileState extends State<MessageCallTile> {
                             child: Text(l10n.callTileHangUp),
                           )
                         : FilledButton(
-                            onPressed: _isBusy ? null : _join,
+                            onPressed: join,
                             child: Text(l10n.callTileJoin),
                           ),
                   ],

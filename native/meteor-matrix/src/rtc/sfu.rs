@@ -111,10 +111,7 @@ pub struct LiveKit {
 
 impl LiveKit {
     pub(crate) fn new(net: Net) -> Self {
-        let server_url = net.meta().and_then(|meta| {
-            let scheme = net.homeserver().scheme();
-            Url::parse(&format!("{scheme}://{}", meta.user_id.server_name())).ok()
-        });
+        let server_url = server_name_url(&net);
         Self::with_server_url(net, server_url)
     }
 
@@ -155,13 +152,13 @@ impl LiveKit {
     }
 
     /// The transport the `.well-known` file of the server name names, or else
-    /// the one of the homeserver, where some put it.
+    /// the one of the homeserver, where some put it. A file that could not be
+    /// read says nothing of whether it names one.
     async fn in_well_known(&self) -> Result<Option<LiveKitTransport>, NetError> {
         let homeserver = self.net.homeserver();
         if let Some(server_url) = &self.server_url
             && server_url != homeserver
-            && let Ok(Some(found)) = well_known_at(server_url).await
-            && let Some(transport) = in_well_known(found)
+            && let Some(transport) = well_known_at(server_url).await?.and_then(in_well_known)
         {
             return Ok(Some(transport));
         }
@@ -381,6 +378,23 @@ impl LiveKit {
     }
 }
 
+#[cfg(not(test))]
+fn server_name_url(net: &Net) -> Option<Url> {
+    let meta = net.meta()?;
+    let scheme = net.homeserver().scheme();
+    Url::parse(&format!("{scheme}://{}", meta.user_id.server_name())).ok()
+}
+
+/// Tests serve the `.well-known` of the server name from the test
+/// homeserver, below `/name`, rather than from whatever answers on the
+/// machine's port 80.
+#[cfg(test)]
+fn server_name_url(net: &Net) -> Option<Url> {
+    net.meta()?;
+    let homeserver = net.homeserver().as_str().trim_end_matches('/');
+    Url::parse(&format!("{homeserver}/name")).ok()
+}
+
 /// The `.well-known` file at `server`, `None` if there is none. It names the
 /// JWT service the OpenID token goes to, so it is read only where nobody on
 /// the way can change it.
@@ -391,9 +405,17 @@ async fn well_known_at(server: &Url) -> Result<Option<JsonObject>, NetError> {
     let net = Net::anonymous_confined(server.clone())?;
     match net.send(Call::<WellKnown>::get()).await {
         Ok(answer) => Ok(Some(answer.0)),
-        Err(NetError::Transport(error)) => Err(NetError::Transport(error)),
-        Err(_) => Ok(None),
+        Err(error) if is_not_there(&error) => Ok(None),
+        Err(error) => Err(error),
     }
+}
+
+/// The server has no such file, or has it only on another host, where it is
+/// not read from: either stays so, unlike an error or a busy server.
+fn is_not_there(error: &NetError) -> bool {
+    error
+        .status()
+        .is_some_and(|status| status == http::StatusCode::NOT_FOUND || status.is_redirection())
 }
 
 /// A JWT service from before an endpoint answers 404 for it, and one from

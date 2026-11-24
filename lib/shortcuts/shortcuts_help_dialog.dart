@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
@@ -117,28 +118,29 @@ class _ShortcutsHelpDialog extends StatelessWidget {
             _ShortcutEntry(action.shortcutLabel(platform), action.label(l10n)),
         ],
       ),
-      (
-        l10n.shortcutsCallsSection,
-        null,
-        [
-          _ShortcutEntry(
-            primaryShortcutLabel('A', platform, shift: true),
-            l10n.shortcutsAnswerCall,
-          ),
-          _ShortcutEntry(
-            primaryShortcutLabel('D', platform, shift: true),
-            l10n.shortcutsDeclineCall,
-          ),
-          _ShortcutEntry(
-            primaryShortcutLabel('D', platform),
-            l10n.shortcutsToggleMute,
-          ),
-          _ShortcutEntry(
-            primaryShortcutLabel('E', platform),
-            l10n.shortcutsToggleCamera,
-          ),
-        ],
-      ),
+      if (CallScope.maybeOf(context)?.offersCalls ?? false)
+        (
+          l10n.shortcutsCallsSection,
+          null,
+          [
+            _ShortcutEntry(
+              primaryShortcutLabel('A', platform, shift: true),
+              l10n.shortcutsAnswerCall,
+            ),
+            _ShortcutEntry(
+              primaryShortcutLabel('D', platform, shift: true),
+              l10n.shortcutsDeclineCall,
+            ),
+            _ShortcutEntry(
+              primaryShortcutLabel('D', platform),
+              l10n.shortcutsToggleMute,
+            ),
+            _ShortcutEntry(
+              primaryShortcutLabel('E', platform),
+              l10n.shortcutsToggleCamera,
+            ),
+          ],
+        ),
       (
         l10n.shortcutsImageViewerSection,
         null,

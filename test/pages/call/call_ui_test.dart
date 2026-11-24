@@ -752,6 +752,49 @@ void main() {
       expect(find.text('Incoming voice call'), findsOneWidget);
     });
 
+    testWidgets('with calls off, a call rings nowhere until they are turned '
+        'on', (tester) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      harness.center.enabled = false;
+      await harness.center.start();
+      await pumpCallApp(tester, harness, alertOutlets: alerts.outlets);
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Incoming voice call'), findsNothing);
+      expect(alerts.notifications.shown, isEmpty);
+      expect(alerts.ringtone.playing, isFalse);
+      expect(harness.system.log, isEmpty);
+      expect(harness.ringWatches, isEmpty);
+
+      harness.center.enabled = true;
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming voice call'), findsOneWidget);
+      expect(alerts.notifications.shown.keys, [r'$ring']);
+      expect(alerts.ringtone.playing, isTrue);
+      expect(harness.system.log, [r'ring !dm:x $ring Bob']);
+    });
+
+    testWidgets('turning calls off stops a call ringing, in the app and in '
+        'the system', (tester) async {
+      final harness = CallHarness();
+      final alerts = AlertHarness();
+      await harness.center.start();
+      await pumpCallApp(tester, harness, alertOutlets: alerts.outlets);
+      harness.directory.ring([incoming()]);
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming voice call'), findsOneWidget);
+
+      harness.center.enabled = false;
+      await tester.pumpAndSettle();
+      expect(find.text('Incoming voice call'), findsNothing);
+      expect(alerts.notifications.shown, isEmpty);
+      expect(alerts.ringtone.playing, isFalse);
+      expect(harness.system.log.last, r'ring stopped !dm:x $ring missed');
+      expect(harness.ringWatches.values.single.isCompleted, isTrue);
+    });
+
     testWidgets('the keyboard answers and declines', (tester) async {
       final harness = CallHarness();
       await harness.center.start();
@@ -882,6 +925,46 @@ void main() {
       await tester.tap(find.byTooltip('发起语音通话'));
       await tester.pumpAndSettle();
       expect(find.text('管理员尚未开启通话。'), findsOneWidget);
+    });
+
+    testWidgets('shows only while calls are on, and the call goes on when '
+        'they are turned off', (tester) async {
+      final harness = CallHarness();
+      harness.center.enabled = false;
+      await pumpCallApp(tester, harness);
+      expect(find.byType(IconButton), findsNothing);
+
+      harness.center.enabled = true;
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Start voice call'));
+      await tester.pumpAndSettle();
+      harness.media.single.tell(talking());
+      await tester.pump();
+      expect(find.byType(CallPage), findsOneWidget);
+
+      harness.center.enabled = false;
+      await tester.pumpAndSettle();
+      expect(find.byType(CallPage), findsOneWidget);
+      expect(harness.center.active?.roomId, dm);
+      await tester.tap(find.byTooltip('Minimize call'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CallMiniBar), findsOneWidget);
+      expect(find.byTooltip('Return to call'), findsNothing);
+      expect(harness.log, isNot(contains('leave $dm')));
+    });
+
+    testWidgets('a homeserver without calls has no button, while a room not '
+        'open for calls tells why', (tester) async {
+      final harness = CallHarness();
+      harness.link.sessionsByRoom[dm] = callSession(sfu: false);
+      await pumpCallApp(tester, harness);
+      expect(find.byType(IconButton), findsNothing);
+
+      harness.link.tell(
+        callSession(slot: CallSlotStatus.absent, canJoin: false),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.phone_disabled_outlined), findsOneWidget);
     });
 
     testWidgets('nothing shows without the call layer', (tester) async {

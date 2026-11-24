@@ -37,6 +37,7 @@ void main() {
       final app = await scenario.launchApp(
         signedInAs: me,
         alsoSignedIn: [other],
+        settings: {'callsEnabled': true},
       );
       await app.waitFor(find.text('Friend'));
 

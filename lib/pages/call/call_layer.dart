@@ -318,23 +318,24 @@ class _CallLayerState extends State<CallLayer> {
   Widget build(BuildContext context) {
     final center = widget.center;
     if (center == null) return widget.child;
-    return CallScope(
-      center: center,
-      showCallScreen: _showCallScreen,
-      placement: _placement,
-      child: ListenableBuilder(
-        listenable: Listenable.merge([center, ?widget.pageDepth]),
-        builder: (context, child) {
-          final ringing = center.ringing.firstOrNull;
-          final active = center.active;
-          final platform = Theme.of(context).platform;
-          final pageDepth = widget.pageDepth?.value;
-          final showsBar =
-              active != null &&
-              !center.screenShown &&
-              (pageDepth == null || pageDepth > 1) &&
-              MediaQuery.viewInsetsOf(context).bottom == 0;
-          return CallbackShortcuts(
+    return ListenableBuilder(
+      listenable: Listenable.merge([center, ?widget.pageDepth]),
+      builder: (context, child) {
+        final ringing = center.ringing.firstOrNull;
+        final active = center.active;
+        final platform = Theme.of(context).platform;
+        final pageDepth = widget.pageDepth?.value;
+        final showsBar =
+            active != null &&
+            !center.screenShown &&
+            (pageDepth == null || pageDepth > 1) &&
+            MediaQuery.viewInsetsOf(context).bottom == 0;
+        return CallScope(
+          center: center,
+          showCallScreen: _showCallScreen,
+          placement: _placement,
+          offersCalls: center.enabled,
+          child: CallbackShortcuts(
             bindings: {
               if (ringing != null) ...{
                 primaryShortcut(
@@ -376,10 +377,10 @@ class _CallLayerState extends State<CallLayer> {
                 ),
               ],
             ),
-          );
-        },
-        child: widget.child,
-      ),
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 

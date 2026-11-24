@@ -13,7 +13,9 @@ import 'package:meteor/widgets/motion_reveal.dart';
 import 'call_scope.dart';
 import 'call_status.dart';
 
-/// Nothing without a [CallScope], or until the room's call is known.
+/// Nothing while calls are off, without a [CallScope], until the room's call
+/// is known, or where the homeserver has no calls: unlike the rooms not open
+/// for calls, there is nothing the user could do about that.
 class CallButton extends StatefulWidget {
   const CallButton({super.key, required this.roomId});
 
@@ -89,10 +91,14 @@ class _CallButtonState extends State<CallButton> {
   @override
   Widget build(BuildContext context) {
     final session = _session;
-    if (_scope == null || session == null) return const SizedBox.shrink();
+    final scope = _scope;
+    if (scope == null || !scope.offersCalls || session == null) {
+      return const SizedBox.shrink();
+    }
+    final entry = callEntryOf(session);
+    if (entry == CallEntry.noSfu) return const SizedBox.shrink();
     final l10n = context.l10n;
     final colorScheme = Theme.of(context).colorScheme;
-    final entry = callEntryOf(session);
     final (icon, tooltip, color) = switch (entry) {
       CallEntry.inCall => (
         Icons.phone_in_talk,

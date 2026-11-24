@@ -1087,11 +1087,99 @@ void main() {
       awaitsKey: awaitsKey,
     );
 
+    setUp(() => settings.setCallsEnabled(true));
+
     test('ringing leaves it to the alerts of the call', () async {
       await receive(call(unread: 1, ringing: 'ring'));
 
       expect(notifications.shown, isEmpty);
       expect(badge.counts.last, 1);
+    });
+
+    test('with calls off, ringing is told of as a message', () async {
+      await settings.setCallsEnabled(false);
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      expect(notifications.shownNotifications.single.eventId, r'$ring');
+    });
+
+    test('turning calls on while it rings hands it over to the alerts of '
+        'the call', () async {
+      await settings.setCallsEnabled(false);
+      await receive(call(unread: 1, ringing: 'ring'));
+      final told = notifications.shownNotifications.single;
+
+      await settings.setCallsEnabled(true);
+      await pumpEventQueue();
+
+      final withdrawn = notifications.withdrawn.single;
+      expect(withdrawn.eventId, r'$ring');
+      expect(withdrawn.line.isSameMessageAs(told.line), isTrue);
+    });
+
+    test('turning calls off while it rings tells of it as a message', () async {
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shownNotifications.single.eventId, r'$ring');
+      expect(notifications.withdrawn, isEmpty);
+    });
+
+    test('turning calls off and on again tells of it once', () async {
+      await receive(call(unread: 1, ringing: 'ring'));
+
+      await settings.setCallsEnabled(false);
+      await settings.setCallsEnabled(true);
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shown, hasLength(2));
+      expect(notifications.withdrawn, hasLength(1));
+    });
+
+    test('turning calls on takes back nothing that was not told', () async {
+      await receive(call(unread: 1, ringing: 'ring'));
+      await settings.setNotificationsEnabled(false);
+      await settings.setCallsEnabled(false);
+      await settings.setCallsEnabled(true);
+      await pumpEventQueue();
+
+      expect(notifications.shown, isEmpty);
+      expect(notifications.withdrawn, isEmpty);
+    });
+
+    test('turning calls off leaves alone what was told as a message', () async {
+      await receive(call(unread: 1, ringing: 'notification'));
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test(
+      'turning calls off tells nothing of a ring that was no news',
+      () async {
+        coordinator.rebaseline();
+        await receive(call(unread: 1, ringing: 'ring'));
+
+        await settings.setCallsEnabled(false);
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      },
+    );
+
+    test('turning calls off after it rang tells nothing more', () async {
+      await receive(call(unread: 1, ringing: 'ring'));
+      await receive(call(unread: 1));
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shown, isEmpty);
     });
 
     test('tells of it where its alerts tell nothing of its kind', () async {

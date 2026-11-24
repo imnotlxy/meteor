@@ -31,7 +31,10 @@ void main() {
       await FakeNotificationServer.start(bus);
     }
 
-    final app = await scenario.launchApp(signedInAs: me);
+    final app = await scenario.launchApp(
+      signedInAs: me,
+      settings: {'callsEnabled': true},
+    );
     await app.waitFor(find.text('Friend'));
 
     await ring(friend, me, room);
@@ -85,9 +88,12 @@ void main() {
         matching: find.byTooltip('Call back'),
       ),
     );
-    // The test homeserver names no SFU, so calling back ends where the
-    // room's own call button does.
-    await app.waitFor(find.text('Your homeserver does not offer calls.'));
+    // Nothing in the sandbox answers for the server name, so whether the
+    // homeserver offers an SFU stays unknown, and calling back ends where
+    // the room's own call button does: the room is not open for calls.
+    await app.waitFor(
+      find.text('An admin has not turned on calls in this room yet.'),
+    );
     await app.shot('call-back');
     await app.tap(find.text('OK'));
   });

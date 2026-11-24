@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/calls/calls_pane.dart';
 import 'package:meteor/pages/calls/start_call_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
@@ -13,6 +14,7 @@ import 'package:meteor/services/notification_tap_router.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../call/call_fakes.dart';
 
 Map<String, Object?> _room(String id, String name) => {
   'id': id,
@@ -38,10 +40,12 @@ Map<String, Object?> _room(String id, String name) => {
   'notificationMode': 'allMessages',
 };
 
-/// Checks the calls destination beside the chats and the spaces, and the
-/// badge of the missed calls the user has not seen there.
+/// Checks the calls destination beside the chats and the spaces, there only
+/// while calls are on, and the badge of the missed calls the user has not
+/// seen there.
 void main() {
   late FakeNative native;
+  late ValueNotifier<bool> callsOn;
 
   setUp(() {
     native = FakeNative(
@@ -57,8 +61,12 @@ void main() {
       },
     );
     MeteorNative.instanceForTesting = native;
+    callsOn = ValueNotifier(true);
   });
-  tearDown(() => MeteorNative.instanceForTesting = null);
+  tearDown(() {
+    MeteorNative.instanceForTesting = null;
+    callsOn.dispose();
+  });
 
   Future<void> pumpPage(WidgetTester tester, {required double width}) async {
     tester.view.physicalSize = Size(width, 800);
@@ -66,6 +74,8 @@ void main() {
     addTearDown(tester.view.reset);
     final settings = createTestSettings();
     addTearDown(settings.dispose);
+    final calls = CallHarness();
+    final placement = CallScreenPlacement();
     await tester.pumpWidget(
       AppSettingsScope(
         controller: settings,
@@ -78,12 +88,25 @@ void main() {
               settings: settings,
               taps: NotificationTapRouter(),
             ),
-            child: RoomListPage(
-              pendingNotificationTarget: ValueNotifier<NotificationTarget?>(
-                null,
+            child: ValueListenableBuilder(
+              valueListenable: callsOn,
+              builder: (context, offersCalls, child) => CallScope(
+                center: calls.center,
+                showCallScreen: () {},
+                placement: placement,
+                offersCalls: offersCalls,
+                child: child!,
               ),
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  FakeTimeline(),
+              child: RoomListPage(
+                pendingNotificationTarget: ValueNotifier<NotificationTarget?>(
+                  null,
+                ),
+                timelineFactory: (
+                  roomId, {
+                  threadRootEventId,
+                  focusedEventId,
+                }) => FakeTimeline(),
+              ),
             ),
           ),
         ),
@@ -91,6 +114,14 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  List<String> destinations(Type bar) => [
+    for (final label
+        in find
+            .descendant(of: find.byType(bar), matching: find.byType(Text))
+            .evaluate())
+      ?(label.widget as Text).data,
+  ].where((text) => int.tryParse(text) == null).toList();
 
   Badge badge(WidgetTester tester) =>
       tester.widget<Badge>(find.byKey(const ValueKey('callsBadge')).first);
@@ -101,15 +132,28 @@ void main() {
   ]) {
     testWidgets('$name: calls come after chats and spaces', (tester) async {
       await pumpPage(tester, width: width);
-      final labels = find.descendant(
-        of: find.byType(bar),
-        matching: find.byType(Text),
-      );
+      expect(destinations(bar), ['Chats', 'Spaces', 'Calls']);
+    });
 
-      final texts = [
-        for (final label in labels.evaluate()) (label.widget as Text).data,
-      ].whereType<String>().where((text) => int.tryParse(text) == null);
-      expect(texts, ['Chats', 'Spaces', 'Calls']);
+    testWidgets('$name: with calls off there are no calls, and turning them '
+        'off on the calls goes back to the chats', (tester) async {
+      callsOn.value = false;
+      await pumpPage(tester, width: width);
+      expect(destinations(bar), ['Chats', 'Spaces']);
+
+      callsOn.value = true;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: find.byType(bar), matching: find.text('Calls')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(CallsPane), findsOneWidget);
+
+      callsOn.value = false;
+      await tester.pumpAndSettle();
+      expect(destinations(bar), ['Chats', 'Spaces']);
+      expect(find.byType(CallsPane), findsNothing);
+      expect(find.text('General'), findsOneWidget);
     });
 
     testWidgets('$name: opening the calls marks the missed ones seen', (

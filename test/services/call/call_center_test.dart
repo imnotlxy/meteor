@@ -400,6 +400,16 @@ void main() {
     },
   );
 
+  test('with calls off, the calls Rust kept this device in through a restart '
+      'are left', () async {
+    harness.directory.own = [
+      callSession(own: OwnCallState.joined, others: [bob]),
+      callSession(own: OwnCallState.joined, roomId: '!other:x'),
+    ];
+    await leaveOwnCalls(harness.directory, harness.link);
+    expect(harness.link.left, [dm, '!other:x']);
+  });
+
   test(
     'a call taken over before sync brought its room names it once it does',
     () async {

@@ -1359,6 +1359,18 @@
   "@settingsAppGroup": {
     "description": "Heading of the app preferences group on the settings page."
   },
+  "settingsExperimentalGroup": "Experimental features",
+  "@settingsExperimentalGroup": {
+    "description": "Heading of the settings group of features that are not ready yet and off by default."
+  },
+  "settingsCalls": "Voice and video calls",
+  "@settingsCalls": {
+    "description": "Switch in the experimental features group that turns calls on."
+  },
+  "settingsCallsDescription": "Experimental, may not work reliably. While off, calls don't ring and there are no call buttons",
+  "@settingsCallsDescription": {
+    "description": "Subtitle of the calls switch."
+  },
   "settingsGeneral": "General",
   "settingsNotifications": "Notifications",
   "settingsAbout": "About",
@@ -3318,10 +3330,6 @@
   "callTileHangUp": "Hang up",
   "@callTileHangUp": {
     "description": "Button that leaves a call the user is in."
-  },
-  "callTileJoinFailed": "Couldn't join the call",
-  "@callTileJoinFailed": {
-    "description": "Error shown when joining a call from the timeline fails."
   },
   "messagePreviewSending": "Sending…",
   "@messagePreviewSending": {

@@ -1760,6 +1760,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsAppGroup => 'App';
 
   @override
+  String get settingsExperimentalGroup => 'Experimental features';
+
+  @override
+  String get settingsCalls => 'Voice and video calls';
+
+  @override
+  String get settingsCallsDescription =>
+      'Experimental, may not work reliably. While off, calls don\'t ring and there are no call buttons';
+
+  @override
   String get settingsGeneral => 'General';
 
   @override
@@ -4676,9 +4686,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get callTileHangUp => 'Hang up';
-
-  @override
-  String get callTileJoinFailed => 'Couldn\'t join the call';
 
   @override
   String get messagePreviewSending => 'Sending…';
@@ -9222,6 +9229,15 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
   String get settingsAppGroup => '应用';
 
   @override
+  String get settingsExperimentalGroup => '实验性功能';
+
+  @override
+  String get settingsCalls => '语音和视频通话';
+
+  @override
+  String get settingsCallsDescription => '实验性功能，可能无法稳定使用。关闭时来电不会响铃，也不显示通话按钮';
+
+  @override
   String get settingsGeneral => '通用';
 
   @override
@@ -12012,9 +12028,6 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get callTileHangUp => '挂断';
-
-  @override
-  String get callTileJoinFailed => '无法加入通话';
 
   @override
   String get messagePreviewSending => '正在发送…';
