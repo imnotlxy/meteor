@@ -68,6 +68,14 @@ fun serviceTypesOf(
 }
 
 /**
+ * Whether the running service must show the call anew to hold the types it
+ * now needs ([wanted]) in place of those it holds ([held]): Android adds a
+ * type only when the service starts in the foreground again, and the user
+ * may have let the app record or film since it last did.
+ */
+fun serviceTypesOutdated(running: Boolean, wanted: Int, held: Int): Boolean = running && wanted != held
+
+/**
  * What the service asks for in turn until Android grants one. It refuses the
  * screen once the capture the user agreed to is over, which must not cost the
  * call its microphone.

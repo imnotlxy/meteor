@@ -428,9 +428,13 @@ class FakeCallSystem implements CallSystem {
     return takesAudio;
   }
 
+  /// What the system takes the answer of a call after, if not at once.
+  Future<void>? answering;
+
   @override
   Future<bool> answer(TelecomCall call) async {
     log.add('answer ${call.roomId} ${call.eventId}');
+    await answering;
     if (pending?.roomId == call.roomId) pending = null;
     return takesAudio;
   }
@@ -468,6 +472,12 @@ class FakeCallSystem implements CallSystem {
   @override
   Future<void> setVideo(String? accountId, String roomId, bool video) async =>
       log.add('video $roomId $video');
+
+  /// How often the call center had the system look at the permissions anew.
+  var permissionChecks = 0;
+
+  @override
+  Future<void> permissionsChanged() async => permissionChecks++;
 
   @override
   Future<void> route(String? accountId, String roomId, String routeId) async {

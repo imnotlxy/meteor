@@ -285,6 +285,11 @@ class MeteorTelecom {
         'video': video,
       });
 
+  /// Has the service take up what the user may have let the app capture
+  /// since, which Android adds only when asked.
+  Future<void> permissionsChanged() =>
+      _channel.invokeMethod('permissionsChanged');
+
   Future<void> route(String? accountId, String roomId, String routeId) =>
       _channel.invokeMethod('route', {
         ..._key(accountId, roomId),

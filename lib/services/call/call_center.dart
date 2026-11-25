@@ -238,6 +238,7 @@ class ActiveCall extends ChangeNotifier {
   bool _wasJoined = false;
   bool _systemActive = false;
   bool _video = false;
+  bool _cameraOn = false;
 
   void _set(void Function() change) {
     change();
@@ -916,14 +917,20 @@ class CallCenter extends ChangeNotifier {
     return call;
   }
 
+  /// Takes the call into the system and the media. A call awaiting its ring
+  /// comes here only once the ring arrived, so the system and the
+  /// microphone hear of nothing before.
   Future<void> _connect(ActiveCall call, {IncomingCall? answering}) async {
-    final allowed = await _microphone.request();
-    if (!_current(call)) return;
-    call._set(() => call._microphoneDenied = !allowed);
+    // The system hears of the call before the user is asked for the
+    // microphone, so that an answered call stops ringing while the question
+    // is open. The system takes the microphone up once it is allowed.
     final systemAudio = await _report(call, await call._roomLoaded, answering);
     if (answering != null) _answerTold(answering);
     if (!_current(call)) return;
     call._set(() => call._systemAudio = systemAudio);
+    final allowed = await _microphone.request();
+    if (!_current(call)) return;
+    call._set(() => call._microphoneDenied = !allowed);
     try {
       await call.media.start();
     } on HubException catch (error) {
@@ -1023,6 +1030,11 @@ class CallCenter extends ChangeNotifier {
       call._video = video;
       unawaited(_system.setVideo(accountId, call.roomId, video));
     }
+    final cameraOn = call.media.state.value.local.cameraOn;
+    // The camera films only once the user allowed it, which may have been
+    // in the system's settings beside the app, where nothing tells of it.
+    if (cameraOn && !call._cameraOn) unawaited(_system.permissionsChanged());
+    call._cameraOn = cameraOn;
     final end = callEndOf(
       session,
       wasJoined: call._wasJoined,
@@ -1069,6 +1081,9 @@ class CallCenter extends ChangeNotifier {
     if (_active != call) return;
     call._set(() => call._microphoneDenied = !allowed);
     if (!allowed) return;
+    // The user may have allowed it in the system's settings beside the app,
+    // where nothing else tells of it.
+    unawaited(_system.permissionsChanged());
     call._muted = false;
     await call.media.setMicrophoneEnabled(true);
   }

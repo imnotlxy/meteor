@@ -234,6 +234,26 @@ class CallBookTest {
         )
     }
 
+    @Test
+    fun theServiceTakesUpWhatTheUserAllowedWhileItRan() {
+        val answered = call(video = true).copy(phase = CallBook.Phase.ACTIVE)
+        fun wanted(mayRecord: Boolean, mayFilm: Boolean) =
+            serviceTypesOf(listOf(answered), visible = true, held = phone, mayRecord = mayRecord, mayFilm = mayFilm)
+        assertTrue(serviceTypesOutdated(running = true, wanted(mayRecord = true, mayFilm = false), held = phone))
+        assertTrue(
+            serviceTypesOutdated(running = true, wanted(mayRecord = true, mayFilm = true), held = phone or microphone),
+        )
+        assertFalse(serviceTypesOutdated(running = true, wanted(mayRecord = false, mayFilm = false), held = phone))
+        assertFalse(
+            serviceTypesOutdated(
+                running = true,
+                wanted(mayRecord = true, mayFilm = true),
+                held = phone or microphone or camera,
+            ),
+        )
+        assertFalse(serviceTypesOutdated(running = false, wanted(mayRecord = true, mayFilm = true), held = 0))
+    }
+
     private val screen = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
 
     @Test

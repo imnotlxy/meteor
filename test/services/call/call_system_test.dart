@@ -141,16 +141,16 @@ void main() {
       await harness.center.start();
       harness.directory.ring([incoming()]);
       await settle();
-      final dialog = Completer<void>();
-      harness.microphone.dialog = dialog;
+      final told = Completer<void>();
+      harness.system.answering = told.future;
       final answering = harness.center.answer(incoming());
       await settle();
       harness.ringWatches[r'$ring']!.complete(RingEnd.answered);
       await settle();
       await settle();
-      expect(harness.system.log, ['ring $dm \$ring Bob']);
+      expect(harness.system.log, ['ring $dm \$ring Bob', 'answer $dm \$ring']);
 
-      dialog.complete();
+      told.complete();
       await answering;
       await settle();
       expect(harness.system.log, [
@@ -165,20 +165,60 @@ void main() {
     await harness.center.start();
     harness.directory.ring([incoming()]);
     await settle();
-    final dialog = Completer<void>();
-    harness.microphone.dialog = dialog;
+    final told = Completer<void>();
+    harness.system.answering = told.future;
     final answering = harness.center.answer(incoming());
     await settle();
     harness.ringWatches[r'$ring']!.complete(RingEnd.answered);
     await harness.center.hangUp();
-    dialog.complete();
+    told.complete();
     await answering;
     await settle();
     expect(harness.system.log, [
       'ring $dm \$ring Bob',
+      'answer $dm \$ring',
       'end $dm local',
       'ring stopped $dm \$ring answeredElsewhere',
     ]);
+  });
+
+  group('answering while the microphone is not allowed yet', () {
+    late Completer<void> dialog;
+
+    setUp(() async {
+      await harness.center.start();
+      harness.directory.ring([incoming()]);
+      await settle();
+      dialog = Completer<void>();
+      harness.microphone.dialog = dialog;
+    });
+
+    test('stops the ring while the user is asked', () async {
+      final answering = harness.center.answer(incoming());
+      await settle();
+      expect(harness.log, contains('ask microphone'));
+      expect(harness.system.log, ['ring $dm \$ring Bob', 'answer $dm \$ring']);
+      harness.ringWatches[r'$ring']!.complete(RingEnd.answered);
+      await settle();
+      expect(
+        harness.system.log.last,
+        'ring stopped $dm \$ring answeredElsewhere',
+      );
+      dialog.complete();
+      await answering;
+    });
+
+    test('goes on without the microphone once refused', () async {
+      harness.microphone.allowed = false;
+      final answering = harness.center.answer(incoming());
+      await settle();
+      dialog.complete();
+      await answering;
+      expect(harness.system.log, ['ring $dm \$ring Bob', 'answer $dm \$ring']);
+      expect(harness.center.active!.microphoneDenied, isTrue);
+      expect(harness.center.active!.systemAudio, isTrue);
+      expect(harness.log.last, 'join $dm audio mic=false camera=false');
+    });
   });
 
   test('a ring in a group room names the caller', () async {
@@ -534,6 +574,25 @@ void main() {
         expect(harness.system.log, isNot(contains('abandon answer $dm')));
       });
 
+      test('tells the system before asking for the microphone, both only '
+          'once the ring came', () async {
+        final dialog = Completer<void>();
+        harness.microphone.dialog = dialog;
+        await awaitRing();
+        expect(harness.log, isNot(contains('ask microphone')));
+        expect(harness.system.log, isNot(contains('answer $dm \$ring')));
+        harness.directory.ring([incoming()]);
+        await settle();
+        await settle();
+        expect(harness.log, contains('ask microphone'));
+        expect(harness.system.log, contains('answer $dm \$ring'));
+        expect(harness.log, isNot(contains('start $dm')));
+        dialog.complete();
+        await settle();
+        await settle();
+        expect(harness.log, contains('start $dm'));
+      });
+
       test('is given up when the user hangs up, also to the system', () async {
         await awaitRing();
         await harness.center.hangUp();
@@ -832,5 +891,24 @@ void main() {
       ),
     );
     expect(harness.system.log.last, 'video $dm true');
+  });
+
+  test('the camera filming has the system look at the permissions', () async {
+    await harness.center.call(dm);
+    final media = harness.media.single;
+    void tell({required bool camera}) => media.tell(
+      mediaState(
+        session: callSession(own: OwnCallState.joined),
+        cameraWanted: camera,
+      ),
+    );
+    tell(camera: false);
+    expect(harness.system.permissionChecks, 0);
+    tell(camera: true);
+    tell(camera: true);
+    expect(harness.system.permissionChecks, 1);
+    tell(camera: false);
+    tell(camera: true);
+    expect(harness.system.permissionChecks, 2);
   });
 }

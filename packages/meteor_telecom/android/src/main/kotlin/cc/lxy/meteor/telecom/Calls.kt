@@ -160,6 +160,14 @@ object Calls : TelecomEvents {
         if (book.setVideo(key, video)) refresh()
     }
 
+    /**
+     * The user may have let the app record or film, which the service holds
+     * only once it shows the calls anew.
+     */
+    fun permissionsChanged() {
+        if (serviceTypesOutdated(service != null, wantedTypes(), heldTypes)) refresh()
+    }
+
     fun route(key: CallKey, id: String) {
         telecom[key]?.route(id)
     }
@@ -383,15 +391,17 @@ object Calls : TelecomEvents {
         }
     }
 
+    private fun wantedTypes(): Int = serviceTypesOf(
+        book.all,
+        visible,
+        heldTypes,
+        mayUse(Manifest.permission.RECORD_AUDIO),
+        mayUse(Manifest.permission.CAMERA),
+        sharing = shares.current != null,
+    )
+
     private fun show(running: CallService, primary: CallBook.Call) {
-        val wanted = serviceTypesOf(
-            book.all,
-            visible,
-            heldTypes,
-            mayUse(Manifest.permission.RECORD_AUDIO),
-            mayUse(Manifest.permission.CAMERA),
-            sharing = shares.current != null,
-        )
+        val wanted = wantedTypes()
         val types = serviceTypesToTry(wanted).firstOrNull { tried ->
             val sharing = tried and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION != 0
             val shared = shares.current?.token.takeIf { sharing }
@@ -487,7 +497,8 @@ object Calls : TelecomEvents {
         }
 
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-        override fun onActivityResumed(activity: Activity) {}
+        /** The user may have let the app record or film in a dialog over it. */
+        override fun onActivityResumed(activity: Activity) = permissionsChanged()
         override fun onActivityPaused(activity: Activity) {}
         override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
         override fun onActivityDestroyed(activity: Activity) {}

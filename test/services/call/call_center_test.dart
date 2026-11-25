@@ -34,11 +34,14 @@ void main() {
 
     await harness.center.setMicrophoneEnabled(true);
     expect(harness.log, isNot(contains('microphone true')));
+    await harness.center.allowMicrophone();
+    expect(harness.system.permissionChecks, 0);
 
     harness.microphone.allowed = true;
     await harness.center.allowMicrophone();
     expect(harness.center.active!.microphoneDenied, isFalse);
     expect(harness.log.last, 'microphone true');
+    expect(harness.system.permissionChecks, 1);
   });
 
   test('answering a video call turns the camera on nonetheless', () async {

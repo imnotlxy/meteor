@@ -50,6 +50,10 @@ abstract interface class CallSystem {
 
   Future<void> setVideo(String? accountId, String roomId, bool video);
 
+  /// The user may have let the app use the microphone or the camera since
+  /// the system last looked, which it needs to capture in the background.
+  Future<void> permissionsChanged();
+
   /// Throws [CallRouteGone] or [CallRouteRefused] when the call does not
   /// come to play there.
   Future<void> route(String? accountId, String roomId, String routeId);
@@ -102,6 +106,9 @@ class NoCallSystem implements CallSystem {
 
   @override
   Future<void> setVideo(String? accountId, String roomId, bool video) async {}
+
+  @override
+  Future<void> permissionsChanged() async {}
 
   @override
   Future<void> route(String? accountId, String roomId, String routeId) async {}
@@ -171,6 +178,9 @@ class TelecomCallSystem implements CallSystem {
   @override
   Future<void> setVideo(String? accountId, String roomId, bool video) =>
       _telecom.setVideo(accountId, roomId, video);
+
+  @override
+  Future<void> permissionsChanged() => _telecom.permissionsChanged();
 
   @override
   Future<void> route(String? accountId, String roomId, String routeId) =>

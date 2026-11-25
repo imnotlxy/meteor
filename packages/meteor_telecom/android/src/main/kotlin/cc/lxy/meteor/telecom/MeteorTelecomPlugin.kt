@@ -82,6 +82,10 @@ class MeteorTelecomPlugin :
                 key?.let { Calls.setVideo(it, arguments["video"] == true) }
                 result.success(null)
             }
+            "permissionsChanged" -> {
+                Calls.permissionsChanged()
+                result.success(null)
+            }
             "route" -> {
                 val id = arguments["routeId"] as? String
                 if (key != null && id != null) Calls.route(key, id)
