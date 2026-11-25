@@ -10,9 +10,12 @@ use meteor_net::{NetError, SendOptions};
 use meteor_store::StoreError;
 use meteor_sync::SyncBatch;
 use ruma::{
-    OwnedRoomId, OwnedUserId, RoomId, UserId,
+    OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     api::{
-        client::{membership::get_member_events, state::get_state_event_for_key},
+        client::{
+            membership::get_member_events,
+            state::get_state_event_for_key::{self, v3::StateEventFormat},
+        },
         error::ErrorKind,
     },
     events::{
@@ -264,6 +267,12 @@ async fn active_members(
         .collect())
 }
 
+/// Whether an answer holds all members of a room or only those asked for.
+enum AnswerScope {
+    All,
+    Some,
+}
+
 /// A `/members` answer, with what the store knew when it was asked for.
 struct MembersAnswer {
     asked: Arc<MembersAsked>,
@@ -292,6 +301,7 @@ async fn take_in_members(
     session: &Session,
     room_id: &RoomId,
     answer: MembersAnswer,
+    scope: AnswerScope,
 ) -> Result<(), MembersError> {
     let MembersAnswer { asked, chunk } = answer;
     let _members_turn = session.rooms.members_turn(room_id).await;
@@ -319,10 +329,12 @@ async fn take_in_members(
             session.calls.new_key_recipients(room_id);
         }
     }
-    session
-        .rooms
-        .store_all_members(room_id, asked, chunk)
-        .await?;
+    let rooms = &session.rooms;
+    let changed = match scope {
+        AnswerScope::All => rooms.store_all_members(room_id, asked, chunk).await?,
+        AnswerScope::Some => rooms.store_some_members(room_id, asked, chunk).await?,
+    };
+    session.timelines.members_changed(room_id, changed);
     Ok(())
 }
 
@@ -338,7 +350,7 @@ pub(crate) async fn reload_members(
     let answer = fetch_members(session, room_id, options).await?;
     let gates = session.send.gates();
     let _key_turn = gates.key_turn(room_id).await;
-    take_in_members(session, room_id, answer).await
+    take_in_members(session, room_id, answer, AnswerScope::All).await
 }
 
 /// [`reload_members`] for who holds the room's key turn already.
@@ -348,7 +360,54 @@ pub(crate) async fn reload_members_in_key_turn(
     options: SendOptions,
 ) -> Result<(), MembersError> {
     let answer = fetch_members(session, room_id, options).await?;
-    take_in_members(session, room_id, answer).await
+    take_in_members(session, room_id, answer, AnswerScope::All).await
+}
+
+/// What came of looking up one member.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MemberLookup {
+    /// The store has a member of them by now, or they aren't in the room:
+    /// nothing was asked.
+    NotNeeded,
+    Answered,
+}
+
+/// Fetches the member event of someone sync brought no member event of,
+/// which servers that take `$LAZY` for a state key never do. It goes in as
+/// `/members` answers do, with the machine told first, so that sending finds
+/// the same either way. A member sync brought meanwhile stays as sync left
+/// them.
+pub(crate) async fn look_up_member(
+    session: &Session,
+    room_id: &RoomId,
+    user_id: &UserId,
+    options: SendOptions,
+) -> Result<MemberLookup, MembersError> {
+    let Some(asked) = session.rooms.member_asked(room_id, user_id).await? else {
+        return Ok(MemberLookup::NotNeeded);
+    };
+    let mut request = get_state_event_for_key::v3::Request::new(
+        room_id.to_owned(),
+        StateEventType::RoomMember,
+        user_id.to_string(),
+    );
+    request.format = StateEventFormat::Event;
+    let response = session.net.send_with(request, options).await?;
+    let event = response.into_event();
+    if !matches!(event.get_field::<OwnedEventId>("event_id"), Ok(Some(_))) {
+        // What the server sends for a `format` it doesn't know, and nothing
+        // here can store.
+        eprintln!("meteor: the member event of {user_id} in {room_id} came without its event ID");
+        return Ok(MemberLookup::Answered);
+    }
+    let answer = MembersAnswer {
+        asked: Arc::new(asked),
+        chunk: Arc::new([event.cast_unchecked()]),
+    };
+    let gates = session.send.gates();
+    let _key_turn = gates.key_turn(room_id).await;
+    take_in_members(session, room_id, answer, AnswerScope::Some).await?;
+    Ok(MemberLookup::Answered)
 }
 
 /// Asks the server whether a room is encrypted and keeps the answer. Only a

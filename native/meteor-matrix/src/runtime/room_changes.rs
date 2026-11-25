@@ -3,7 +3,10 @@
 //! and the call log, the spaces.
 //! All of it reads the store, so it runs here, out of the way of sync.
 
-use super::Session;
+use super::{
+    Session,
+    sender_members::{SenderLookups, Senders},
+};
 use crate::accounts::{Account, AccountEvent};
 use crate::ops::{LogChange, publish_knock_requests, publish_space_list, publish_space_room_lists};
 use crate::rooms::RoomListChange;
@@ -24,6 +27,12 @@ pub(super) struct SyncedChanges {
     /// Rooms whose timeline got events of calls, which the call log is
     /// drawn from.
     pub(super) call_events: BTreeSet<OwnedRoomId>,
+    /// Who wrote in each room this round, of whom the store may have no
+    /// member yet.
+    pub(super) senders: Senders,
+    /// The first round since the connection came up, in this run or after
+    /// failing.
+    pub(super) resumed: bool,
 }
 
 /// Where the rooms connection tells of a round.
@@ -49,6 +58,8 @@ struct Pending {
     state: BTreeSet<OwnedRoomId>,
     calls: BTreeSet<OwnedRoomId>,
     call_events: BTreeSet<OwnedRoomId>,
+    senders: Senders,
+    resumed: bool,
     touched: BTreeSet<OwnedRoomId>,
     gone: BTreeSet<OwnedRoomId>,
     removed: bool,
@@ -62,6 +73,10 @@ impl Pending {
         self.state.extend(changes.state);
         self.calls.extend(changes.calls);
         self.call_events.extend(changes.call_events);
+        for (room_id, senders) in changes.senders {
+            self.senders.entry(room_id).or_default().extend(senders);
+        }
+        self.resumed |= changes.resumed;
     }
 
     fn add_row_change(&mut self, change: RoomListChange) {
@@ -78,6 +93,7 @@ pub(super) async fn follow_rooms(
     mut synced: mpsc::UnboundedReceiver<SyncedChanges>,
 ) {
     let mut rows = session.rooms.subscribe();
+    let lookups = SenderLookups::start(&account, session.clone());
     publish_space_list(&account, &session).await;
     loop {
         let mut pending = Pending::default();
@@ -104,6 +120,7 @@ pub(super) async fn follow_rooms(
                 Err(TryRecvError::Closed) => return,
             }
         }
+        lookups.consider(std::mem::take(&mut pending.senders), pending.resumed);
         tell(&account, &session, pending).await;
     }
 }

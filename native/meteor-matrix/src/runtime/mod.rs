@@ -12,6 +12,7 @@ mod multi;
 mod room_changes;
 mod room_list;
 mod rooms_sync;
+mod sender_members;
 mod server;
 mod session;
 #[cfg(test)]

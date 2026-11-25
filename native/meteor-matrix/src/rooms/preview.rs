@@ -510,6 +510,35 @@ pub(crate) fn awaited_original(room: &StoredRoom) -> Option<OwnedEventId> {
     PreviewSource::of(room)?.awaited().cloned()
 }
 
+/// Whoever the row names with its latest message.
+pub(crate) fn senders_shown(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+) -> Result<BTreeSet<OwnedUserId>, StoreError> {
+    let mut events = Vec::new();
+    let mut next = PreviewSource::of(room);
+    while let Some(source) = next.take() {
+        match source {
+            PreviewSource::Message { event_id, .. } | PreviewSource::State { event_id } => {
+                events.push(event_id);
+            }
+            PreviewSource::UnresolvedEdit { edit, .. } => events.push(edit),
+            PreviewSource::Reaction { shown, under, .. } => {
+                events.extend(shown.map(|shown| shown.event_id));
+                next = under.map(|under| *under);
+            }
+            PreviewSource::Invite { .. } => {}
+        }
+    }
+    let mut senders = BTreeSet::new();
+    for event_id in events {
+        if let Some(event) = tx.event(&room.room_id, &event_id)? {
+            senders.insert(event.sender);
+        }
+    }
+    Ok(senders)
+}
+
 /// Keeps a room from asking again for `missing`, which the server does not
 /// have.
 pub(crate) fn note_original_unavailable(

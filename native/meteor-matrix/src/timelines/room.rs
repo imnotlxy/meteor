@@ -675,6 +675,9 @@ impl RoomCore {
         if facts_changed {
             dirty = self.all_items();
         } else if !change.members.is_empty() {
+            let is_member = |user_id: &str| {
+                <&UserId>::try_from(user_id).is_ok_and(|user_id| change.members.contains(user_id))
+            };
             let of_members: Vec<ItemId> = self
                 .views
                 .values()
@@ -684,9 +687,7 @@ impl RoomCore {
                         .content
                         .redaction()
                         .and_then(|redaction| redaction.redacted_by_id.as_deref());
-                    change.members.iter().any(|user_id| {
-                        user_id.as_str() == message.sender_id || Some(user_id.as_str()) == deleter
-                    })
+                    is_member(&message.sender_id) || deleter.is_some_and(is_member)
                 })
                 .map(|(id, _)| id.clone())
                 .collect();

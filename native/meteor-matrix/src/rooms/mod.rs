@@ -87,7 +87,7 @@ use meteor_store::{PreviewStatus, ReadTx, ReplayableTx, Store, StoreError, SyncC
 use meteor_sync::{RoomBatch, SyncBatch};
 use row::RowWork;
 use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId,
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     events::{
         AnyRoomAccountDataEvent, RoomAccountDataEventType,
         room::member::{MembershipState, RoomMemberEvent},
@@ -490,6 +490,41 @@ impl RoomsModel {
             .await
     }
 
+    /// [`Self::members_asked`] for one member event, `None` when the store has
+    /// a member of `user_id` or the user isn't in the room.
+    pub async fn member_asked(
+        &self,
+        room_id: &RoomId,
+        user_id: &UserId,
+    ) -> Result<Option<MembersAsked>, StoreError> {
+        let room_id = room_id.to_owned();
+        let user_id = user_id.to_owned();
+        let generation = self.members_outdated.load(Ordering::SeqCst);
+        self.store
+            .read(move |tx| apply::member_asked(tx, &room_id, &user_id, generation))
+            .await
+    }
+
+    /// Those whom the rows of joined rooms name with the latest message and
+    /// the store has no member of.
+    pub async fn unnamed_in_previews(&self) -> Result<Vec<(OwnedRoomId, OwnedUserId)>, StoreError> {
+        let own_user = self.user_id.clone();
+        self.store
+            .read(move |tx| {
+                let mut unnamed = Vec::new();
+                let rooms = tx.rooms()?.into_iter();
+                for room in rooms.filter(|room| room.membership == MembershipState::Join) {
+                    for user_id in preview::senders_shown(tx, &room)? {
+                        if user_id != own_user && tx.member(&room.room_id, &user_id)?.is_none() {
+                            unnamed.push((room.room_id.clone(), user_id));
+                        }
+                    }
+                }
+                Ok(unnamed)
+            })
+            .await
+    }
+
     /// The server took a change of the room's members that sync has yet to
     /// bring: the list stays outdated until it is fetched again.
     pub async fn mark_members_outdated(&self, room_id: &RoomId) -> Result<(), StoreError> {
@@ -522,24 +557,48 @@ impl RoomsModel {
     /// Stores what `/members` said of `room_id`, all of whose members are
     /// known from here on, as far as sync didn't move on since `asked`.
     /// Sending goes by this as soon as it is committed, whatever becomes of
-    /// the caller, so whatever that takes has to be done by now.
+    /// the caller, so whatever that takes has to be done by now. Returns who
+    /// reads differently now.
     pub async fn store_all_members(
         &self,
         room_id: &RoomId,
         asked: Arc<MembersAsked>,
         chunk: Arc<[Raw<RoomMemberEvent>]>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<BTreeSet<OwnedUserId>, StoreError> {
+        self.store_members(room_id, asked, chunk, true).await
+    }
+
+    /// [`Self::store_all_members`] for some of the members, which leaves the
+    /// rest as unknown as before.
+    pub async fn store_some_members(
+        &self,
+        room_id: &RoomId,
+        asked: Arc<MembersAsked>,
+        chunk: Arc<[Raw<RoomMemberEvent>]>,
+    ) -> Result<BTreeSet<OwnedUserId>, StoreError> {
+        self.store_members(room_id, asked, chunk, false).await
+    }
+
+    async fn store_members(
+        &self,
+        room_id: &RoomId,
+        asked: Arc<MembersAsked>,
+        chunk: Arc<[Raw<RoomMemberEvent>]>,
+        all: bool,
+    ) -> Result<BTreeSet<OwnedUserId>, StoreError> {
         let stored_room = room_id.to_owned();
         let outdated = self.members_outdated.clone();
         let own_user = self.user_id.clone();
-        self.store
+        let changed = self
+            .store
             .write_replayable(move |tx| {
-                let still_current = outdated.load(Ordering::SeqCst) == asked.generation();
-                apply::store_all_members(tx, &stored_room, &asked, &chunk, still_current, &own_user)
+                let complete = all && outdated.load(Ordering::SeqCst) == asked.generation();
+                apply::store_members(tx, &stored_room, &asked, &chunk, complete, &own_user)
             })
             .await?;
         pause::at("rooms.members.committed").await;
-        self.refresh(BTreeSet::from([room_id.to_owned()])).await
+        self.refresh(BTreeSet::from([room_id.to_owned()])).await?;
+        Ok(changed)
     }
 
     /// The setting of whether unknown message types show changed.

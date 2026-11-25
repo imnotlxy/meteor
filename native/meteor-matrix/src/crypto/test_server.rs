@@ -757,7 +757,20 @@ impl ServerState {
             }
             _ => return Route::with_status("400 Bad Request", json!({})),
         };
+        let whole_event = line.contains("format=event");
         match self.room_state.get(&key) {
+            Some(content) if whole_event => {
+                let (room_id, event_type, state_key) = key;
+                Route::ok(json!({
+                    "room_id": room_id,
+                    "type": event_type,
+                    "state_key": state_key,
+                    "sender": state_key,
+                    "event_id": format!("$state-{event_type}-{state_key}"),
+                    "origin_server_ts": 1,
+                    "content": content,
+                }))
+            }
             Some(content) => Route::ok(content.clone()),
             None => Route::with_status(
                 "404 Not Found",

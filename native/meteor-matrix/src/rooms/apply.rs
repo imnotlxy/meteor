@@ -381,18 +381,21 @@ fn apply_timeline_members<T>(
     Ok(changed)
 }
 
+fn reads_the_same(stored: Option<&MemberRow>, member: &MemberRow) -> bool {
+    stored.is_some_and(|stored| {
+        stored.membership == member.membership
+            && stored.display_name == member.display_name
+            && stored.avatar == member.avatar
+    })
+}
+
 fn put_member_of_sync(
     tx: &mut ReplayableTx<'_>,
     member: MemberRow,
     outcome: &mut ApplyOutcome,
 ) -> Result<(), StoreError> {
     let stored = tx.member(&member.room_id, &member.user_id)?;
-    let reads_the_same = stored.is_some_and(|stored| {
-        stored.membership == member.membership
-            && stored.display_name == member.display_name
-            && stored.avatar == member.avatar
-    });
-    if !reads_the_same {
+    if !reads_the_same(stored.as_ref(), &member) {
         outcome
             .changed_members
             .entry(member.room_id.clone())
@@ -543,6 +546,32 @@ pub(super) fn members_asked(
     })
 }
 
+/// [`members_asked`] for the member event of `user_id` alone, which nobody
+/// needs to ask for when the store has a member of them, or when the user
+/// isn't in the room.
+pub(super) fn member_asked(
+    tx: &ReadTx<'_>,
+    room_id: &RoomId,
+    user_id: &UserId,
+    generation: u64,
+) -> Result<Option<MembersAsked>, StoreError> {
+    let joined = tx
+        .room(room_id)?
+        .is_some_and(|room| room.membership == MembershipState::Join);
+    if !joined || tx.member(room_id, user_id)?.is_some() {
+        return Ok(None);
+    }
+    let stored = tx.state_event(room_id, &StateEventType::RoomMember, user_id.as_str())?;
+    Ok(Some(MembersAsked {
+        member_events: stored
+            .into_iter()
+            .map(|row| (row.state_key, row.event_id))
+            .collect(),
+        last_chunk: tx.last_chunk_id(room_id)?,
+        generation,
+    }))
+}
+
 /// What a `/members` answer says that the store doesn't know yet.
 #[derive(Debug, Default)]
 pub struct AllMembers {
@@ -636,18 +665,21 @@ pub(super) fn members_found(
     Ok(found)
 }
 
-/// Takes in a `/members` answer to a request sent at `asked`. A room gone by
-/// now stays gone.
-pub(super) fn store_all_members(
+/// Takes in member events asked for at `asked`: all of them when the answer
+/// is `complete`, which then has the room's members complete as far as sync
+/// didn't move on since. A room gone by now stays gone. Returns who reads
+/// differently now.
+pub(super) fn store_members(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
     asked: &MembersAsked,
     chunk: &[Raw<RoomMemberEvent>],
-    still_current: bool,
+    complete: bool,
     own_user: &UserId,
-) -> Result<(), StoreError> {
+) -> Result<BTreeSet<OwnedUserId>, StoreError> {
+    let mut changed = BTreeSet::new();
     let Some(mut room) = tx.room(room_id)? else {
-        return Ok(());
+        return Ok(changed);
     };
     let power_levels = state::power_levels(tx, room_id)?;
     for (raw, member) in answered_members(chunk) {
@@ -662,18 +694,23 @@ pub(super) fn store_all_members(
             event_id: member.event_id,
             raw: raw.clone().cast_unchecked(),
         })?;
-        tx.put_member(&MemberRow {
+        let row = MemberRow {
             room_id: room_id.to_owned(),
             power: power_of(&power_levels, &member.user_id),
             user_id: member.user_id,
             membership: member.content.membership,
             display_name: member.content.displayname,
             avatar: member.content.avatar_url,
-        })?;
+        };
+        if !reads_the_same(tx.member(room_id, &row.user_id)?.as_ref(), &row) {
+            changed.insert(row.user_id.clone());
+        }
+        tx.put_member(&row)?;
     }
     // A gap since means members who changed unseen by both.
-    room.members_complete |= still_current && tx.last_chunk_id(room_id)? == asked.last_chunk;
-    tx.put_room(&room)
+    room.members_complete |= complete && tx.last_chunk_id(room_id)? == asked.last_chunk;
+    tx.put_room(&room)?;
+    Ok(changed)
 }
 
 fn apply_required_state(

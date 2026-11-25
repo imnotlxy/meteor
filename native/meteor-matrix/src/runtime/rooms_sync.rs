@@ -6,6 +6,7 @@
 use super::{
     members,
     room_changes::SyncedChanges,
+    sender_members::senders_of,
     status::Link,
     supervision::{PairEnd, Running, reload_members_of},
 };
@@ -121,6 +122,7 @@ pub(super) async fn run(
     let mut count_watch = RoomCountWatch::default();
     let mut last_heard = Instant::now();
     let mut recovering = false;
+    let mut resumed = true;
 
     loop {
         let outgoing = connection.next_request(RequestInput {
@@ -166,7 +168,8 @@ pub(super) async fn run(
                             pause::at("rooms.sync.list_not_whole").await;
                         }
                         publish_account_changes(&running.account, session, &batch, &outcome).await;
-                        after_commit(running, &batch, outcome, holds, &mut count_watch);
+                        let resumed = std::mem::take(&mut resumed);
+                        after_commit(running, &batch, outcome, holds, resumed, &mut count_watch);
                         session.reads.retry_failed(std::mem::take(&mut recovering));
                         follow_security(running, &batch).await;
                         running.progressed(Link::Rooms, connection.is_running());
@@ -189,6 +192,7 @@ pub(super) async fn run(
         };
 
         recovering = true;
+        resumed = true;
         match recovery {
             Recovery::ResetConnection => {
                 let cleared = session
@@ -264,6 +268,7 @@ fn after_commit(
     batch: &SyncBatch,
     mut outcome: ApplyOutcome,
     holds: RowHolds,
+    resumed: bool,
     count_watch: &mut RoomCountWatch,
 ) {
     let sticky_rooms = std::mem::take(&mut outcome.sticky_rooms);
@@ -283,7 +288,7 @@ fn after_commit(
     let machine = running.session.crypto.machine();
     let own_profile = own_profile_signs(batch, machine.user_id());
     running.session.account.own_profile.note_signs(own_profile);
-    running.room_changes.tell(synced_changes(batch));
+    running.room_changes.tell(synced_changes(batch, resumed));
     let known = running.session.rooms.snapshot().rows.len();
     if count_watch.on_sync(batch.list_count, known) {
         running.left_elsewhere.request();
@@ -339,8 +344,11 @@ fn own_profile_signs(batch: &SyncBatch, user_id: &UserId) -> Vec<ProfileSign> {
     from_extension.into_iter().chain(from_timelines).collect()
 }
 
-fn synced_changes(batch: &SyncBatch) -> SyncedChanges {
-    let mut changes = SyncedChanges::default();
+fn synced_changes(batch: &SyncBatch, resumed: bool) -> SyncedChanges {
+    let mut changes = SyncedChanges {
+        resumed,
+        ..SyncedChanges::default()
+    };
     for (room_id, room) in &batch.rooms {
         let changed_state = room.room.as_ref().is_some_and(|room| {
             !room.required_state.is_empty() || room.timeline.iter().any(may_change_room_state)
@@ -350,6 +358,16 @@ fn synced_changes(batch: &SyncBatch) -> SyncedChanges {
         }
         if !room.account_data.is_empty() {
             changes.account_data.insert(room_id.clone());
+        }
+        if let Some(joined) = room
+            .room
+            .as_ref()
+            .filter(|room| room.invite_state.is_none())
+        {
+            let senders = senders_of(&joined.timeline);
+            if !senders.is_empty() {
+                changes.senders.insert(room_id.clone(), senders);
+            }
         }
         if room
             .room

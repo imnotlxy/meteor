@@ -47,7 +47,7 @@ use ruma::{
 };
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{Arc, Mutex, PoisonError, Weak},
 };
 use tokio::sync::{Mutex as AsyncMutex, mpsc};
@@ -509,6 +509,26 @@ impl Timelines {
     pub(crate) fn rules_changed(&self) {
         self.committed(Commit {
             account_data: true,
+            ..Commit::default()
+        });
+    }
+
+    /// Members stored apart from sync, such as those `/members` brought,
+    /// show under their messages, in turn with the commits.
+    pub(crate) fn members_changed(&self, room_id: &RoomId, members: BTreeSet<OwnedUserId>) {
+        if members.is_empty() {
+            return;
+        }
+        let change = RoomChange {
+            members,
+            ..RoomChange::default()
+        };
+        let room = RoomCommit {
+            change,
+            ..RoomCommit::default()
+        };
+        self.committed(Commit {
+            rooms: BTreeMap::from([(room_id.to_owned(), room)]),
             ..Commit::default()
         });
     }
