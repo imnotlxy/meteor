@@ -1,3 +1,9 @@
+// What this tests runs only on Linux, and the dbus package cannot
+// authenticate on other hosts, where every test would wait out its timeout.
+
+@TestOn('linux')
+library;
+
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';

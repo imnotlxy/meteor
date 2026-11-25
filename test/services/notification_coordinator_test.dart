@@ -6,19 +6,17 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
-import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_service.dart';
-import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
 import '../support/fake_native.dart';
+import '../support/fake_notification_service.dart';
 import '../support/fake_notification_server.dart';
 import '../support/room_notifications.dart';
 
@@ -32,99 +30,6 @@ class _FakeAppIconBadge implements AppIconBadge {
   Future<void> show(int count, {required String description}) async {
     counts.add(count);
   }
-}
-
-class _ShownMessage {
-  const _ShownMessage({required this.body, required this.isMention});
-
-  final String body;
-  final bool isMention;
-}
-
-class _FakeNotificationService implements NotificationService {
-  _FakeNotificationService({this.launchRoomId, this.initGate});
-
-  /// Reported from `init()`, the way launch details are on a cold start.
-  final String? launchRoomId;
-
-  /// Holds `init()` back, like a slow plugin initialization.
-  final Future<void>? initGate;
-  final List<_ShownMessage> shown = [];
-  final List<RoomNotification> shownNotifications = [];
-  final List<RoomNotification> replaced = [];
-  final List<RoomNotification> withdrawn = [];
-  final List<Map<String, ReadRoom>> cancelledReadRooms = [];
-
-  @override
-  void watchBackgroundReplies() {}
-
-  @override
-  Future<void> cancelReadRooms(Map<String, ReadRoom> readRooms) async {
-    cancelledReadRooms.add(readRooms);
-  }
-
-  @override
-  bool keepsNotificationsUp = true;
-
-  @override
-  Future<void> cancelReadRoom(String roomId) => cancelRoom(roomId);
-
-  final List<String> cancelledRoomIds = [];
-  final List<String> localeNames = [];
-  final StreamController<NotificationTarget> _tappedTargets =
-      StreamController.broadcast();
-
-  @override
-  Stream<NotificationTarget> get onNotificationTapped => _tappedTargets.stream;
-
-  @override
-  Future<void> init() async {
-    await initGate;
-    final roomId = launchRoomId;
-    if (roomId != null) {
-      _tappedTargets.add(NotificationTarget(roomId: roomId));
-    }
-  }
-
-  @override
-  Future<bool> requestPermission() async => true;
-
-  @override
-  Future<void> setLocalizations(AppLocalizations l10n) async {
-    localeNames.add(l10n.localeName);
-  }
-
-  @override
-  Future<void> showMessage(RoomNotification notification) async {
-    shown.add(
-      _ShownMessage(
-        body: notification.line.body,
-        isMention: notification.isMention,
-      ),
-    );
-    shownNotifications.add(notification);
-  }
-
-  @override
-  Future<void> replaceMessage(RoomNotification notification) async {
-    replaced.add(notification);
-  }
-
-  @override
-  Future<void> withdrawMessage(RoomNotification notification) async {
-    withdrawn.add(notification);
-  }
-
-  @override
-  Future<void> cancelRoom(String roomId) async {
-    cancelledRoomIds.add(roomId);
-  }
-
-  @override
-  Future<void> cancelAll() async {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Keeps the plugin's tap callback so a test can report a tap the way launch
@@ -151,6 +56,10 @@ class _TapReportingPlugin implements FlutterLocalNotificationsPlugin {
     _onTap = onDidReceiveNotificationResponse;
     return true;
   }
+
+  @override
+  Future<NotificationAppLaunchDetails?>
+  getNotificationAppLaunchDetails() async => null;
 
   @override
   Future<void> cancelAll() async {}
@@ -227,7 +136,7 @@ void main() {
   late Directory dataDir;
   late AppSettingsController settings;
   late FakeNative native;
-  late _FakeNotificationService notifications;
+  late FakeNotificationService notifications;
   late _FakeAppIconBadge badge;
   late NotificationCoordinator coordinator;
 
@@ -236,7 +145,7 @@ void main() {
     settings = AppSettingsController(dataDir: dataDir.path);
     native = FakeNative(responses: {'sync_state': _syncIdle});
     MeteorNative.instanceForTesting = native;
-    notifications = _FakeNotificationService();
+    notifications = FakeNotificationService();
     badge = _FakeAppIconBadge();
     coordinator = NotificationCoordinator(
       settings: settings,
@@ -1284,6 +1193,7 @@ void main() {
     });
   });
 
+  // The dbus package cannot authenticate on other hosts.
   test('stopping does not wait for a call lost with the session bus', () async {
     final socketDir = await Directory.systemTemp.createTemp('meteor-dbus');
     addTearDown(() => socketDir.delete(recursive: true));
@@ -1340,11 +1250,11 @@ void main() {
     await service.cancelAll();
 
     expect(server.received, hasLength(1));
-  });
+  }, testOn: 'linux');
 
   test('a stop while starting leaves nothing subscribed', () async {
     final initGate = Completer<void>();
-    final service = _FakeNotificationService(initGate: initGate.future);
+    final service = FakeNotificationService(initGate: initGate.future);
     final stopped = NotificationCoordinator(
       settings: settings,
       taps: NotificationTapRouter(),
@@ -1373,7 +1283,7 @@ void main() {
       launched = NotificationCoordinator(
         settings: settings,
         taps: taps,
-        notificationService: _FakeNotificationService(
+        notificationService: FakeNotificationService(
           launchRoomId: '!launch:localhost',
         ),
       );
@@ -1409,7 +1319,7 @@ void main() {
         final coordinator = NotificationCoordinator(
           settings: settings,
           taps: taps,
-          notificationService: _FakeNotificationService(
+          notificationService: FakeNotificationService(
             launchRoomId: '!late:localhost',
             initGate: initGate.future,
           ),

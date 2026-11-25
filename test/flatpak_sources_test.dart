@@ -1,6 +1,8 @@
-// Fails when flatpak/generated-sources no longer matches the lock files or the
-// Flutter SDK, so a stale source list shows up here and not in a Flatpak build.
-// `just flatpak-sources` regenerates them.
+// Fails when flatpak/generated-sources no longer matches the lock files, so a
+// stale source list shows up here and not in a Flatpak build. `just
+// flatpak-sources` regenerates them. Only files of the repository are compared:
+// the Flutter SDK the tests run on need not be the one the Flatpak pins, and
+// `just flatpak-sources-check` is what compares the pins with the SDK on PATH.
 
 import 'dart:convert';
 import 'dart:io';
@@ -135,8 +137,6 @@ void _expectCargoGitSourcesMatch(
 }
 
 void main() {
-  final flutterRoot = Platform.environment['FLUTTER_ROOT']!;
-
   test('the manifest gives the build no network access', () {
     final manifest = File('flatpak/cc.lxy.meteor.yml').readAsStringSync();
 
@@ -206,34 +206,25 @@ void main() {
     }
   });
 
-  test('the Flutter module is pinned to the SDK in use', () {
-    final version = jsonDecode(
-      File('$flutterRoot/bin/cache/flutter.version.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final module = jsonDecode(
-      File('flatpak/generated-sources/flutter-sdk.json').readAsStringSync(),
-    ) as Map<String, dynamic>;
-    final git = (module['sources'] as List).cast<Map<String, dynamic>>().first;
-
-    expect(git['commit'], version['frameworkRevision'], reason: _regenerate);
-  });
-
-  test('pub sources match pubspec.lock and the SDK lock file', () {
+  // The rest of the pub sources are those of the pinned SDK's own lock file.
+  test('pub sources cover pubspec.lock', () {
     const sha256 = r'^\s+sha256: "?([0-9a-f]{64})"?$';
 
-    expect(_sha256s(_sources('pub.json')), {
-      ..._matches(sha256, File('pubspec.lock')),
-      ..._matches(sha256, File('$flutterRoot/pubspec.lock')),
-    }, reason: _regenerate);
+    expect(
+      _sha256s(_sources('pub.json')),
+      containsAll(_matches(sha256, File('pubspec.lock'))),
+      reason: _regenerate,
+    );
   });
 
-  test('pub Git sources match the lock files', () {
+  test('pub Git sources cover pubspec.lock', () {
     final sources = _sources('pub.json');
 
-    expect(_gitPins(sources), {
-      ..._pubGitPins(File('pubspec.lock').readAsStringSync()),
-      ..._pubGitPins(File('$flutterRoot/pubspec.lock').readAsStringSync()),
-    }, reason: _regenerate);
+    expect(
+      _gitPins(sources),
+      containsAll(_pubGitPins(File('pubspec.lock').readAsStringSync())),
+      reason: _regenerate,
+    );
     _expectPubGitSourcesUsable(sources);
   });
 

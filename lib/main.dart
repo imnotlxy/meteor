@@ -146,6 +146,7 @@ class MainApp extends StatefulWidget {
     required this.initialFonts,
     this.appLock,
     @visibleForTesting this.notificationTaps,
+    @visibleForTesting this.notificationService,
     super.key,
   });
 
@@ -157,6 +158,9 @@ class MainApp extends StatefulWidget {
   /// Without one the app has no lock until the user sets it up.
   final AppLockController? appLock;
   final NotificationTapRouter? notificationTaps;
+
+  /// The notifications to show; [NotificationService.instance] when null.
+  final NotificationService? notificationService;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -243,6 +247,7 @@ class _MainAppState extends State<MainApp> {
     _notificationCoordinator = NotificationCoordinator(
       settings: _settings,
       taps: _notificationTaps,
+      notificationService: widget.notificationService,
     );
     _chatSounds = ChatSounds(
       settings: _settings,

@@ -12,6 +12,7 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'support/fake_app_lock.dart';
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
+import 'support/fake_notification_service.dart';
 
 const _pin = '2580';
 
@@ -61,6 +62,7 @@ void main() {
         dataDir: '/unused',
         settings: settings,
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+        notificationService: FakeNotificationService(),
         appLock: appLock,
       ),
     );

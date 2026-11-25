@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
+import 'support/fake_notification_service.dart';
 
 const _notPorted = NativeCommandResult(
   ok: false,
@@ -26,6 +27,7 @@ Widget _app() => MainApp(
   dataDir: '/unused',
   settings: createTestSettings(),
   initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+  notificationService: FakeNotificationService(),
 );
 
 void main() {

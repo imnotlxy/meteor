@@ -14,6 +14,7 @@ import 'package:meteor/widgets/root_page_switcher.dart';
 import 'support/fake_app_lock.dart';
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
+import 'support/fake_notification_service.dart';
 
 Map<String, Object?> _room(String id, String name) => {
   'id': id,
@@ -70,6 +71,7 @@ void main() {
         dataDir: '/unused',
         settings: createTestSettings(),
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+        notificationService: FakeNotificationService(),
       ),
     );
     native.emit('session_restored', true);
@@ -125,6 +127,7 @@ void main() {
         dataDir: '/unused',
         settings: createTestSettings(),
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+        notificationService: FakeNotificationService(),
       ),
     );
     native.emit('session_restored', false);
@@ -208,6 +211,7 @@ void main() {
         dataDir: '/unused',
         settings: createTestSettings(),
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+        notificationService: FakeNotificationService(),
       ),
     );
     native.emit('session_restored', false);
@@ -251,6 +255,7 @@ void main() {
         dataDir: '/unused',
         settings: createTestSettings(),
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
+        notificationService: FakeNotificationService(),
         appLock: appLock,
       ),
     );
