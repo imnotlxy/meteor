@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        intent = MainLaunch.unwrap(intent)
         super.onCreate(savedInstanceState)
         // A recreated activity, or one relaunched from Recents, still carries
         // the intent of a link or share that was already handed over; a
@@ -39,7 +40,8 @@ class MainActivity : FlutterActivity() {
         incomingShares.save(outState)
     }
 
-    override fun onNewIntent(intent: Intent) {
+    override fun onNewIntent(launch: Intent) {
+        val intent = MainLaunch.unwrap(launch)
         super.onNewIntent(intent)
         systemLinks.receive(intent)
         incomingShares.receive(intent)

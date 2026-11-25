@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -167,13 +168,8 @@ class CallNotifications(private val context: Context) {
      * The whole call goes along, for a process that started anew while the
      * notification stayed up to act on it.
      */
-    private fun activityIntent(call: CallBook.Call, action: String): PendingIntent {
-        val intent = (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
-            .setAction(action)
-            .putExtras(extrasOf(call))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(context, requestCode(call, action), intent, PENDING_FLAGS)
-    }
+    private fun activityIntent(call: CallBook.Call, action: String): PendingIntent =
+        PendingIntent.getActivity(context, requestCode(call, action), showing(context, call, action), PENDING_FLAGS)
 
     /**
      * [share] goes as the intent's data, which makes the button of each
@@ -215,6 +211,48 @@ class CallNotifications(private val context: Context) {
             }
         }
 
+        /**
+         * Shows [call] in the app's main activity, the one the launcher
+         * starts, as nothing in between could show over the lock screen.
+         *
+         * It goes as the launcher's own intent, with what to do with the
+         * call as [EXTRA_ACTION]: Android resumes a task as it is, as the
+         * launcher's icon should, only for the intent the task was started
+         * with, so a task a call started would otherwise get a second main
+         * activity from the icon whenever another activity is above it, such
+         * as the browser of a sign-in.
+         *
+         * The activity already running is handed the intent, also when
+         * another activity is above it, which closes as if the user had left
+         * it. Without that, Android only hands an intent other than the
+         * task's own to the activity on top, and otherwise starts a second
+         * one with a Flutter engine of its own.
+         */
+        fun showing(context: Context, call: CallBook.Call, action: String): Intent =
+            Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(mainActivityOf(context))
+                .putExtra(EXTRA_ACTION, action)
+                .putExtras(extrasOf(call))
+                .addFlags(SHOWING_FLAGS)
+
+        /** What an intent of [showing] asks for. */
+        fun actionOf(intent: Intent): String? = intent.getStringExtra(EXTRA_ACTION)
+
+        private const val EXTRA_ACTION = "cc.lxy.meteor.telecom.ACTION"
+
+        private const val SHOWING_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or
+            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+            Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+        private fun mainActivityOf(context: Context): ComponentName? {
+            val launcher = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(context.packageName)
+            val activity = context.packageManager.resolveActivity(launcher, 0)?.activityInfo ?: return null
+            return ComponentName(activity.packageName, activity.name)
+        }
+
         /** The call an intent of a call notification is about. */
         fun callOf(intent: Intent?): CallBook.Call? {
             val extras = intent?.extras ?: return null
@@ -230,6 +268,7 @@ class CallNotifications(private val context: Context) {
         /** Handled once: a recreated activity keeps its intent. */
         fun forgetCall(intent: Intent) {
             intent.extras?.keySet()?.filter { it.startsWith(EXTRA_CALL) }?.forEach(intent::removeExtra)
+            intent.removeExtra(EXTRA_ACTION)
         }
     }
 }

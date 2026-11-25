@@ -203,7 +203,7 @@ class MeteorTelecomPlugin :
     private fun handle(intent: Intent?): Boolean {
         intent ?: return false
         val call = CallNotifications.callOf(intent) ?: return false
-        val action = intent.action
+        val action = CallNotifications.actionOf(intent)
         if (action != CallNotifications.ACTION_ANSWER &&
             action != CallNotifications.ACTION_SHOW_RING &&
             action != CallNotifications.ACTION_SHOW_CALL

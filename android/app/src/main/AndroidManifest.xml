@@ -41,6 +41,30 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Links reach Dart through the system_links channel, not as
+                 Navigator routes. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false" />
+        </activity>
+        <!-- The package's launch intent resolves to the activity of the
+             category INFO before the one of the launcher. Links come here
+             too, as only the launcher starts MainActivity directly
+             (MainLaunch.kt). It has MainActivity's launch theme, not
+             Theme.NoDisplay, so that a launch that starts the process shows
+             the splash screen at once instead of nothing until the process
+             runs; it finishes before its window shows on any other launch. -->
+        <activity
+            android:name=".PackageLaunchActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/LaunchTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.INFO"/>
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
@@ -57,11 +81,6 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="https" android:host="matrix.to"/>
             </intent-filter>
-            <!-- Links reach Dart through the system_links channel, not as
-                 Navigator routes. -->
-            <meta-data
-                android:name="flutter_deeplinking_enabled"
-                android:value="false" />
         </activity>
         <activity
             android:name=".ShareActivity"

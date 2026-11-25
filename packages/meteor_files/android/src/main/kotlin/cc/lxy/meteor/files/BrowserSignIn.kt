@@ -244,7 +244,7 @@ internal class BrowserSignIn : MethodChannel.MethodCallHandler {
             is SignInWayBack.ToTheApp -> {
                 redirectWait.open(expected = null)
                 val context = activity.applicationContext
-                BrowserSignInService.start(context, way.notice)
+                BrowserSignInService.start(context, way.notice, taskResumption(activity))
                 keptRunning = context
             }
         }

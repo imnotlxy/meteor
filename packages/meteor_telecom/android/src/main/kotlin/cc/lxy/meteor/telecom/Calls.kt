@@ -289,10 +289,8 @@ object Calls : TelecomEvents {
     override fun answered(key: CallKey) {
         answeredHere(key)
         if (!visible) {
-            val launch = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
-            launch.setAction(CallNotifications.ACTION_ANSWER)
-                .putExtras(CallNotifications.extrasOf(book[key] ?: return))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val call = book[key] ?: return
+            val launch = CallNotifications.showing(app, call, CallNotifications.ACTION_ANSWER)
             try {
                 app.startActivity(launch)
             } catch (_: Exception) {

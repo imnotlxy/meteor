@@ -21,7 +21,7 @@ On macOS a second instance needs a different bundle identifier, and on Windows a
 Meteor opens `matrix:` links (`matrix:r/room:example.org`, `matrix:u/user:example.org`, ...) from the system, and matrix.to links where the platform routes them to Meteor. The runners pass them to Dart on the `cc.lxy.meteor/system_links` channel.
 
 - **Linux**: the desktop file declares `x-scheme-handler/matrix`. matrix.to is not registered, since `https` links belong to the browser.
-- **Android**: `MainActivity` handles `matrix:` links. matrix.to is an unverified link (matrix.to can't list Meteor in its `assetlinks.json`), so it opens in Meteor only if the user adds it under Meteor's "Open by default" settings.
+- **Android**: `PackageLaunchActivity` takes `matrix:` links and hands them to the running `MainActivity` (`MainLaunch.kt`). matrix.to is an unverified link (matrix.to can't list Meteor in its `assetlinks.json`), so it opens in Meteor only if the user adds it under Meteor's "Open by default" settings.
 - **iOS and macOS**: `Info.plist` registers the `matrix` URL scheme.
 - **Windows**: only the MSIX package registers `matrix:`, in its manifest; the plain executable registers nothing.
 

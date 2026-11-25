@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.IntentCompat
 
 /** What the notification of [BrowserSignInService] says, in the app's language. */
 internal data class SignInNotice(val channel: String, val title: String)
@@ -39,11 +40,12 @@ class BrowserSignInService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        val resumption = IntentCompat.getParcelableExtra(intent, EXTRA_RESUMPTION, Intent::class.java)
         try {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                notification(SignInNotice(channel, title)),
+                notification(SignInNotice(channel, title), resumption),
                 signInServiceType(Build.VERSION.SDK_INT),
             )
         } catch (_: Exception) {
@@ -59,7 +61,8 @@ class BrowserSignInService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(notice: SignInNotice): Notification {
+    /** Tapping it brings back what [resumption] does, the sign-in's task as it is. */
+    private fun notification(notice: SignInNotice, resumption: Intent?): Notification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, notice.channel, NotificationManager.IMPORTANCE_LOW),
@@ -72,7 +75,7 @@ class BrowserSignInService : Service() {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setOngoing(true)
             .setShowWhen(false)
-        packageManager.getLaunchIntentForPackage(packageName)?.let {
+        (resumption ?: packageManager.getLaunchIntentForPackage(packageName))?.let {
             builder.setContentIntent(
                 PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
             )
@@ -85,12 +88,14 @@ class BrowserSignInService : Service() {
         private const val NOTIFICATION_ID = 0x4d46
         private const val EXTRA_CHANNEL = "cc.lxy.meteor.files.browser_sign_in.channel"
         private const val EXTRA_TITLE = "cc.lxy.meteor.files.browser_sign_in.title"
+        private const val EXTRA_RESUMPTION = "cc.lxy.meteor.files.browser_sign_in.resumption"
 
-        fun start(context: Context, notice: SignInNotice) {
+        fun start(context: Context, notice: SignInNotice, resumption: Intent?) {
             context.startService(
                 Intent(context, BrowserSignInService::class.java).apply {
                     putExtra(EXTRA_CHANNEL, notice.channel)
                     putExtra(EXTRA_TITLE, notice.title)
+                    putExtra(EXTRA_RESUMPTION, resumption)
                 },
             )
         }
