@@ -61,6 +61,12 @@ PKG_CONFIG_PATH = 'C:\Users\me\AppData\Local\meteor-build\gstreamer\gstreamer-1.
 
 To move to another GStreamer release, change the version and both checksums.
 
+## Build numbers
+
+Builds for the stores are numbered by the commits up to `HEAD`: `just build apk`, `appbundle`, `ios`, `ipa` and `macos`, and `just fcm-build`, which enables Firebase first, pass the count `tool/build_number.sh` prints as `--build-number`, which becomes Android's `versionCode` and Apple's `CFBundleVersion`. Other targets, and builds run with `flutter build` directly, keep the number in `pubspec.yaml`.
+
+The count only grows along main, so build what you upload from a clean checkout of main. The script refuses a tree with uncommitted changes, which would ship under the number of a commit without them; as enabling Firebase changes tracked files, run `just fcm-off` between two `just fcm-build`s. It also refuses a shallow clone (`git fetch --unshallow` first) and a copy without git.
+
 ## iOS and macOS
 
 The Apple Developer Team ID is not committed. Before opening the Xcode projects, create a git-ignored `Local.xcconfig` for each platform and fill in your Team ID:
@@ -71,5 +77,7 @@ cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconf
 ```
 
 Release builds for the App Store and macOS need Firebase Cloud Messaging enabled first, see [Push notifications](push.md).
+
+Build with `just build ipa`, `just build macos` or `just fcm-build`, which number builds as described in [Build numbers](#build-numbers); the extensions take the app's version and build number.
 
 The Rust libraries are built for the deployment target of the Xcode projects. Flutter gives build hooks a version of its own, so `pubspec.yaml` repeats the projects' under `hooks.user_defines` for each package whose hook builds a Rust library; change both together (`test/apple_deployment_target_test.dart` compares them).

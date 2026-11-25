@@ -23,6 +23,6 @@ just fcm-build apk --release --target-platform android-arm64
 just fcm-off
 ```
 
-Leave out `just fcm`/`fcm-build` for a build without Firebase, e.g. `flutter build apk --release --target-platform android-arm64`. Drop `--target-platform` to build every ABI, or use `appbundle` instead of `apk` for the Play Store.
+`just fcm-build` sets `versionCode` to the commit count, from a clean checkout only (see [Build numbers](building.md#build-numbers)). Leave out `just fcm`/`fcm-build` for a build without Firebase, e.g. `just build apk --release --target-platform android-arm64`. Drop `--target-platform` to build every ABI, or use `appbundle` instead of `apk` for the Play Store.
 
 The release build type is still signed with the debug key.

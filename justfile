@@ -99,9 +99,23 @@ fcm-off:
 fcm-lock:
     tool/fcm.sh lock
 
-# Enable FCM, then build, e.g. `just fcm-build appbundle` or `just fcm-build ipa --release`
-fcm-build target *args: fcm
-    flutter build {{ target }} {{ args }}
+# Enable FCM, then build like `just build`, e.g. `just fcm-build appbundle` or `just fcm-build ipa --release`
+fcm-build target *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Enabling FCM changes tracked files, so the clean tree is counted first.
+    build_number="$(tool/build_number.sh)"
+    tool/fcm.sh enable
+    exec flutter build {{ target }} --build-number "$build_number" {{ args }}
+
+# Build like `flutter build`, numbering Android, iOS and macOS builds by their commit count, e.g. `just build ipa --release`
+build target *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ target }}" in
+        apk | appbundle | ios | ipa | macos) build_number="$(tool/build_number.sh)"; exec flutter build {{ target }} --build-number "$build_number" {{ args }} ;;
+        *) exec flutter build {{ target }} {{ args }} ;;
+    esac
 
 # Check every Rust crate on its own, so none builds only thanks to features another crate turns on
 crates-check:

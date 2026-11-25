@@ -12,7 +12,8 @@ Enable it with [just](https://github.com/casey/just) (or `tool/fcm.sh enable`), 
 ```sh
 just fcm                      # add meteor_fcm to the app
 flutter build appbundle
-just fcm-build ipa --release  # enable and build in one step
+just fcm-off                  # back to the build without Firebase
+just fcm-build ipa --release  # enable and build in one step, numbered for the store
 just fcm-off                  # back to the build without Firebase
 ```
 
