@@ -93,49 +93,6 @@ impl ReadTx<'_> {
         Ok(statement.query_row([room_id.as_str()], |row| row.get(0))?)
     }
 
-    /// The lowest chunk ID of the room, whatever its place in the chain.
-    pub fn lowest_chunk_id(&self, room_id: &RoomId) -> Result<Option<i64>, StoreError> {
-        let mut statement = self
-            .connection
-            .prepare_cached("SELECT MIN(chunk_id) FROM chunks WHERE room_id = ?1")?;
-        Ok(statement.query_row([room_id.as_str()], |row| row.get(0))?)
-    }
-
-    /// Whether `chunk` is a gap sync left in a room with history an import
-    /// brought over, whose chunks are numbered below zero, after that history.
-    /// Timelines read on across those, see `meteor_matrix::import`.
-    pub fn is_old_history_gap(&self, chunk: &ChunkRow) -> Result<bool, StoreError> {
-        if chunk.gap_token.is_none() || !chunk.next.is_some_and(|next| next >= 0) {
-            return Ok(false);
-        }
-        let lowest = self.lowest_chunk_id(&chunk.room_id)?;
-        Ok(lowest.is_some_and(|lowest| lowest < 0))
-    }
-
-    /// The newest of the room's [old history gaps](Self::is_old_history_gap).
-    pub fn old_history_gap(&self, room_id: &RoomId) -> Result<Option<ChunkRow>, StoreError> {
-        let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT {CHUNK_COLUMNS} FROM chunks
-             WHERE room_id = ?1 AND gap_token IS NOT NULL AND next >= 0
-                AND EXISTS (SELECT 1 FROM chunks WHERE room_id = ?1 AND chunk_id < 0)
-             ORDER BY chunk_id DESC LIMIT 1"
-        ))?;
-        Ok(statement
-            .query_row([room_id.as_str()], chunk_row)
-            .optional()?)
-    }
-
-    pub fn rooms_with_old_history_gap(&self) -> Result<Vec<OwnedRoomId>, StoreError> {
-        let mut statement = self.connection.prepare_cached(
-            "SELECT DISTINCT room_id FROM chunks AS gap
-             WHERE gap_token IS NOT NULL AND next >= 0 AND EXISTS (
-                SELECT 1 FROM chunks WHERE room_id = gap.room_id AND chunk_id < 0
-             )",
-        )?;
-        let rows = statement.query_map([], |row| Ok(row.get::<_, Parsed<_>>(0)?.0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
-    }
-
     pub fn chunks(&self, room_id: &RoomId) -> Result<Vec<ChunkRow>, StoreError> {
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT {CHUNK_COLUMNS} FROM chunks WHERE room_id = ?1"

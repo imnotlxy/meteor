@@ -754,66 +754,6 @@ async fn a_message_of_a_page_is_indexed_when_its_key_arrives_later() {
     );
 }
 
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn a_gap_the_timelines_bridge_gets_no_walk_and_holds_the_room_back_until_it_closes() {
-    let source = FakeSource::of_three_pages();
-    source.set_oldest_chunk(ChunkContent::BridgedGap);
-    let dir = scratch_dir("backfill");
-    let (index, inbox) = account_search_index(&dir, &source);
-    indexed(&index).await;
-
-    let mut rests = index.backfill_rests.subscribe();
-    let mut running = Running::start(&index, SyncState::Idle);
-    until_resting(&mut rests).await;
-    assert!(source.fetched().is_empty());
-    assert_eq!(walk_of(&index), None);
-    assert!(!index.coverage(room()).await.history_complete);
-
-    source.set_oldest_chunk(ChunkContent::Gap("p1".to_owned()));
-    inbox.note_gap(room());
-    indexed(&index).await;
-    running.until_complete().await;
-    running.stop().await;
-
-    assert_eq!(source.fetched(), ["p1", "p2"]);
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn a_room_whose_bridged_gap_closes_on_its_start_has_nothing_left_to_fetch() {
-    let source = FakeSource::of_three_pages();
-    source.set_oldest_chunk(ChunkContent::BridgedGap);
-    let dir = scratch_dir("backfill");
-    let (index, inbox) = account_search_index(&dir, &source);
-    indexed(&index).await;
-
-    source.set_oldest_chunk(ChunkContent::Events(Vec::new()));
-    inbox.note_gap(room());
-    indexed(&index).await;
-
-    assert!(index.coverage(room()).await.history_complete);
-    let mut rests = index.backfill_rests.subscribe();
-    let running = Running::start(&index, SyncState::Idle);
-    until_resting(&mut rests).await;
-    running.stop().await;
-    assert!(source.fetched().is_empty());
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn history_called_complete_is_not_while_a_gap_is_being_bridged() {
-    let source = FakeSource::of_three_pages();
-    source.set_oldest_chunk(ChunkContent::Events(Vec::new()));
-    let dir = scratch_dir("backfill");
-    let (index, inbox) = account_search_index(&dir, &source);
-    indexed(&index).await;
-    assert!(index.coverage(room()).await.history_complete);
-
-    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
-    inbox.note_gap(room());
-    indexed(&index).await;
-
-    assert!(!index.coverage(room()).await.history_complete);
-}
-
 /// A room read to its start, and a read of it stopped as `hold` tells, short
 /// of the gap that comes next.
 async fn read_begun_before_a_gap(
@@ -834,7 +774,8 @@ async fn read_begun_before_a_gap(
     let reading = index.clone();
     let read = tokio::spawn(async move { indexed(&reading).await });
     held.until_arrived().await;
-    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
+    let gap = ChunkContent::Gap("below-new".to_owned());
+    source.deliver_past(gap, vec![message("$new", "new", 50)]);
     (source, index, inbox, read, held, dir)
 }
 
@@ -964,88 +905,6 @@ async fn gaps_coming_up_above_a_walk_do_not_keep_it_from_moving_on() {
     );
 }
 
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn a_walk_ending_past_a_bridged_gap_that_came_up_leaves_the_room_incomplete() {
-    let source = FakeSource::of_three_pages();
-    source.hold("p2");
-    let dir = scratch_dir("backfill");
-    let (index, inbox) = account_search_index(&dir, &source);
-    let mut running = Running::start(&index, SyncState::Idle);
-    source.until_fetched("p2").await;
-
-    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
-    inbox.note_gap(room());
-    indexed(&index).await;
-    source.release("p2");
-    running.until_stopped().await;
-    running.stop().await;
-
-    assert!(!index.coverage(room()).await.history_complete);
-}
-
-/// From new to old: `$new`, a bridged gap, `$read` and `$oldest`, and a read
-/// stopped with all but `$oldest` behind it.
-async fn read_stopped_past_a_bridged_gap() -> (
-    Arc<FakeSource>,
-    Arc<AccountSearchIndex>,
-    Arc<IndexInbox>,
-    JoinHandle<()>,
-    HeldRead,
-    ScratchDir,
-) {
-    let oldest = vec![message("$oldest", "oldest", 10)];
-    let read = vec![message("$read", "read", 20)];
-    let source = FakeSource::with_chunks(vec![oldest, read]);
-    source.deliver_past_a_bridged_gap(vec![message("$new", "new", 50)]);
-    let dir = scratch_dir("backfill");
-    let (index, inbox) = account_search_index(&dir, &source);
-    let mut held = source.hold_read_below(1);
-    let reading = index.clone();
-    let read = tokio::spawn(async move { indexed(&reading).await });
-    held.until_arrived().await;
-    (source, index, inbox, read, held, dir)
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn a_read_resuming_past_a_bridged_gap_knows_of_the_gap() {
-    let (_source, index, _inbox, read, held, _dir) = read_stopped_past_a_bridged_gap().await;
-
-    index.forget_store_reads().await;
-    indexed(&index).await;
-    assert!(!index.coverage(room()).await.history_complete);
-
-    held.release();
-    assert!(read.await.is_ok());
-    assert!(!index.coverage(room()).await.history_complete);
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn the_next_session_resuming_past_a_bridged_gap_knows_of_the_gap() {
-    let (source, index, _inbox, read, _held, dir) = read_stopped_past_a_bridged_gap().await;
-    read.abort();
-    let _ = read.await;
-    index.index.close();
-    drop(index);
-
-    let (index, _inbox) = account_search_index(&dir, &source);
-    indexed(&index).await;
-
-    assert!(!index.coverage(room()).await.history_complete);
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn a_read_stopped_past_a_bridged_gap_that_closed_is_not_gone_on_with() {
-    let (source, index, inbox, read, _held, _dir) = read_stopped_past_a_bridged_gap().await;
-    read.abort();
-    let _ = read.await;
-
-    source.close_the_bridged_gap();
-    inbox.note_gap(room());
-    indexed(&index).await;
-
-    assert!(index.coverage(room()).await.history_complete);
-}
-
 /// A backfill per account, each with a page or more of its own, sharing their
 /// turns the way the accounts of an app do.
 struct Accounts {
@@ -1088,23 +947,6 @@ impl Accounts {
     fn journal(&self) -> Vec<String> {
         self.journal.lock().clone()
     }
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn two_jobs_of_an_account_take_turns_and_one_leaving_keeps_the_other_in_line() {
-    let turns = Arc::<BackfillTurns>::default();
-    let account = AccountId::new("own");
-    let (first, second) = (turns.seat(account.clone()), turns.bridging_seat(account));
-    first.wants_turns();
-    second.wants_turns();
-
-    drop(first.turn().await);
-    drop(second.turn().await);
-    drop(first.turn().await);
-    first.wants_no_turns();
-
-    drop(second.turn().await);
-    turns.until_in_line(1).await;
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

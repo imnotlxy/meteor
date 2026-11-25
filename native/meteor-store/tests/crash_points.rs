@@ -255,11 +255,6 @@ async fn check_after_kill(database: PathBuf, point: &str, passing: u32) -> TestR
 
     // First the way a notification process would meet the crashed database:
     // read-only, with the WAL the dead writer left and no writer to recover it.
-    let version_reached = match point {
-        "store.migrate.commit.before" => Some(passing - 1),
-        "store.migrate.commit.after" => Some(passing),
-        _ => None,
-    };
     match ReadStore::open(&database).await {
         Ok(reader) => {
             let label = context.clone();
@@ -267,7 +262,8 @@ async fn check_after_kill(database: PathBuf, point: &str, passing: u32) -> TestR
                 .read(move |tx| assert_exactly(tx, applied, &label))
                 .await?;
         }
-        Err(StoreError::OlderSchema { found, .. }) if Some(found) == version_reached => {}
+        Err(StoreError::OlderSchema { found: 0, .. }) if point == "store.migrate.commit.before" => {
+        }
         other => panic!("{context}: {:?}", other.err()),
     }
 

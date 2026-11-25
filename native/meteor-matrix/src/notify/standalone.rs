@@ -9,12 +9,6 @@
 //! never creates it. Only a key that is missing takes the lease, which then
 //! is what makes taking in to-device messages safe to do from here.
 //!
-//! An account the app has not imported yet is no different, but for one step:
-//! opening its crypto store upgrades that in place, which two processes must
-//! not do at once. So it opens under [`import::take_migration_turn`], for as
-//! long as the upgrade takes, or waits for the app that is importing to let go
-//! of it. Nothing else of the import happens here.
-//!
 //! The key of a message may come long after the message. Waiting for it takes
 //! nothing that anyone else needs: a request held open at the server, with the
 //! token of the crypto store so that it acknowledges nothing, is what says that
@@ -38,7 +32,6 @@ use crate::crypto::{
     CryptoDriver, CryptoError, CryptoStoreAccess, Holder, KeysTrouble, LeaseLooks, WaitingKeys,
     pause, sync_failure, take_in_waiting_keys,
 };
-use crate::import;
 use crate::media::AvatarReach;
 use crate::ops::{RingStatus, ring_status_in};
 use crate::rooms::{
@@ -50,7 +43,7 @@ use crate::runtime::{Session, probe_backoff};
 use crate::send::draft_wording;
 use crate::timelines::decrypt_event;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
-use meteor_net::{AccountTasks, Net, NetError, ProcessRole, SendOptions, StoredSession};
+use meteor_net::{AccountTasks, Net, NetError, SendOptions, StoredSession};
 use meteor_store::{Store, StoredEvent, remove_database};
 use meteor_sync::{Connection, Generation, Recovery, RequestInput, SyncFailure};
 use ruma::{
@@ -90,28 +83,16 @@ struct Standalone {
 }
 
 /// The crypto store of `dir` for a process that doesn't hold the account's
-/// `.lock`. Upgrading can't be cut short, so only the wait for the turn ends
-/// with `cancel`.
+/// `.lock`.
 pub(crate) async fn crypto_store_of(
     dir: &AccountDir,
     stored: &StoredSession,
     holder: Holder,
-    cancel: &CancellationToken,
 ) -> Result<CryptoStoreAccess, String> {
     let user = stored.session.meta().clone();
-    let turn = cancel
-        .run_until_cancelled(import::take_migration_turn(dir))
+    CryptoStoreAccess::open(&dir.store(), user.user_id, user.device_id, holder)
         .await
-        .ok_or_else(|| CALLED_OFF.to_owned())?
-        .map_err(|error| error.to_string())?;
-    if turn.is_some() {
-        import::keep_what_upgrading_drops(dir, &user.user_id)
-            .await
-            .map_err(|error| error.to_string())?;
-    }
-    let access = CryptoStoreAccess::open(&dir.store(), user.user_id, user.device_id, holder).await;
-    drop(turn);
-    access.map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())
 }
 
 /// What it takes to open an account's network side from its files.
@@ -163,12 +144,11 @@ impl Standalone {
             .run_until_cancelled(turns.lock())
             .await
             .ok_or_else(|| CALLED_OFF.to_owned())?;
-        let access = crypto_store_of(dir, &stored, Holder::Push, cancel).await?;
+        let access = crypto_store_of(dir, &stored, Holder::Push).await?;
         let refresh_lock = Arc::new(access.refresh_lock());
         let net = Net::restore(
             stored,
             dir.session_store(),
-            ProcessRole::Background,
             refresh_lock,
             AccountTasks::new(),
         );

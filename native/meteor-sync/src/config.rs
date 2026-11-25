@@ -6,12 +6,10 @@
 use ruma::{UserId, api::client::sync::sync_events::v5, events::StateEventType};
 use std::time::Duration;
 
-/// The SDK's own name, like the list's: a position is only good for the
-/// connection it came from, and the rooms connection goes on from the one the
-/// last SDK-based build left, see `meteor_matrix::import`.
+/// The SDK's own name, like the list's. A position is only good for the
+/// connection it came from, so a new name would start every stored one over.
 pub const ROOMS_CONNECTION: &str = "room-list";
 pub const ALL_ROOMS_LIST: &str = "all_rooms";
-/// The SDK never went on from a position of this one, so nothing ties its name.
 pub const E2EE_CONNECTION: &str = "meteor-e2ee";
 /// The to-device messages a process that resolves a push takes in. Apart from
 /// [`E2EE_CONNECTION`], whose position belongs to the main app.

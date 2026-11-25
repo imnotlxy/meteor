@@ -19,8 +19,7 @@
 //!     chat_backgrounds.removing/  chat backgrounds on their way out
 //!     meteor_discard          present while the directory is meant to go: its
 //!                             login has not finished, or it is being removed
-//!     data/                   the crypto store and the search-index/, and
-//!                             until they are imported the old SDK stores
+//!     data/                   the crypto store and the search-index/
 //!     data.removing/          a store on its way out
 //!     native/                 meteor.sqlite3 and the media/ file cache
 //!     native.removing/        those on their way out
@@ -56,7 +55,6 @@
 //! On Unix only their owner may enter the app data directory and the account
 //! directories, see [`keep_private`].
 
-use crate::import::MIGRATION_LOCK;
 use meteor_dto::AccountUnreadData;
 pub use meteor_net::{
     REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE,
@@ -184,10 +182,7 @@ impl AccountDir {
         if card.avatar_url.is_none() || card.avatar_file_url != card.avatar_url {
             return None;
         }
-        let file = match &card.avatar_file {
-            Some(name) => self.0.join(name),
-            None => legacy_avatar::file(self),
-        };
+        let file = self.0.join(card.avatar_file.as_ref()?);
         file.is_file().then_some(file)
     }
 
@@ -225,9 +220,6 @@ impl AccountDir {
             if name != current {
                 let _ = std::fs::remove_file(&file);
             }
-        }
-        if current.is_some() {
-            let _ = std::fs::remove_file(legacy_avatar::file(self));
         }
     }
 
@@ -651,18 +643,6 @@ fn avatar_file_name(bytes: &[u8]) -> String {
     format!("{AVATAR_FILE_PREFIX}{hex}")
 }
 
-/// Temporary: the one `avatar` file builds before #695 kept, shown until
-/// the account keeps a copy named by its contents. Delete before the first
-/// release (tracked in #314).
-mod legacy_avatar {
-    use super::AccountDir;
-    use std::path::PathBuf;
-
-    pub(super) fn file(dir: &AccountDir) -> PathBuf {
-        dir.path().join("avatar")
-    }
-}
-
 /// Unique enough to never meet another account's directory: the time down to
 /// the nanosecond and the process, hashed so the name says nothing.
 fn new_account_id() -> String {
@@ -680,9 +660,12 @@ fn new_account_id() -> String {
 /// Removes `dir` if it is an account directory nothing but its session lock
 /// and what the switcher shows of it are left in. The lock file has to go too,
 /// or the next login would reuse the directory and pushes for the signed-out
-/// account would find the new one. The discard marker goes last, as it is what
-/// gets an interrupted removal finished. Call under [`take_layout`], so that
-/// nobody can hold the session lock, and holding the account's `.lock`.
+/// account would find the new one. One being discarded in the app's layout
+/// goes with whatever else is still in it, as files of earlier builds would
+/// keep it from ever going and every start would wait to settle it again. The
+/// discard marker goes last, as it is what gets an interrupted removal
+/// finished. Call under [`take_layout`], so that nobody can hold the session
+/// lock, and holding the account's `.lock`.
 pub fn remove_if_empty(dir: &AccountDir) {
     if dir.has_session()
         || dir.lost_its_session()
@@ -692,34 +675,12 @@ pub fn remove_if_empty(dir: &AccountDir) {
     {
         return;
     }
-    let interrupted_writes = std::fs::read_dir(dir.path())
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.as_os_str()
-                .as_encoded_bytes()
-                .ends_with(TEMPORARY_FILE_SUFFIX.as_bytes())
-        });
-    let files = interrupted_writes.chain(dir.avatar_copies()).chain([
-        dir.card_file(),
-        dir.path().join(ACCOUNT_CARD_LOCK_FILE),
-        legacy_avatar::file(dir),
-        dir.session_lock_file(),
-        dir.path().join(REFRESH_FLIGHT_LOCK_FILE),
-        dir.path().join(REFRESH_LOCK_FILE),
-        dir.path().join(MIGRATION_LOCK),
-        dir.path().join(ACCOUNT_LOCK_FILE),
-        dir.discard_marker(),
-    ]);
-    for file in files {
-        if let Err(error) = std::fs::remove_file(&file)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            eprintln!("meteor: removing {} failed: {error}", file.display());
-        }
+    if dir.is_marked_for_discard() && dir.app_dir().is_some() {
+        remove_all_but_the_discard_marker(dir);
+    } else {
+        remove_what_an_account_leaves(dir);
     }
+    remove_file_if_present(&dir.discard_marker());
     match std::fs::remove_dir(dir.path()) {
         Ok(()) => {}
         Err(error)
@@ -734,12 +695,73 @@ pub fn remove_if_empty(dir: &AccountDir) {
     }
 }
 
+fn remove_what_an_account_leaves(dir: &AccountDir) {
+    let interrupted_writes = std::fs::read_dir(dir.path())
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.as_os_str()
+                .as_encoded_bytes()
+                .ends_with(TEMPORARY_FILE_SUFFIX.as_bytes())
+        });
+    let files = interrupted_writes.chain(dir.avatar_copies()).chain([
+        dir.card_file(),
+        dir.path().join(ACCOUNT_CARD_LOCK_FILE),
+        dir.session_lock_file(),
+        dir.path().join(REFRESH_FLIGHT_LOCK_FILE),
+        dir.path().join(REFRESH_LOCK_FILE),
+        dir.path().join(ACCOUNT_LOCK_FILE),
+    ]);
+    for file in files {
+        remove_file_if_present(&file);
+    }
+}
+
+/// Never follows a link out of the directory: a link goes as a file.
+fn remove_all_but_the_discard_marker(dir: &AccountDir) {
+    let marker = dir.discard_marker();
+    let entries = match std::fs::read_dir(dir.path()) {
+        Ok(entries) => entries,
+        Err(error) => {
+            eprintln!("meteor: listing {} failed: {error}", dir.path().display());
+            return;
+        }
+    };
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        if path == marker {
+            continue;
+        }
+        let removed = std::fs::symlink_metadata(&path).and_then(|metadata| {
+            if metadata.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            }
+        });
+        if let Err(error) = removed
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            eprintln!("meteor: removing {} failed: {error}", path.display());
+        }
+    }
+}
+
+fn remove_file_if_present(file: &Path) {
+    if let Err(error) = std::fs::remove_file(file)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("meteor: removing {} failed: {error}", file.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
         SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, keep_private,
-        legacy_avatar, main_account_dir, new_login_dir, remove_if_empty, set_active_account,
+        main_account_dir, new_login_dir, remove_if_empty, set_active_account,
         signed_in_account_dirs, write_atomically,
     };
     use crate::testing::scratch_dir;
@@ -1121,7 +1143,7 @@ mod tests {
     }
 
     fn avatar_files(account: &AccountDir) -> usize {
-        account.avatar_copies().len() + usize::from(legacy_avatar::file(account).exists())
+        account.avatar_copies().len()
     }
 
     #[test]
@@ -1180,31 +1202,6 @@ mod tests {
     }
 
     #[test]
-    fn the_avatar_file_of_older_builds_shows_until_a_named_copy_replaces_it() {
-        let app = scratch_dir("avatar-legacy");
-        let account = AccountDir::at(app.join("accounts").join("a"));
-        signed_in(account.path());
-        let legacy = legacy_avatar::file(&account);
-        let updated = account.update_card(|card| {
-            card.avatar_url = Some("mxc://x/a".to_owned());
-            card.avatar_file_url = Some("mxc://x/a".to_owned());
-            Ok(())
-        });
-        assert!(updated.is_ok() && std::fs::write(&legacy, "old build").is_ok());
-        assert_eq!(
-            shown_avatar(&account),
-            Some((legacy.clone(), b"old build".to_vec()))
-        );
-
-        assert!(account.keep_avatar("mxc://x/a", b"old build").is_ok());
-
-        let shown = shown_avatar(&account);
-        assert_ne!(shown.as_ref().map(|(file, _)| file), Some(&legacy));
-        assert_eq!(shown.map(|(_, bytes)| bytes), Some(b"old build".to_vec()));
-        assert!(!legacy.exists());
-    }
-
-    #[test]
     fn the_avatar_copies_leave_with_the_account() {
         let app = scratch_dir("avatar-removed");
         let account = AccountDir::at(app.join("accounts").join("a"));
@@ -1213,7 +1210,6 @@ mod tests {
         assert!(account.keep_avatar("mxc://x/a", b"picture").is_ok());
         let left_over = account.path().join("avatar-left-over");
         assert!(std::fs::write(&left_over, "crashed").is_ok());
-        assert!(std::fs::write(legacy_avatar::file(&account), "old build").is_ok());
 
         remove_if_empty(&account);
 

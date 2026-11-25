@@ -9,18 +9,18 @@
 //! room's encryption. A read goes through the stored reads, which leave a
 //! position that is further along as it is.
 //!
-//! With the account open in another process, or before an upgrade's import,
-//! nothing can be queued here. The press stays in the inbox for that process,
-//! or for the app that does the import, and the outcome says so.
+//! With the account open in another process, or before the app first stored
+//! its state in a schema of this build, nothing can be queued here. The press stays in the inbox for
+//! the app, and the outcome says so.
 
 use super::{inbox, inbox::ActionEntry, settings_of};
 use crate::accounts::{Account, ActionAccount, layout::AccountDir};
-use crate::import;
 use crate::ops::{decline_in, read_up_to};
 use crate::rooms::{CheckOutcome, LeftElsewhereChecks};
 use crate::runtime::{STATE_DATABASE, Session, SessionRole};
 use crate::send::{self, OutgoingMentions, OutgoingText, RoomMessages, SendOutcome, SendTarget};
 use meteor_dto::ErrorCode;
+use meteor_store::{ReadStore, StoreError};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -154,9 +154,15 @@ pub(super) async fn standalone(
     entry: ActionEntry,
     cancel: &CancellationToken,
 ) -> ActionOutcome {
-    let state_exists = dir.native().join(STATE_DATABASE).exists();
-    if !state_exists || !matches!(import::is_pending(&dir), Ok(false)) {
-        return ActionOutcome::Deferred;
+    match ReadStore::open(dir.native().join(STATE_DATABASE)).await {
+        Ok(_) => {}
+        Err(StoreError::Missing | StoreError::OlderSchema { .. }) => {
+            return ActionOutcome::Deferred;
+        }
+        Err(error) => {
+            eprintln!("meteor: a notification's button leaves the state store to the app: {error}");
+            return ActionOutcome::Deferred;
+        }
     }
     let settings = Arc::new(settings_of(dir.app_dir()));
     let opening = tokio::task::spawn_blocking(move || ActionAccount::open(dir, settings));

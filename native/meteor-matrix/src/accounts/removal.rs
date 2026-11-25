@@ -175,10 +175,9 @@ mod tests {
         Holder, new_identity_kept,
         test_server::{ALICE, TestDevice, TestServer},
     };
-    use crate::import::MIGRATION_LOCK;
     use crate::notify::{AVATAR_CACHE_DIR, INBOX_DIR, WANTED_KEYS_DIR};
     use crate::testing::{OtherProcess, scratch_dir};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     fn remove_account(account: &AccountDir) -> Result<bool, AccountLockError> {
         remove_account_if(account, |_| true)
@@ -239,13 +238,12 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_account_leaves_no_notification_action_or_import_lock() {
+    fn a_removed_account_leaves_no_notification_action() {
         let app = scratch_dir("remove-leftovers");
         let gone = account(&app, "gone");
         let inbox = gone.path().join(INBOX_DIR);
         let prepared = std::fs::create_dir_all(&inbox)
-            .and_then(|()| std::fs::write(inbox.join("reply.json"), "{}"))
-            .and_then(|()| std::fs::write(gone.path().join(MIGRATION_LOCK), ""));
+            .and_then(|()| std::fs::write(inbox.join("reply.json"), "{}"));
         assert!(prepared.is_ok(), "{prepared:?}");
 
         assert!(remove_account(&gone).is_ok());
@@ -427,5 +425,104 @@ mod tests {
             "{refused:?}"
         );
         assert!(kept.has_session() && kept.store().exists());
+    }
+
+    /// Files of builds from before the first release, which no build writes
+    /// or knows any more.
+    fn with_what_earlier_builds_left(account: &AccountDir) {
+        let unknown = account.path().join("unknown").join("deeper");
+        let written = std::fs::write(account.path().join("migration.lock"), "")
+            .and_then(|()| std::fs::write(account.path().join("avatar"), b"picture"))
+            .and_then(|()| std::fs::create_dir_all(&unknown))
+            .and_then(|()| std::fs::write(unknown.join("file"), b"left"));
+        assert!(written.is_ok(), "{written:?}");
+    }
+
+    /// Every path under `root` but `except`, with the contents of the files.
+    fn tree(root: &Path, except: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(directory) = pending.pop() {
+            let entries = std::fs::read_dir(&directory);
+            assert!(entries.is_ok(), "{entries:?}");
+            for path in entries.into_iter().flatten().flatten().map(|e| e.path()) {
+                if path == except {
+                    continue;
+                }
+                let metadata = std::fs::symlink_metadata(&path);
+                if metadata.is_ok_and(|metadata| metadata.is_dir()) {
+                    pending.push(path.clone());
+                    found.push((path, None));
+                } else {
+                    let contents = std::fs::read(&path).ok();
+                    found.push((path, contents));
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn signing_out_takes_the_directory_with_whatever_else_is_in_it() {
+        let app = scratch_dir("remove-unknown-files");
+        let gone = account(&app, "gone");
+        let kept = account(&app, "kept");
+        with_what_earlier_builds_left(&gone);
+        with_what_earlier_builds_left(&kept);
+        let written = std::fs::write(app.join("active_account"), "kept")
+            .and_then(|()| std::fs::write(app.join("unknown"), b"of the app"))
+            .and_then(|()| layout::take_layout(&app).map(drop));
+        assert!(written.is_ok(), "{written:?}");
+        #[cfg(unix)]
+        {
+            let linked = std::os::unix::fs::symlink(kept.path(), gone.path().join("to-kept"))
+                .and_then(|()| {
+                    std::os::unix::fs::symlink(app.join("unknown"), gone.path().join("to-file"))
+                });
+            assert!(linked.is_ok(), "{linked:?}");
+        }
+        let before = tree(&app, gone.path());
+
+        assert!(remove_account(&gone).is_ok());
+
+        assert!(!gone.path().exists());
+        assert_eq!(tree(&app, gone.path()), before);
+    }
+
+    #[test]
+    fn a_discarded_directory_whose_stores_are_still_there_keeps_everything() {
+        let app = scratch_dir("remove-unknown-with-store");
+        let discarded = account(&app, "discarded");
+        with_what_earlier_builds_left(&discarded);
+        let prepared = discarded
+            .mark_for_discard()
+            .and_then(|()| std::fs::remove_file(discarded.session_file()))
+            .and_then(|()| std::fs::remove_dir_all(discarded.native()))
+            .and_then(|()| std::fs::write(discarded.store().join("crypto.sqlite3"), b"keys"));
+        assert!(prepared.is_ok(), "{prepared:?}");
+        let before = tree(&app, &app.join("none"));
+
+        layout::remove_if_empty(&discarded);
+
+        assert_eq!(tree(&app, &app.join("none")), before);
+    }
+
+    /// The lock of a notification process, which a start with nothing to
+    /// settle doesn't wait for: with one waiting, this test would never end.
+    #[test]
+    fn a_start_after_signing_out_with_files_of_earlier_builds_takes_no_lock() {
+        let app = scratch_dir("settle-nothing-left");
+        let gone = account(&app, "gone");
+        let kept = account(&app, "kept");
+        with_what_earlier_builds_left(&gone);
+        assert!(remove_account(&gone).is_ok());
+        let notification_process = layout::hold_layout(&app);
+        assert!(notification_process.is_ok(), "{notification_process:?}");
+
+        settle_accounts(&app);
+
+        assert!(kept.has_session() && kept.store().exists());
+        drop(notification_process);
     }
 }

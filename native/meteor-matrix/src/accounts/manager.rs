@@ -2,10 +2,10 @@
 
 use super::qr_login::QrLogins;
 use super::{
-    Account, AccountOpenError, GlobalSettings, card_identity,
+    Account, AccountOpenError, GlobalSettings,
     events::{AccountSwitching, AppEvent, EventSink},
     layout::{self, AccountCard, AccountDir},
-    legacy_layout, removal, standalone,
+    removal, standalone,
 };
 use crate::search::BackfillTurns;
 use futures_util::future::BoxFuture;
@@ -218,13 +218,7 @@ impl AccountManager {
             self.report_state();
             return;
         }
-        match Self::finish_layout_migration(app_dir.clone()).await {
-            Ok(()) => self.start_accounts(app_dir).await,
-            Err(error) => {
-                eprintln!("meteor: {}", error.message);
-                self.emit_app(AppEvent::SessionRestored(false));
-            }
-        }
+        self.start_accounts(app_dir).await;
     }
 
     fn report_state(&self) {
@@ -240,23 +234,12 @@ impl AccountManager {
         }
     }
 
-    /// Must succeed before anything restores, cleans up or logs in, see
-    /// [`legacy_layout`]. A login retries it, so one that failed for a
-    /// transient reason needs no restart.
-    pub async fn finish_layout_migration(app_dir: PathBuf) -> Result<(), HubError> {
-        tokio::task::spawn_blocking(move || legacy_layout::migrate(&app_dir))
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))
-    }
-
     /// The caller holds [`Self::moves`].
     async fn start_accounts(&self, app_dir: PathBuf) {
         let settled_dir = app_dir.clone();
         let settled = tokio::task::spawn_blocking(move || {
             layout::keep_private(&settled_dir);
             removal::settle_accounts(&settled_dir);
-            card_identity::record_identities(&settled_dir);
             layout::main_account_dir(&settled_dir)
         })
         .await;
@@ -268,7 +251,8 @@ impl AccountManager {
                 return;
             }
         };
-        // A layout from before several accounts has none recorded yet.
+        // Where none is recorded, or the one recorded can't start, the one
+        // started here stays in front from then on.
         if main.has_session()
             && let Err(error) = layout::set_active_account(&app_dir, &main)
         {
@@ -301,10 +285,10 @@ impl AccountManager {
     }
 
     /// The account in front cannot be held up by these, and one failing or
-    /// waiting says nothing about the others. Coming up is also what imports
-    /// an account's old data and upgrades its stores, so no account waits for
-    /// its turn in front with that. The caller holds [`Self::moves`], as
-    /// whoever needs the files of an account calls its start off under it.
+    /// waiting says nothing about the others. Coming up is also what upgrades
+    /// an account's stores, so no account waits for its turn in front with
+    /// that. The caller holds [`Self::moves`], as whoever needs the files of
+    /// an account calls its start off under it.
     fn start_in_background(&self, app_dir: &Path) {
         let Some(this) = self.this.upgrade() else {
             return;

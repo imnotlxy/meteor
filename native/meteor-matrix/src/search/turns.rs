@@ -1,7 +1,7 @@
 //! Whose backfill goes next. Accounts running side by side share one machine,
 //! so of all of them only one fetches history at a time, a page per turn, and
-//! none does while the user waits for anything. An account has a seat for each
-//! of its jobs that fetch history, which take turns between themselves:
+//! none does while the user waits for anything. Each account has a seat, and
+//! the seats take turns:
 //! - Commands the user waits for go first, whichever account they are of.
 //! - Then the foreground account, for as long as it has history to fetch.
 //! - Then the others, each in turn.
@@ -16,20 +16,22 @@ struct Turns {
     /// Commands at work that the user waits for.
     foreground_work: usize,
     taken: bool,
-    /// The seats with history to fetch, the one served longest ago first.
-    waiting: Vec<SeatId>,
+    /// The seats with history to fetch, the one served longest ago first. A
+    /// session that went on to the next one of its account keeps its place,
+    /// whatever became of the old one.
+    waiting: Vec<AccountId>,
 }
 
 impl Turns {
-    fn is_next(&self, seat: &SeatId) -> bool {
+    fn is_next(&self, seat: &AccountId) -> bool {
         let of_foreground = self
             .waiting
             .iter()
-            .find(|waiting| Some(&waiting.account) == self.foreground_account.as_ref());
+            .find(|waiting| Some(*waiting) == self.foreground_account.as_ref());
         of_foreground.or(self.waiting.first()) == Some(seat)
     }
 
-    fn take(&mut self, seat: &SeatId) -> bool {
+    fn take(&mut self, seat: &AccountId) -> bool {
         if self.taken || self.foreground_work > 0 || !self.is_next(seat) {
             return false;
         }
@@ -38,20 +40,6 @@ impl Turns {
         self.waiting.push(seat.clone());
         true
     }
-}
-
-/// A session that went on to the next one of its account hands its seat on
-/// with this, whatever became of the old one.
-#[derive(Clone, PartialEq)]
-struct SeatId {
-    account: AccountId,
-    job: Job,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Job {
-    SearchBackfill,
-    BridgingOldHistory,
 }
 
 /// See the module's introduction. There is one for the whole app.
@@ -73,34 +61,15 @@ impl BackfillTurns {
     }
 
     pub(crate) fn seat(self: &Arc<Self>, account: AccountId) -> BackfillSeat {
-        self.seat_for(account, Job::SearchBackfill)
-    }
-
-    pub(crate) fn bridging_seat(self: &Arc<Self>, account: AccountId) -> BackfillSeat {
-        self.seat_for(account, Job::BridgingOldHistory)
-    }
-
-    fn seat_for(self: &Arc<Self>, account: AccountId, job: Job) -> BackfillSeat {
         BackfillSeat {
             turns: self.clone(),
-            id: SeatId { account, job },
+            id: account,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn foreground_account(&self) -> Option<AccountId> {
         self.turns.borrow().foreground_account.clone()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn turn_is_taken(&self) -> bool {
-        self.turns.borrow().taken
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn until_in_line(&self, count: usize) {
-        let mut turns = self.turns.subscribe();
-        let _ = turns.wait_for(|turns| turns.waiting.len() == count).await;
     }
 
     #[cfg(test)]
@@ -119,14 +88,14 @@ impl Drop for ForegroundWork {
     }
 }
 
-/// A place at [`BackfillTurns`] for a job of an account.
+/// The place of an account's search backfill at [`BackfillTurns`].
 pub(crate) struct BackfillSeat {
     turns: Arc<BackfillTurns>,
-    id: SeatId,
+    id: AccountId,
 }
 
 impl BackfillSeat {
-    /// The job has history to fetch, and is in line from now on.
+    /// The backfill has history to fetch, and is in line from now on.
     pub(crate) fn wants_turns(&self) {
         self.turns.turns.send_if_modified(|turns| {
             let joins = !turns.waiting.contains(&self.id);
@@ -137,7 +106,7 @@ impl BackfillSeat {
         });
     }
 
-    /// The job has nothing to fetch for now, and holds up no one.
+    /// The backfill has nothing to fetch for now, and holds up no one.
     pub(crate) fn wants_no_turns(&self) {
         self.turns.turns.send_if_modified(|turns| {
             let before = turns.waiting.len();
@@ -146,7 +115,7 @@ impl BackfillSeat {
         });
     }
 
-    /// Returns once it is the job's turn, which lasts until the result is
+    /// Returns once it is the backfill's turn, which lasts until the result is
     /// dropped. Dropping the future gives up nothing but the wait.
     pub(crate) async fn turn(&self) -> BackfillTurn {
         let mut changes = self.turns.turns.subscribe();

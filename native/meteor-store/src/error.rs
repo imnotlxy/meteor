@@ -29,6 +29,11 @@ pub enum StoreError {
     /// which only the process that writes it may do.
     #[error("the database has schema {found}, this build reads {supported}")]
     OlderSchema { found: u32, supported: u32 },
+    /// A build from before the first release wrote this database, in a
+    /// schema no build upgrades from. What it holds goes like that of a
+    /// damaged database, see [`crate::remove_database`].
+    #[error("the database has schema {found} of a build from before the first release")]
+    PrereleaseSchema { found: u32 },
     /// A newer build wrote this database.
     #[error("the database has schema {found}, this build knows up to {supported}")]
     NewerSchema { found: u32, supported: u32 },
@@ -52,6 +57,12 @@ impl StoreError {
     /// Corruption is permanent, while a busy or full database may recover.
     pub fn is_corrupt(&self) -> bool {
         matches!(self, Self::Corrupt(_))
+    }
+
+    /// Whether the database is of no use and has to start over: damaged, or
+    /// of a schema no build upgrades from.
+    pub fn needs_rebuild(&self) -> bool {
+        matches!(self, Self::Corrupt(_) | Self::PrereleaseSchema { .. })
     }
 }
 

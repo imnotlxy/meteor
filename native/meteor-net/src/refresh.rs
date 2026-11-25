@@ -36,7 +36,6 @@
 use crate::{
     auth::oauth,
     error::{NetError, OAuthError, OAuthTokenError, RefreshError, RefreshRejection},
-    legacy_password_refresh::only_the_main_app_refreshes,
     retry::SendOptions,
     session::{
         FlightEnd, FlightStart, RefreshFlight, SessionMeta, SessionStore, SessionTokens,
@@ -60,15 +59,6 @@ use std::{
     },
 };
 use tokio::sync::{broadcast, watch};
-
-/// Which process this is, as the main app alone ends a session and refreshes
-/// [`crate::legacy_password_refresh`] sessions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProcessRole {
-    MainApp,
-    /// A notification process, which goes away as soon as its push is done.
-    Background,
-}
 
 /// What became of the session behind a [`Net`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,8 +106,6 @@ pub(crate) enum Recovery {
     Refreshed,
     /// Other tokens were already there, which the server may or may not take.
     Adopted,
-    /// This process doesn't refresh this session, and nothing newer is stored.
-    LeftToMainApp,
     /// Nothing newer is stored, and the caller did not want a refresh.
     NothingNewer,
 }
@@ -145,7 +133,6 @@ type Recovering = watch::Receiver<Option<Result<Recovery, NetError>>>;
 pub(crate) struct ActiveSession {
     session: RwLock<StoredAuthSession>,
     store: SessionStore,
-    refreshes: bool,
     lock: Arc<dyn RefreshLock>,
     tasks: AccountTasks,
     /// What a refresh returned and a failed write kept from the disk. Its
@@ -179,17 +166,13 @@ impl ActiveSession {
     pub(crate) fn new(
         stored: StoredSession,
         store: SessionStore,
-        role: ProcessRole,
         lock: Arc<dyn RefreshLock>,
         tasks: AccountTasks,
     ) -> Self {
-        let refreshes =
-            role == ProcessRole::MainApp || !only_the_main_app_refreshes(&stored.session);
         Self {
             meta: stored.session.meta().clone(),
             session: RwLock::new(stored.session),
             store,
-            refreshes,
             lock,
             tasks,
             unstored: Mutex::new(None),
@@ -345,19 +328,13 @@ impl ActiveSession {
         if self.unstored().is_none() && self.tokens().access_token != rejected {
             return Ok(Some(Recovery::Adopted));
         }
-        let lease = match self.refreshes {
-            true => Some(self.lock.acquire().await?),
-            false => None,
-        };
+        let lease = self.lock.acquire().await?;
         let unstored = self.unstored().take();
         if let Some(unstored) = unstored {
             return self.commit(unstored).await.map(Some);
         }
         if self.adopt_stored_tokens().await? {
             return Ok(Some(Recovery::Adopted));
-        }
-        if !self.refreshes {
-            return Ok(Some(Recovery::LeftToMainApp));
         }
         if spending == Spending::OnlyStoredTokens {
             return Ok(Some(Recovery::NothingNewer));
@@ -377,7 +354,7 @@ impl ActiveSession {
         // Not local work: the end of the account can't wait for a request of
         // another process, and waiting does nothing to the files.
         let held = blocking(move || hold_lock(flight_lock)).await?;
-        if lease.as_ref().is_some_and(|lease| lease.is_lost()) {
+        if lease.is_lost() {
             return Ok(None);
         }
         let store = self.store.clone();

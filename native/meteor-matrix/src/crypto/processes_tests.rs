@@ -13,8 +13,8 @@ use matrix_sdk_crypto::{
     vodozemac::{megolm::MegolmMessage, olm::Account},
 };
 use meteor_net::{
-    Net, ProcessRole, RefreshLock, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
-    StoredSession, UserSession,
+    Net, RefreshLock, SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession,
+    UserSession,
     testing::{HeldAnswers, Requests, Route, scripted_server},
 };
 use ruma::{
@@ -213,7 +213,6 @@ fn net_with_lock_of(driver: &CryptoDriver, dir: &Path) -> Net {
     must(Net::restore(
         stored,
         store,
-        ProcessRole::MainApp,
         lock,
         meteor_net::AccountTasks::new(),
     ))

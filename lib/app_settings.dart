@@ -580,35 +580,15 @@ class AppSettingsController extends ChangeNotifier {
     for (final setting in _settings) {
       _values[setting] = setting.decode(settingsJson[setting.key]);
     }
-    _migrateShowMoreErrorMessages(settingsJson);
     customEmoji.restore([
       if (settingsJson[_customEmojiKey] case final List<Object?> items)
         for (final item in items) ?CustomEmoji.fromJson(item),
     ]);
-    final knownKeys = {
-      _customEmojiKey,
-      ..._retiredKeys,
-      for (final s in _settings) s.key,
-    };
+    final knownKeys = {_customEmojiKey, for (final s in _settings) s.key};
     _unknownEntries = {
       for (final MapEntry(:key, :value) in settingsJson.entries)
         if (!knownKeys.contains(key) && _isEncodable(value)) key: value,
     };
-  }
-
-  /// Pre-release migration, to be removed before the official release: keys
-  /// of settings that are gone, dropped rather than kept as unknown. Apple's
-  /// servers are no longer offered for transcription.
-  static const _retiredKeys = {'allowAppleSpeechServers'};
-
-  /// Pre-release migration, to be removed before the official release: "Show
-  /// more error messages" moved into the developer options, which have to be
-  /// on for it to be switched off again.
-  void _migrateShowMoreErrorMessages(Map<String, Object?> settingsJson) {
-    if (!settingsJson.containsKey(_developerOptionsEnabled.key) &&
-        _get(_showMoreErrorMessages)) {
-      _values[_developerOptionsEnabled] = true;
-    }
   }
 
   /// JSON numbers too large for a double decode to infinity, which

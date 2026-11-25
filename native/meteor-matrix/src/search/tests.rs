@@ -237,19 +237,6 @@ impl FakeSource {
         }
     }
 
-    /// What sync leaves in a room with imported history when it goes on past
-    /// what it knew.
-    fn deliver_past_a_bridged_gap(&self, events: Vec<FakeEvent>) {
-        self.deliver_past(ChunkContent::BridgedGap, events);
-    }
-
-    fn close_the_bridged_gap(&self) {
-        if let Some(fake) = self.rooms.lock().get_mut(room()) {
-            fake.chunks
-                .retain(|chunk| chunk.content != ChunkContent::BridgedGap);
-        }
-    }
-
     fn deliver_past(&self, gap: ChunkContent, events: Vec<FakeEvent>) {
         if let Some(fake) = self.rooms.lock().get_mut(room()) {
             fake.chunks.push(SourceChunk {
@@ -369,10 +356,6 @@ impl IndexSource for FakeSource {
             .map(|(room_id, fake)| EncryptedRoom {
                 room_id: room_id.clone(),
                 recency: fake.recency,
-                is_bridging: fake
-                    .chunks
-                    .iter()
-                    .any(|chunk| chunk.content == ChunkContent::BridgedGap),
             })
             .collect())
     }
@@ -427,7 +410,7 @@ impl IndexSource for FakeSource {
         let chunks = rooms.get(room_id).map(|fake| fake.chunks.as_slice());
         let holds = |chunk: &&SourceChunk| match &chunk.content {
             ChunkContent::Events(events) => events.iter().any(|held| held.event_id == event_id),
-            ChunkContent::Gap(_) | ChunkContent::BridgedGap => false,
+            ChunkContent::Gap(_) => false,
         };
         Ok(chunks
             .unwrap_or_default()

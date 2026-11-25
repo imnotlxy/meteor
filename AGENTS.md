@@ -2,7 +2,7 @@
 
 ## About the Project
 
-Meteor is a Matrix chat client. It utilizes Flutter for performant cross-platform GUI, and its own Rust stack for the Matrix protocol, built on `ruma` for the protocol types and on `matrix-sdk-crypto` with its SQLite store for end-to-end encryption. It does not use `matrix-sdk` or `matrix-sdk-ui`; data directories of the builds that did are imported on first start (`native/meteor-matrix/src/import`).
+Meteor is a Matrix chat client. It utilizes Flutter for performant cross-platform GUI, and its own Rust stack for the Matrix protocol, built on `ruma` for the protocol types and on `matrix-sdk-crypto` with its SQLite store for end-to-end encryption. It does not use `matrix-sdk` or `matrix-sdk-ui`.
 
 The crates are in `native/`. `meteor-net` is HTTP, tokens and the session file, `meteor-store` the per-account SQLite store, `meteor-crypto-store` the file `OlmMachine` keeps its state in and the lease over it, `meteor-sync` the sans-IO sliding sync state machine, `meteor-timeline` and `meteor-rules` pure timeline aggregation and Matrix rules, `meteor-dto` what crosses the FFI, and `meteor-matrix` the accounts and everything they do with these. `hub` is only the FFI shell over `meteor-matrix`.
 

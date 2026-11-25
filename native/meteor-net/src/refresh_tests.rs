@@ -7,9 +7,7 @@
 //! The suspended main app holds a [`LapsedLock`]: that stands in for its lease
 //! lapsing. Everyone else holds the real lock.
 
-use super::{
-    Acquiring, ActiveSession, HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent,
-};
+use super::{Acquiring, ActiveSession, HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent};
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
     file_lock::FileRefreshLock,
@@ -333,37 +331,32 @@ fn assert_only_the_race_replayed_a_refresh_token(server: &Mutex<AuthServer>) {
     );
 }
 
-fn restored(dir: &Path, role: ProcessRole, lock: Option<Arc<dyn RefreshLock>>) -> Net {
-    restored_in(dir, role, lock, AccountTasks::new())
+fn restored(dir: &Path, lock: Option<Arc<dyn RefreshLock>>) -> Net {
+    restored_in(dir, lock, AccountTasks::new())
 }
 
-fn restored_in(
-    dir: &Path,
-    role: ProcessRole,
-    lock: Option<Arc<dyn RefreshLock>>,
-    tasks: AccountTasks,
-) -> Net {
+fn restored_in(dir: &Path, lock: Option<Arc<dyn RefreshLock>>, tasks: AccountTasks) -> Net {
     let store = SessionStore::at(dir);
     let Some(stored) = store.read() else {
         panic!("no stored session");
     };
     let lock = lock.unwrap_or_else(|| Arc::new(FileRefreshLock::at(dir)));
-    match Net::restore(stored, store, role, lock, tasks) {
+    match Net::restore(stored, store, lock, tasks) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     }
 }
 
 fn main_app(dir: &Path) -> Net {
-    restored(dir, ProcessRole::MainApp, None)
+    restored(dir, None)
 }
 
 fn suspended_main_app(dir: &Path) -> Net {
-    restored(dir, ProcessRole::MainApp, Some(Arc::new(LapsedLock)))
+    restored(dir, Some(Arc::new(LapsedLock)))
 }
 
 fn push(dir: &Path) -> Net {
-    restored(dir, ProcessRole::Background, None)
+    restored(dir, None)
 }
 
 async fn whoami(net: &Net) -> Result<(), NetError> {
@@ -557,7 +550,7 @@ async fn the_last_session_comes_after_a_refresh_still_waiting_for_its_lock() {
         reached: watch::Sender::new(false),
         open: watch::Sender::new(false),
     });
-    let net = restored(&dir, ProcessRole::MainApp, Some(lock.clone()));
+    let net = restored(&dir, Some(lock.clone()));
     let refresh = refreshing(&net);
     let mut reached = lock.reached.subscribe();
     assert!(reached.wait_for(|reached| *reached).await.is_ok());
@@ -695,7 +688,7 @@ impl RefreshLock for LostOnce {
 async fn a_process_hearing_it_lost_the_lock_gets_it_anew_before_spending() {
     let (server, dir) = expired_session("lost-the-lock").await;
     let lock = Arc::new(LostOnce::default());
-    let net = restored(&dir, ProcessRole::MainApp, Some(lock.clone()));
+    let net = restored(&dir, Some(lock.clone()));
 
     let answered = whoami(&net).await;
 
@@ -1076,7 +1069,7 @@ async fn requests_rejected_together_share_one_refresh() {
 async fn the_end_of_the_account_drops_a_refresh_and_the_next_run_repeats_it() {
     let (server, dir) = expired_session("ended-refresh").await;
     let tasks = AccountTasks::new();
-    let net = restored_in(&dir, ProcessRole::MainApp, None, tasks.clone());
+    let net = restored_in(&dir, None, tasks.clone());
     let held = hold_refresh(&server, "R1");
     let request = {
         let net = net.clone();
@@ -1124,13 +1117,7 @@ async fn the_end_of_the_account_waits_for_local_work_and_turns_away_the_rest() {
     };
     let tasks = AccountTasks::new();
     let lock = Arc::new(FileRefreshLock::at(&dir));
-    let session = Arc::new(ActiveSession::new(
-        stored,
-        store,
-        ProcessRole::MainApp,
-        lock,
-        tasks.clone(),
-    ));
+    let session = Arc::new(ActiveSession::new(stored, store, lock, tasks.clone()));
     let (entered, work_entered) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel::<()>();
     let local_work = {
@@ -1320,27 +1307,9 @@ fn locked_tokens(tokens: &Mutex<Vec<String>>) -> MutexGuard<'_, Vec<String>> {
 }
 
 #[tokio::test]
-async fn a_push_leaves_refreshing_a_password_session_to_the_main_app() {
-    let (dir, requests) =
-        stored_matrix_session("legacy-refresh-push", Some("refresh"), refreshed_route()).await;
-    let net = push(&dir);
-    let mut events = net.session_events();
-
-    let fetched = whoami(&net).await;
-
-    assert!(fetched.is_err(), "{fetched:?}");
-    assert_eq!(requests.count("/refresh"), 0);
-    assert_eq!(
-        stored_access_token(&dir).as_deref(),
-        Some(EXPIRED_ACCESS_TOKEN)
-    );
-    assert_eq!(next_events(&mut events), []);
-}
-
-#[tokio::test]
 async fn a_push_takes_the_tokens_the_main_app_refreshed_a_password_session_to() {
     let (dir, requests) =
-        stored_matrix_session("legacy-refresh-adopted", Some("refresh"), refreshed_route()).await;
+        stored_matrix_session("refresh-adopted", Some("refresh"), refreshed_route()).await;
     let net = push(&dir);
     let refreshed = main_app(&dir).refresh_access_token().await;
     assert!(refreshed.is_ok(), "{refreshed:?}");
@@ -1352,9 +1321,9 @@ async fn a_push_takes_the_tokens_the_main_app_refreshed_a_password_session_to() 
 }
 
 #[tokio::test]
-async fn the_main_app_still_refreshes_a_password_session() {
+async fn a_password_session_with_a_refresh_token_refreshes() {
     let (dir, requests) =
-        stored_matrix_session("legacy-refresh-main", Some("refresh"), refreshed_route()).await;
+        stored_matrix_session("refresh-main", Some("refresh"), refreshed_route()).await;
     let net = main_app(&dir);
 
     let answered = whoami(&net).await;

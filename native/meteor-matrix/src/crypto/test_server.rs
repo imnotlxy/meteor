@@ -11,8 +11,7 @@ use matrix_sdk_crypto::{
 };
 use meteor_crypto_store::OlmStore;
 use meteor_net::{
-    FileRefreshLock, Net, ProcessRole, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
-    UserSession,
+    FileRefreshLock, Net, SessionMeta, SessionStore, SessionTokens, StoredAuthSession, UserSession,
     testing::{Asked, HeldAnswers, Requests, Route, headed_server},
 };
 use meteor_store::Store;
@@ -1219,13 +1218,7 @@ pub(crate) fn restored_net(dir: &Path) -> Net {
         panic!("no stored session");
     };
     let lock = Arc::new(FileRefreshLock::at(dir));
-    match Net::restore(
-        stored,
-        store,
-        ProcessRole::MainApp,
-        lock,
-        meteor_net::AccountTasks::new(),
-    ) {
+    match Net::restore(stored, store, lock, meteor_net::AccountTasks::new()) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     }

@@ -22,6 +22,8 @@ mod queries;
 #[cfg(feature = "query-stats")]
 pub mod query_stats;
 mod read_pool;
+#[cfg(test)]
+mod schema_shape;
 mod sql;
 mod store;
 mod tx;
@@ -41,7 +43,6 @@ pub use queries::{
     send_queue::{SendDependencyKind, SendKind, SendRow, SendStage},
     state::{StateRow, StrippedStateRow},
     sticky::StickyEventRow,
-    unread_baselines::UnreadBaseline,
 };
 pub use read_pool::ReadStore;
 pub use store::{Store, remove_database};

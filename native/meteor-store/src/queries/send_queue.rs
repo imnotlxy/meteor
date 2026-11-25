@@ -180,9 +180,10 @@ impl DurableTx<'_> {
         Ok(seq)
     }
 
-    /// Stores a whole row, keeping its `seq`, as an import needs, or updates
-    /// the row of the same `txn_id`. A place in the queue that another request
-    /// holds is a [`StoreError::Constraint`]: that request stays where it is.
+    /// Writes back a row the queue read and changed, at the `seq` it had, or
+    /// stores it whole if there is none of its `txn_id`. A place in the queue
+    /// that another request holds is a [`StoreError::Constraint`]: that
+    /// request stays where it is.
     pub fn put_send(&mut self, send: &SendRow) -> Result<(), StoreError> {
         self.connection
             .prepare_cached(&format!(

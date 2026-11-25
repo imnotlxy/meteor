@@ -7,10 +7,8 @@
 //! files.
 
 mod account;
-mod card_identity;
 pub mod events;
 pub mod layout;
-pub mod legacy_layout;
 mod manager;
 pub mod qr_login;
 mod removal;

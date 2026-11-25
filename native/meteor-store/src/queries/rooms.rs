@@ -278,7 +278,6 @@ impl DurableTx<'_> {
             "pending_read_progress",
             "thread_counts",
             "thread_count_replies",
-            "unread_baselines",
             "sticky_events",
             "call_log",
             "call_state_events",

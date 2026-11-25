@@ -5,7 +5,6 @@ use super::{AuthFlow, LoggedIn, platform_name, session_homeserver, validate_logi
 use crate::{
     error::{NetError, RefreshError},
     file_lock::FileRefreshLock,
-    refresh::ProcessRole,
     session::{SessionStore, StoredAuthSession},
     testing::{Requests, Route, scratch_dir, scripted_server},
     transport::Net,
@@ -165,7 +164,6 @@ async fn a_login_on_this_machine_keeps_its_session_there_when_named_plain_http_e
     let restored = Net::restore(
         stored,
         store,
-        ProcessRole::MainApp,
         Arc::new(FileRefreshLock::at(&dir)),
         crate::AccountTasks::new(),
     );
@@ -445,13 +443,7 @@ async fn live_bare_username_logs_in_on_a_real_homeserver() {
         panic!("the session was not stored");
     };
     let lock = Arc::new(FileRefreshLock::at(&dir));
-    let net = match Net::restore(
-        stored,
-        store,
-        ProcessRole::MainApp,
-        lock,
-        crate::AccountTasks::new(),
-    ) {
+    let net = match Net::restore(stored, store, lock, crate::AccountTasks::new()) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     };

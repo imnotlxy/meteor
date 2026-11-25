@@ -13,7 +13,7 @@
 
 use meteor_faults::POINTS;
 use meteor_net::{
-    FileRefreshLock, Net, ProcessRole, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
+    FileRefreshLock, Net, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
     StoredSession, UserSession,
     testing::{Route, scripted_server},
 };
@@ -139,13 +139,7 @@ async fn run_workload(dir: &Path) -> TestResult {
         return Err("no stored session".into());
     };
     let lock = Arc::new(FileRefreshLock::at(dir));
-    let net = Net::restore(
-        stored,
-        store,
-        ProcessRole::MainApp,
-        lock,
-        meteor_net::AccountTasks::new(),
-    )?;
+    let net = Net::restore(stored, store, lock, meteor_net::AccountTasks::new())?;
     net.send(whoami::v3::Request::new()).await?;
     for _ in 0..REFRESHES {
         net.refresh_access_token().await?;

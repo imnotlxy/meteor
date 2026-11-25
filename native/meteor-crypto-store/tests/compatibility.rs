@@ -459,12 +459,10 @@ async fn own_store(dir: &Path) -> OlmStore {
     OlmStore::open_alone(dir).await.unwrap()
 }
 
-/// What the importer tests run on: a store the SDK 0.18 left.
+/// A store the SDK 0.18 left, of an account that had signed in, verified
+/// itself and taken in room keys.
 fn fixture_0_18() -> PathBuf {
-    let accounts = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../meteor-matrix/tests/fixtures/sdk-0.18/accounts");
-    let account = fs::read_dir(accounts).unwrap().next().unwrap().unwrap();
-    account.path().join("data")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sdk-0.18")
 }
 
 fn copy_of_store(from: &Path) -> TempDir {

@@ -13,7 +13,6 @@ mod discovery;
 mod error;
 #[cfg(not(target_os = "ios"))]
 mod file_lock;
-pub mod legacy_password_refresh;
 #[cfg(any(target_os = "android", test))]
 pub mod platform_tls;
 mod private_files;
@@ -38,7 +37,7 @@ pub use error::{
 #[cfg(not(target_os = "ios"))]
 pub use file_lock::FileRefreshLock;
 pub use private_files::{create_private_file, create_private_folder, make_private};
-pub use refresh::{HeldRefreshLock, ProcessRole, RefreshLease, RefreshLock, SessionEvent};
+pub use refresh::{HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent};
 pub use retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions};
 pub use session::{
     FlightEnd, FlightStart, REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, RefreshFlight,

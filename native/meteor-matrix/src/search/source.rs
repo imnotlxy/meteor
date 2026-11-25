@@ -25,9 +25,6 @@ pub enum SourceError {
 pub struct EncryptedRoom {
     pub room_id: OwnedRoomId,
     pub recency: Option<i64>,
-    /// It has a [`ChunkContent::BridgedGap`], and the backfill waits for that
-    /// to close: until then what it finds in the room is not what is missing.
-    pub is_bridging: bool,
 }
 
 /// How an event bears on the index.
@@ -59,10 +56,6 @@ pub enum ChunkContent {
     Events(Vec<SourceEvent>),
     /// History that is missing here, and the token that leads into it.
     Gap(String),
-    /// History that is missing here, which the timelines are fetching
-    /// themselves. Its pages reach the index as any page of theirs does, so
-    /// that a walk of its own would only fetch them over again.
-    BridgedGap,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

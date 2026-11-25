@@ -11,8 +11,6 @@ pub enum MetaKey {
     ServerCapabilities,
     SeenKnocks,
     KeysLookedUpInBackup,
-    /// The data of an SDK-based build is all here, see `meteor_matrix::import`.
-    LegacyImported,
     /// This device's call memberships and their delayed leaves, see
     /// `meteor_matrix::ops::calls_handover`.
     CallHandovers,
@@ -32,7 +30,6 @@ impl MetaKey {
             Self::ServerCapabilities => "server_capabilities",
             Self::SeenKnocks => "seen_knocks",
             Self::KeysLookedUpInBackup => "keys_looked_up_in_backup",
-            Self::LegacyImported => "legacy_imported",
             Self::CallHandovers => "call_handovers",
             Self::ShareListWhole => "share_list_whole",
             Self::CallLogSince => "call_log_since",

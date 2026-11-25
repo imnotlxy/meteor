@@ -402,9 +402,6 @@ impl Timelines {
 
     /// Hands over what a commit did. Never waits: sync goes on meanwhile.
     pub(crate) fn committed(&self, mut commit: Commit) {
-        if commit.rooms.values().any(|room| room.change.gap_added) {
-            self.inner.sync.note_history_gap();
-        }
         commit.typing_epoch = lock(&self.inner.typing).epoch();
         let _ = self.inner.commits.send(commit);
     }

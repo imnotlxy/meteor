@@ -21,8 +21,6 @@
 
 mod actions;
 mod avatar;
-#[cfg(test)]
-mod import_tests;
 mod in_session;
 mod inbox;
 mod preview;
@@ -45,7 +43,6 @@ pub use wanted_keys::keep_asking_for_wanted_keys;
 use crate::accounts::{
     Account, GlobalSettings,
     layout::{self, AccountDir},
-    legacy_layout,
 };
 use crate::ops::{KeyedLocks, RingStatus};
 use crate::runtime::Session;
@@ -100,7 +97,7 @@ async fn locate(scope: &NotificationScope) -> io::Result<(File, Option<AccountDi
     let account_id = scope.account_id.clone();
     let located = tokio::task::spawn_blocking(move || {
         let hold = layout::hold_layout(&app_dir)?;
-        let dir = legacy_layout::account_for_push(&app_dir, account_id.as_deref());
+        let dir = layout::account_for_push(&app_dir, account_id.as_deref());
         Ok((hold, dir))
     });
     located

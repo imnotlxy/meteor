@@ -1,0 +1,388 @@
+index call_log_by_time on call_log: CREATE INDEX call_log_by_time ON call_log(started_at,room_id,anchor)
+  0 | 2 | started_at | 0 | BINARY | 1
+  1 | 0 | room_id | 0 | BINARY | 1
+  2 | 1 | anchor | 0 | BINARY | 1
+index chunk_events_event on chunk_events: CREATE INDEX chunk_events_event ON chunk_events(room_id,event_id)
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 3 | event_id | 0 | BINARY | 1
+  2 | 1 | chunk_id | 0 | BINARY | 0
+  3 | 2 | position | 0 | BINARY | 0
+index chunks_gap on chunks: CREATE INDEX chunks_gap ON chunks(room_id,gap_token) WHERE gap_token IS NOT NULL
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 4 | gap_token | 0 | BINARY | 1
+  2 | 1 | chunk_id | 0 | BINARY | 0
+index chunks_tail on chunks: CREATE INDEX chunks_tail ON chunks(room_id) WHERE next IS NULL
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | chunk_id | 0 | BINARY | 0
+index events_calls on events: CREATE INDEX events_calls ON events(room_id,ts) WHERE type IN ('org.matrix.msc4143.rtc.member','m.rtc.member','org.matrix.msc3401.call.member','org.matrix.msc4075.rtc.notification','m.rtc.invite','org.matrix.msc4310.rtc.decline','m.rtc.decline') OR clear_type IN ('org.matrix.msc4143.rtc.member','m.rtc.member','org.matrix.msc3401.call.member','org.matrix.msc4075.rtc.notification','m.rtc.invite','org.matrix.msc4310.rtc.decline','m.rtc.decline')
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 3 | ts | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+index events_contact_by_time on events: CREATE INDEX events_contact_by_time ON events(ts) WHERE type IN ('m.room.message','m.room.encrypted','m.sticker')
+  0 | 3 | ts | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+index events_decrypted_sender on events: CREATE INDEX events_decrypted_sender ON events(sender) WHERE encryption_info IS NOT NULL
+  0 | 2 | sender | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+index events_messages_by_time on events: CREATE INDEX events_messages_by_time ON events(ts,event_id) WHERE type = 'm.room.message'
+  0 | 3 | ts | 0 | BINARY | 1
+  1 | 1 | event_id | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+index events_rel on events: CREATE INDEX events_rel ON events(room_id,relates_to,rel_type) WHERE relates_to IS NOT NULL
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 9 | relates_to | 0 | BINARY | 1
+  2 | 10 | rel_type | 0 | BINARY | 1
+  3 | -1 | NULL | 0 | BINARY | 0
+index events_thread on events: CREATE INDEX events_thread ON events(room_id,thread_root) WHERE thread_root IS NOT NULL
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 11 | thread_root | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+index events_utd on events: CREATE INDEX events_utd ON events(room_id,utd_session_id) WHERE utd_session_id IS NOT NULL
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 7 | utd_session_id | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+index link_previews_by_age on link_previews: CREATE INDEX link_previews_by_age ON link_previews(fetched_at)
+  0 | 1 | fetched_at | 0 | BINARY | 1
+  1 | 0 | url | 0 | BINARY | 0
+index receipts_event on receipts: CREATE INDEX receipts_event ON receipts(room_id,event_id)
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 4 | event_id | 0 | BINARY | 1
+  2 | 1 | thread | 0 | BINARY | 0
+  3 | 2 | receipt_type | 0 | BINARY | 0
+  4 | 3 | user_id | 0 | BINARY | 0
+index rooms_predecessor on rooms: CREATE INDEX rooms_predecessor ON rooms(predecessor) WHERE predecessor IS NOT NULL
+  0 | 20 | predecessor | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+index rooms_preview_backfill on rooms: CREATE INDEX rooms_preview_backfill ON rooms(preview_status) WHERE preview_status = 2
+  0 | 22 | preview_status | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+index rooms_successor on rooms: CREATE INDEX rooms_successor ON rooms(successor) WHERE successor IS NOT NULL
+  0 | 19 | successor | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+index send_dependencies_child on send_dependencies: CREATE INDEX send_dependencies_child ON send_dependencies(child)
+  0 | 1 | child | 0 | BINARY | 1
+  1 | 0 | parent | 0 | BINARY | 0
+index send_queue_order on send_queue: CREATE UNIQUE INDEX send_queue_order ON send_queue(room_id,seq)
+  0 | 1 | room_id | 0 | BINARY | 1
+  1 | 2 | seq | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+index sticky_events_expiry on sticky_events: CREATE INDEX sticky_events_expiry ON sticky_events(expires_at)
+  0 | 7 | expires_at | 0 | BINARY | 1
+  1 | 0 | room_id | 0 | BINARY | 0
+  2 | 1 | event_id | 0 | BINARY | 0
+table account_data on account_data: CREATE TABLE account_data(raw BLOB NOT NULL,type TEXT PRIMARY KEY NOT NULL) STRICT
+  main | account_data | table | 2 | 0 | 1
+  0 | type | TEXT | 1 | NULL | 1 | 0
+  1 | raw | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | type | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+table call_log on call_log: CREATE TABLE call_log(PRIMARY KEY(room_id,anchor),anchor TEXT NOT NULL,decliners TEXT NOT NULL,ended_at INTEGER,hidden INTEGER NOT NULL,intent INTEGER,is_open INTEGER NOT NULL,outcome INTEGER NOT NULL,participants TEXT NOT NULL,room_id TEXT NOT NULL,seen INTEGER NOT NULL,started_at INTEGER NOT NULL,started_by TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | call_log | table | 12 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | anchor | TEXT | 1 | NULL | 2 | 0
+  2 | started_at | INTEGER | 1 | NULL | 0 | 0
+  3 | ended_at | INTEGER | 0 | NULL | 0 | 0
+  4 | started_by | TEXT | 1 | NULL | 0 | 0
+  5 | intent | INTEGER | 0 | NULL | 0 | 0
+  6 | outcome | INTEGER | 1 | NULL | 0 | 0
+  7 | is_open | INTEGER | 1 | NULL | 0 | 0
+  8 | participants | TEXT | 1 | NULL | 0 | 0
+  9 | decliners | TEXT | 1 | NULL | 0 | 0
+  10 | hidden | INTEGER | 1 | NULL | 0 | 0
+  11 | seen | INTEGER | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | anchor | 0 | BINARY | 1
+  2 | 2 | started_at | 0 | BINARY | 0
+  3 | 3 | ended_at | 0 | BINARY | 0
+  4 | 4 | started_by | 0 | BINARY | 0
+  5 | 5 | intent | 0 | BINARY | 0
+  6 | 6 | outcome | 0 | BINARY | 0
+  7 | 7 | is_open | 0 | BINARY | 0
+  8 | 8 | participants | 0 | BINARY | 0
+  9 | 9 | decliners | 0 | BINARY | 0
+  10 | 10 | hidden | 0 | BINARY | 0
+  11 | 11 | seen | 0 | BINARY | 0
+table call_state_events on call_state_events: CREATE TABLE call_state_events(PRIMARY KEY(room_id,event_id),event_id TEXT NOT NULL,raw BLOB NOT NULL,room_id TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | call_state_events | table | 3 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | event_id | TEXT | 1 | NULL | 2 | 0
+  2 | raw | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | event_id | 0 | BINARY | 1
+  2 | 2 | raw | 0 | BINARY | 0
+table chunk_events on chunk_events: CREATE TABLE chunk_events(PRIMARY KEY(room_id,chunk_id,position),chunk_id INTEGER NOT NULL,event_id TEXT NOT NULL,position INTEGER NOT NULL,room_id TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | chunk_events | table | 4 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | chunk_id | INTEGER | 1 | NULL | 2 | 0
+  2 | position | INTEGER | 1 | NULL | 3 | 0
+  3 | event_id | TEXT | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | chunk_id | 0 | BINARY | 1
+  2 | 2 | position | 0 | BINARY | 1
+  3 | 3 | event_id | 0 | BINARY | 0
+table chunks on chunks: CREATE TABLE chunks(PRIMARY KEY(room_id,chunk_id),chunk_id INTEGER NOT NULL,gap_token TEXT,next INTEGER,prev INTEGER,room_id TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | chunks | table | 5 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | chunk_id | INTEGER | 1 | NULL | 2 | 0
+  2 | prev | INTEGER | 0 | NULL | 0 | 0
+  3 | next | INTEGER | 0 | NULL | 0 | 0
+  4 | gap_token | TEXT | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | chunk_id | 0 | BINARY | 1
+  2 | 2 | prev | 0 | BINARY | 0
+  3 | 3 | next | 0 | BINARY | 0
+  4 | 4 | gap_token | 0 | BINARY | 0
+table drafts on drafts: CREATE TABLE drafts(PRIMARY KEY(room_id,thread,kind),body BLOB NOT NULL,kind INTEGER NOT NULL,room_id TEXT NOT NULL,thread TEXT NOT NULL) STRICT
+  main | drafts | table | 4 | 0 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | thread | TEXT | 1 | NULL | 2 | 0
+  2 | kind | INTEGER | 1 | NULL | 3 | 0
+  3 | body | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | thread | 0 | BINARY | 1
+  2 | 2 | kind | 0 | BINARY | 1
+  3 | -1 | NULL | 0 | BINARY | 0
+table events on events: CREATE TABLE events(PRIMARY KEY(room_id,event_id),clear_type TEXT GENERATED ALWAYS AS (CASE WHEN json_valid(CAST(decrypted AS TEXT)) THEN json_extract(CAST(decrypted AS TEXT),'$.type') END) VIRTUAL,decrypted BLOB,encryption_info BLOB,event_id TEXT NOT NULL,push_actions BLOB,raw BLOB NOT NULL,redacted INTEGER NOT NULL,rel_type TEXT,relates_to TEXT,room_id TEXT NOT NULL,sender TEXT NOT NULL,thread_root TEXT,ts INTEGER NOT NULL,type TEXT NOT NULL,utd_session_id TEXT) STRICT
+  main | events | table | 15 | 0 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | event_id | TEXT | 1 | NULL | 2 | 0
+  2 | sender | TEXT | 1 | NULL | 0 | 0
+  3 | ts | INTEGER | 1 | NULL | 0 | 0
+  4 | type | TEXT | 1 | NULL | 0 | 0
+  5 | raw | BLOB | 1 | NULL | 0 | 0
+  6 | decrypted | BLOB | 0 | NULL | 0 | 0
+  7 | utd_session_id | TEXT | 0 | NULL | 0 | 0
+  8 | encryption_info | BLOB | 0 | NULL | 0 | 0
+  9 | relates_to | TEXT | 0 | NULL | 0 | 0
+  10 | rel_type | TEXT | 0 | NULL | 0 | 0
+  11 | thread_root | TEXT | 0 | NULL | 0 | 0
+  12 | push_actions | BLOB | 0 | NULL | 0 | 0
+  13 | redacted | INTEGER | 1 | NULL | 0 | 0
+  14 | clear_type | TEXT | 0 | NULL | 0 | 2
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | event_id | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+table link_previews on link_previews: CREATE TABLE link_previews(fetched_at INTEGER NOT NULL,open_graph TEXT,url TEXT PRIMARY KEY NOT NULL) STRICT,WITHOUT ROWID
+  main | link_previews | table | 3 | 1 | 1
+  0 | url | TEXT | 1 | NULL | 1 | 0
+  1 | fetched_at | INTEGER | 1 | NULL | 0 | 0
+  2 | open_graph | TEXT | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | url | 0 | BINARY | 1
+  1 | 1 | fetched_at | 0 | BINARY | 0
+  2 | 2 | open_graph | 0 | BINARY | 0
+table members on members: CREATE TABLE members(PRIMARY KEY(room_id,user_id),avatar TEXT,display_name TEXT,membership TEXT NOT NULL,power INTEGER NOT NULL,room_id TEXT NOT NULL,user_id TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | members | table | 6 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | user_id | TEXT | 1 | NULL | 2 | 0
+  2 | membership | TEXT | 1 | NULL | 0 | 0
+  3 | display_name | TEXT | 0 | NULL | 0 | 0
+  4 | avatar | TEXT | 0 | NULL | 0 | 0
+  5 | power | INTEGER | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | user_id | 0 | BINARY | 1
+  2 | 2 | membership | 0 | BINARY | 0
+  3 | 3 | display_name | 0 | BINARY | 0
+  4 | 4 | avatar | 0 | BINARY | 0
+  5 | 5 | power | 0 | BINARY | 0
+table meta on meta: CREATE TABLE meta(key TEXT PRIMARY KEY NOT NULL,value BLOB NOT NULL) STRICT,WITHOUT ROWID
+  main | meta | table | 2 | 1 | 1
+  0 | key | TEXT | 1 | NULL | 1 | 0
+  1 | value | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | key | 0 | BINARY | 1
+  1 | 1 | value | 0 | BINARY | 0
+table pending_read_progress on pending_read_progress: CREATE TABLE pending_read_progress(fully_read TEXT,read TEXT,room_id TEXT PRIMARY KEY NOT NULL,settles_at TEXT) STRICT,WITHOUT ROWID
+  main | pending_read_progress | table | 4 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | fully_read | TEXT | 0 | NULL | 0 | 0
+  2 | read | TEXT | 0 | NULL | 0 | 0
+  3 | settles_at | TEXT | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | fully_read | 0 | BINARY | 0
+  2 | 2 | read | 0 | BINARY | 0
+  3 | 3 | settles_at | 0 | BINARY | 0
+table pending_reads on pending_reads: CREATE TABLE pending_reads(clears_mark INTEGER NOT NULL,echo_before TEXT,event_id TEXT,receipt_type TEXT NOT NULL,room_id TEXT PRIMARY KEY NOT NULL,sets_fully_read INTEGER NOT NULL DEFAULT 0) STRICT,WITHOUT ROWID
+  main | pending_reads | table | 6 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | event_id | TEXT | 0 | NULL | 0 | 0
+  2 | receipt_type | TEXT | 1 | NULL | 0 | 0
+  3 | clears_mark | INTEGER | 1 | NULL | 0 | 0
+  4 | echo_before | TEXT | 0 | NULL | 0 | 0
+  5 | sets_fully_read | INTEGER | 1 | 0 | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | event_id | 0 | BINARY | 0
+  2 | 2 | receipt_type | 0 | BINARY | 0
+  3 | 3 | clears_mark | 0 | BINARY | 0
+  4 | 4 | echo_before | 0 | BINARY | 0
+  5 | 5 | sets_fully_read | 0 | BINARY | 0
+table receipts on receipts: CREATE TABLE receipts(PRIMARY KEY(room_id,thread,receipt_type,user_id),event_id TEXT NOT NULL,receipt_type TEXT NOT NULL,room_id TEXT NOT NULL,thread TEXT NOT NULL,ts INTEGER,user_id TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | receipts | table | 6 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | thread | TEXT | 1 | NULL | 2 | 0
+  2 | receipt_type | TEXT | 1 | NULL | 3 | 0
+  3 | user_id | TEXT | 1 | NULL | 4 | 0
+  4 | event_id | TEXT | 1 | NULL | 0 | 0
+  5 | ts | INTEGER | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | thread | 0 | BINARY | 1
+  2 | 2 | receipt_type | 0 | BINARY | 1
+  3 | 3 | user_id | 0 | BINARY | 1
+  4 | 4 | event_id | 0 | BINARY | 0
+  5 | 5 | ts | 0 | BINARY | 0
+table room_account_data on room_account_data: CREATE TABLE room_account_data(PRIMARY KEY(room_id,type),raw BLOB NOT NULL,room_id TEXT NOT NULL,type TEXT NOT NULL) STRICT
+  main | room_account_data | table | 3 | 0 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | type | TEXT | 1 | NULL | 2 | 0
+  2 | raw | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | type | 0 | BINARY | 1
+  2 | -1 | NULL | 0 | BINARY | 0
+table room_heroes on room_heroes: CREATE TABLE room_heroes(PRIMARY KEY(room_id,ordinal),avatar TEXT,name TEXT,ordinal INTEGER NOT NULL,room_id TEXT NOT NULL,user_id TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | room_heroes | table | 5 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | ordinal | INTEGER | 1 | NULL | 2 | 0
+  2 | user_id | TEXT | 1 | NULL | 0 | 0
+  3 | name | TEXT | 0 | NULL | 0 | 0
+  4 | avatar | TEXT | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | ordinal | 0 | BINARY | 1
+  2 | 2 | user_id | 0 | BINARY | 0
+  3 | 3 | name | 0 | BINARY | 0
+  4 | 4 | avatar | 0 | BINARY | 0
+table room_state on room_state: CREATE TABLE room_state(PRIMARY KEY(room_id,type,state_key),event_id TEXT NOT NULL,raw BLOB NOT NULL,room_id TEXT NOT NULL,state_key TEXT NOT NULL,type TEXT NOT NULL) STRICT
+  main | room_state | table | 5 | 0 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | type | TEXT | 1 | NULL | 2 | 0
+  2 | state_key | TEXT | 1 | NULL | 3 | 0
+  3 | event_id | TEXT | 1 | NULL | 0 | 0
+  4 | raw | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | type | 0 | BINARY | 1
+  2 | 2 | state_key | 0 | BINARY | 1
+  3 | -1 | NULL | 0 | BINARY | 0
+table rooms on rooms: CREATE TABLE rooms(avatar TEXT,bump_stamp INTEGER,encryption INTEGER NOT NULL,highlight_count INTEGER NOT NULL,invite_seen_at INTEGER,invited_count INTEGER NOT NULL,is_direct INTEGER NOT NULL,is_space INTEGER NOT NULL,joined_count INTEGER NOT NULL,local_read_echo TEXT,marked_unread INTEGER NOT NULL,members_complete INTEGER NOT NULL,membership TEXT NOT NULL,name TEXT,notification_count INTEGER NOT NULL,notifies_after TEXT,own_member_known INTEGER NOT NULL DEFAULT 1,predecessor TEXT,preview BLOB,preview_status INTEGER NOT NULL,read_up_to TEXT,room_id TEXT PRIMARY KEY NOT NULL,successor TEXT,sync_generation INTEGER NOT NULL,unread_floor TEXT,unread_messages INTEGER NOT NULL) STRICT
+  main | rooms | table | 26 | 0 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | membership | TEXT | 1 | NULL | 0 | 0
+  2 | name | TEXT | 0 | NULL | 0 | 0
+  3 | avatar | TEXT | 0 | NULL | 0 | 0
+  4 | encryption | INTEGER | 1 | NULL | 0 | 0
+  5 | is_direct | INTEGER | 1 | NULL | 0 | 0
+  6 | is_space | INTEGER | 1 | NULL | 0 | 0
+  7 | bump_stamp | INTEGER | 0 | NULL | 0 | 0
+  8 | members_complete | INTEGER | 1 | NULL | 0 | 0
+  9 | joined_count | INTEGER | 1 | NULL | 0 | 0
+  10 | invited_count | INTEGER | 1 | NULL | 0 | 0
+  11 | notification_count | INTEGER | 1 | NULL | 0 | 0
+  12 | highlight_count | INTEGER | 1 | NULL | 0 | 0
+  13 | unread_messages | INTEGER | 1 | NULL | 0 | 0
+  14 | marked_unread | INTEGER | 1 | NULL | 0 | 0
+  15 | read_up_to | TEXT | 0 | NULL | 0 | 0
+  16 | local_read_echo | TEXT | 0 | NULL | 0 | 0
+  17 | invite_seen_at | INTEGER | 0 | NULL | 0 | 0
+  18 | sync_generation | INTEGER | 1 | NULL | 0 | 0
+  19 | successor | TEXT | 0 | NULL | 0 | 0
+  20 | predecessor | TEXT | 0 | NULL | 0 | 0
+  21 | preview | BLOB | 0 | NULL | 0 | 0
+  22 | preview_status | INTEGER | 1 | NULL | 0 | 0
+  23 | unread_floor | TEXT | 0 | NULL | 0 | 0
+  24 | notifies_after | TEXT | 0 | NULL | 0 | 0
+  25 | own_member_known | INTEGER | 1 | 1 | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+table send_dependencies on send_dependencies: CREATE TABLE send_dependencies(PRIMARY KEY(parent,child),child TEXT NOT NULL,kind INTEGER NOT NULL,parent TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | send_dependencies | table | 3 | 1 | 1
+  0 | parent | TEXT | 1 | NULL | 1 | 0
+  1 | child | TEXT | 1 | NULL | 2 | 0
+  2 | kind | INTEGER | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | parent | 0 | BINARY | 1
+  1 | 1 | child | 0 | BINARY | 1
+  2 | 2 | kind | 0 | BINARY | 0
+table send_queue on send_queue: CREATE TABLE send_queue(error BLOB,kind INTEGER NOT NULL,payload BLOB NOT NULL,queued_at INTEGER NOT NULL,room_id TEXT NOT NULL,seq INTEGER NOT NULL,stage INTEGER NOT NULL,txn_id TEXT PRIMARY KEY NOT NULL) STRICT
+  main | send_queue | table | 8 | 0 | 1
+  0 | txn_id | TEXT | 1 | NULL | 1 | 0
+  1 | room_id | TEXT | 1 | NULL | 0 | 0
+  2 | seq | INTEGER | 1 | NULL | 0 | 0
+  3 | kind | INTEGER | 1 | NULL | 0 | 0
+  4 | payload | BLOB | 1 | NULL | 0 | 0
+  5 | stage | INTEGER | 1 | NULL | 0 | 0
+  6 | error | BLOB | 0 | NULL | 0 | 0
+  7 | queued_at | INTEGER | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | txn_id | 0 | BINARY | 1
+  1 | -1 | NULL | 0 | BINARY | 0
+table sticky_events on sticky_events: CREATE TABLE sticky_events(PRIMARY KEY(room_id,event_id),clear BLOB,duration_ms INTEGER NOT NULL,event_id TEXT NOT NULL,event_type TEXT NOT NULL,expires_at INTEGER NOT NULL,origin_server_ts INTEGER NOT NULL,raw BLOB NOT NULL,room_id TEXT NOT NULL,sender TEXT NOT NULL,sticky_key TEXT) STRICT,WITHOUT ROWID
+  main | sticky_events | table | 10 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | event_id | TEXT | 1 | NULL | 2 | 0
+  2 | sender | TEXT | 1 | NULL | 0 | 0
+  3 | event_type | TEXT | 1 | NULL | 0 | 0
+  4 | sticky_key | TEXT | 0 | NULL | 0 | 0
+  5 | origin_server_ts | INTEGER | 1 | NULL | 0 | 0
+  6 | duration_ms | INTEGER | 1 | NULL | 0 | 0
+  7 | expires_at | INTEGER | 1 | NULL | 0 | 0
+  8 | raw | BLOB | 1 | NULL | 0 | 0
+  9 | clear | BLOB | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | event_id | 0 | BINARY | 1
+  2 | 2 | sender | 0 | BINARY | 0
+  3 | 3 | event_type | 0 | BINARY | 0
+  4 | 4 | sticky_key | 0 | BINARY | 0
+  5 | 5 | origin_server_ts | 0 | BINARY | 0
+  6 | 6 | duration_ms | 0 | BINARY | 0
+  7 | 7 | expires_at | 0 | BINARY | 0
+  8 | 8 | raw | 0 | BINARY | 0
+  9 | 9 | clear | 0 | BINARY | 0
+table stripped_state on stripped_state: CREATE TABLE stripped_state(PRIMARY KEY(room_id,type,state_key),raw BLOB NOT NULL,room_id TEXT NOT NULL,state_key TEXT NOT NULL,type TEXT NOT NULL) STRICT
+  main | stripped_state | table | 4 | 0 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | type | TEXT | 1 | NULL | 2 | 0
+  2 | state_key | TEXT | 1 | NULL | 3 | 0
+  3 | raw | BLOB | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | type | 0 | BINARY | 1
+  2 | 2 | state_key | 0 | BINARY | 1
+  3 | -1 | NULL | 0 | BINARY | 0
+table thread_count_replies on thread_count_replies: CREATE TABLE thread_count_replies(PRIMARY KEY(room_id,thread_root,event_id),event_id TEXT NOT NULL,position INTEGER NOT NULL,room_id TEXT NOT NULL,thread_root TEXT NOT NULL) STRICT,WITHOUT ROWID
+  main | thread_count_replies | table | 4 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | thread_root | TEXT | 1 | NULL | 2 | 0
+  2 | event_id | TEXT | 1 | NULL | 3 | 0
+  3 | position | INTEGER | 1 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | thread_root | 0 | BINARY | 1
+  2 | 2 | event_id | 0 | BINARY | 1
+  3 | 3 | position | 0 | BINARY | 0
+table thread_counts on thread_counts: CREATE TABLE thread_counts(PRIMARY KEY(room_id,thread_root),redacted INTEGER,replies INTEGER NOT NULL,room_id TEXT NOT NULL,thread_root TEXT NOT NULL,until INTEGER) STRICT,WITHOUT ROWID
+  main | thread_counts | table | 5 | 1 | 1
+  0 | room_id | TEXT | 1 | NULL | 1 | 0
+  1 | thread_root | TEXT | 1 | NULL | 2 | 0
+  2 | replies | INTEGER | 1 | NULL | 0 | 0
+  3 | until | INTEGER | 0 | NULL | 0 | 0
+  4 | redacted | INTEGER | 0 | NULL | 0 | 0
+  automatic index from pk:
+  0 | 0 | room_id | 0 | BINARY | 1
+  1 | 1 | thread_root | 0 | BINARY | 1
+  2 | 2 | replies | 0 | BINARY | 0
+  3 | 3 | until | 0 | BINARY | 0
+  4 | 4 | redacted | 0 | BINARY | 0

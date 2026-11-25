@@ -159,9 +159,8 @@ impl AvatarCache {
     }
 
     /// Leaves only the pictures used last, which `kept`, used just now, is
-    /// among. Anything else goes:
-    /// an aside, which only a writer that never finished leaves behind, and
-    /// the pictures earlier builds named by their address.
+    /// among. Anything else goes, such as an aside, which only a writer that
+    /// never finished leaves behind.
     fn make_room(&self, order: &mut Order) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
@@ -205,8 +204,7 @@ struct Held {
 }
 
 /// When each picture was used, as a count of the uses of all of them. A
-/// picture missing from it, such as one an earlier build kept, counts as
-/// used before every other.
+/// picture missing from it counts as used before every other.
 #[derive(Default)]
 struct Order {
     uses: u64,

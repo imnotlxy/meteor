@@ -154,9 +154,6 @@ pub(super) struct HistoryWalk {
 pub(super) struct InterruptedRead {
     pub(super) newest: ReadPosition,
     pub(super) reached: ReadPosition,
-    /// The next read does not get to see the gap this stands for.
-    #[serde(default)]
-    pub(super) crossed_bridged_gap: bool,
 }
 
 /// An event and the chunk it was in. Chunk numbers start over when the cache

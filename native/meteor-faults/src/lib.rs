@@ -21,20 +21,6 @@ pub use armed::passing;
 /// here at compile time, so this list can't fall behind the code, and a crash
 /// test that doesn't reach a listed point finds a hole in its workload.
 pub const POINTS: &[&str] = &[
-    "import.position.after",
-    "import.begin",
-    "import.account_data.after",
-    "import.rooms.after",
-    "import.values.after",
-    "import.queue.after",
-    "import.refresh.after",
-    "import.marked.after",
-    "import.finalize.after",
-    "import.rename.before",
-    "import.rename.after",
-    "import.cleanup.cache.after",
-    "import.cleanup.media.after",
-    "import.cleanup.state.after",
     "send.enqueue.after",
     "send.key_share.after",
     "send.put.before",

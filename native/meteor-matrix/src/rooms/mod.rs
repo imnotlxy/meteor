@@ -49,7 +49,6 @@ mod live_tests;
 mod tests;
 
 pub use accepted::{AcceptedWrites, TagWrite};
-pub(crate) use apply::power_of as member_power;
 pub use apply::{AllMembers, Appended, ApplyContext, ApplyOutcome, MembersAsked, apply_batch};
 pub use backfill::{
     BackfillError, BackfillSink, Backfills, FoundInHistory, HistoryPage, HistoryUnavailable,
@@ -57,7 +56,6 @@ pub use backfill::{
 };
 pub use created::{CreatedRoom, DirectChat};
 pub(crate) use event_log::effective_raw;
-pub(crate) use knocks::store_seen_knocks;
 pub use knocks::{PendingKnock, RoomKnocks};
 pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,

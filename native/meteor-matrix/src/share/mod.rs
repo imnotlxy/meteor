@@ -24,20 +24,19 @@ pub use send::{Progress, ShareRequest, SharedFile};
 use crate::accounts::{
     account_summary,
     layout::{self, AccountDir},
-    legacy_layout,
 };
 use crate::crypto::{CryptoDriver, CryptoError, CryptoStoreAccess, Holder};
 use crate::media::AvatarReach;
 use crate::notify::{cached_avatar, crypto_store_of, settings_of};
 use crate::rooms::RoomRules;
+use crate::runtime::STATE_DATABASE;
 use crate::send::draft_wording;
-use crate::{import, runtime::STATE_DATABASE};
 use list::RefreshError;
 use meteor_dto::{
     AccountSummaryData, ErrorCode, HubError, HubResult, ShareAccountsData, ShareRoomsData,
     ShareRoomsState,
 };
-use meteor_net::{AccountTasks, Net, ProcessRole};
+use meteor_net::{AccountTasks, Net};
 use meteor_store::{ReadStore, StoreError, SyncConnection};
 use ruma::{OwnedTransactionId, OwnedUserId};
 use scratch::Scratch;
@@ -104,7 +103,7 @@ async fn account_dir(app_dir: &Path, account_id: &str) -> HubResult<(File, Accou
     let (app_dir, account_id) = (app_dir.to_path_buf(), account_id.to_owned());
     let found = blocking(move || -> std::io::Result<(File, Option<AccountDir>)> {
         let held = layout::hold_layout(&app_dir)?;
-        let dir = legacy_layout::account_for_push(&app_dir, Some(&account_id));
+        let dir = layout::account_for_push(&app_dir, Some(&account_id));
         Ok((held, dir))
     });
     let (held, dir) = found.await?.map_err(failure)?;
@@ -119,7 +118,7 @@ impl Session {
     async fn open(app_dir: &Path, account_id: &str, cancel: &CancellationToken) -> HubResult<Self> {
         let (held, dir) = account_dir(app_dir, account_id).await?;
         let stored = dir.session_store().read().ok_or_else(needs_sign_in)?;
-        let opened = crypto_store_of(&dir, &stored, Holder::Share, cancel).await;
+        let opened = crypto_store_of(&dir, &stored, Holder::Share).await;
         let access = match opened {
             Ok(access) => access,
             Err(_) if cancel.is_cancelled() => return Err(cancelled()),
@@ -130,7 +129,6 @@ impl Session {
         let net = Net::restore(
             stored,
             dir.session_store(),
-            ProcessRole::Background,
             Arc::new(access.refresh_lock()),
             tasks.clone(),
         );
@@ -235,18 +233,14 @@ pub async fn accounts(app_dir: &Path) -> HubResult<ShareAccountsData> {
     Ok(ShareAccountsData { accounts })
 }
 
-/// The app's own list, if it has one this process can read: not while data
-/// of an earlier build waits for the app to import it, nor from a store the
-/// app has still to upgrade, nor before its first sync, when no rooms does
+/// The app's own list, if it has one this process can read: not from a store
+/// the app has still to upgrade, nor before its first sync, when no rooms does
 /// not mean an account without rooms.
 async fn rooms_of_app(
     dir: &AccountDir,
     user_id: OwnedUserId,
     rules: RoomRules,
 ) -> HubResult<Option<Vec<meteor_dto::RoomSummaryData>>> {
-    if import::is_pending(dir).map_err(failure)? {
-        return Ok(None);
-    }
     let reader = match ReadStore::open(dir.native().join(STATE_DATABASE)).await {
         Ok(reader) => reader,
         Err(StoreError::Missing | StoreError::OlderSchema { .. }) => return Ok(None),

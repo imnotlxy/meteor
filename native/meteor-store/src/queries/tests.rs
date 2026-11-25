@@ -1038,10 +1038,10 @@ async fn a_failure_is_recorded_and_clears_on_the_next_stage() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_imported_row_keeps_its_place() -> TestResult {
+async fn a_row_stored_whole_keeps_its_place() -> TestResult {
     let fixture = fixture().await?;
     let row = SendRow {
-        txn_id: "imported".into(),
+        txn_id: "stored".into(),
         room_id: owned_room_id!("!room:server"),
         seq: 41,
         kind: SendKind::Edit,
@@ -1067,7 +1067,7 @@ async fn an_imported_row_keeps_its_place() -> TestResult {
     assert_eq!(next, 42);
     let read = fixture
         .store
-        .read(|tx| tx.queued_send("imported".into()))
+        .read(|tx| tx.queued_send("stored".into()))
         .await?;
     assert_eq!(read, Some(row));
     Ok(())

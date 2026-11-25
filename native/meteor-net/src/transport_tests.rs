@@ -5,7 +5,6 @@ use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
     refresh::Admission,
-    refresh::ProcessRole,
     retry::{Retry, RetryWatch, SendOptions},
     session::{
         SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession, UserSession,
@@ -489,13 +488,7 @@ fn a_stored_homeserver_that_is_no_url_cannot_restore_the_session() {
     };
 
     let lock = Arc::new(FileRefreshLock::at(&dir));
-    let restored = Net::restore(
-        stored,
-        store,
-        ProcessRole::MainApp,
-        lock,
-        crate::AccountTasks::new(),
-    );
+    let restored = Net::restore(stored, store, lock, crate::AccountTasks::new());
 
     assert!(
         matches!(restored, Err(NetError::InvalidServerAddress)),
@@ -1160,13 +1153,7 @@ fn restored_at(homeserver: &str) -> Net {
         refresh_in_flight: None,
     };
     let lock = Arc::new(FileRefreshLock::at(&dir));
-    match Net::restore(
-        stored,
-        store,
-        ProcessRole::MainApp,
-        lock,
-        crate::AccountTasks::new(),
-    ) {
+    match Net::restore(stored, store, lock, crate::AccountTasks::new()) {
         Ok(net) => net,
         Err(error) => panic!("{error}"),
     }

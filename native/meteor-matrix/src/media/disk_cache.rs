@@ -387,7 +387,6 @@ impl DiskCache {
 
     /// Leftovers of downloads that were running when the app last quit.
     pub(super) fn remove_partial_files(&self) {
-        self.remove_leftovers_of_earlier_builds();
         let Ok(entries) = std::fs::read_dir(&self.folder) else {
             return;
         };
@@ -400,39 +399,6 @@ impl DiskCache {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
-    }
-}
-
-/// Temporary, until the official release (tracked in #314): builds before
-/// #792 marked temporary files with `.part`, which an extension the sender
-/// chose can also be. Their leftovers go once, on the first start of this
-/// build, which leaves a mark beside the folder so that later copies with
-/// such an extension stay.
-const OLD_PARTIAL_MARKER: &str = ".part";
-const OLD_LEFTOVERS_GONE_SUFFIX: &str = "old-leftovers-gone";
-
-impl DiskCache {
-    fn remove_leftovers_of_earlier_builds(&self) {
-        let mut mark = self.folder.clone().into_os_string();
-        mark.push(format!(".{OLD_LEFTOVERS_GONE_SUFFIX}"));
-        let mark = PathBuf::from(mark);
-        if mark.exists() {
-            return;
-        }
-        if let Ok(entries) = std::fs::read_dir(&self.folder) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let old = entry
-                    .file_name()
-                    .to_string_lossy()
-                    .contains(OLD_PARTIAL_MARKER);
-                let state = self.state();
-                if old && !state.is_leased(&path) {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
-        }
-        let _ = create_private_file(&mark);
     }
 }
 

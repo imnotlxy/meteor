@@ -1,10 +1,8 @@
 //! Sends `ruma` requests to one homeserver.
 
 use crate::{
-    error::{EndpointFailure, NetError, RefreshError, Throttled, TransportError, response_failure},
-    refresh::{
-        ActiveSession, Admission, ProcessRole, Recovery, RefreshLock, SessionEvent, Spending,
-    },
+    error::{EndpointFailure, NetError, Throttled, TransportError, response_failure},
+    refresh::{ActiveSession, Admission, Recovery, RefreshLock, SessionEvent, Spending},
     retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions},
     session::{SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession},
     tasks::AccountTasks,
@@ -151,20 +149,18 @@ impl Net {
         }
     }
 
-    /// Takes up a stored session. `role` decides who may refresh it, see
-    /// [`crate::legacy_password_refresh`], and `lock` keeps other processes
-    /// from spending the same refresh token. No lock is the default, as the
+    /// Takes up a stored session. `lock` keeps other processes from spending
+    /// the same refresh token. No lock is the default, as the
     /// right one depends on the platform: see `FileRefreshLock`.
     pub fn restore(
         stored: StoredSession,
         store: SessionStore,
-        role: ProcessRole,
         lock: Arc<dyn RefreshLock>,
         tasks: AccountTasks,
     ) -> Result<Self, NetError> {
         let homeserver =
             Url::parse(&stored.homeserver_url).map_err(|_| NetError::InvalidServerAddress)?;
-        let session = ActiveSession::new(stored, store, role, lock, tasks);
+        let session = ActiveSession::new(stored, store, lock, tasks);
         Self::build(homeserver, Some(Arc::new(session)), never_downgraded())
     }
 
@@ -260,7 +256,7 @@ impl Net {
         if !session.admits(Admission::Ordinary) {
             return Err(NetError::NotSignedIn);
         }
-        let recovery = session
+        session
             .clone()
             .recover(
                 self.clone(),
@@ -268,10 +264,7 @@ impl Net {
                 Spending::Allowed,
             )
             .await?;
-        match recovery {
-            Recovery::Refreshed | Recovery::Adopted | Recovery::NothingNewer => Ok(()),
-            Recovery::LeftToMainApp => Err(RefreshError::NoRefreshToken.into()),
-        }
+        Ok(())
     }
 
     /// Replaces the tokens without waiting for the server to reject them.
@@ -493,9 +486,7 @@ impl Net {
                         // Another request's recovery, which was this one's to
                         // join but not to decide for it.
                         Ok(Recovery::NothingNewer) if spending == Spending::Allowed => continue,
-                        Ok(Recovery::NothingNewer | Recovery::LeftToMainApp) => {
-                            return Err(failure);
-                        }
+                        Ok(Recovery::NothingNewer) => return Err(failure),
                         Err(recovery_failure) => recovery_failure,
                     }
                 }

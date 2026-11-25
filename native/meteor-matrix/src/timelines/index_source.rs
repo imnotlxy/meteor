@@ -23,7 +23,6 @@ use ruma::{
     serde::Raw,
 };
 use serde_json::Value;
-use std::collections::HashSet;
 
 pub(super) fn effect_of(event: &StoredEvent) -> EventEffect {
     // What a redacted copy says of itself no longer holds.
@@ -54,7 +53,6 @@ fn source_event(event: &StoredEvent) -> SourceEvent {
 
 fn source_chunk(tx: &ReadTx<'_>, row: ChunkRow) -> Result<SourceChunk, StoreError> {
     let content = match row.gap_token.clone() {
-        Some(_) if tx.is_old_history_gap(&row)? => ChunkContent::BridgedGap,
         Some(token) => ChunkContent::Gap(token),
         None => {
             let page = tx.chunk_events_newest_first(&row.room_id, row.chunk_id, None, u32::MAX)?;
@@ -155,14 +153,12 @@ impl IndexSource for Timelines {
             .inner
             .store
             .read(|tx| {
-                let bridging: HashSet<_> = tx.rooms_with_old_history_gap()?.into_iter().collect();
                 let mut encrypted = Vec::new();
                 for room in tx.rooms()? {
                     if room.membership == MembershipState::Join
                         && is_known_encrypted(tx, &room.room_id)?
                     {
                         encrypted.push(EncryptedRoom {
-                            is_bridging: bridging.contains(&room.room_id),
                             room_id: room.room_id,
                             recency: room.bump_stamp,
                         });

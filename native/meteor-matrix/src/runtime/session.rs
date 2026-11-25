@@ -4,7 +4,6 @@
 use super::supervision::SyncControl;
 use crate::accounts::Account;
 use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
-use crate::import::{ImportError, check_old_stores, import_account, take_migration_turn};
 use crate::media::Media;
 use crate::ops::{
     AccountOps, CallLog, Calls, DirectChatLocks, FolderEdits, KeyedLocks, LinkPreviews,
@@ -19,8 +18,8 @@ use crate::uninterrupted::AccountLease;
 use matrix_sdk_crypto::store::CryptoStoreError;
 use meteor_dto::{ErrorCode, HubError};
 use meteor_net::{
-    AccountTasks, AuthInput, EndpointFailure, Net, NetError, PathInput, ProcessRole, RetryWatch,
-    SendOptions, SessionStore, StoredSession,
+    AccountTasks, AuthInput, EndpointFailure, Net, NetError, PathInput, RetryWatch, SendOptions,
+    SessionStore, StoredSession,
 };
 use meteor_store::{Store, StoreError, is_database_damage, remove_database};
 use ruma::{OwnedRoomId, api::OutgoingRequest};
@@ -43,13 +42,6 @@ impl SessionRole {
         match self {
             Self::App => Holder::MainApp,
             Self::NotificationAction => Holder::NotificationAction,
-        }
-    }
-
-    fn process(self) -> ProcessRole {
-        match self {
-            Self::App => ProcessRole::MainApp,
-            Self::NotificationAction => ProcessRole::Background,
         }
     }
 }
@@ -181,10 +173,6 @@ impl Session {
         let meta = stored.session.meta().clone();
         let user_id = meta.user_id.clone();
         let lease = account.lease().ok_or_else(account_ended)?;
-        let migration_turn = take_migration_turn(&dir).await.map_err(import_failure)?;
-        check_old_stores(&lease, &dir, &user_id)
-            .await
-            .map_err(import_failure)?;
         let crypto = CryptoDriver::open_leased(
             &lease,
             &dir.store(),
@@ -198,7 +186,6 @@ impl Session {
             Err(error) => return Err(needs_sign_in_if_so(account, crypto_failure(error)).await),
         };
         let opened = open_rest(account, &lease, stored, sessions, &crypto, role).await;
-        drop(migration_turn);
         if opened.is_err() {
             crypto.close().await;
         }
@@ -313,10 +300,6 @@ fn account_ended() -> HubError {
     HubError::new(ErrorCode::SessionEnded, "The account has ended")
 }
 
-fn import_failure(error: ImportError) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
-}
-
 async fn open_rest(
     account: &Arc<Account>,
     lease: &AccountLease,
@@ -330,18 +313,13 @@ async fn open_rest(
         account.settings().hide_unknown_events(),
         draft_wording,
     ));
-    let database = account.dir().native().join(STATE_DATABASE);
-    import_account(lease, account.dir(), &database, &user_id, &rules)
-        .await
-        .map_err(import_failure)?;
-    let store = Arc::new(open_state_store(lease, &account.dir().native()).await?);
+    let store = Arc::new(open_state_store(lease, &account.dir().native(), role).await?);
     let rooms = RoomsModel::open(store.clone(), user_id, rules)
         .await
         .map_err(store_failure)?;
     let net = Net::restore(
         stored,
         sessions,
-        role.process(),
         Arc::new(crypto.refresh_lock()),
         account.session_tasks().clone(),
     )
@@ -408,13 +386,17 @@ pub(crate) const STATE_STORE_SETTLED: &str = "runtime.state_store.settled";
 /// Under `lease`, as SQLite opens on a thread of its own that goes on when a
 /// start is called off: the account only ends, and its files are only free,
 /// once a store nobody took any more is closed again.
-async fn open_state_store(lease: &AccountLease, native_dir: &Path) -> Result<Store, HubError> {
+async fn open_state_store(
+    lease: &AccountLease,
+    native_dir: &Path,
+    role: SessionRole,
+) -> Result<Store, HubError> {
     let native_dir = native_dir.to_owned();
     let (taken, opened) = oneshot::channel();
     let open = async move {
         crate::crypto::pause::at_of(OPENING_THE_STATE_STORE, || native_dir.display().to_string())
             .await;
-        let store = open_or_rebuild_state_store(&native_dir).await;
+        let store = open_or_rebuild_state_store(&native_dir, role).await;
         if let Err(Ok(store)) = taken.send(store)
             && let Err(error) = store.close().await
         {
@@ -432,15 +414,20 @@ async fn open_state_store(lease: &AccountLease, native_dir: &Path) -> Result<Sto
 }
 
 /// What a damaged state database held comes back with the next sync, except
-/// for drafts and unsent messages, which go with it as they went with the
-/// state store of the SDK.
-async fn open_or_rebuild_state_store(native_dir: &Path) -> Result<Store, HubError> {
+/// for drafts and unsent messages, which go with it. So does a database of a
+/// build from before the first release, which no build upgrades. Only the app
+/// starts one over: a notification's button would give up what is in its inbox
+/// on an empty store, which the app keeps for after its first sync.
+pub(super) async fn open_or_rebuild_state_store(
+    native_dir: &Path,
+    role: SessionRole,
+) -> Result<Store, HubError> {
     std::fs::create_dir_all(native_dir)
         .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
     let path = native_dir.join(STATE_DATABASE);
     match Store::open(&path).await {
-        Err(error) if error.is_corrupt() => {
-            eprintln!("meteor: rebuilding a damaged state store: {error}");
+        Err(error) if error.needs_rebuild() && role == SessionRole::App => {
+            eprintln!("meteor: starting the state store over: {error}");
             remove_database(&path)
                 .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
             Store::open(&path).await.map_err(store_failure)

@@ -322,30 +322,6 @@ void main() {
       expect(saved['showMoreErrorMessages'], isFalse);
       expect(saved['developerOptionsEnabled'], isFalse);
     });
-
-    test('come on for who turned on more error messages before', () async {
-      await settingsFile().writeAsString(
-        jsonEncode({'showMoreErrorMessages': true}),
-      );
-      final settings = AppSettingsController(dataDir: dataDir.path);
-      await settings.load();
-
-      expect(settings.developerOptionsEnabled, isTrue);
-      expect(settings.showMoreErrorMessages, isTrue);
-    });
-
-    test('stay off when turned off after that', () async {
-      await settingsFile().writeAsString(
-        jsonEncode({
-          'showMoreErrorMessages': true,
-          'developerOptionsEnabled': false,
-        }),
-      );
-      final settings = AppSettingsController(dataDir: dataDir.path);
-      await settings.load();
-
-      expect(settings.developerOptionsEnabled, isFalse);
-    });
   });
 
   test('language follows the system by default and is persisted', () async {
@@ -710,25 +686,6 @@ void main() {
         expect(saved['someFutureSetting'], {'nested': true});
       },
     );
-
-    test('the retired Apple servers choice is dropped', () async {
-      await settingsFile().writeAsString(
-        jsonEncode({
-          'themeMode': 'dark',
-          'allowAppleSpeechServers': true,
-          'someFutureSetting': 1,
-        }),
-      );
-      final settings = AppSettingsController(dataDir: dataDir.path);
-      await settings.load();
-
-      await settings.setNotifyMentionsOnly(true);
-
-      final saved = jsonDecode(await settingsFile().readAsString());
-      expect(saved, isNot(contains('allowAppleSpeechServers')));
-      expect(saved['someFutureSetting'], 1);
-      expect(saved['themeMode'], 'dark');
-    });
 
     test('an unknown value JSON cannot encode does not block saving', () async {
       await settingsFile().writeAsString(

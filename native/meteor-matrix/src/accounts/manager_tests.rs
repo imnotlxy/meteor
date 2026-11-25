@@ -353,6 +353,8 @@ fn signed_in(app: &Path, id: &str, added_at: u64) -> AccountDir {
     });
     let card = AccountCard {
         added_at,
+        user_id: Some(format!("@{id}:example.org")),
+        homeserver_url: Some("https://example.org/".to_owned()),
         ..AccountCard::default()
     };
     let written = std::fs::create_dir_all(dir.store())
@@ -1245,43 +1247,6 @@ async fn shutting_down_ends_every_account_and_keeps_them_signed_in() {
     assert_eq!(fixture.script.live_tasks.load(Ordering::SeqCst), 0);
     assert!(a.has_session() && b.has_session());
     assert!(a.lock().is_ok() && b.lock().is_ok());
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn the_old_single_account_layout_moves_before_anything_starts() {
-    let app = scratch_dir("legacy");
-    let session = json!({
-        "homeserver_url": "https://example.org/",
-        "session": {"Matrix": {
-            "user_id": "@old:example.org",
-            "device_id": "DEVICE",
-            "access_token": "token",
-        }},
-    });
-    let written = std::fs::create_dir_all(app.join(layout::DATA_DIR))
-        .and_then(|()| std::fs::write(app.join(layout::SESSION_FILE), session.to_string()));
-    assert!(written.is_ok(), "{written:?}");
-    let fixture = fixture(SyncPolicy::ForegroundOnly);
-
-    fixture.manager.configure(app.to_path_buf()).await;
-
-    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("migrated"));
-    assert!(!app.join(layout::SESSION_FILE).exists());
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn a_conflicting_old_layout_starts_nothing() {
-    let app = scratch_dir("legacy-conflict");
-    signed_in(&app, "a", 1);
-    let written = std::fs::write(app.join(layout::SESSION_FILE), "{}");
-    assert!(written.is_ok(), "{written:?}");
-    let fixture = fixture(SyncPolicy::ForegroundOnly);
-
-    fixture.manager.configure(app.to_path_buf()).await;
-
-    assert!(fixture.manager.foreground().is_none());
-    assert_eq!(fixture.sink.app_events(), [NOT_RESTORED]);
-    assert_eq!(fixture.script.restores.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

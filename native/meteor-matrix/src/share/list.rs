@@ -1,6 +1,5 @@
 //! The rooms a share chooses from, for an account whatever the app has
-//! stored of it: nothing yet, something old, or data of an earlier build it
-//! has still to import.
+//! stored of it: nothing yet, or something old.
 //!
 //! The app's store has one writer, the app, and its rooms connection one
 //! owner. So a share keeps the list in a store of its own, filled through a
@@ -20,7 +19,9 @@ use crate::rooms::{
 use crate::runtime::ServerApi;
 use meteor_dto::RoomSummaryData;
 use meteor_net::{NetError, SendOptions};
-use meteor_store::{MetaKey, ReadStore, ReadTx, Store, StoreError, SyncConnection};
+use meteor_store::{
+    MetaKey, ReadStore, ReadTx, Store, StoreError, SyncConnection, remove_database,
+};
 use meteor_sync::{Connection, Generation, Recovery, RequestInput};
 use ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, UserId};
 use std::{
@@ -58,6 +59,19 @@ impl From<io::Error> for RefreshError {
 
 fn database(native: &Path) -> PathBuf {
     native.join(DATABASE)
+}
+
+/// The list is the server's to give again, so a store that is of no use any
+/// more starts over. Under the turn, which nobody else writes it without.
+async fn open_store(native: &Path) -> Result<Store, RefreshError> {
+    let path = database(native);
+    match Store::open(&path).await {
+        Err(error) if error.needs_rebuild() => {
+            remove_database(&path)?;
+            Ok(Store::open(&path).await?)
+        }
+        opened => Ok(opened?),
+    }
 }
 
 /// The turn to refresh the list of this account, across processes and
@@ -144,7 +158,7 @@ impl Session {
         let native = self.dir.native();
         let turn = cancel.run_until_cancelled(take_turn(&native)).await;
         let _turn = turn.ok_or(RefreshError::Cancelled)??;
-        let store = Arc::new(Store::open(database(&native)).await?);
+        let store = Arc::new(open_store(&native).await?);
         // Cut short where it waits for the server. The store is closed
         // either way, before the turn goes to the next one.
         let refreshing = self.refresh_in(&store, self.user_id.clone(), rules);

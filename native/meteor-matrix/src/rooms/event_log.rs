@@ -522,16 +522,6 @@ fn fresh_chunk_id(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<i64, StoreError> 
     Ok(tx.last_chunk_id(room_id)?.map_or(0, |last| last + 1))
 }
 
-/// Within imported history a gap stays numbered as imported, or going on from
-/// it would pass for the one behind that history.
-fn id_of_gap_before(tx: &ReadTx<'_>, filled: &ChunkRow) -> Result<i64, StoreError> {
-    let room_id = filled.room_id.as_ref();
-    if filled.next.is_some_and(|next| next < 0) {
-        return Ok(tx.lowest_chunk_id(room_id)?.map_or(-1, |lowest| lowest - 1));
-    }
-    fresh_chunk_id(tx, room_id)
-}
-
 fn append_chunk(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
@@ -737,16 +727,15 @@ fn gap_the_page_fits(
     from: Option<&str>,
     newest_first: &[Raw<AnySyncTimelineEvent>],
 ) -> Result<Option<(ChunkRow, usize)>, StoreError> {
-    let is_open_gap = |chunk: &ChunkRow| -> Result<bool, StoreError> {
-        Ok(chunk
+    let is_open_gap = |chunk: &ChunkRow| {
+        chunk
             .gap_token
             .as_deref()
             .is_some_and(|token| !token.is_empty())
-            && !tx.is_old_history_gap(chunk)?)
     };
     if let Some(from) = from.filter(|from| !from.is_empty()) {
         for chunk in tx.gaps_with_token(room_id, from)? {
-            if is_open_gap(&chunk)? {
+            if is_open_gap(&chunk) {
                 return Ok(Some((chunk, 0)));
             }
         }
@@ -772,7 +761,7 @@ fn gap_the_page_fits(
             None => None,
         };
         if let Some(gap) = gap
-            && is_open_gap(&gap)?
+            && is_open_gap(&gap)
         {
             return Ok(Some((gap, index + 1)));
         }
@@ -885,7 +874,7 @@ pub(crate) fn fill_gap(
     let Some(end) = end.filter(|_| reached_known.is_none()) else {
         return Ok(outcome);
     };
-    let older_id = id_of_gap_before(tx, &filled)?;
+    let older_id = fresh_chunk_id(tx, room_id)?;
     tx.put_chunk(&ChunkRow {
         room_id: room_id.to_owned(),
         chunk_id: older_id,

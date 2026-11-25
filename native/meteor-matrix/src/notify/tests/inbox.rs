@@ -61,8 +61,8 @@ fn entry(reply: &str) -> ActionEntry {
 }
 
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
-async fn before_the_import_presses_wait_for_the_app_that_does_it() {
-    let gone = stopped_in_room("notify-inbox-import").await;
+async fn before_the_app_first_stores_its_state_presses_wait_for_it() {
+    let gone = stopped_in_room("notify-inbox-unstored").await;
     gone.remove_state_database();
 
     assert_eq!(gone.press(Some("hi"), None).await, ActionOutcome::Deferred);
@@ -72,6 +72,32 @@ async fn before_the_import_presses_wait_for_the_app_that_does_it() {
     assert!(read_marker_requests(&gone.server).is_empty());
     assert_eq!(sent_with_body(&gone.server, "hi"), 0);
     assert!(!gone.state_database().exists());
+}
+
+fn schema_version(database: &Path) -> Option<u32> {
+    let connection =
+        rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY);
+    let version = connection.and_then(|connection| {
+        connection.pragma_query_value(None, "user_version", |row| row.get(0))
+    });
+    version.ok()
+}
+
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+async fn a_reply_on_a_state_database_of_a_prerelease_build_waits_for_the_app() {
+    let gone = stopped_in_room("notify-inbox-prerelease").await;
+    let database = gone.state_database();
+    let aged = rusqlite::Connection::open(&database)
+        .and_then(|connection| connection.pragma_update(None, "user_version", 12));
+    assert!(aged.is_ok(), "{aged:?}");
+    let before = std::fs::read(&database).ok();
+
+    assert_eq!(gone.press(Some("hi"), None).await, ActionOutcome::Deferred);
+
+    assert_eq!(gone.waiting_presses(), 1);
+    assert_eq!(sent_with_body(&gone.server, "hi"), 0);
+    assert_eq!(schema_version(&database), Some(12));
+    assert_eq!(std::fs::read(&database).ok(), before);
 }
 
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]

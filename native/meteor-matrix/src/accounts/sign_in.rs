@@ -52,8 +52,7 @@ impl AccountManager {
     /// either way.
     pub async fn password_login(&self, issued: &Issued, login: PasswordLogin) -> HubResult<()> {
         self.ensure_foreground_unchanged(issued)?;
-        let app_dir = self.configured_app_dir()?;
-        Self::finish_layout_migration(app_dir).await?;
+        self.configured_app_dir()?;
         let flow = AuthFlow::at(&login.homeserver_url)?;
         flow.ensure_sliding_sync_supported().await?;
         let logged_in = flow

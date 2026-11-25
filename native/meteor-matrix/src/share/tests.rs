@@ -620,6 +620,20 @@ async fn a_sheet_next_to_the_running_app_leaves_its_rooms_and_its_sync_alone() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
+async fn a_list_stored_by_a_prerelease_build_starts_over() {
+    let account = NeverSynced::new("share-prerelease-list").await;
+    account.list(vec![listed(ROOM)]);
+    assert_eq!(account.refreshed().await, [ROOM]);
+    let list = account.native.join("share-rooms.sqlite3");
+    let aged = rusqlite::Connection::open(&list)
+        .and_then(|connection| connection.pragma_update(None, "user_version", 12));
+    assert!(aged.is_ok(), "{aged:?}");
+
+    assert_eq!(account.refreshed().await, [ROOM]);
+    close().await;
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_store_of_an_older_app_is_left_for_the_app_to_upgrade() {
     let shared = Shared::into_room("share-older-schema", false).await;
     let request = shared.request("older", Some("hello"), Vec::new());

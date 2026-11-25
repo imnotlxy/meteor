@@ -16,7 +16,6 @@ mod files;
 pub(crate) mod heap_peak;
 mod image_metadata;
 mod images;
-mod imported;
 mod memory_budget;
 mod outbox;
 mod outgoing;
@@ -35,7 +34,6 @@ mod video_metadata;
 pub use downloads::SaveRequest;
 pub use files::FileRequest;
 pub use images::MessageImageFormat;
-pub(crate) use imported::{ImportedAttachment, stage_imported};
 pub use outbox::Recipe;
 pub use outgoing::{
     AttachmentBytes, Destination, FileAttachment, ImageAttachment, KeepMetadata, PictureAttachment,

@@ -163,8 +163,8 @@ impl Outbox {
         Self { root }
     }
 
-    /// An id reaches this from a row of the send queue, from an address in a
-    /// message and from what an older build left, so it is taken for a name
+    /// An id reaches this from a row of the send queue and from an address in
+    /// a message, so it is taken for a name
     /// only when it is one a local address has room for. That leaves nothing
     /// that leads to another folder.
     fn folder(&self, id: &str) -> io::Result<PathBuf> {
@@ -176,11 +176,6 @@ impl Outbox {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, NotAFolder));
         }
         Ok(self.root.join(id))
-    }
-
-    /// Whether attachment `id` can have a folder here.
-    pub(super) fn has_room_for(&self, id: &str) -> bool {
-        self.folder(id).is_ok()
     }
 
     /// In the folder, or wherever the user keeps it.

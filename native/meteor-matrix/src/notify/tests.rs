@@ -137,7 +137,7 @@ async fn a_process_of_its_own_resolves_the_push_with_one_sync() {
 async fn a_push_needs_no_state_database_and_leaves_none_behind() {
     let gone = signed_in_and_gone("notify-no-state").await;
     gone.remove_state_database();
-    let room = room_with(vec![message(EVENT, BOB, "before the import")]);
+    let room = room_with(vec![message(EVENT, BOB, "before the first start")]);
     gone.server
         .state()
         .push_room_responses
@@ -145,7 +145,7 @@ async fn a_push_needs_no_state_database_and_leaves_none_behind() {
 
     let data = gone.fetch().await;
 
-    assert_eq!(body_of(&data), Some("before the import"));
+    assert_eq!(body_of(&data), Some("before the first start"));
     assert!(!gone.state_database().exists());
 }
 

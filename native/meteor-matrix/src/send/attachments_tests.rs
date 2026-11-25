@@ -725,8 +725,8 @@ async fn a_new_session_clears_what_a_crash_left_of_images_and_keeps_what_is_whol
     let created = std::fs::create_dir_all(&images);
     assert!(created.is_ok(), "{created:?}");
     write(&images.join("cat"), b"a whole picture");
-    write(&images.join("cat.part"), b"half");
-    write(&images.join("dog.part.7"), b"half");
+    write(&images.join("cat~part"), b"half");
+    write(&images.join("dog~fetched"), b"half");
 
     let _restarted = chat.restarted().await;
 

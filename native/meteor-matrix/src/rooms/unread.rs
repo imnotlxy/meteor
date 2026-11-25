@@ -4,9 +4,7 @@
 //! New messages don't take a recount: [`advance`] adds them to the counts.
 //!
 //! A room whose read marker the stored events don't lead to has nothing to
-//! count from. If it was imported, the counts of the SDK stand for everything
-//! up to the newest imported event, and only what came after is counted on
-//! top of them, until the marker moves or history connects to it.
+//! count from.
 //!
 //! The push rules can only judge an event once the user's own member event is
 //! known, from the required state or `/members`. Some servers leave it out of
@@ -26,7 +24,7 @@ use super::{
     push::{RoomPush, Verdict},
     rules::RoomRules,
 };
-use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent, UnreadBaseline};
+use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent};
 use ruma::{
     EventId, OwnedEventId, RoomId, UserId,
     events::{
@@ -136,8 +134,6 @@ struct UnreadPass<'a> {
     echo: Option<&'a EventId>,
     floor: Option<&'a EventId>,
     notifies_after: Option<&'a EventId>,
-    /// Where a baseline takes over: this event and all before are counted.
-    counted_up_to: Option<&'a EventId>,
     /// The walk went past `notifies_after`.
     silent: bool,
     redacted: BTreeSet<OwnedEventId>,
@@ -162,9 +158,6 @@ impl UnreadPass<'_> {
         if event.sender == self.account.user_id && event.thread_root.is_none() {
             self.walk.reached_read = true;
             return ControlFlow::Break(Some(event.event_id.clone()));
-        }
-        if self.counted_up_to == Some(event.event_id.as_ref()) {
-            return ControlFlow::Break(None);
         }
         self.silent |= self.notifies_after == Some(event.event_id.as_ref());
         if let Some(target) = redaction_target(event) {
@@ -202,16 +195,6 @@ pub(crate) fn walk_unread(
     push: &RoomPush<'_>,
     account: &AccountView,
 ) -> Result<UnreadWalk, StoreError> {
-    walk_down_to(tx, room, None, push, account)
-}
-
-fn walk_down_to(
-    tx: &ReadTx<'_>,
-    room: &StoredRoom,
-    counted_up_to: Option<&EventId>,
-    push: &RoomPush<'_>,
-    account: &AccountView,
-) -> Result<UnreadWalk, StoreError> {
     let confirmed = confirmed_reads(tx, room, account)?;
     let mut pass = UnreadPass {
         confirmed: &confirmed,
@@ -219,7 +202,6 @@ fn walk_down_to(
         floor: room.unread_floor.as_deref(),
         notifies_after: room.notifies_after.as_deref(),
         silent: false,
-        counted_up_to,
         redacted: BTreeSet::new(),
         push,
         account,
@@ -236,20 +218,6 @@ fn walk_down_to(
         walk.read_is_connected = walk.reached_read && !history_missing;
     }
     Ok(walk)
-}
-
-/// What a walk leaves to the room's baseline: one that passed a marker newer
-/// than the baseline's has no use for it.
-fn counted_before(
-    tx: &ReadTx<'_>,
-    room: &StoredRoom,
-    walk: &UnreadWalk,
-) -> Result<Option<UnreadBaseline>, StoreError> {
-    if walk.read_is_connected {
-        return Ok(None);
-    }
-    let baseline = tx.unread_baseline(&room.room_id)?;
-    Ok(baseline.filter(|baseline| baseline.read_up_to == room.read_up_to))
 }
 
 impl UnreadWalk {
@@ -280,20 +248,13 @@ pub(crate) fn recount(
     push: &RoomPush<'_>,
     account: &AccountView,
 ) -> Result<UnreadState, StoreError> {
-    let mut walk = walk_unread(tx, room, push, account)?;
-    let mut earlier = UnreadBaseline::default();
-    if let Some(baseline) = counted_before(tx, room, &walk)? {
-        walk = walk_down_to(tx, room, baseline.counted_up_to.as_deref(), push, account)?;
-        if !walk.reached_read {
-            earlier = baseline;
-        }
-    }
+    let walk = walk_unread(tx, room, push, account)?;
     let local_read_echo = settled_echo(tx, room, &walk, account)?;
     Ok(UnreadState {
         read_up_to: walk.read_up_to.or_else(|| room.read_up_to.clone()),
-        notification_count: earlier.notifications + walk.notifications,
-        highlight_count: earlier.highlights + walk.highlights,
-        unread_messages: earlier.messages + walk.messages,
+        notification_count: walk.notifications,
+        highlight_count: walk.highlights,
+        unread_messages: walk.messages,
         marked_unread: room.marked_unread,
         local_read_echo,
     })
@@ -321,7 +282,6 @@ pub(crate) fn advance(
         floor: None,
         notifies_after: room.notifies_after.as_deref(),
         silent: false,
-        counted_up_to: None,
         redacted: BTreeSet::new(),
         push,
         account,

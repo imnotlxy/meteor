@@ -14,7 +14,6 @@ pub(crate) mod rooms;
 pub(crate) mod send_queue;
 pub(crate) mod state;
 pub(crate) mod sticky;
-pub(crate) mod unread_baselines;
 
 #[cfg(test)]
 mod call_log_tests;
