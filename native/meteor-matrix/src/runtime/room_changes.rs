@@ -124,6 +124,7 @@ async fn tell(account: &Account, session: &Session, mut pending: Pending) {
         state: pending.state.clone(),
         gone: std::mem::take(&mut pending.gone),
         all: pending.lagged,
+        marked: false,
     });
     tell_details(account, session, pending.state).await;
     let spaces = session.rooms.any_space(pending.touched.clone()).await;

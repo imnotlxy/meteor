@@ -1,7 +1,7 @@
 use super::*;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::MatrixRuntime;
-use crate::runtime::testing::{App, SessionEnder, member, new_room, state_event};
+use crate::runtime::testing::{App, Heard, SessionEnder, member, new_room, state_event};
 use meteor_rules::calls::CALL_MEMBER;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -169,6 +169,47 @@ async fn a_hidden_call_stays_hidden_when_its_room_brings_more() {
 
     until_unseen(&app, 1).await;
     assert_eq!(page(&account, false, None).await, ["$second_in"]);
+}
+
+/// The counts of unseen missed calls told after the first `after` events.
+fn counts_told(heard: &[Heard], after: usize) -> Vec<u64> {
+    heard
+        .iter()
+        .skip(after)
+        .filter(|heard| heard.name == "call_log_changed")
+        .filter_map(|heard| heard.data["unseenMissed"].as_u64())
+        .collect()
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_count_taken_before_a_call_was_hidden_is_not_told_after_it() {
+    let app = App::start("a_count_taken_before_a_call_was_hidden_is_not_told").await;
+    let account = app.login("alice").await;
+    app.sync_rooms(json!({ ROOM: room_named("Lounge") })).await;
+    app.sync_rooms(json!({ ROOM: { "timeline": missed_call("call", now_millis()) } }))
+        .await;
+    until_unseen(&app, 1).await;
+    let counted = crate::crypto::pause::arm(COUNTED_MISSED_CALLS);
+    app.sync_rooms(json!({ ROOM: room_named("Den") })).await;
+    counted.until_arrived().await;
+    let before = app.heard.all().len();
+
+    let hidden = hide_call_log_entry(&account, ROOM, "$call_in").await;
+    assert!(hidden.is_ok(), "{hidden:?}");
+    counted.release();
+
+    app.heard
+        .until(|heard| {
+            let counts = counts_told(heard, before);
+            counts.contains(&0) && counts.contains(&1)
+        })
+        .await;
+    let counts = counts_told(&app.heard.all(), before);
+    let hidden_at = counts.iter().position(|count| *count == 0).unwrap_or(0);
+    assert!(
+        counts[hidden_at..].iter().all(|count| *count == 0),
+        "a count taken before hiding was told after it: {counts:?}"
+    );
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

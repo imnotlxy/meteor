@@ -38,6 +38,9 @@ use tokio::{
 const MAX_PAGE: u32 = 200;
 /// The most people a search of the call log looks for by name.
 const SEARCHED_PEOPLE: u32 = 200;
+/// Where telling of the log has counted the missed calls but not yet told
+/// the count.
+pub(super) const COUNTED_MISSED_CALLS: &str = "call_log.counted";
 
 /// Where the rooms whose calls may read differently are told of.
 pub struct CallLog {
@@ -58,6 +61,9 @@ pub(crate) struct LogChange {
     pub(crate) gone: BTreeSet<OwnedRoomId>,
     /// Changes were missed, so any room may read differently.
     pub(crate) all: bool,
+    /// The user hid calls or saw the missed ones, so the count of unseen
+    /// missed calls may read differently with the same calls.
+    pub(crate) marked: bool,
 }
 
 impl Default for CallLog {
@@ -83,11 +89,22 @@ impl CallLog {
         let nothing = change.events.is_empty()
             && change.state.is_empty()
             && change.gone.is_empty()
-            && !change.all;
+            && !change.all
+            && !change.marked;
         if !nothing {
             // Nobody listening means the account is going away.
             let _ = self.changed.send(change);
         }
+    }
+
+    /// The user hid calls or saw the missed ones. The count is told by the
+    /// task that tells of everything else in the log, so a count taken
+    /// before is never told after it.
+    fn marked(&self) {
+        self.changed(LogChange {
+            marked: true,
+            ..LogChange::default()
+        });
     }
 }
 
@@ -109,7 +126,7 @@ impl Round {
         self.rooms.extend(change.events);
         self.rooms.extend(change.state.iter().cloned());
         self.state.extend(change.state);
-        self.must_tell |= !change.gone.is_empty();
+        self.must_tell |= !change.gone.is_empty() || change.marked;
         self.rooms.extend(change.gone);
         self.all |= change.all;
     }
@@ -396,6 +413,7 @@ fn log_row(
 async fn tell(account: &Account, session: &Session) {
     match unseen_missed(session).await {
         Ok(unseen_missed) => {
+            crate::crypto::pause::at(COUNTED_MISSED_CALLS).await;
             account.emit(AccountEvent::CallLogChanged(CallLogChangedData {
                 unseen_missed,
             }));
@@ -569,7 +587,7 @@ pub async fn hide_call_log_entry(
         .await
         .map_err(store_failure)?;
     if hidden {
-        tell(account, &session).await;
+        session.call_log.marked();
     }
     Ok(())
 }
@@ -583,7 +601,7 @@ pub async fn mark_missed_calls_seen(account: &Arc<Account>) -> Result<(), HubErr
         .await
         .map_err(store_failure)?;
     if marked {
-        tell(account, &session).await;
+        session.call_log.marked();
     }
     Ok(())
 }
