@@ -1,8 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/call/call_center.dart';
+import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/ring_watch.dart';
 
@@ -881,16 +884,86 @@ void main() {
     });
   });
 
-  test('the camera going on makes the call a video call', () async {
-    await harness.center.call(dm);
-    final media = harness.media.single;
-    media.tell(
-      mediaState(
-        session: callSession(own: OwnCallState.joined),
-        cameraWanted: true,
-      ),
+  test('the notification of a call in progress tells voice from video', () {
+    final labels = telecomLabelsOf(
+      lookupAppLocalizations(const Locale('en')),
+      const TelecomCall(roomId: dm, accountId: me, name: 'Bob', video: true),
     );
-    expect(harness.system.log.last, 'video $dm true');
+    expect(labels.ongoing, 'Voice call in progress');
+    expect(labels.ongoingVideo, 'Video call in progress');
+    expect(labels.toMap()['ongoingVideo'], 'Video call in progress');
+  });
+
+  group('the system shows as a video call', () {
+    bool video() => harness.system.reported.single.video;
+    List<String> videoChanges() => [
+      for (final entry in harness.system.log)
+        if (entry.startsWith('video ')) entry,
+    ];
+
+    test('a call started with the camera', () async {
+      await harness.center.call(dm, video: true);
+      expect(video(), isTrue);
+    });
+
+    test('not a call started without it', () async {
+      await harness.center.call(dm);
+      expect(video(), isFalse);
+    });
+
+    test(
+      'not a video call answered, which goes on without the camera',
+      () async {
+        await harness.center.answer(incoming(intent: CallIntent.video));
+        expect(video(), isFalse);
+      },
+    );
+
+    test('a call while its camera is on, and not after', () async {
+      await harness.center.call(dm);
+      final media = harness.media.single;
+      final session = callSession(own: OwnCallState.joined);
+      media.tell(mediaState(session: session));
+      await harness.center.setCameraEnabled(true);
+      media.tell(mediaState(session: session, cameraWanted: true));
+      await harness.center.setCameraEnabled(false);
+      media.tell(mediaState(session: session));
+      expect(videoChanges(), ['video $dm true', 'video $dm false']);
+    });
+
+    test('not after the media turned the camera off, none left', () async {
+      await harness.center.call(dm, video: true);
+      final media = harness.media.single;
+      final session = callSession(own: OwnCallState.joined);
+      media.tell(mediaState(session: session, cameraWanted: true));
+      media.tell(mediaState(session: session));
+      expect(videoChanges(), ['video $dm false']);
+    });
+
+    test('a call whose camera sends, whatever else it tells', () async {
+      await harness.center.answer(incoming());
+      harness.media.single.tell(
+        CallMediaState(
+          phase: CallMediaPhase.connected,
+          session: callSession(own: OwnCallState.joined),
+          local: const CallMediaLocal(cameraOn: true, cameraFailed: true),
+          devices: mediaState().devices,
+        ),
+      );
+      expect(videoChanges(), ['video $dm true']);
+    });
+
+    test('not a call started with a camera that failed to come on', () async {
+      await harness.center.call(dm, video: true);
+      harness.media.single.tell(
+        mediaState(
+          session: callSession(own: OwnCallState.joined),
+          cameraWanted: true,
+          cameraFailed: true,
+        ),
+      );
+      expect(videoChanges(), ['video $dm false']);
+    });
   });
 
   test('the camera filming has the system look at the permissions', () async {

@@ -240,6 +240,10 @@ class ActiveCall extends ChangeNotifier {
   bool _video = false;
   bool _cameraOn = false;
 
+  /// Whether the media holds the user's camera wish, as it does from
+  /// joining on.
+  bool _mediaHasCameraWish = false;
+
   void _set(void Function() change) {
     change();
     notifyListeners();
@@ -955,6 +959,7 @@ class CallCenter extends ChangeNotifier {
 
   Future<void> _join(ActiveCall call) async {
     call._set(() => call._joinError = null);
+    call._mediaHasCameraWish = true;
     try {
       await call.media.join(
         call.cameraWanted ? CallIntent.video : CallIntent.audio,
@@ -992,12 +997,14 @@ class CallCenter extends ChangeNotifier {
     CallRoomInfo? room,
     IncomingCall? answering,
   ) async {
+    call._video = _videoOf(call);
     final reported = TelecomCall(
       roomId: call.roomId,
       accountId: accountId,
       name: room?.name ?? call.roomId,
       eventId: answering?.eventId,
       callerId: answering?.caller,
+      video: call._video,
     );
     try {
       return answering != null
@@ -1025,7 +1032,7 @@ class CallCenter extends ChangeNotifier {
       call._systemActive = true;
       unawaited(_system.activate(accountId, call.roomId));
     }
-    final video = call.media.state.value.local.cameraOn;
+    final video = _videoOf(call);
     if (video != call._video) {
       call._video = video;
       unawaited(_system.setVideo(accountId, call.roomId, video));
@@ -1046,6 +1053,18 @@ class CallCenter extends ChangeNotifier {
       unawaited(_leave(call.media));
     }
     if (!_screenShown) unawaited(dismiss());
+  }
+
+  /// Whether the system shows [call] as a video call: from when the user
+  /// asks for the camera, which takes a while to send, until it is off or
+  /// failed to come on. Once joined, the media's wish counts, as it turns
+  /// the camera off by itself when no camera is left.
+  bool _videoOf(ActiveCall call) {
+    final local = call.media.state.value.local;
+    final wanted = call._mediaHasCameraWish
+        ? local.cameraWanted
+        : call.cameraWanted;
+    return local.cameraOn || (wanted && !local.cameraFailed);
   }
 
   /// Joins again after joining failed, or connects the media again after

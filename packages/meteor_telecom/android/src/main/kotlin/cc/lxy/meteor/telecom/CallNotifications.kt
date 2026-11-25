@@ -25,6 +25,7 @@ data class CallLabels(
     val ongoingChannel: String,
     val incoming: String,
     val ongoing: String,
+    val ongoingVideo: String,
     val dialing: String,
     val answer: String,
     val decline: String,
@@ -41,6 +42,7 @@ data class CallLabels(
                 ongoingChannel = text("ongoingChannel"),
                 incoming = text("incoming"),
                 ongoing = text("ongoing"),
+                ongoingVideo = text("ongoingVideo"),
                 dialing = text("dialing"),
                 answer = text("answer"),
                 decline = text("decline"),
@@ -88,6 +90,14 @@ data class CallRequest(val action: String, val call: CallBook.Call) {
         action == CallNotifications.ACTION_SHOW_CALL -> false
         else -> !call.rangOut(now)
     }
+}
+
+/** What the notification of a call this device is in says. */
+fun ongoingTextOf(call: CallBook.Call, labels: CallLabels, sharing: Boolean): String = when {
+    sharing -> labels.sharing
+    call.phase == CallBook.Phase.DIALING -> labels.dialing
+    call.video -> labels.ongoingVideo
+    else -> labels.ongoing
 }
 
 /** Builds the notification of each call. */
@@ -169,11 +179,7 @@ class CallNotifications(private val context: Context) {
 
     private fun ongoing(call: CallBook.Call, labels: CallLabels, person: Person, shared: String?): Notification {
         val hangUp = receiverIntent(call, ACTION_HANG_UP)
-        val text = when {
-            shared != null -> labels.sharing
-            call.phase == CallBook.Phase.DIALING -> labels.dialing
-            else -> labels.ongoing
-        }
+        val text = ongoingTextOf(call, labels, sharing = shared != null)
         return NotificationCompat.Builder(context, ONGOING_CHANNEL)
             .setSmallIcon(smallIcon())
             .setContentTitle(call.name)

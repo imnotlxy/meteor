@@ -159,6 +159,26 @@ class CallBookTest {
     }
 
     @Test
+    fun aCallThatRangWithVideoGoesOnAsItWasAnswered() {
+        val book = CallBook<String>()
+        book.ring(call(video = true), claim("app"))
+        assertTrue(book.answer(call(video = false), "app"))
+        assertEquals(false, book[room]?.video)
+        assertTrue(book.setVideo(room, true))
+        assertEquals(true, book[room]?.video)
+    }
+
+    @Test
+    fun theNotificationOfACallInProgressFollowsItsVideo() {
+        val labels = CallLabels("", "", "", "voice", "video", "calling", "", "", "", "sharing", "")
+        val active = call().copy(phase = CallBook.Phase.ACTIVE)
+        assertEquals("voice", ongoingTextOf(active, labels, sharing = false))
+        assertEquals("video", ongoingTextOf(active.copy(video = true), labels, sharing = false))
+        assertEquals("calling", ongoingTextOf(active.copy(phase = CallBook.Phase.DIALING, video = true), labels, sharing = false))
+        assertEquals("sharing", ongoingTextOf(active.copy(video = true), labels, sharing = true))
+    }
+
+    @Test
     fun aNotificationCarriesTheWholeCall() {
         val ringing = call(video = true)
         assertEquals(ringing, callOf(ringing.toMap()))

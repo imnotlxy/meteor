@@ -90,6 +90,7 @@ class TelecomLabels {
     required this.ongoingChannel,
     required this.incoming,
     required this.ongoing,
+    required this.ongoingVideo,
     required this.dialing,
     required this.answer,
     required this.decline,
@@ -101,7 +102,11 @@ class TelecomLabels {
   final String ringingChannel;
   final String ongoingChannel;
   final String incoming;
+
+  /// What the notification of a call this device is in says, without and
+  /// with video: the system picks as the call's video comes and goes.
   final String ongoing;
+  final String ongoingVideo;
   final String dialing;
   final String answer;
   final String decline;
@@ -116,6 +121,7 @@ class TelecomLabels {
     'ongoingChannel': ongoingChannel,
     'incoming': incoming,
     'ongoing': ongoing,
+    'ongoingVideo': ongoingVideo,
     'dialing': dialing,
     'answer': answer,
     'decline': decline,

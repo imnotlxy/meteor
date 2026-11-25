@@ -464,7 +464,7 @@ object Calls : TelecomEvents {
     }
 
     private fun labelsOf(call: CallBook.Call): CallLabels =
-        labels[call.key] ?: lastLabels ?: CallLabels("", "", "", "", "", "", "", "", "", "")
+        labels[call.key] ?: lastLabels ?: CallLabels("", "", "", "", "", "", "", "", "", "", "")
 
     private fun startTelecom(call: CallBook.Call, direction: Int): TelecomCall? {
         val manager = telecomManager ?: return null

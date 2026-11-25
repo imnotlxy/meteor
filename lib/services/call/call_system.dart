@@ -209,13 +209,15 @@ class TelecomCallSystem implements CallSystem {
 }
 
 // Meteor answers every call with the microphone only, so a call the caller
-// started with video still rings and goes on as a voice call.
+// started with video still rings as a voice call. Once in the call, the
+// notification follows the camera of this device.
 TelecomLabels telecomLabelsOf(AppLocalizations l10n, TelecomCall call) =>
     TelecomLabels(
       ringingChannel: l10n.callChannelRinging,
       ongoingChannel: l10n.callChannelOngoing,
       incoming: l10n.callIncomingVoice,
       ongoing: l10n.callTileOngoing('voice'),
+      ongoingVideo: l10n.callTileOngoing('video'),
       dialing: l10n.callCalling,
       answer: l10n.callAnswer,
       decline: l10n.callDecline,

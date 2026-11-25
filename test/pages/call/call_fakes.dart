@@ -422,9 +422,13 @@ class FakeCallSystem implements CallSystem {
   var takesAudio = true;
   TelecomCall? pending;
 
+  /// The calls dialed or answered, as the call center told them.
+  final reported = <TelecomCall>[];
+
   @override
   Future<bool> dial(TelecomCall call) async {
     log.add('dial ${call.roomId} ${call.name}');
+    reported.add(call);
     return takesAudio;
   }
 
@@ -434,6 +438,7 @@ class FakeCallSystem implements CallSystem {
   @override
   Future<bool> answer(TelecomCall call) async {
     log.add('answer ${call.roomId} ${call.eventId}');
+    reported.add(call);
     await answering;
     if (pending?.roomId == call.roomId) pending = null;
     return takesAudio;

@@ -95,12 +95,13 @@ class CallBook<E> {
     /**
      * The user answered [call] here, in [engine]. Returns whether it rang here
      * before, so that Telecom answers the call it has rather than being told
-     * of a new one.
+     * of a new one. The answer, not the ring, tells whether the call has
+     * video: a call that rang with it may be answered without.
      */
     fun answer(call: Call, engine: E): Boolean {
         val known = entries[call.key]?.call
         val rang = known != null && known.phase == Phase.RINGING
-        val answering = (known ?: call.copy(direction = Direction.INCOMING)).copy(phase = Phase.ANSWERING)
+        val answering = (known ?: call.copy(direction = Direction.INCOMING)).copy(phase = Phase.ANSWERING, video = call.video)
         entries[call.key] = Entry(answering, LinkedHashSet(), owner = engine)
         return rang
     }
