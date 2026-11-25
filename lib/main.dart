@@ -53,6 +53,7 @@ import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 import 'package:meteor/services/app_lock/app_lock_store.dart';
 import 'package:meteor/services/app_lock/sign_out_everywhere.dart';
+import 'package:meteor/services/android_night_mode.dart';
 import 'package:meteor/services/system_links.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/linux_header_bar_sync.dart';
@@ -146,7 +147,6 @@ class MainApp extends StatefulWidget {
     required this.initialFonts,
     this.appLock,
     @visibleForTesting this.notificationTaps,
-    @visibleForTesting this.notificationService,
     super.key,
   });
 
@@ -158,9 +158,6 @@ class MainApp extends StatefulWidget {
   /// Without one the app has no lock until the user sets it up.
   final AppLockController? appLock;
   final NotificationTapRouter? notificationTaps;
-
-  /// The notifications to show; [NotificationService.instance] when null.
-  final NotificationService? notificationService;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -192,6 +189,7 @@ class _MainAppState extends State<MainApp> {
   final _lockNavigatorKey = GlobalKey<NavigatorState>();
   late final OwnPresenceReporter _ownPresenceReporter;
   late ThemeMode _themeMode;
+  final _androidNightMode = AndroidNightMode();
   late Color _themeSeedColor;
   late bool _themeUsePureBackground;
   late bool _hideUnknownEvents;
@@ -247,7 +245,6 @@ class _MainAppState extends State<MainApp> {
     _notificationCoordinator = NotificationCoordinator(
       settings: _settings,
       taps: _notificationTaps,
-      notificationService: widget.notificationService,
     );
     _chatSounds = ChatSounds(
       settings: _settings,
@@ -287,6 +284,7 @@ class _MainAppState extends State<MainApp> {
     TransferStore.instance.start();
     MediaByteCache.instance.start();
     _themeMode = _settings.themeMode;
+    unawaited(_androidNightMode.follow(_themeMode));
     _themeSeedColor = _settings.themeSeedColor;
     _themeUsePureBackground = _settings.usePureBackground;
     _language = _settings.language;
@@ -557,6 +555,7 @@ class _MainAppState extends State<MainApp> {
     if (_language != language) {
       unawaited(_refreshFonts(language));
     }
+    unawaited(_androidNightMode.follow(themeMode));
     setState(() {
       _themeMode = themeMode;
       _themeSeedColor = seedColor;

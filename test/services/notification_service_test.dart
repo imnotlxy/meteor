@@ -418,8 +418,7 @@ void main() {
     });
   });
 
-  // The dbus package cannot authenticate on other hosts.
-  group('on Linux', skip: !Platform.isLinux, () {
+  group('on Linux', () {
     const senderUrl = 'mxc://localhost/sender';
     const roomUrl = 'mxc://localhost/room';
 
@@ -1602,8 +1601,7 @@ void main() {
     );
   });
 
-  // The dbus package cannot authenticate on other hosts.
-  group('as a conversation on Linux', skip: !Platform.isLinux, () {
+  group('as a conversation on Linux', () {
     const room = '!a:localhost';
     const replyLabel = 'inline-reply';
     late DBusServer bus;

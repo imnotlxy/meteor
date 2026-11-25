@@ -9,11 +9,13 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val systemLinks = SystemLinks()
     private val incomingShares by lazy { IncomingShares.of(this) }
+    private val appNightMode by lazy { AppNightMode(applicationContext) }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         systemLinks.attach(flutterEngine)
         incomingShares.attach(flutterEngine)
+        appNightMode.attach(flutterEngine)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

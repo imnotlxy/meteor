@@ -9,7 +9,6 @@ import 'package:meteor/theme/app_fonts.dart';
 
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
-import 'support/fake_notification_service.dart';
 
 Map<String, Object?> _room(String id, String name) => {
   'id': id,
@@ -78,7 +77,6 @@ void main() {
         dataDir: '/unused',
         settings: createTestSettings(),
         initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
-        notificationService: FakeNotificationService(),
         notificationTaps: taps,
       ),
     );
@@ -127,7 +125,6 @@ void main() {
           dataDir: '/unused',
           settings: createTestSettings(),
           initialFonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
-          notificationService: FakeNotificationService(),
           notificationTaps: taps,
         ),
       );

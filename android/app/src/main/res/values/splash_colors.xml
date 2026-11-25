@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The splash screen's background, as close to the surface of Meteor's
+     default theme, seeded with the system colors, as the system's palette
+     comes. Android before 12 has no splash screen and leaves them unused. -->
+<resources>
+    <color name="splash_surface_light">@android:color/white</color>
+    <color name="splash_surface_dark">@android:color/black</color>
+</resources>
