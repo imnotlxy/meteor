@@ -288,6 +288,64 @@ pub(super) async fn element_call_user(homeserver: &str) -> ElementCallUser {
 }
 
 impl ElementCallUser {
+    /// What the homeserver answers a `GET` of `path` by the user.
+    async fn get(&self, path: &str) -> Value {
+        let response = must(
+            reqwest::Client::new()
+                .get(format!("{}{path}", self.homeserver))
+                .bearer_auth(&self.access_token)
+                .send()
+                .await,
+        );
+        let status = response.status();
+        let answer: Value = must(serde_json::from_str(&must(response.text().await)));
+        assert!(
+            status.is_success(),
+            "GET {path} answered {status}: {answer}"
+        );
+        answer
+    }
+
+    /// Whether the notification `event_id` references the state membership
+    /// its sender's device is in the call with now.
+    async fn references_its_current_membership(&self, room_id: &RoomId, event_id: &str) -> bool {
+        let room = urlencoding_of(room_id.as_str());
+        let event = |event_id: &str| {
+            format!(
+                "/_matrix/client/v3/rooms/{room}/event/{}",
+                urlencoding_of(event_id)
+            )
+        };
+        let notification = self.get(&event(event_id)).await;
+        let Some(membership) = notification["content"]["m.relates_to"]["event_id"].as_str() else {
+            panic!("a notification without its membership: {notification}");
+        };
+        let referenced = self.get(&event(membership)).await;
+        let (Some(event_type), Some(state_key)) = (
+            referenced["type"].as_str(),
+            referenced["state_key"].as_str(),
+        ) else {
+            panic!("a notification of no state membership: {referenced}");
+        };
+        let current = self
+            .get(&format!(
+                "/_matrix/client/v3/rooms/{room}/state/{}/{}?format=event",
+                urlencoding_of(event_type),
+                urlencoding_of(state_key)
+            ))
+            .await;
+        referenced["event_id"] == current["event_id"]
+    }
+
+    async fn device_ids(&self) -> BTreeSet<String> {
+        self.get("/_matrix/client/v3/devices").await["devices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|device| device["device_id"].as_str().map(str::to_owned))
+            .collect()
+    }
+
     pub(super) async fn joins(&self, room_id: &RoomId) {
         let response = must(
             reqwest::Client::new()
@@ -760,7 +818,7 @@ async fn element_call_in_compatibility_mode_gets_the_key_of_a_meteor_that_was_ki
 }
 
 /// Element Call starting a call that rings the others, through
-/// `tool/rtc/ring.mjs`, until dropped.
+/// `tool/rtc/ring.mjs`, from a device signed in for it, until dropped.
 struct RingingElementCall {
     /// Held for being killed on drop.
     _process: ToolProcess,
@@ -771,6 +829,18 @@ struct RingingElementCall {
 
 impl RingingElementCall {
     fn starts(setup: &str, kind: &str, user: &ElementCallUser, room_id: &RoomId) -> Self {
+        Self::starts_from(setup, kind, user, room_id, None)
+    }
+
+    /// Calls from the device `device`, signed in anew, rather than from a
+    /// device of the call's own.
+    fn starts_from(
+        setup: &str,
+        kind: &str,
+        user: &ElementCallUser,
+        room_id: &RoomId,
+        device: Option<&str>,
+    ) -> Self {
         let mut process = ToolProcess::spawn(
             Command::new("node")
                 .arg(rtc_tool().join("ring.mjs"))
@@ -778,10 +848,10 @@ impl RingingElementCall {
                     setup,
                     kind,
                     &user.user_id,
-                    &user.device_id,
-                    &user.access_token,
+                    ELEMENT_CALL_PASSWORD,
                     room_id.as_str(),
                 ])
+                .args(device)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped()),
         );
@@ -1384,4 +1454,121 @@ async fn element_calls_in_compatibility_mode_show_in_the_timeline_as_how_they_we
 #[ignore = "needs the call environment of tool/rtc"]
 async fn element_calls_on_a_homeserver_without_matrix_rtc_show_in_the_timeline_as_how_they_went() {
     call_history("legacy").await;
+}
+
+/// Element Call rings Meteor again as soon as the call before ended, three
+/// times over: each call rings and Meteor answers it. Element Call is killed
+/// in the first, which leaves its membership to end by its delayed leave,
+/// and Meteor hangs up the others once Element Call's media key showed that
+/// Element Call saw it join. A homeserver without MatrixRTC has no delayed
+/// events to end a membership, so there Meteor hangs up the first as well.
+async fn rung_again_right_after_hanging_up(setup: &str) {
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor(&format!("calls-live-again-{setup}"), &homeserver).await;
+    let own_user_id = meteor.user_id();
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.direct_chat_with(&other).await;
+    let mut answered = BTreeSet::new();
+    let mut keys_seen = BTreeSet::new();
+    for round in 0..3 {
+        let devices_before = other.device_ids().await;
+        let mut element_call = RingingElementCall::starts(setup, "ring", &other, &room_id);
+        element_call.until("joined").await;
+        let call = meteor.until_rung(&room_id, &other.user_id, true).await;
+        let notification = call.as_ref().and_then(|call| call["eventId"].as_str());
+        assert!(
+            notification.is_some_and(|notification| answered.insert(notification.to_owned())),
+            "rang with a notification that rang before: {call:?}"
+        );
+
+        must(join_call(&meteor.account, room_id.as_str(), CallIntentData::Audio).await);
+        meteor.until_in_call(&room_id, &own_user_id, true).await;
+        let key = meteor
+            .until_media_key(&room_id, |key| {
+                key["participantIdentity"]
+                    .as_str()
+                    .is_some_and(|participant| !keys_seen.contains(participant))
+            })
+            .await;
+        if let Some(participant) = key["participantIdentity"].as_str() {
+            keys_seen.insert(participant.to_owned());
+        }
+        if round == 0 && setup != "legacy" {
+            drop(element_call);
+            meteor.until_in_call(&room_id, &other.user_id, false).await;
+            must(leave_call(&meteor.account, room_id.as_str()).await);
+        } else {
+            must(leave_call(&meteor.account, room_id.as_str()).await);
+            element_call.until("ended").await;
+            assert_eq!(
+                other.device_ids().await,
+                devices_before,
+                "the device Element Call called from is still signed in"
+            );
+        }
+        meteor.until_in_call(&room_id, &own_user_id, false).await;
+    }
+}
+
+/// Element Call rings Meteor again from the same device as soon as the call
+/// before ended, three times over, and Meteor hangs up each call. Element
+/// Call leaves the first call once Meteor hung up, but the second only when
+/// its ring runs out, and then references the ended membership in the
+/// notification of the third call, which still rings: the test checks it
+/// does, as that is what it is for. As in the second, Element Call stays in
+/// the third call after Meteor hung up, so that round does not wait for it.
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_compatibility_mode_rings_meteor_again_from_the_same_device() {
+    let setup = "compatibility";
+    let homeserver = homeserver_of(setup);
+    let meteor = meteor("calls-live-same-device", &homeserver).await;
+    let own_user_id = meteor.user_id();
+    let other = element_call_user(&homeserver).await;
+    let room_id = meteor.direct_chat_with(&other).await;
+    for round in 0..3 {
+        let mut element_call =
+            RingingElementCall::starts_from(setup, "ring", &other, &room_id, Some("RINGER"));
+        element_call.until("joined").await;
+        let call = meteor.until_rung(&room_id, &other.user_id, true).await;
+        let Some(notification) = call.as_ref().and_then(|call| call["eventId"].as_str()) else {
+            panic!("rang without a notification: {call:?}");
+        };
+        if round == 2 {
+            assert!(
+                !other
+                    .references_its_current_membership(&room_id, notification)
+                    .await,
+                "the third call rang referencing the membership its device is in with"
+            );
+        }
+
+        must(join_call(&meteor.account, room_id.as_str(), CallIntentData::Audio).await);
+        meteor.until_in_call(&room_id, &own_user_id, true).await;
+        meteor.until_in_call(&room_id, &other.user_id, true).await;
+        must(leave_call(&meteor.account, room_id.as_str()).await);
+        meteor.until_in_call(&room_id, &own_user_id, false).await;
+        if round < 2 {
+            element_call.until("ended").await;
+        }
+    }
+}
+
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_matrix_2_0_mode_rings_meteor_again_right_after_hanging_up() {
+    rung_again_right_after_hanging_up("matrix_2_0").await;
+}
+
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_in_compatibility_mode_rings_meteor_again_right_after_hanging_up() {
+    rung_again_right_after_hanging_up("compatibility").await;
+}
+
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+#[ignore = "needs the call environment of tool/rtc"]
+async fn element_call_on_a_homeserver_without_matrix_rtc_rings_meteor_again_right_after_hanging_up()
+{
+    rung_again_right_after_hanging_up("legacy").await;
 }

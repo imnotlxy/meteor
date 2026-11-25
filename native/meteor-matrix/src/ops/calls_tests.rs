@@ -1829,18 +1829,43 @@ async fn a_ring_rings_while_the_membership_it_rang_for_is_looked_up_once() {
     assert_eq!(lookups(&app), 1);
 }
 
+/// Bob rang before he joined the call he is in, from an earlier join.
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_ring_stops_once_the_membership_it_rang_for_turns_out_to_be_of_another_join() {
-    let (mut joined, renewed) = bobs_renewed_membership();
+    let mut ring = bobs_notification("$ring", "ring");
+    let (mut joined, mut renewed) = bobs_renewed_membership();
     joined["content"]["created_ts"] = json!(1);
+    let sent = u64::from(MilliSecondsSinceUnixEpoch::now().get());
+    ring["origin_server_ts"] = json!(sent);
+    ring["content"]["sender_ts"] = json!(sent);
+    renewed["content"]["created_ts"] = json!(sent + 1);
     let (app, account, _heard) =
         in_room("calls-ring-lookup-other", vec![renewed], STATE_ONLY, 0).await;
     answering_lookups(&app, move || Route::ok(joined.clone()));
-    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+    app.sync_rooms(json!({ ROOM: { "timeline": [ring] } }))
         .await;
 
     ringing(&app, false).await;
     assert_eq!(ringing_now(&account).await, Vec::new());
+    assert_eq!(lookups(&app), 1);
+}
+
+/// Element Call opened on Bob's device right after his last call there
+/// ended rang for that call's membership, after Bob had joined anew.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_ring_sent_after_its_caller_joined_anew_rings_for_that_join() {
+    let (mut joined, renewed) = bobs_renewed_membership();
+    joined["content"]["created_ts"] = json!(1);
+    let (app, account, _heard) =
+        in_room("calls-ring-lookup-earlier", vec![renewed], STATE_ONLY, 0).await;
+    answering_lookups(&app, move || Route::ok(joined.clone()));
+    app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
+        .await;
+
+    until_looked_up(&account).await;
+    let ringing = ringing_now(&account).await;
+    assert_eq!(ringing.len(), 1);
+    assert_eq!(ringing[0].event_id, "$ring");
     assert_eq!(lookups(&app), 1);
 }
 

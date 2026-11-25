@@ -932,3 +932,89 @@ fn a_sticky_membership_is_of_the_join_its_member_id_names() {
         None::<Join>
     );
 }
+
+/// Alice's state membership of her device, as of the join at `created`.
+fn alices_state_membership(event_id: &str, created: u64) -> CallMember {
+    CallMember {
+        kind: MembershipKind::State,
+        member_id: format!("{ALICE}:ALICEDEVICE"),
+        joined_at: ts(created),
+        ..alices_membership(event_id, "")
+    }
+}
+
+#[test]
+fn a_ring_of_a_state_membership_does_not_ring_again_once_its_caller_joins_anew() {
+    let mut room = Room::rung();
+    room.joins = BTreeMap::from([(
+        owned_event_id!("$member"),
+        Some(alices_state_membership("$member", 500).join()),
+    )]);
+    room.members = alice_in_call_as(alices_state_membership("$member-again", 2_000));
+
+    assert_eq!(ringing_event(&room, 3_000), None);
+    assert_eq!(
+        room.rung_for(user_id!("@bob:localhost"), 3_000)
+            .silenced(event_id!("$ring")),
+        Some(Silence::CallerLeft)
+    );
+}
+
+#[test]
+fn a_ring_sent_after_joining_anew_rings_whatever_earlier_membership_of_the_device_it_references() {
+    let mut room = Room::rung();
+    room.joins = BTreeMap::from([(
+        owned_event_id!("$member"),
+        Some(alices_state_membership("$member", 500).join()),
+    )]);
+    room.members = alice_in_call_as(alices_state_membership("$member-again", 2_000));
+    room.notifications = vec![notification("$ring", ALICE, 2_100, ring_content(2_100))];
+
+    assert_eq!(ringing_event(&room, 3_000), Some(owned_event_id!("$ring")));
+}
+
+#[test]
+fn a_ring_referencing_the_membership_of_another_device_does_not_ring_for_this_one() {
+    let mut room = Room::rung();
+    let other_device = CallMember {
+        member_id: format!("{ALICE}:OTHERDEVICE"),
+        ..alices_state_membership("$member", 500)
+    };
+    room.joins = BTreeMap::from([(owned_event_id!("$member"), Some(other_device.join()))]);
+    room.members = alice_in_call_as(alices_state_membership("$member-again", 2_000));
+    room.notifications = vec![notification("$ring", ALICE, 2_100, ring_content(2_100))];
+
+    assert_eq!(ringing_event(&room, 3_000), None);
+}
+
+#[test]
+fn a_ring_its_caller_left_since_does_not_ring_for_a_join_whose_clock_runs_behind() {
+    let mut room = Room::rung();
+    room.joins = BTreeMap::from([(
+        owned_event_id!("$member"),
+        Some(alices_state_membership("$member", 500).join()),
+    )]);
+    room.members = alice_in_call_as(alices_state_membership("$member-again", 900));
+    room.callers_left.insert(owned_event_id!("$ring"));
+
+    assert_eq!(ringing_event(&room, 3_000), None);
+    assert_eq!(
+        room.rung_for(user_id!("@bob:localhost"), 3_000)
+            .silenced(event_id!("$ring")),
+        Some(Silence::CallerLeft)
+    );
+}
+
+#[test]
+fn a_ring_referencing_a_membership_of_another_user_does_not_ring_for_the_same_membership_id() {
+    let mut room = Room::rung();
+    let of_carol = CallMember {
+        user_id: owned_user_id!("@carol:localhost"),
+        ..alices_state_membership("$member", 500)
+    };
+    room.joins = BTreeMap::from([(owned_event_id!("$member"), Some(of_carol.join()))]);
+    room.members = alice_in_call_as(alices_state_membership("$member-again", 2_000));
+    room.notifications = vec![notification("$ring", ALICE, 2_100, ring_content(2_100))];
+
+    assert_eq!(ringing_event(&room, 3_000), None);
+}

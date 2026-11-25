@@ -448,7 +448,13 @@ impl Rung<'_> {
         Some(match self.joins.get(rang_for) {
             None if self.callers_left.contains(&event.event_id) => CallerJoin::Another,
             None => CallerJoin::Unknown,
-            Some(Some(join)) if callers.iter().any(|member| member.join() == *join) => {
+            Some(Some(join))
+                if callers.iter().any(|member| {
+                    member.join() == *join
+                        || (rang_after_joining_anew(member, join, event.origin_server_ts)
+                            && !self.callers_left.contains(&event.event_id))
+                }) =>
+            {
                 CallerJoin::Same
             }
             Some(_) => CallerJoin::Another,
@@ -478,6 +484,27 @@ impl Rung<'_> {
             })
             .collect()
     }
+}
+
+/// Whether `member` joined anew from the device of the earlier join
+/// `rang_for` before a notification sent at `sent` that references the
+/// earlier one. Element Call opened on a device whose state membership just
+/// ended may still read that membership as its own and reference it in the
+/// notification of its next join, and a notification sent once the caller
+/// joined anew is of that join, whatever it references. Only a state
+/// membership names its device in its join: a sticky one names the join.
+/// `joined_at` may come from the caller's own clock, so a caller seen to
+/// leave since the notification is checked apart from it.
+fn rang_after_joining_anew(
+    member: &CallMember,
+    rang_for: &Join,
+    sent: MilliSecondsSinceUnixEpoch,
+) -> bool {
+    let current = member.join();
+    current.user_id == rang_for.user_id
+        && current.kind == rang_for.kind
+        && current.member_id == rang_for.member_id
+        && member.joined_at <= sent
 }
 
 #[cfg(test)]

@@ -89,6 +89,7 @@ Emulators and the iOS simulator have no earpiece, so the route button and the pr
 
 - `tool/rtc/probe`: a MatrixRTC peer written with the Rust `livekit` crate. `just rtc probe --homeserver <url> --user <id> --device <id> --token <token> --room <id> --mode <matrix_2_0|compatibility> [--media off]`. It has its own `[workspace]` and builds into `build/rtc-probe`, outside the app's workspace.
 - `tool/rtc/element-call.mjs`: drives Element Call in headless Chromium with a fake camera and microphone: `node tool/rtc/element-call.mjs <setup> <user id> <device id> <token> <room id>`.
+- `tool/rtc/ring.mjs`: Element Call starting a call that rings the others, as Element Web has it do: `node tool/rtc/ring.mjs <setup> <ring|notification> <user id> <password> <room id> [device id]`. It signs in a device of its own for each call, or the device given, and signs it out once the call ended or stdin closed. Element Call opened on a device whose call membership just ended still reads that membership as its own: it then sends no notification or one that references the ended membership.
 - `tool/rtc/matrix.mjs`: lists the setups, registers users and creates rooms.
 - `tool/rtc/flutter_peer.dart`: a LiveKit participant made of the app's call media pieces, driven by JSON lines; its header lists the commands.
 

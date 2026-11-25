@@ -12,7 +12,9 @@
 //! what renewals keep, the `created_ts` and `membershipID` of a state one or
 //! the `member.id` of a sticky one, is back in the call it ran out of, as long
 //! as no other call started since. Notifications belong to the call of the
-//! membership they reference, else to the call going on when they were sent;
+//! membership they reference, else to the call going on when they were sent,
+//! as do those that reference a state membership of an earlier call while
+//! their sender is in the call going on with that same state membership;
 //! declines to the call of what they decline, whenever they were sent.
 //!
 //! Events are taken in the order they were sent, whatever order they came
@@ -768,9 +770,10 @@ impl<'a> Draft<'a> {
                 invite: Some(invite),
                 membership,
             } => {
-                let referenced = membership
-                    .as_ref()
-                    .and_then(|membership| self.belongs_of(membership));
+                let referenced = membership.as_ref().and_then(|membership| {
+                    self.belongs_of(membership)
+                        .filter(|anchor| !self.joined_anew_since(membership, &fact.sender, anchor))
+                });
                 let anchor = match referenced {
                     Some(anchor) => anchor,
                     None => self.current_or_start(key, fact, invite.intent),
@@ -801,6 +804,34 @@ impl<'a> Draft<'a> {
                 }
             }
             FactKind::Decline { .. } => {}
+        }
+    }
+
+    /// Whether `sender` is in the call going on with the state membership
+    /// that joined `referenced`, a call that ended before. Element Call
+    /// opened on a device whose state membership just ended may still read
+    /// that membership as its own and reference it in the notification of
+    /// its next join, which is of the call it joined anew.
+    fn joined_anew_since(&self, membership: &EventId, sender: &UserId, referenced: &Key) -> bool {
+        if self
+            .sweep
+            .current
+            .as_ref()
+            .is_none_or(|current| current == referenced)
+        {
+            return false;
+        }
+        match self.history.facts.get(membership) {
+            Some(CallFact {
+                sender: joined_by,
+                kind: FactKind::Join { member, .. },
+                ..
+            }) => {
+                joined_by == sender
+                    && member.kind == MembershipKind::State
+                    && self.sweep.members.contains_key(member)
+            }
+            _ => false,
         }
     }
 

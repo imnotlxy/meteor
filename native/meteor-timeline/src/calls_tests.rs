@@ -759,3 +759,77 @@ fn an_open_call_runs_out_with_its_last_membership_or_its_last_ring() {
     ];
     assert_eq!(open_until(&left), None);
 }
+
+/// Alice calls me from her device, hangs up, and calls again from it with a
+/// notification that references the membership of her first call, as
+/// Element Call does when opened on a device whose membership just ended.
+fn alices_second_call_referencing_her_first(between: &[Value]) -> Vec<Value> {
+    let mut events = vec![
+        state_join("$a_in", ALICE, 1_000, "ALICE", HOUR),
+        ring("$ring", ALICE, 1_100, "$a_in", ME),
+        state_leave("$a_out", ALICE, 2_000, "ALICE"),
+        state_join("$a_again", ALICE, 3_000, "ALICE", HOUR),
+        ring("$ring_again", ALICE, 3_230, "$a_in", ME),
+    ];
+    events.extend_from_slice(between);
+    events.push(state_leave("$a_out_again", ALICE, 60_000, "ALICE"));
+    events
+}
+
+#[test]
+fn a_ring_referencing_the_membership_its_device_ended_is_missed_in_the_call_it_rang_for() {
+    let room = Room::with(&alices_second_call_referencing_her_first(&[]));
+
+    assert_eq!(shown(&room), ["$a_again", "$a_in"]);
+    assert_eq!(outcome(&room, "$a_in"), CallOutcome::Missed);
+    assert_eq!(outcome(&room, "$a_again"), CallOutcome::Missed);
+}
+
+#[test]
+fn a_ring_referencing_the_membership_its_device_ended_is_declined_in_the_call_it_rang_for() {
+    let events =
+        alices_second_call_referencing_her_first(&[decline("$no", ME, 4_000, "$ring_again")]);
+    let room = Room::with(&events);
+
+    assert_eq!(outcome(&room, "$a_in"), CallOutcome::Missed);
+    assert_eq!(outcome(&room, "$a_again"), CallOutcome::DeclinedByUser);
+    let expected = room.rendered();
+    for_each_permutation(events.len(), |order| {
+        let mut room = Room::new();
+        for index in order {
+            room.apply(&events[*index]);
+        }
+        assert_eq!(room.rendered(), expected, "in the order {order:?}");
+    });
+}
+
+#[test]
+fn a_ring_referencing_an_ended_membership_stays_with_it_while_its_device_is_not_in_the_call() {
+    let room = Room::with(&[
+        state_join("$a_in", ALICE, 1_000, "ALICE", HOUR),
+        ring("$ring", ALICE, 1_100, "$a_in", ME),
+        state_leave("$a_out", ALICE, 2_000, "ALICE"),
+        state_join("$a_other", ALICE, 3_000, "OTHER", HOUR),
+        ring("$ring_again", ALICE, 3_230, "$a_in", ME),
+        decline("$no", ME, 4_000, "$ring_again"),
+        state_leave("$a_other_out", ALICE, 60_000, "OTHER"),
+    ]);
+
+    assert_eq!(outcome(&room, "$a_in"), CallOutcome::DeclinedByUser);
+    assert_eq!(outcome(&room, "$a_other"), CallOutcome::Ended);
+}
+
+#[test]
+fn a_ring_referencing_an_ended_membership_of_someone_else_stays_with_it() {
+    let room = Room::with(&[
+        state_join("$b_in", BOB, 1_000, "BOB", HOUR),
+        state_leave("$b_out", BOB, 2_000, "BOB"),
+        state_join("$b_again", BOB, 3_000, "BOB", HOUR),
+        ring("$alices_ring", ALICE, 3_230, "$b_in", ME),
+        decline("$no", ME, 4_000, "$alices_ring"),
+        state_leave("$b_out_again", BOB, 60_000, "BOB"),
+    ]);
+
+    assert_eq!(outcome(&room, "$b_in"), CallOutcome::DeclinedByUser);
+    assert_eq!(outcome(&room, "$b_again"), CallOutcome::Ended);
+}
