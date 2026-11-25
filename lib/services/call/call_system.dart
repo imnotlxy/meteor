@@ -66,6 +66,10 @@ abstract interface class CallSystem {
   /// app of its account answers it.
   Future<TelecomCall?> pendingAnswer();
 
+  /// The app gave up on answering the call [pendingAnswer] told of in
+  /// [roomId], which no longer shows over the lock screen then.
+  Future<void> abandonAnswer(String? accountId, String roomId);
+
   Stream<TelecomAction> get actions;
 }
 
@@ -113,6 +117,9 @@ class NoCallSystem implements CallSystem {
 
   @override
   Future<TelecomCall?> pendingAnswer() async => null;
+
+  @override
+  Future<void> abandonAnswer(String? accountId, String roomId) async {}
 
   @override
   Stream<TelecomAction> get actions => const Stream.empty();
@@ -182,6 +189,10 @@ class TelecomCallSystem implements CallSystem {
 
   @override
   Future<TelecomCall?> pendingAnswer() => _telecom.pendingAnswer();
+
+  @override
+  Future<void> abandonAnswer(String? accountId, String roomId) =>
+      _telecom.abandonAnswer(accountId, roomId);
 
   @override
   Stream<TelecomAction> get actions => _telecom.actions;

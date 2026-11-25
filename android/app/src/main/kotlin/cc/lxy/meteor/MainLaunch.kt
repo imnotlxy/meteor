@@ -2,7 +2,7 @@ package cc.lxy.meteor
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
+import android.os.Parcelable
 
 /**
  * How everything but the launcher starts [MainActivity]: with the
@@ -41,12 +41,10 @@ internal object MainLaunch {
 
     /** The intent [launch] carries, as the system delivered [launch]. */
     fun unwrap(launch: Intent): Intent {
-        val carried = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            launch.getParcelableExtra(EXTRA_INTENT, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            launch.getParcelableExtra(EXTRA_INTENT)
-        } ?: return launch
+        // Untyped, as another app may put anything under the key, which a
+        // typed read would throw on below Android 13.
+        @Suppress("DEPRECATION")
+        val carried = launch.getParcelableExtra<Parcelable>(EXTRA_INTENT) as? Intent ?: return launch
         return Intent(carried).apply {
             component = launch.component
             flags = launch.flags

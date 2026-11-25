@@ -325,6 +325,11 @@ class MeteorTelecom {
   Future<TelecomCall?> pendingAnswer() async =>
       TelecomCall.fromMap(await _channel.invokeMethod<Object>('pendingAnswer'));
 
+  /// The app gave up on the answer [pendingAnswer] told of, for the call
+  /// of [accountId] in [roomId].
+  Future<void> abandonAnswer(String? accountId, String roomId) =>
+      _channel.invokeMethod('abandonAnswer', _key(accountId, roomId));
+
   /// Names the function that takes the user's declines to the server when
   /// the process that rang the call is gone. It runs in an engine of its
   /// own and calls [takeDeclines] until they are done.

@@ -197,6 +197,10 @@ class ActiveCall extends ChangeNotifier {
   CallRoomInfo? get room => _room;
   CallRoomInfo? _room;
   StreamSubscription<CallRoomInfo>? _roomUpdates;
+  Future<CallRoomInfo?>? _roomLoaded;
+
+  /// Completes once the call before this one is left.
+  final _previousLeft = Completer<void>();
 
   /// The user did not let Meteor use the microphone, so the call goes on
   /// without it.
@@ -423,6 +427,7 @@ class CallCenter extends ChangeNotifier {
         );
       }
       _ringWatches.clear();
+      _abandonAwaitedAnswer();
     }
     notifyListeners();
   }
@@ -531,6 +536,12 @@ class CallCenter extends ChangeNotifier {
     _ringing = calls;
     _ringingKnown = true;
     if (_enabled) _ringInSystemWhatRings();
+    final awaited = _awaitedAnswer;
+    final ring = awaited == null ? null : _ringOf(awaited.pending);
+    if (awaited != null && ring != null && _enabled) {
+      _awaitedAnswer = null;
+      unawaited(_answer(ring, into: awaited.call));
+    }
     notifyListeners();
   }
 
@@ -619,7 +630,14 @@ class CallCenter extends ChangeNotifier {
   }
 
   /// Answers the ringing call the user answered from its notification, when
-  /// it rang for this account.
+  /// it rings for this account as Rust tells. Nothing else may make the app
+  /// join a call and open the microphone, also not a notification's answer
+  /// for a call that never rang here.
+  ///
+  /// Sync may bring the ring only after the app started from its
+  /// notification. Until then the call screen shows the call as connecting,
+  /// where the user may hang up; anything else they do with calls, too,
+  /// gives up on it.
   Future<void> answerPending() async {
     final TelecomCall? pending;
     try {
@@ -627,21 +645,66 @@ class CallCenter extends ChangeNotifier {
     } on PlatformException {
       return;
     }
-    final eventId = pending?.eventId;
-    if (pending == null || eventId == null || _disposed || !_enabled) return;
+    if (pending == null || _disposed) return;
     if (pending.accountId != null && pending.accountId != accountId) return;
-    final answering = answer(
-      IncomingCall(
-        roomId: pending.roomId,
-        eventId: eventId,
-        caller: pending.callerId ?? '',
-        kind: IncomingCallKind.ring,
-        intent: pending.video ? CallIntent.video : CallIntent.audio,
-        expiresAt: pending.expiresAt ?? DateTime.now(),
-      ),
+    if (!_enabled) {
+      unawaited(_tellAnswerAbandoned(pending.roomId));
+      return;
+    }
+    final ring = _ringOf(pending);
+    if (ring != null) {
+      final answering = answer(ring);
+      _screenRequests.add(null);
+      await answering;
+      return;
+    }
+    final awaited = _awaitedAnswer;
+    if (awaited != null && awaited.call.roomId == pending.roomId) {
+      _awaitedAnswer = (call: awaited.call, pending: pending);
+      return;
+    }
+    final TelecomCall answered = pending;
+    final call = await _replaceWith(
+      pending.roomId,
+      CallDirection.incoming,
+      video: false,
+      awaitingRing: (call) => _awaitedAnswer = (call: call, pending: answered),
     );
-    _screenRequests.add(null);
-    await answering;
+    if (call != null) _screenRequests.add(null);
+  }
+
+  /// The ring Rust tells of for [pending], if any.
+  IncomingCall? _ringOf(TelecomCall pending) => _ringing
+      .where(
+        (call) =>
+            call.roomId == pending.roomId && call.eventId == pending.eventId,
+      )
+      .firstOrNull;
+
+  /// The call the user answered from its notification before its ring
+  /// reached this account, shown as connecting until it does.
+  ({ActiveCall call, TelecomCall pending})? _awaitedAnswer;
+
+  /// Gives up on the answer awaiting its ring, along with its call if that
+  /// is still the active one.
+  void _abandonAwaitedAnswer() {
+    final awaited = _awaitedAnswer;
+    if (awaited == null) return;
+    _awaitedAnswer = null;
+    unawaited(_tellAnswerAbandoned(awaited.pending.roomId));
+    if (_active != awaited.call) return;
+    _active = null;
+    notifyListeners();
+    unawaited(_close(awaited.call));
+  }
+
+  /// The system shows the call over the lock screen until it hears this.
+  Future<void> _tellAnswerAbandoned(String roomId) async {
+    try {
+      await _system.abandonAnswer(accountId, roomId);
+    } on PlatformException {
+      return;
+    }
   }
 
   void _onSystemAction(TelecomAction action) {
@@ -663,6 +726,7 @@ class CallCenter extends ChangeNotifier {
         });
         _routeByDefault(active);
       case TelecomDecline(:final call):
+        _abandonAwaitedAnswer();
         final eventId = call.eventId;
         if (eventId != null) unawaited(_declineQuietly(call.roomId, eventId));
       case TelecomAnswerPending():
@@ -727,17 +791,26 @@ class CallCenter extends ChangeNotifier {
   /// the camera comes on only when the user turns it on (MSC4196). Rust
   /// hears of the answer before anything else, so that the call does not
   /// ring again should the user hang up before the join gets anywhere.
-  Future<void> answer(IncomingCall call) async {
+  Future<void> answer(IncomingCall call) => _answer(call);
+
+  /// As [answer], [into] being the call shown since the user answered from
+  /// the notification, while sync had yet to bring the ring.
+  Future<void> _answer(IncomingCall call, {ActiveCall? into}) async {
     final first = !_answersToTell.containsKey(call.eventId);
     if (first) _answersToTell[call.eventId] = Completer();
     unawaited(_answerHere(call));
     try {
-      await _enter(
-        call.roomId,
-        CallDirection.incoming,
-        video: false,
-        answering: call,
-      );
+      if (into == null) {
+        await _enter(
+          call.roomId,
+          CallDirection.incoming,
+          video: false,
+          answering: call,
+        );
+      } else {
+        await into._previousLeft.future;
+        if (_current(into)) await _connect(into, answering: call);
+      }
     } finally {
       // Also when the answer got nowhere, for the ring to stop then.
       if (first) _answerTold(call);
@@ -748,8 +821,10 @@ class CallCenter extends ChangeNotifier {
       _answersToTell.remove(call.eventId)?.complete();
 
   /// The call stops ringing once Rust tells that it was declined.
-  Future<void> decline(IncomingCall call) =>
-      _directory.decline(call.roomId, call.eventId);
+  Future<void> decline(IncomingCall call) {
+    _abandonAwaitedAnswer();
+    return _directory.decline(call.roomId, call.eventId);
+  }
 
   Future<CallSlotOpened> openSlot(String roomId) => _directory.openSlot(roomId);
 
@@ -786,9 +861,29 @@ class CallCenter extends ChangeNotifier {
     bool muted = false,
     IncomingCall? answering,
   }) async {
+    final call = await _replaceWith(
+      roomId,
+      direction,
+      video: video,
+      muted: muted,
+    );
+    if (call != null) await _connect(call, answering: answering);
+  }
+
+  /// Makes the call of [roomId] the active one, leaving the one before;
+  /// `null` if it is already, or once something else replaced it. Right as
+  /// it becomes the active one, [awaitingRing] hears of it if it waits for
+  /// its ring.
+  Future<ActiveCall?> _replaceWith(
+    String roomId,
+    CallDirection direction, {
+    required bool video,
+    bool muted = false,
+    void Function(ActiveCall call)? awaitingRing,
+  }) async {
     final previous = _active;
     if (previous != null && previous.roomId == roomId && previous.end == null) {
-      return;
+      return null;
     }
     // The new call is the active one at once, so that the call screen
     // shows it while the previous one is left.
@@ -802,32 +897,45 @@ class CallCenter extends ChangeNotifier {
     );
     _active = call;
     media.state.addListener(() => _follow(call));
+    // One awaiting its ring is in nothing yet, to be left.
+    final previousAwaited =
+        previous != null && _awaitedAnswer?.call == previous;
+    _abandonAwaitedAnswer();
+    awaitingRing?.call(call);
     notifyListeners();
     if (previous != null) {
-      if (previous.end == null) {
+      if (previous.end == null && !previousAwaited) {
         unawaited(_system.end(accountId, previous.roomId, TelecomEnd.local));
         await _leave(previous.media);
       }
       await _close(previous);
-      if (!_current(call)) return;
     }
-    final room = _loadRoom(call);
+    call._previousLeft.complete();
+    if (!_current(call)) return null;
+    call._roomLoaded = _loadRoom(call);
+    return call;
+  }
+
+  Future<void> _connect(ActiveCall call, {IncomingCall? answering}) async {
     final allowed = await _microphone.request();
     if (!_current(call)) return;
     call._set(() => call._microphoneDenied = !allowed);
-    final systemAudio = await _report(call, await room, answering);
+    final systemAudio = await _report(call, await call._roomLoaded, answering);
     if (answering != null) _answerTold(answering);
     if (!_current(call)) return;
     call._set(() => call._systemAudio = systemAudio);
     try {
-      await media.start();
+      await call.media.start();
     } on HubException catch (error) {
       if (_current(call)) call._set(() => call._joinError = error.code);
       return;
     }
     if (!_current(call)) return;
     if (answering != null) {
-      final goesOn = await _stillRinging(answering, media.state.value.session);
+      final goesOn = await _stillRinging(
+        answering,
+        call.media.state.value.session,
+      );
       if (!_current(call)) return;
       if (!goesOn) {
         _ended(call, CallEnd.othersLeft);
@@ -994,6 +1102,7 @@ class CallCenter extends ChangeNotifier {
   Future<void> hangUp() async {
     final call = _active;
     if (call == null) return;
+    if (_awaitedAnswer?.call == call) return _abandonAwaitedAnswer();
     _active = null;
     notifyListeners();
     if (call.end == null) {

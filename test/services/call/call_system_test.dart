@@ -464,28 +464,151 @@ void main() {
           callerId: bob,
           expiresAt: DateTime(2030),
         );
+        harness.directory.incoming = [incoming()];
         final screens = <void>[];
         harness.center.screenRequests.listen(screens.add);
         await harness.center.start();
         await settle();
-        expect(harness.system.log, ['answer $dm \$ring']);
+        expect(harness.system.log, [
+          'ring $dm \$ring Bob',
+          'answer $dm \$ring',
+        ]);
         expect(harness.center.active?.direction, CallDirection.incoming);
         expect(screens, hasLength(1));
       },
     );
 
-    test('with calls off, an answer left from before is not taken', () async {
-      harness.system.pending = const TelecomCall(
+    group('an answer whose ring has not come', () {
+      const pending = TelecomCall(
         roomId: dm,
         accountId: me,
         name: 'Bob',
         eventId: r'$ring',
       );
+      const group = '!group:x';
+      late List<void> screens;
+
+      Future<void> awaitRing() async {
+        harness.system.pending = pending;
+        screens = [];
+        harness.center.screenRequests.listen(screens.add);
+        await harness.center.start();
+        await settle();
+      }
+
+      bool answered(String roomId) =>
+          harness.log.any((line) => line.startsWith('answer $roomId')) ||
+          harness.system.log.any((line) => line.startsWith('answer $roomId'));
+
+      test('shows the call connecting, and answers nothing', () async {
+        await awaitRing();
+        final active = harness.center.active;
+        expect(active?.roomId, dm);
+        expect(active?.direction, CallDirection.incoming);
+        expect(screens, hasLength(1));
+        expect(harness.log, isNot(contains('start $dm')));
+        expect(harness.log, isNot(contains('ask microphone')));
+        expect(answered(dm), isFalse);
+      });
+
+      test('is not taken by a ring of another event', () async {
+        await awaitRing();
+        harness.directory.ring([incoming(eventId: r'$forged')]);
+        await settle();
+        await settle();
+        expect(answered(dm), isFalse);
+        expect(harness.log, isNot(contains('start $dm')));
+        expect(harness.center.active?.roomId, dm);
+      });
+
+      test('is taken once sync brings the ring it is for', () async {
+        await awaitRing();
+        final waiting = harness.center.active;
+        harness.directory.ring([incoming()]);
+        await settle();
+        await settle();
+        expect(harness.system.log, contains('answer $dm \$ring'));
+        expect(harness.log, contains('start $dm'));
+        expect(harness.center.active, same(waiting));
+        expect(screens, hasLength(1));
+        expect(harness.system.log, isNot(contains('abandon answer $dm')));
+      });
+
+      test('is given up when the user hangs up, also to the system', () async {
+        await awaitRing();
+        await harness.center.hangUp();
+        await settle();
+        expect(harness.center.active, isNull);
+        expect(harness.system.log, contains('abandon answer $dm'));
+        expect(harness.system.log, isNot(contains('end $dm local')));
+        expect(harness.system.pending, isNull);
+        harness.directory.ring([incoming()]);
+        await settle();
+        await settle();
+        expect(answered(dm), isFalse);
+        expect(harness.center.active, isNull);
+      });
+
+      test('gives way to a call the user starts, which the ring that comes '
+          'later does not take over', () async {
+        await awaitRing();
+        await harness.center.call(group);
+        await settle();
+        expect(harness.system.log, contains('abandon answer $dm'));
+        harness.directory.ring([incoming()]);
+        await settle();
+        await settle();
+        expect(answered(dm), isFalse);
+        expect(harness.center.active?.roomId, group);
+        expect(harness.log, isNot(contains('leave $group')));
+      });
+
+      test('gives way to another ring the user answers', () async {
+        await awaitRing();
+        harness.directory.ring([incoming(roomId: group, eventId: r'$other')]);
+        await settle();
+        await harness.center.answer(harness.center.ringing.single);
+        await settle();
+        expect(harness.system.log, contains('abandon answer $dm'));
+        expect(harness.center.active?.roomId, group);
+        harness.directory.ring([
+          incoming(roomId: group, eventId: r'$other'),
+          incoming(),
+        ]);
+        await settle();
+        await settle();
+        expect(answered(dm), isFalse);
+        expect(harness.center.active?.roomId, group);
+      });
+
+      test('is given up when the user declines another ring', () async {
+        await awaitRing();
+        harness.directory.ring([incoming(roomId: group, eventId: r'$other')]);
+        await settle();
+        await harness.center.decline(harness.center.ringing.single);
+        await settle();
+        expect(harness.system.log, contains('abandon answer $dm'));
+        expect(harness.center.active, isNull);
+        harness.directory.ring([incoming()]);
+        await settle();
+        await settle();
+        expect(answered(dm), isFalse);
+      });
+    });
+
+    test('with calls off, an answer left from before is given up', () async {
+      const pending = TelecomCall(
+        roomId: dm,
+        accountId: me,
+        name: 'Bob',
+        eventId: r'$ring',
+      );
+      harness.system.pending = pending;
       harness.center.enabled = false;
       await harness.center.start();
-      await act(TelecomAnswerPending(harness.system.pending!));
+      await act(TelecomAnswerPending(pending));
       expect(harness.center.active, isNull);
-      expect(harness.system.log, isEmpty);
+      expect(harness.system.log, ['abandon answer $dm']);
     });
 
     test('leaves an answer for another account to that account', () async {

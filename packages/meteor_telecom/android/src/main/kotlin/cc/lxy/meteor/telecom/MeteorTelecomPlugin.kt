@@ -110,6 +110,10 @@ class MeteorTelecomPlugin :
                 result.success(null)
             }
             "pendingAnswer" -> result.success(Calls.pendingAnswer()?.toMap())
+            "abandonAnswer" -> {
+                key?.let(Calls::answerAbandoned)
+                result.success(null)
+            }
             "setDeclineHandler" -> {
                 val handle = (arguments["handle"] as? Number)?.toLong()
                 context?.let { if (handle != null) DeclineEngine.setHandler(it, handle) }
@@ -202,17 +206,9 @@ class MeteorTelecomPlugin :
 
     private fun handle(intent: Intent?): Boolean {
         intent ?: return false
-        val call = CallNotifications.callOf(intent) ?: return false
-        val action = CallNotifications.actionOf(intent)
-        if (action != CallNotifications.ACTION_ANSWER &&
-            action != CallNotifications.ACTION_SHOW_RING &&
-            action != CallNotifications.ACTION_SHOW_CALL
-        ) {
-            return false
-        }
-        CallNotifications.forgetCall(intent)
+        val request = CallNotifications.admit(context ?: return false, intent, Calls::known) ?: return false
         activity?.let(::showOverLockScreen)
-        if (action == CallNotifications.ACTION_ANSWER) Calls.answeredHere(call.key, shown = call)
+        if (request.action == CallNotifications.ACTION_ANSWER) Calls.answeredHere(request.call.key, shown = request.call)
         return true
     }
 

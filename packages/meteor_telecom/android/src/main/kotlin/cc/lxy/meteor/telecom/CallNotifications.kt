@@ -13,6 +13,8 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Parcelable
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.graphics.drawable.IconCompat
@@ -47,6 +49,44 @@ data class CallLabels(
                 stopSharing = text("stopSharing"),
             )
         }
+    }
+}
+
+/**
+ * What an intent of [CallNotifications.showing] asks of the main activity:
+ * to show the ringing or ongoing [call], or that the user answered it.
+ */
+data class CallRequest(val action: String, val call: CallBook.Call) {
+    companion object {
+        private val ACTIONS = setOf(
+            CallNotifications.ACTION_ANSWER,
+            CallNotifications.ACTION_SHOW_RING,
+            CallNotifications.ACTION_SHOW_CALL,
+        )
+
+        /**
+         * Only an intent Meteor made asks anything: another app could
+         * otherwise light up the lock screen with Meteor, or answer a call
+         * for the user.
+         */
+        fun of(action: String?, call: CallBook.Call?, madeHere: Boolean): CallRequest? {
+            if (!madeHere || call == null) return null
+            return CallRequest(action?.takeIf { it in ACTIONS } ?: return null, call)
+        }
+    }
+
+    /**
+     * Whether the call is still there to show or answer, [known] being the
+     * process's own of it. Meteor's intents outlive their calls: the system
+     * keeps the one an activity started with, and starts it with that again
+     * after the process died, so a call over by then must not light up the
+     * lock screen. Only a ring may come from a notification that outlived the
+     * process which rang it, with nothing here knowing of it.
+     */
+    fun goesOn(known: CallBook.Call?, now: Long = System.currentTimeMillis()): Boolean = when {
+        known != null -> true
+        action == CallNotifications.ACTION_SHOW_CALL -> false
+        else -> !call.rangOut(now)
     }
 }
 
@@ -227,19 +267,70 @@ class CallNotifications(private val context: Context) {
          * it. Without that, Android only hands an intent other than the
          * task's own to the activity on top, and otherwise starts a second
          * one with a Flutter engine of its own.
+         *
+         * The main activity is exported, for the launcher and for links, so
+         * any app may start it with these extras; [originOf] proves that
+         * Meteor made the intent.
          */
         fun showing(context: Context, call: CallBook.Call, action: String): Intent =
             Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(context.packageName)
                 .setComponent(mainActivityOf(context))
                 .putExtra(EXTRA_ACTION, action)
+                .putExtra(EXTRA_ORIGIN, originOf(context))
                 .putExtras(extrasOf(call))
                 .addFlags(SHOWING_FLAGS)
 
-        /** What an intent of [showing] asks for. */
-        fun actionOf(intent: Intent): String? = intent.getStringExtra(EXTRA_ACTION)
+        /**
+         * What an intent of [showing] asks for, or `null` for any other
+         * intent, also one that only looks like it.
+         */
+        fun requestOf(context: Context, intent: Intent): CallRequest? =
+            CallRequest.of(intent.getStringExtra(EXTRA_ACTION), callOf(intent), madeHere(context, intent))
+
+        /**
+         * What [intent] asks of the main activity, the first time it is
+         * handed over: what [requestOf] tells, for a call that goes on as
+         * [known], the process's own calls, tell.
+         */
+        fun admit(context: Context, intent: Intent, known: (CallKey) -> CallBook.Call?): CallRequest? {
+            val request = requestOf(context, intent) ?: return null
+            forgetCall(intent)
+            return request.takeIf { it.goesOn(known(it.call.key)) }
+        }
+
+        /**
+         * Whether [intent] carries [originOf]. Android tells a pending intent
+         * by the app that made it and what it would send, which no other app
+         * can make or read out of one of Meteor's notifications; it outlives
+         * the process along with the notification that holds it, so a call
+         * answered from there after the process died still proves itself.
+         */
+        private fun madeHere(context: Context, intent: Intent): Boolean {
+            // Untyped, as another app may put anything under the key, which
+            // a typed read would throw on below Android 13.
+            @Suppress("DEPRECATION")
+            val origin = intent.getParcelableExtra<Parcelable>(EXTRA_ORIGIN) as? PendingIntent ?: return false
+            return origin == originOf(context, PendingIntent.FLAG_NO_CREATE)
+        }
+
+        /**
+         * Never sent; only Meteor can hold it. [flags] are
+         * [PendingIntent.FLAG_NO_CREATE] to only look it up: without it in
+         * the system, no intent can carry it.
+         */
+        private fun originOf(context: Context, flags: Int = 0): PendingIntent? = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, CallActionReceiver::class.java).setAction(ACTION_ORIGIN),
+            PendingIntent.FLAG_IMMUTABLE or flags,
+        )
 
         private const val EXTRA_ACTION = "cc.lxy.meteor.telecom.ACTION"
+        @VisibleForTesting
+        internal const val EXTRA_ORIGIN = "cc.lxy.meteor.telecom.ORIGIN"
+        private const val ACTION_ORIGIN = "cc.lxy.meteor.telecom.ORIGIN"
 
         private const val SHOWING_FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -269,6 +360,7 @@ class CallNotifications(private val context: Context) {
         fun forgetCall(intent: Intent) {
             intent.extras?.keySet()?.filter { it.startsWith(EXTRA_CALL) }?.forEach(intent::removeExtra)
             intent.removeExtra(EXTRA_ACTION)
+            intent.removeExtra(EXTRA_ORIGIN)
         }
     }
 }

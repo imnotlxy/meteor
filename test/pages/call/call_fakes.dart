@@ -503,6 +503,12 @@ class FakeCallSystem implements CallSystem {
   Future<TelecomCall?> pendingAnswer() async => pending;
 
   @override
+  Future<void> abandonAnswer(String? accountId, String roomId) async {
+    log.add('abandon answer $roomId');
+    if (pending?.roomId == roomId) pending = null;
+  }
+
+  @override
   Stream<TelecomAction> get actions => actionController.stream;
 }
 

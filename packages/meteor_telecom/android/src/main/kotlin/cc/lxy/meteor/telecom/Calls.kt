@@ -230,6 +230,20 @@ object Calls : TelecomEvents {
 
     fun pendingAnswer(): CallBook.Call? = pendingAnswer
 
+    /** The call of [key] as the process knows it, if it does. */
+    fun known(key: CallKey): CallBook.Call? = book[key]
+
+    /**
+     * The app gave up on answering the call of [key], which never rang for it
+     * while the user waited, or which they left for another. Nothing shows
+     * over the lock screen for it any more.
+     */
+    fun answerAbandoned(key: CallKey) {
+        if (pendingAnswer?.key != key) return
+        pendingAnswer = null
+        if (book.all.isEmpty()) engines.forEach { it.callsOver() }
+    }
+
     /** Hands the declines waiting for an engine to the one asking. */
     fun takeDeclines(): List<CallBook.Call> = pendingDeclines.toList().also { pendingDeclines.clear() }
 
