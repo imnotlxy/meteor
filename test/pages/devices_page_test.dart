@@ -7,6 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+
+import '../support/fake_qr_camera.dart';
 
 class _FakeNative extends MeteorNative {
   _FakeNative() : super.forTesting();
@@ -108,9 +111,13 @@ void main() {
   setUp(() {
     native = _FakeNative();
     MeteorNative.instanceForTesting = native;
+    QrCameraBackend.debugOverride = FakeQrCamera(present: false);
   });
 
-  tearDown(() => MeteorNative.instanceForTesting = null);
+  tearDown(() {
+    MeteorNative.instanceForTesting = null;
+    QrCameraBackend.debugOverride = null;
+  });
 
   testWidgets('each device shows its ID once, when it was last active and '
       'from which IP', (tester) async {

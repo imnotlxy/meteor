@@ -327,7 +327,10 @@ class VoiceRecorder extends ChangeNotifier {
   }
 
   Future<_VoiceRecordingFormat> _preferredVoiceRecordingFormat() async {
-    if (!Platform.isIOS && !Platform.isMacOS) {
+    final appleRecorder =
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.macOS;
+    if (!appleRecorder) {
       final supportsOpus = await _audioRecorder.isEncoderSupported(
         AudioEncoder.opus,
       );

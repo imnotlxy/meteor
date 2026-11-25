@@ -77,6 +77,8 @@ NotifiedCall _notified(String callId) =>
     (accountId: '@me:x', roomId: '!room:x', callId: callId);
 
 void main() {
+  // The service registers the call category over a channel on a Mac host.
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('a ringing call', () {
     test('is shown with the buttons of the call category, and its push '
         'taken away', () async {
