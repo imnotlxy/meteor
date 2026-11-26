@@ -105,15 +105,20 @@ fcm-build target *args:
     set -euo pipefail
     # Enabling FCM changes tracked files, so the clean tree is counted first.
     build_number="$(tool/build_number.sh)"
+    play_abis="$(tool/play_abis.sh {{ target }} {{ args }})"
     tool/fcm.sh enable
-    exec flutter build {{ target }} --build-number "$build_number" {{ args }}
+    exec flutter build {{ target }} --build-number "$build_number" $play_abis {{ args }}
 
-# Build like `flutter build`, numbering Android, iOS and macOS builds by their commit count, e.g. `just build ipa --release`
+# Build like `flutter build`, numbering Android, iOS and macOS builds by their commit count and app bundles for Play's ABIs, e.g. `just build appbundle`
 build target *args:
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ target }}" in
-        apk | appbundle | ios | ipa | macos) build_number="$(tool/build_number.sh)"; exec flutter build {{ target }} --build-number "$build_number" {{ args }} ;;
+        apk | appbundle | ios | ipa | macos)
+            build_number="$(tool/build_number.sh)"
+            play_abis="$(tool/play_abis.sh {{ target }} {{ args }})"
+            exec flutter build {{ target }} --build-number "$build_number" $play_abis {{ args }}
+            ;;
         *) exec flutter build {{ target }} {{ args }} ;;
     esac
 

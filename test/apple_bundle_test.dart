@@ -495,17 +495,32 @@ void main() {
     });
     tearDown(() => scratch.deleteSync(recursive: true));
 
-    /// Runs `just [arguments]` in a clean checkout of the justfile and
-    /// `tool/build_number.sh` with [commits] commits, with a `flutter` that
-    /// records its arguments and a `tool/fcm.sh` that changes a tracked file
-    /// like enabling FCM does, and returns what `flutter` was run with.
-    List<String> flutterArguments(List<String> arguments, {int commits = 4}) {
+    File recordedFlutterArguments() =>
+        File('${scratch.path}/flutter-arguments');
+
+    /// Runs `just [arguments]` in a clean checkout of the justfile,
+    /// `tool/build_number.sh` and `tool/play_abis.sh` with [commits] commits,
+    /// with a `flutter` that records its arguments in
+    /// [recordedFlutterArguments] and a `tool/fcm.sh` that changes a tracked
+    /// file like enabling FCM does. A [failingPlayAbis] replaces
+    /// `tool/play_abis.sh` with one that fails.
+    ProcessResult runJust(
+      List<String> arguments, {
+      int commits = 4,
+      bool failingPlayAbis = false,
+    }) {
       final checkout = '${scratch.path}/checkout';
       final bin = Directory('${scratch.path}/bin')..createSync();
-      final recorded = File('${scratch.path}/flutter-arguments');
+      final recorded = recordedFlutterArguments();
       Directory('$checkout/tool').createSync(recursive: true);
       File('justfile').copySync('$checkout/justfile');
-      File('tool/build_number.sh').copySync('$checkout/tool/build_number.sh');
+      for (final script in ['build_number.sh', 'play_abis.sh']) {
+        File('tool/$script').copySync('$checkout/tool/$script');
+      }
+      if (failingPlayAbis) {
+        File('$checkout/tool/play_abis.sh')
+            .writeAsStringSync('#!/bin/sh\nexit 1\n');
+      }
       File('$checkout/tool/fcm.sh').writeAsStringSync(
         '#!/bin/sh\necho enabled >> "\$(dirname "\$0")/../pubspec.yaml"\n',
       );
@@ -514,6 +529,7 @@ void main() {
       );
       for (final executable in [
         '$checkout/tool/fcm.sh',
+        '$checkout/tool/play_abis.sh',
         '${bin.path}/flutter',
       ]) {
         expect(Process.runSync('chmod', ['+x', executable]).exitCode, 0);
@@ -541,7 +557,7 @@ void main() {
         git(['add', '-A']);
         git(['commit', '-q', '-m', 'commit $i']);
       }
-      final result = Process.runSync(
+      return Process.runSync(
         'just',
         arguments,
         workingDirectory: checkout,
@@ -550,11 +566,16 @@ void main() {
           'PATH': '${bin.path}:${Platform.environment['PATH']}',
         },
       );
-      expect(result.exitCode, 0, reason: '${result.stderr}');
-      return recorded.readAsLinesSync();
     }
 
-    for (final target in ['apk', 'appbundle', 'ios', 'ipa', 'macos']) {
+    /// What `flutter` was run with by `just [arguments]`, see [runJust].
+    List<String> flutterArguments(List<String> arguments, {int commits = 4}) {
+      final result = runJust(arguments, commits: commits);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      return recordedFlutterArguments().readAsLinesSync();
+    }
+
+    for (final target in ['apk', 'ios', 'ipa', 'macos']) {
       test('build $target numbers the build by the commit count', () {
         expect(flutterArguments(['build', target, '--release']), [
           'build',
@@ -562,6 +583,42 @@ void main() {
           '--build-number',
           '4',
           '--release',
+        ]);
+      });
+    }
+
+    for (final recipe in ['build', 'fcm-build']) {
+      test('$recipe appbundle numbers the build and carries the Play ABIs', () {
+        expect(flutterArguments([recipe, 'appbundle']), [
+          'build',
+          'appbundle',
+          '--build-number',
+          '4',
+          '--target-platform',
+          'android-arm,android-arm64,android-x64',
+        ]);
+      });
+    }
+
+    for (final recipe in ['build', 'fcm-build']) {
+      test('$recipe appbundle stops when the Play ABIs are unknown', () {
+        final result = runJust([recipe, 'appbundle'], failingPlayAbis: true);
+        expect(result.exitCode, isNot(0));
+        expect(recordedFlutterArguments().existsSync(), isFalse);
+      });
+    }
+
+    for (final platforms in [
+      ['--target-platform', 'android-arm64'],
+      ['--target-platform=android-arm64'],
+    ]) {
+      test('build appbundle keeps the ABIs chosen with $platforms', () {
+        expect(flutterArguments(['build', 'appbundle', ...platforms]), [
+          'build',
+          'appbundle',
+          '--build-number',
+          '4',
+          ...platforms,
         ]);
       });
     }

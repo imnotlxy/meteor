@@ -69,3 +69,14 @@ app.*.map.json
 
 # Test camera build output
 /tool/testcamera/build/
+
+# The Android upload key and its properties belong outside the checkout (see
+# docs/android-release.md); these catch copies put into it by mistake.
+*.jks
+*.keystore
+*.p12
+*.pfx
+key.properties
+keystore.properties
+signing.properties
+*upload*.properties
