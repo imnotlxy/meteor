@@ -3,10 +3,9 @@
 Tools to measure how smoothly the chat timeline renders: a seeded homeserver, an
 integration test that drives the app through a fixed set of scenarios in a
 `--profile` build while recording timeline traces, and a script that turns the
-traces into tables. They were written for issue #170 and are meant for
-comparing two branches on the same machine, not for absolute numbers. The
-same setup also runs the memory soak scenarios from issue #226; see
-[Memory](#memory).
+traces into tables. They are meant for comparing two branches on the same
+machine, not for absolute numbers. The same setup also runs the memory soak
+scenarios; see [Memory](#memory).
 
 | File | Role |
 |---|---|
@@ -210,7 +209,7 @@ not.
   binding on macOS), so absolute build times are a little higher than in normal
   use.
 
-Noise from #170, three runs of the same build:
+Typical noise across three runs of the same build:
 
 - `worst` usually differs by 1–5 ms between runs.
 - The `>16.7` count differs by 0–2.
