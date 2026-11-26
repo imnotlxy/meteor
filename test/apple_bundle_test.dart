@@ -7,8 +7,9 @@ import 'support/xcode_project.dart';
 
 /// Checks what App Store Connect requires of each bundle of the iOS and macOS
 /// builds: a privacy manifest the target copies into its bundle, one build
-/// number and version shared by the app and its extensions, and the export
-/// compliance answer in the app's `Info.plist`.
+/// number and version shared by the app and its extensions, the export
+/// compliance answer in the app's `Info.plist` and, for the Mac App Store, the
+/// app's category and entitlements macOS knows.
 
 const _platforms = ['ios', 'macos'];
 const _extensions = ['NotificationService', 'ShareExtension'];
@@ -36,6 +37,37 @@ const _reasons = {
     'C56D.1',
     'AC6B.1',
   },
+};
+
+/// The entitlements Apple documents for macOS apps. Code signing takes any
+/// key, but App Store Connect rejects a bundle with one macOS does not know.
+const _macosEntitlements = {
+  'com.apple.developer.aps-environment',
+  'com.apple.developer.usernotifications.time-sensitive',
+  'com.apple.security.app-sandbox',
+  'com.apple.security.application-groups',
+  'com.apple.security.assets.movies.read-only',
+  'com.apple.security.assets.movies.read-write',
+  'com.apple.security.assets.music.read-only',
+  'com.apple.security.assets.music.read-write',
+  'com.apple.security.assets.pictures.read-only',
+  'com.apple.security.assets.pictures.read-write',
+  'com.apple.security.cs.allow-jit',
+  'com.apple.security.device.audio-input',
+  'com.apple.security.device.bluetooth',
+  'com.apple.security.device.camera',
+  'com.apple.security.device.usb',
+  'com.apple.security.files.downloads.read-only',
+  'com.apple.security.files.downloads.read-write',
+  'com.apple.security.files.user-selected.read-only',
+  'com.apple.security.files.user-selected.read-write',
+  'com.apple.security.network.client',
+  'com.apple.security.network.server',
+  'com.apple.security.personal-information.addressbook',
+  'com.apple.security.personal-information.calendars',
+  'com.apple.security.personal-information.location',
+  'com.apple.security.personal-information.photos-library',
+  'com.apple.security.print',
 };
 
 const _fileTimestamp = 'NSPrivacyAccessedAPICategoryFileTimestamp';
@@ -373,6 +405,34 @@ void main() {
           containsPair('ITSAppUsesNonExemptEncryption', false),
         );
       });
+
+      if (platform == 'macos') {
+        test('every entitlement is one macOS knows', () {
+          final files = Directory(platform)
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where((file) => file.path.endsWith('.entitlements'))
+              .toList();
+          expect(files, isNotEmpty);
+          for (final file in files) {
+            expect(
+              _readPlist(file.path).keys.toSet().difference(_macosEntitlements),
+              isEmpty,
+              reason: file.path,
+            );
+          }
+        });
+
+        test('the app names its Mac App Store category', () {
+          expect(
+            _readPlist('$platform/Runner/Info.plist'),
+            containsPair(
+              'LSApplicationCategoryType',
+              'public.app-category.social-networking',
+            ),
+          );
+        });
+      }
     });
   }
 

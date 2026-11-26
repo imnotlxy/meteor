@@ -24,7 +24,5 @@
 	<true/>
 	<key>com.apple.security.network.server</key>
 	<true/>
-	<key>com.apple.security.personal-information.speech-recognition</key>
-	<true/>
 </dict>
 </plist>
