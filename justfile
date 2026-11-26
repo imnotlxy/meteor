@@ -107,17 +107,25 @@ fcm-build target *args:
     build_number="$(tool/build_number.sh)"
     play_abis="$(tool/play_abis.sh {{ target }} {{ args }})"
     tool/fcm.sh enable
-    exec flutter build {{ target }} --build-number "$build_number" $play_abis {{ args }}
+    flutter build {{ target }} --build-number "$build_number" $play_abis {{ args }}
+    case "{{ target }}" in
+        ios | ipa | macos) exec dart tool/apple_minimum_versions.dart --flutter-build {{ target }} {{ args }} ;;
+    esac
 
-# Build like `flutter build`, numbering Android, iOS and macOS builds by their commit count and app bundles for Play's ABIs, e.g. `just build appbundle`
+# Build like `flutter build`, numbering Android, iOS and macOS builds by their commit count, app bundles for Play's ABIs and checking Apple builds with tool/apple_minimum_versions.dart, e.g. `just build appbundle`
 build target *args:
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ target }}" in
-        apk | appbundle | ios | ipa | macos)
+        apk | appbundle)
             build_number="$(tool/build_number.sh)"
             play_abis="$(tool/play_abis.sh {{ target }} {{ args }})"
             exec flutter build {{ target }} --build-number "$build_number" $play_abis {{ args }}
+            ;;
+        ios | ipa | macos)
+            build_number="$(tool/build_number.sh)"
+            flutter build {{ target }} --build-number "$build_number" {{ args }}
+            exec dart tool/apple_minimum_versions.dart --flutter-build {{ target }} {{ args }}
             ;;
         *) exec flutter build {{ target }} {{ args }} ;;
     esac

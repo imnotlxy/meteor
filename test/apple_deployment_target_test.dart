@@ -1,32 +1,28 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:yaml/yaml.dart';
 
 import 'support/xcode_project.dart';
 
-/// Keeps one minimum system version for everything built for iOS and macOS:
-/// every target of the Xcode projects, the Swift packages of the plugins in
-/// `packages/`, and the Rust libraries. Flutter builds those for a deployment
-/// version of its own unless `pubspec.yaml` states the project's as a
-/// user-define of each build hook (`CargoLibrary` in `packages/meteor_cargo`),
-/// and a part built for a later system than the app claims to run on fails
-/// only on the older one.
+/// Keeps one minimum system version for what the Xcode projects build: every
+/// target, and the Swift packages of the plugins in `packages/`. A part built
+/// for a later system than the app claims to run on fails only on the older
+/// one.
+///
+/// The Rust libraries are left to the version Flutter builds code assets
+/// for, which is the one it writes into their frameworks' `Info.plist`; see
+/// `CargoLibrary` in `packages/meteor_cargo` and
+/// `tool/apple_minimum_versions.dart`, which checks built bundles.
 class _Platform {
   const _Platform({
-    required this.os,
     required this.project,
     required this.setting,
-    required this.define,
     required this.swiftPlatform,
     required this.targets,
   });
 
-  /// As hooks name it in `targetOSes`.
-  final String os;
   final String project;
   final String setting;
-  final String define;
 
   /// As `Package.swift` names it in `platforms`.
   final String swiftPlatform;
@@ -40,18 +36,14 @@ class _Platform {
 
 const _platforms = [
   _Platform(
-    os: 'OS.iOS',
     project: 'ios/Runner.xcodeproj/project.pbxproj',
     setting: 'IPHONEOS_DEPLOYMENT_TARGET',
-    define: 'ios_deployment_target',
     swiftPlatform: 'iOS',
     targets: {'Runner', 'RunnerTests', 'NotificationService', 'ShareExtension'},
   ),
   _Platform(
-    os: 'OS.macOS',
     project: 'macos/Runner.xcodeproj/project.pbxproj',
     setting: 'MACOSX_DEPLOYMENT_TARGET',
-    define: 'macos_deployment_target',
     swiftPlatform: 'macOS',
     targets: {
       'Runner',
@@ -88,57 +80,19 @@ Map<String, String?> _swiftPackagePlatforms(String swiftPlatform) => {
             .firstMatch(source)?[1],
 };
 
-/// The source of every build hook that builds a Rust library, by package.
-Map<String, String> _cargoHooks() {
-  final hooks = <String, String>{};
-  final packageRoots = [
-    Directory.current,
-    ...Directory('packages').listSync().whereType<Directory>(),
-  ];
-  for (final root in packageRoots) {
-    final hook = File('${root.path}/hook/build.dart');
-    final pubspec = File('${root.path}/pubspec.yaml');
-    if (!hook.existsSync()) {
-      continue;
-    }
-    final source = hook.readAsStringSync();
-    if (source.contains('CargoLibrary(')) {
-      final name = (loadYaml(pubspec.readAsStringSync()) as YamlMap)['name'];
-      hooks[name as String] = source;
-    }
-  }
-  return hooks;
-}
-
-/// Whether the hook with [source] builds for [os]: every hook does unless
-/// its `targetOSes` leave it out.
-bool _buildsFor(String os, String source) =>
-    !source.contains('targetOSes:') || source.contains(os);
-
 void main() {
-  final pubspec = loadYaml(File('pubspec.yaml').readAsStringSync()) as YamlMap;
-  final userDefines = (pubspec['hooks'] as YamlMap)['user_defines'] as YamlMap;
-  final hooks = _cargoHooks();
-
-  test('the hooks building Rust libraries are found', () {
-    expect(hooks.keys, containsAll(['meteor', 'meteor_files']));
-    expect(_buildsFor('OS.macOS', hooks['meteor_files']!), isTrue);
-    expect(_buildsFor('OS.iOS', hooks['meteor_files']!), isFalse);
-  });
-
   for (final platform in _platforms) {
-    final declared = (userDefines['meteor'] as YamlMap)[platform.define];
+    final settings = xcodeTargetSettings(platform.project, platform.setting);
 
-    test('every target of ${platform.project} is built for the '
-        '${platform.setting} in pubspec.yaml', () {
-      final settings = xcodeTargetSettings(platform.project, platform.setting);
+    test('every target of ${platform.project} is built for one '
+        '${platform.setting}', () {
       expect(
         {for (final key in settings.keys) key.split(' (').first},
         platform.targets,
         reason: 'the targets of ${platform.project}',
       );
       expect(settings, hasLength(platform.targets.length * 3));
-      expect(settings.values, everyElement(declared), reason: '$settings');
+      expect(settings.values.toSet(), hasLength(1), reason: '$settings');
       expect(
         File(platform.project).readAsStringSync(),
         isNot(contains('${platform.setting}[')),
@@ -155,22 +109,11 @@ void main() {
         '${platform.setting} of the Xcode project', () {
       final packages = _swiftPackagePlatforms(platform.swiftPlatform);
       expect(packages, isNotEmpty);
-      expect(packages.values, everyElement(declared), reason: '$packages');
-    });
-
-    test('Rust libraries are built for the ${platform.setting} of the Xcode '
-        'project', () {
-      for (final MapEntry(key: package, value: source) in hooks.entries) {
-        final defines = userDefines[package] as YamlMap?;
-        expect(
-          defines?[platform.define],
-          _buildsFor(platform.os, source) ? declared : isNull,
-          reason:
-              'hooks.user_defines.$package.${platform.define} in '
-              'pubspec.yaml against ${platform.setting} in '
-              '${platform.project}',
-        );
-      }
+      expect(
+        packages.values,
+        everyElement(settings.values.first),
+        reason: '$packages',
+      );
     });
   }
 }

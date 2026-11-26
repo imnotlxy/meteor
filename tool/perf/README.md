@@ -288,8 +288,7 @@ with older results.
 To also sample the Rust and SQLite heaps, build the hub with its `memdebug`
 cargo feature. Flutter's build hooks do not see the shell's environment, so the
 feature is passed as a [user-define](https://pub.dev/packages/hooks) in the
-checkout's `pubspec.yaml`, which `hook/build.dart` hands to cargo. Add it to
-the `meteor` defines already there:
+checkout's `pubspec.yaml`, which `hook/build.dart` hands to cargo:
 
 ```yaml
 hooks:

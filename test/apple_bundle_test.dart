@@ -497,13 +497,14 @@ void main() {
 
     File recordedFlutterArguments() =>
         File('${scratch.path}/flutter-arguments');
+    File dartArguments() => File('${scratch.path}/dart-arguments');
 
     /// Runs `just [arguments]` in a clean checkout of the justfile,
     /// `tool/build_number.sh` and `tool/play_abis.sh` with [commits] commits,
-    /// with a `flutter` that records its arguments in
-    /// [recordedFlutterArguments] and a `tool/fcm.sh` that changes a tracked
-    /// file like enabling FCM does. A [failingPlayAbis] replaces
-    /// `tool/play_abis.sh` with one that fails.
+    /// with a `flutter` and a `dart` that record their arguments in
+    /// [recordedFlutterArguments] and [dartArguments], and a `tool/fcm.sh`
+    /// that changes a tracked file like enabling FCM does. A
+    /// [failingPlayAbis] replaces `tool/play_abis.sh` with one that fails.
     ProcessResult runJust(
       List<String> arguments, {
       int commits = 4,
@@ -527,10 +528,14 @@ void main() {
       File('${bin.path}/flutter').writeAsStringSync(
         '#!/bin/sh\nprintf "%s\\n" "\$@" > "${recorded.path}"\n',
       );
+      File('${bin.path}/dart').writeAsStringSync(
+        '#!/bin/sh\nprintf "%s\\n" "\$@" > "${dartArguments().path}"\n',
+      );
       for (final executable in [
         '$checkout/tool/fcm.sh',
         '$checkout/tool/play_abis.sh',
         '${bin.path}/flutter',
+        '${bin.path}/dart',
       ]) {
         expect(Process.runSync('chmod', ['+x', executable]).exitCode, 0);
       }
@@ -620,6 +625,29 @@ void main() {
           '4',
           ...platforms,
         ]);
+      });
+    }
+
+    for (final recipe in ['build', 'fcm-build']) {
+      for (final target in ['ios', 'ipa', 'macos']) {
+        test(
+          '$recipe $target checks the minimum versions of what it built',
+          () {
+            flutterArguments([recipe, target, '--release', '--no-codesign']);
+            expect(dartArguments().readAsLinesSync(), [
+              'tool/apple_minimum_versions.dart',
+              '--flutter-build',
+              target,
+              '--release',
+              '--no-codesign',
+            ]);
+          },
+        );
+      }
+
+      test('$recipe apk checks no minimum versions', () {
+        flutterArguments([recipe, 'apk', '--release']);
+        expect(dartArguments().existsSync(), isFalse);
       });
     }
 

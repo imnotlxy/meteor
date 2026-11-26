@@ -12,10 +12,11 @@ import 'package:hooks/hooks.dart';
 /// `.cargo/config.toml` stay incremental. Only the target triple, the profile
 /// and, for Android, the NDK toolchain come from the hook input.
 ///
-/// Flutter hands hooks a deployment version of its own for iOS and macOS, not
-/// the Xcode project's. An app whose project declares another one states it
-/// as the user-define `ios_deployment_target` or `macos_deployment_target` of
-/// the hook's package, and the library is built for that.
+/// Libraries for iOS and macOS are built for the deployment version Flutter
+/// hands the hook, not the Xcode project's: Flutter writes that same version
+/// into the `Info.plist` of the framework it wraps the library in, and App
+/// Store Connect rejects a framework whose binary requires a later system
+/// than its `Info.plist` states.
 final class CargoLibrary {
   const CargoLibrary({
     required this.crateDirectory,
@@ -230,20 +231,12 @@ final class CargoLibrary {
         return _androidEnvironment(code, target);
       case OS.iOS:
         return {
-          'IPHONEOS_DEPLOYMENT_TARGET': _deploymentTarget(
-            input,
-            'ios_deployment_target',
-            () => code.iOS.deploymentVersion,
-          ),
+          'IPHONEOS_DEPLOYMENT_TARGET': _version(code.iOS.deploymentVersion),
           ..._withoutXcodePath(),
         };
       case OS.macOS:
         return {
-          'MACOSX_DEPLOYMENT_TARGET': _deploymentTarget(
-            input,
-            'macos_deployment_target',
-            () => code.macOS.deploymentVersion,
-          ),
+          'MACOSX_DEPLOYMENT_TARGET': _version(code.macOS.deploymentVersion),
           ..._withoutXcodePath(),
         };
       default:
@@ -251,31 +244,11 @@ final class CargoLibrary {
     }
   }
 
-  static String _deploymentTarget(
-    BuildInput input,
-    String define,
-    AppleVersion Function() fromFlutter,
-  ) {
-    switch (input.userDefines[define]) {
-      case null:
-        final version = fromFlutter();
-        return [
-          version.major,
-          version.minor,
-          if (version.patch != 0) version.patch,
-        ].join('.');
-      case final String version when _appleVersion.hasMatch(version):
-        return version;
-      case final other:
-        throw ArgumentError.value(
-          other,
-          define,
-          'must be a quoted version such as "26.0"',
-        );
-    }
-  }
-
-  static final _appleVersion = RegExp(r'^\d+\.\d+(\.\d+)?$');
+  static String _version(AppleVersion version) => [
+    version.major,
+    version.minor,
+    if (version.patch != 0) version.patch,
+  ].join('.');
 
   /// Points cargo and the `cc` crate at the NDK clang wrapper for the app's
   /// minimum API level, which also selects the matching sysroot libraries.
