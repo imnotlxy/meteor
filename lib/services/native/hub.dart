@@ -1593,18 +1593,20 @@ abstract base class AccountCommands {
     'pollEventId': pollEventId,
   });
 
-  Future<void> sendPollVote({
+  /// Chooses [answerId] of a poll, or takes it back; the hub works out the
+  /// whole choice from the user's latest one, sent or not.
+  Future<void> togglePollAnswer({
     required String roomId,
     String? threadRootEventId,
     String? focusedEventId,
     required String pollEventId,
-    required List<String> answerIds,
-  }) => _call('send_poll_vote', {
+    required String answerId,
+  }) => _call('toggle_poll_answer', {
     'roomId': roomId,
     'threadRootEventId': threadRootEventId,
     'focusedEventId': focusedEventId,
     'pollEventId': pollEventId,
-    'answerIds': answerIds,
+    'answerId': answerId,
   });
 
   // Discovery

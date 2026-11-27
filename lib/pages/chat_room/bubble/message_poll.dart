@@ -4,9 +4,9 @@ class _PollMessageContent extends StatelessWidget {
   final ChatMessage message;
   final double chatFontScale;
 
-  /// Sends the user's whole choice. Null while the poll cannot take votes
-  /// yet, such as a local echo.
-  final ValueChanged<List<String>>? onVote;
+  /// Chooses the answer with this id, or takes it back. Null while the poll
+  /// cannot take votes yet, such as a local echo.
+  final ValueChanged<String>? onVote;
   final VoidCallback onEndPoll;
 
   /// Lists who chose the answer with this id; null when nobody can be named,
@@ -28,13 +28,12 @@ class _PollMessageContent extends StatelessWidget {
     if (poll.isClosed || onVote == null) {
       return null;
     }
-    final choice = poll.choiceAfterTapping(answer.id);
-    if (choice == null) {
+    if (poll.isAtLimitFor(answer.id)) {
       return null;
     }
     return () {
       unawaited(HapticFeedback.selectionClick());
-      onVote(choice);
+      onVote(answer.id);
     };
   }
 
@@ -97,7 +96,7 @@ class _PollMessageContent extends StatelessWidget {
               isAtLimit:
                   !poll.isClosed &&
                   onVote != null &&
-                  poll.choiceAfterTapping(answer.id) == null,
+                  poll.isAtLimitFor(answer.id),
               chatFontScale: chatFontScale,
               onTap: _voteHandler(poll, answer),
             ),
@@ -577,7 +576,7 @@ class _PollVotersViewState extends State<_PollVotersView>
 @visibleForTesting
 Widget pollMessageContentForTesting({
   required ChatMessage message,
-  required ValueChanged<List<String>>? onVote,
+  required ValueChanged<String>? onVote,
   ValueChanged<String>? onShowVoters,
 }) => _PollMessageContent(
   message: message,

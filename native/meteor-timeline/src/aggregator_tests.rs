@@ -1370,6 +1370,173 @@ fn an_own_vote_counts_while_it_is_sent() {
     assert_eq!(voters(&poll_of(&room, "$p"), "yes"), [ME]);
 }
 
+fn local_vote(answers: &[&str], timestamp: u32) -> LocalAggregation {
+    LocalAggregation::PollResponse {
+        answers: answers.iter().map(|answer| (*answer).to_owned()).collect(),
+        timestamp: ts(timestamp),
+    }
+}
+
+fn own_choice(room: &Room, id: &str) -> Vec<String> {
+    poll_of(room, id)
+        .answers
+        .into_iter()
+        .filter(|answer| answer.is_selected)
+        .map(|answer| answer.id)
+        .collect()
+}
+
+fn multiple_choice_poll() -> Value {
+    let mut poll = poll_start("$p", ALICE, 1, DISCLOSED, 3);
+    poll["content"]["org.matrix.msc3381.poll.start"]["answers"] = json!([
+        { "id": "a", "org.matrix.msc1767.text": "A" },
+        { "id": "b", "org.matrix.msc1767.text": "B" },
+        { "id": "c", "org.matrix.msc1767.text": "C" },
+    ]);
+    poll
+}
+
+#[test]
+fn the_last_queued_vote_shows_however_often_the_earlier_ones_change_state() {
+    let mut room = Room::with(&[multiple_choice_poll()]);
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t1"), local_vote(&["a"], 2));
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t2"), local_vote(&["a", "b"], 2));
+    assert_eq!(own_choice(&room, "$p"), ["a", "b"]);
+
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t1"), local_vote(&["a"], 2));
+    assert_eq!(own_choice(&room, "$p"), ["a", "b"]);
+}
+
+/// This device's clock runs behind the server's, so every vote it sends
+/// comes back stamped later than it was queued.
+#[test]
+fn a_vote_being_sent_shows_while_the_earlier_ones_come_back_from_a_server_ahead_in_time() {
+    let mut room = Room::with(&[multiple_choice_poll()]);
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t1"), local_vote(&["a"], 2));
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t2"), local_vote(&["a", "b"], 3));
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t3"), local_vote(&["b"], 4));
+    assert_eq!(own_choice(&room, "$p"), ["b"]);
+
+    let mut first = vote("$v1", ME, 100, "$p", &["a"]);
+    first["unsigned"] = json!({ "transaction_id": "t1" });
+    room.aggregator
+        .mark_sent(txn("t1"), crate::testing::event_id("$v1"));
+    room.apply(&first);
+    assert_eq!(own_choice(&room, "$p"), ["b"]);
+
+    let mut second = vote("$v2", ME, 101, "$p", &["a", "b"]);
+    second["unsigned"] = json!({ "transaction_id": "t2" });
+    room.aggregator
+        .mark_sent(txn("t2"), crate::testing::event_id("$v2"));
+    room.apply(&second);
+    assert_eq!(own_choice(&room, "$p"), ["b"]);
+
+    let mut third = vote("$v3", ME, 102, "$p", &["b"]);
+    third["unsigned"] = json!({ "transaction_id": "t3" });
+    room.aggregator
+        .mark_sent(txn("t3"), crate::testing::event_id("$v3"));
+    room.apply(&third);
+    assert_eq!(own_choice(&room, "$p"), ["b"]);
+}
+
+#[test]
+fn votes_coming_back_in_any_order_read_as_the_latest() {
+    assert_any_order_reads_the_same(&[
+        multiple_choice_poll(),
+        vote("$v1", BOB, 2, "$p", &["a"]),
+        vote("$v2", BOB, 3, "$p", &["a", "b"]),
+        vote("$v3", BOB, 4, "$p", &["c"]),
+        vote("$v4", ME, 5, "$p", &["a", "c"]),
+    ]);
+    let room = Room::with(&[
+        multiple_choice_poll(),
+        vote("$v3", BOB, 4, "$p", &["c"]),
+        vote("$v2", BOB, 3, "$p", &["a", "b"]),
+        vote("$v1", BOB, 2, "$p", &["a"]),
+    ]);
+    assert_eq!(voters(&poll_of(&room, "$p"), "c"), [BOB]);
+    assert!(voters(&poll_of(&room, "$p"), "a").is_empty());
+}
+
+#[test]
+fn a_failed_vote_neither_counts_nor_hides_the_received_one_and_still_shows_as_failed() {
+    let mut room = Room::with(&[
+        multiple_choice_poll(),
+        vote("$v1", ME, 2, "$p", &["a", "b"]),
+    ]);
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t1"), local_vote(&["c"], 3));
+    assert_eq!(own_choice(&room, "$p"), ["c"]);
+
+    let failed = LocalSendState::Failed(None);
+    room.aggregator.mark_local_aggregation(&txn("t1"), &failed);
+    assert_eq!(own_choice(&room, "$p"), ["a", "b"]);
+    assert_eq!(
+        room.message("$p")
+            .failed_change
+            .map(|change| change.transaction_id),
+        Some("t1".to_owned())
+    );
+
+    room.aggregator
+        .mark_local_aggregation(&txn("t1"), &LocalSendState::Queued);
+    assert_eq!(own_choice(&room, "$p"), ["c"]);
+}
+
+#[test]
+fn a_failed_end_leaves_the_poll_open() {
+    let mut room = Room::with(&[poll_start("$p", ME, 1, DISCLOSED, 1)]);
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t1"), LocalAggregation::PollEnd);
+    assert!(poll_of(&room, "$p").is_closed);
+
+    room.aggregator
+        .mark_local_aggregation(&txn("t1"), &LocalSendState::Failed(None));
+    assert!(!poll_of(&room, "$p").is_closed);
+    assert!(room.message("$p").failed_change.is_some());
+}
+
+#[test]
+fn a_vote_sent_after_a_failed_one_shows_once_it_came_back() {
+    let mut room = Room::with(&[multiple_choice_poll()]);
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t1"), local_vote(&["a"], 2));
+    room.aggregator
+        .mark_local_aggregation(&txn("t1"), &LocalSendState::Failed(None));
+    room.aggregator
+        .set_local_aggregation(item_id("$p"), txn("t2"), local_vote(&["b", "c"], 3));
+    assert_eq!(own_choice(&room, "$p"), ["b", "c"]);
+
+    let mut second = vote("$v2", ME, 10, "$p", &["b", "c"]);
+    second["unsigned"] = json!({ "transaction_id": "t2" });
+    room.aggregator
+        .mark_sent(txn("t2"), crate::testing::event_id("$v2"));
+    room.apply(&second);
+    assert_eq!(own_choice(&room, "$p"), ["b", "c"]);
+}
+
+#[test]
+fn of_two_votes_in_the_same_millisecond_the_one_with_the_greater_id_counts() {
+    assert_any_order_reads_the_same(&[
+        multiple_choice_poll(),
+        vote("$v1", BOB, 2, "$p", &["a"]),
+        vote("$v2", BOB, 2, "$p", &["b"]),
+    ]);
+    let room = Room::with(&[
+        multiple_choice_poll(),
+        vote("$v2", BOB, 2, "$p", &["b"]),
+        vote("$v1", BOB, 2, "$p", &["a"]),
+    ]);
+    assert_eq!(voters(&poll_of(&room, "$p"), "b"), [BOB]);
+    assert!(voters(&poll_of(&room, "$p"), "a").is_empty());
+}
+
 #[test]
 fn a_local_edit_of_a_poll_shows_at_once() {
     let mut room = Room::with(&[poll_start("$p", ME, 1, DISCLOSED, 1)]);

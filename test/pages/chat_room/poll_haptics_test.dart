@@ -33,7 +33,7 @@ ChatMessage _pollMessage({String? selectedAnswerId, bool isClosed = false}) {
 }
 
 void main() {
-  late List<List<String>> votes;
+  late List<String> votes;
   late List<Object?> hapticTypes;
 
   setUp(() {
@@ -74,10 +74,7 @@ void main() {
     await tester.tap(find.text('rice'));
     await tester.pump();
 
-    expect(votes, [
-      ['rice'],
-      ['rice'],
-    ]);
+    expect(votes, ['rice', 'rice']);
     expect(hapticTypes, [
       'HapticFeedbackType.selectionClick',
       'HapticFeedbackType.selectionClick',

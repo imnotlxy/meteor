@@ -6,10 +6,10 @@ use super::{
         OutgoingText, Placement, PollDraft, RepliedTo, edited_message, edited_poll,
         message_content, new_poll, placed_message, poll_end, poll_vote, reaction, thread_relation,
     },
-    echo::SendUpdate,
+    echo::{LocalEcho, SendUpdate},
     events::{KnownEvent, hub_failure, known_event, latest_content},
     pipeline::RoomMessages,
-    queue::{NewRow, SendOutcome},
+    queue::{Drawn, NewRow, SendOutcome},
     request::{QueuedRequest, Target},
 };
 use meteor_dto::{
@@ -22,19 +22,25 @@ use meteor_rules::{
         room_preview_from_msgtype,
     },
     names::name_without_profile,
-    polls::{PollEdit, PollRelations, PollResponse, may_end_poll, resolve_poll},
+    polls::{
+        PollEdit, PollRelations, PollResponse, choice_after_tapping, may_end_poll, resolve_poll,
+    },
     reactions::{is_image_reaction_key, wire_shortcode},
     spoilers::{MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY, media_spoiler_from_content},
 };
 use meteor_store::{ReadTx, SendKind, SendRow, StoreError};
-use meteor_timeline::event::read_event;
+use meteor_timeline::{
+    aggregator::LocalAggregation,
+    event::read_event,
+    item::{ItemId, LocalSendState},
+};
 use ruma::{
     EventId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId,
     UInt,
     api::client::room::report_content,
     events::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent, Mentions, SyncMessageLikeEvent,
-        poll::unstable_start::UnstablePollStartEventContent,
+        poll::unstable_start::{UnstablePollStartContentBlock, UnstablePollStartEventContent},
         relation::RelationType,
         room::{
             ImageInfo,
@@ -53,8 +59,8 @@ const REDACTION: &str = "m.room.redaction";
 const REACTION: &str = "m.reaction";
 const STICKER: &str = "m.sticker";
 const POLL_START: &str = "org.matrix.msc3381.poll.start";
-const POLL_RESPONSE: &str = "org.matrix.msc3381.poll.response";
-const POLL_END: &str = "org.matrix.msc3381.poll.end";
+pub(super) const POLL_RESPONSE: &str = "org.matrix.msc3381.poll.response";
+pub(super) const POLL_END: &str = "org.matrix.msc3381.poll.end";
 
 /// The timeline an action comes from.
 #[derive(Clone, Debug)]
@@ -248,6 +254,19 @@ fn poll_relations(
         .responses
         .sort_by_key(|response| response.timestamp);
     Ok(relations)
+}
+
+/// The votes and ends of `poll` in the queue, oldest first, without those
+/// taken back.
+fn queued_on_poll(rows: &[SendRow], poll: &EventId) -> impl Iterator<Item = LocalEcho> {
+    let poll = ItemId::Event(poll.to_owned());
+    rows.iter().filter_map(LocalEcho::of).filter(move |echo| {
+        echo.kind == SendKind::PollResponse && echo.target.as_ref() == Some(&poll)
+    })
+}
+
+fn is_failed(echo: &LocalEcho) -> bool {
+    matches!(echo.state, LocalSendState::Failed(_))
 }
 
 /// The event as a new one: the latest edit, without reply or thread relations
@@ -678,16 +697,7 @@ impl RoomMessages {
     ) -> Result<PollEditOutcome, HubError> {
         let room_id = &target.room_id;
         self.ensure_joined(room_id).await?;
-        let event = self.event(room_id, poll_event_id).await?;
-        let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
-            SyncMessageLikeEvent::Original(original),
-        ))) = read_event(&event.raw)
-        else {
-            return Err(HubError::invalid("Only polls can be edited this way"));
-        };
-        let UnstablePollStartEventContent::New(original) = original.content else {
-            return Err(HubError::invalid("Only polls can be edited this way"));
-        };
+        let (event, original) = self.poll(room_id, poll_event_id).await?;
         let read_room = room_id.clone();
         let relations = self
             .session()
@@ -695,7 +705,7 @@ impl RoomMessages {
             .read(move |tx| poll_relations(tx, &read_room, &event))
             .await
             .map_err(hub_failure)?;
-        let poll = resolve_poll(&original.poll_start, &relations);
+        let poll = resolve_poll(&original, &relations);
         if poll.is_closed {
             return Ok(PollEditOutcome::Ended);
         }
@@ -711,6 +721,26 @@ impl RoomMessages {
         Ok(PollEditOutcome::Sent)
     }
 
+    /// The poll `poll_event_id` as it was started.
+    async fn poll(
+        &self,
+        room_id: &RoomId,
+        poll_event_id: &EventId,
+    ) -> Result<(KnownEvent, UnstablePollStartContentBlock), HubError> {
+        let event = self.event(room_id, poll_event_id).await?;
+        let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
+            SyncMessageLikeEvent::Original(original),
+        ))) = read_event(&event.raw)
+        else {
+            return Err(HubError::invalid("Not a poll"));
+        };
+        let UnstablePollStartEventContent::New(original) = original.content else {
+            return Err(HubError::invalid("Not a poll"));
+        };
+        Ok((event, original.poll_start))
+    }
+
+    /// Ends a poll. A vote of it that failed goes, as it would come too late.
     pub async fn end_poll(
         &self,
         target: &SendTarget,
@@ -720,24 +750,74 @@ impl RoomMessages {
         let content = encoded(&poll_end(poll_event_id.to_owned()))?;
         let request = QueuedRequest::new(POLL_END, content)
             .acting_on(Target::Event(poll_event_id.to_owned()));
-        self.enqueue(&target.room_id, SendKind::PollResponse, request)
-            .await?;
+        let poll = poll_event_id.to_owned();
+        let drawn = self.queue().enqueue_drawn(&target.room_id, move |_, rows| {
+            let failed = queued_on_poll(rows, &poll).filter(is_failed);
+            Ok(Some(Drawn {
+                row: NewRow::new(SendKind::PollResponse, request),
+                moot: failed.map(|echo| echo.transaction_id).collect(),
+            }))
+        });
+        drawn.await.map_err(hub_failure)?;
         Ok(())
     }
 
-    pub async fn send_poll_vote(
+    /// Chooses `answer_id` of a poll, or takes it back. The whole choice that
+    /// makes is drawn from the latest one this client queued, or else the
+    /// latest one that came back, in the write that queues it, so taps in
+    /// quick succession each build on the one before. A vote of the poll
+    /// that failed goes, as the new one replaces it. `None` when the tap
+    /// changes nothing, as the poll ended or the choice is full.
+    pub async fn toggle_poll_answer(
         &self,
         target: &SendTarget,
         poll_event_id: &EventId,
-        answer_ids: Vec<String>,
-    ) -> Result<(), HubError> {
-        self.ensure_joined(&target.room_id).await?;
-        let content = encoded(&poll_vote(poll_event_id.to_owned(), answer_ids))?;
-        let request = QueuedRequest::new(POLL_RESPONSE, content)
-            .acting_on(Target::Event(poll_event_id.to_owned()));
-        self.enqueue(&target.room_id, SendKind::PollResponse, request)
-            .await?;
-        Ok(())
+        answer_id: String,
+    ) -> Result<Option<OwnedTransactionId>, HubError> {
+        let room_id = &target.room_id;
+        self.ensure_joined(room_id).await?;
+        let (event, original) = self.poll(room_id, poll_event_id).await?;
+        let own_user_id = self.queue().own_user_id().to_owned();
+        let (read_room, poll) = (room_id.clone(), poll_event_id.to_owned());
+        let drawn = self.queue().enqueue_drawn(room_id, move |tx, rows| {
+            let mut relations = poll_relations(tx, &read_room, &event)?;
+            let mut moot = Vec::new();
+            for echo in queued_on_poll(rows, &poll) {
+                if is_failed(&echo) {
+                    if echo.event_type == POLL_RESPONSE {
+                        moot.push(echo.transaction_id);
+                    }
+                    continue;
+                }
+                match echo.aggregation() {
+                    Some((_, LocalAggregation::PollEnd)) => relations.own_end_pending = true,
+                    Some((_, LocalAggregation::PollResponse { answers, timestamp })) => {
+                        relations.own_vote_pending = Some(PollResponse {
+                            sender: own_user_id.clone(),
+                            timestamp,
+                            answers,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            let resolved = resolve_poll(&original, &relations);
+            if resolved.is_closed {
+                return Ok(None);
+            }
+            let Some(choice) = choice_after_tapping(&resolved, &own_user_id, &answer_id) else {
+                return Ok(None);
+            };
+            let content = serde_json::to_value(poll_vote(poll.clone(), choice))
+                .map_err(StoreError::undecodable)?;
+            let request =
+                QueuedRequest::new(POLL_RESPONSE, content).acting_on(Target::Event(poll.clone()));
+            Ok(Some(Drawn {
+                row: NewRow::new(SendKind::PollResponse, request),
+                moot,
+            }))
+        });
+        drawn.await.map_err(hub_failure)
     }
 
     /// `true` if the reaction is on now. `shortcode` goes along when adding an

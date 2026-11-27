@@ -178,7 +178,7 @@ class _ReadOnlyRowActions implements MessageRowActions {
       });
 
   @override
-  void votePoll(String pollEventId, List<String> answerIds) {}
+  void votePoll(String pollEventId, String answerId) {}
 
   @override
   void endPoll(String pollEventId) {}

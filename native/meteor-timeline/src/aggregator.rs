@@ -513,8 +513,15 @@ impl Aggregator {
         }
         let target = self.current_id(target);
         let aggregations = self.local_aggregations.entry(target.clone()).or_default();
-        aggregations.retain(|(known, _)| *known != transaction_id);
-        aggregations.push((transaction_id, aggregation));
+        // The send queue reports a row again whenever its state changes, and
+        // where a row stands among the others is the order it was queued in.
+        match aggregations
+            .iter_mut()
+            .find(|(known, _)| *known == transaction_id)
+        {
+            Some((_, known)) => *known = aggregation,
+            None => aggregations.push((transaction_id, aggregation)),
+        }
         let mut dirty = DirtySet::new();
         self.mark_with_dependents(&target, &mut dirty);
         dirty
@@ -1053,10 +1060,15 @@ impl Aggregator {
                 _ => {}
             }
         }
-        for aggregation in self.local(id) {
+        for (transaction_id, aggregation) in self.local_aggregations.get(id).into_iter().flatten() {
+            // A vote or end the send queue holds back may never be sent:
+            // until the user retries it, it only shows as failed.
+            let is_held_back = self.failed_aggregations.contains_key(transaction_id);
             match aggregation {
+                LocalAggregation::PollResponse { .. } | LocalAggregation::PollEnd
+                    if is_held_back => {}
                 LocalAggregation::PollResponse { answers, timestamp } => {
-                    relations.responses.push(PollResponse {
+                    relations.own_vote_pending = Some(PollResponse {
                         sender: ctx.own_user_id.to_owned(),
                         timestamp: *timestamp,
                         answers: answers.clone(),

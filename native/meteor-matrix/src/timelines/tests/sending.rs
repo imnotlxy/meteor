@@ -590,3 +590,67 @@ async fn a_failed_edit_shows_on_its_message_until_it_is_retried() {
         .await;
     assert_eq!(failed_change_of_first(&chat.shown(&target_view)), None);
 }
+
+fn poll_of_first(shown: &[Value]) -> Option<&Value> {
+    shown
+        .iter()
+        .find(|message| message["eventId"] == "$poll")?
+        .get("content")?
+        .get("poll")
+}
+
+fn own_choice(poll: &Value) -> Vec<&str> {
+    let answers = poll["answers"].as_array().into_iter().flatten();
+    answers
+        .filter(|answer| answer["isSelected"] == true)
+        .filter_map(|answer| answer["id"].as_str())
+        .collect()
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn votes_and_the_end_of_a_poll_show_before_they_come_back() {
+    let chat = Chat::start("timeline-send-poll-votes", false).await;
+    let mut poll = event(
+        "$poll",
+        crate::crypto::test_server::ALICE,
+        1,
+        json!({
+            "org.matrix.msc1767.text": "Fruit?",
+            "org.matrix.msc3381.poll.start": {
+                "question": { "org.matrix.msc1767.text": "Fruit?" },
+                "kind": "org.matrix.msc3381.poll.disclosed",
+                "max_selections": 3,
+                "answers": [
+                    { "id": "a", "org.matrix.msc1767.text": "Apple" },
+                    { "id": "b", "org.matrix.msc1767.text": "Banana" },
+                ],
+            },
+        }),
+    );
+    poll["type"] = json!("org.matrix.msc3381.poll.start");
+    chat.say(vec![poll]).await;
+    let target_view = chat.open().await;
+    let messages = RoomMessages::new(chat.session.clone());
+    let poll_id = owned_event_id!("$poll");
+
+    must(
+        messages
+            .toggle_poll_answer(&target(), &poll_id, "a".to_owned())
+            .await,
+    );
+    must(
+        messages
+            .toggle_poll_answer(&target(), &poll_id, "b".to_owned())
+            .await,
+    );
+    chat.until_shown(&target_view, |shown| {
+        poll_of_first(shown).is_some_and(|poll| own_choice(poll) == ["a", "b"])
+    })
+    .await;
+
+    must(messages.end_poll(&target(), &poll_id).await);
+    chat.until_shown(&target_view, |shown| {
+        poll_of_first(shown).is_some_and(|poll| poll["isClosed"] == true)
+    })
+    .await;
+}

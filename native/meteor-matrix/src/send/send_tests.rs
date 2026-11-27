@@ -29,9 +29,9 @@ use meteor_net::{
 use meteor_rules::spoilers::{MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY};
 use meteor_store::RoomEncryption;
 use ruma::{
-    EventId, OwnedEventId, RoomId, TransactionId, event_id,
+    EventId, OwnedEventId, OwnedTransactionId, RoomId, TransactionId, event_id,
     events::{AnyMessageLikeEventContent, room::message::RoomMessageEventContent},
-    owned_room_id, room_id,
+    owned_event_id, owned_room_id, room_id,
     serde::Raw,
 };
 use serde_json::{Value, json};
@@ -1268,9 +1268,9 @@ async fn a_poll_goes_out_and_takes_votes_and_its_end() {
 
     let voted = chat
         .messages
-        .send_poll_vote(&target(), &poll_id, vec![first_answer.clone()])
+        .toggle_poll_answer(&target(), &poll_id, first_answer.clone())
         .await;
-    assert!(voted.is_ok(), "{voted:?}");
+    assert!(matches!(voted, Ok(Some(_))), "{voted:?}");
     let ended = chat.messages.end_poll(&target(), &poll_id).await;
     assert!(ended.is_ok(), "{ended:?}");
     until_events(&chat, &mut updates, 3).await;
@@ -1289,6 +1289,143 @@ async fn a_poll_goes_out_and_takes_votes_and_its_end() {
         end.unwrap_or_default()["m.relates_to"]["event_id"],
         poll.event_id
     );
+}
+
+const POLL_RESPONSE: &str = "org.matrix.msc3381.poll.response";
+
+/// A poll of Alice's that takes up to `max_selections` of the answers "a",
+/// "b" and "c", already in the room.
+async fn poll_in_room(chat: &Chat, max_selections: u64) -> OwnedEventId {
+    let poll = json!({
+        "type": "org.matrix.msc3381.poll.start",
+        "event_id": "$poll",
+        "sender": chat.session.send.own_user_id().as_str(),
+        "origin_server_ts": 1,
+        "content": {
+            "org.matrix.msc1767.text": "Fruit?",
+            "org.matrix.msc3381.poll.start": {
+                "question": { "org.matrix.msc1767.text": "Fruit?" },
+                "kind": "org.matrix.msc3381.poll.disclosed",
+                "max_selections": max_selections,
+                "answers": [
+                    { "id": "a", "org.matrix.msc1767.text": "Apple" },
+                    { "id": "b", "org.matrix.msc1767.text": "Banana" },
+                    { "id": "c", "org.matrix.msc1767.text": "Cherry" },
+                ],
+            },
+        },
+    });
+    let update = json!({ "required_state": [], "timeline": [poll] });
+    chat.app.sync_rooms(json!({ ROOM: update })).await;
+    owned_event_id!("$poll")
+}
+
+async fn tap(chat: &Chat, poll: &EventId, answer: &str) -> OwnedTransactionId {
+    let tapped = chat
+        .messages
+        .toggle_poll_answer(&target(), poll, answer.to_owned())
+        .await;
+    let Ok(Some(txn_id)) = tapped else {
+        panic!("{tapped:?}");
+    };
+    txn_id
+}
+
+/// The answers of each vote the server took, oldest first.
+fn votes_taken(chat: &Chat) -> Vec<Value> {
+    let events = chat.events().into_iter();
+    let votes = events.filter(|event| event.event_type == POLL_RESPONSE);
+    votes
+        .map(|event| event.content[POLL_RESPONSE]["answers"].clone())
+        .collect()
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn each_tap_on_a_poll_builds_on_the_vote_before_whether_it_went_out_or_not() {
+    let chat = Chat::in_room("send-poll-taps", false).await;
+    let poll = poll_in_room(&chat, 2).await;
+    let mut updates = chat.session.send.subscribe();
+
+    tap(&chat, &poll, "a").await;
+    tap(&chat, &poll, "c").await;
+    tap(&chat, &poll, "a").await;
+    let last = tap(&chat, &poll, "b").await;
+    let full = chat
+        .messages
+        .toggle_poll_answer(&target(), &poll, "a".to_owned())
+        .await;
+    assert!(matches!(full, Ok(None)), "{full:?}");
+    let outcome = chat.session.send.outcome(&mut updates, &last).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Sent(_))), "{outcome:?}");
+
+    assert_eq!(
+        votes_taken(&chat),
+        [
+            json!(["a"]),
+            json!(["a", "c"]),
+            json!(["c"]),
+            json!(["b", "c"])
+        ]
+    );
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_tap_on_a_single_choice_poll_takes_the_answer_instead() {
+    let chat = Chat::in_room("send-poll-single", false).await;
+    let poll = poll_in_room(&chat, 1).await;
+    let mut updates = chat.session.send.subscribe();
+
+    tap(&chat, &poll, "a").await;
+    let last = tap(&chat, &poll, "b").await;
+    let outcome = chat.session.send.outcome(&mut updates, &last).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Sent(_))), "{outcome:?}");
+
+    assert_eq!(votes_taken(&chat), [json!(["a"]), json!(["b"])]);
+}
+
+/// Votes the server refuses, of the poll [`poll_in_room`] makes.
+async fn refused_vote(chat: &Chat, poll: &EventId, answer: &str) -> OwnedTransactionId {
+    let mut updates = chat.session.send.subscribe();
+    let send = "/send/org.matrix.msc3381.poll.response";
+    chat.app.server.state().failures.push((send, forbidden()));
+    let refused = tap(chat, poll, answer).await;
+    let outcome = chat.session.send.outcome(&mut updates, &refused).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Failed(_))), "{outcome:?}");
+    refused
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_new_vote_takes_the_place_of_a_failed_one_and_does_not_build_on_it() {
+    let chat = Chat::in_room("send-poll-failed-vote", false).await;
+    let poll = poll_in_room(&chat, 3).await;
+    let refused = refused_vote(&chat, &poll, "a").await;
+    let mut updates = chat.session.send.subscribe();
+
+    let next = tap(&chat, &poll, "b").await;
+    let gone = chat.session.send.outcome(&mut updates, &refused).await;
+    assert!(matches!(gone, Ok(SendOutcome::Gone)), "{gone:?}");
+    let outcome = chat.session.send.outcome(&mut updates, &next).await;
+    assert!(matches!(outcome, Ok(SendOutcome::Sent(_))), "{outcome:?}");
+
+    assert!(!chat.session.send.is_queued(&refused).await.unwrap_or(true));
+    assert_eq!(votes_taken(&chat), [json!(["b"])]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn ending_a_poll_drops_a_failed_vote_of_it() {
+    let chat = Chat::in_room("send-poll-failed-end", false).await;
+    let poll = poll_in_room(&chat, 3).await;
+    let refused = refused_vote(&chat, &poll, "a").await;
+    let mut updates = chat.session.send.subscribe();
+
+    let ended = chat.messages.end_poll(&target(), &poll).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    let gone = chat.session.send.outcome(&mut updates, &refused).await;
+    assert!(matches!(gone, Ok(SendOutcome::Gone)), "{gone:?}");
+    until_events(&chat, &mut updates, 1).await;
+
+    let types: Vec<_> = chat.events().into_iter().map(|e| e.event_type).collect();
+    assert_eq!(types, ["org.matrix.msc3381.poll.end"]);
 }
 
 /// Events of someone else, for what a forward takes them to.

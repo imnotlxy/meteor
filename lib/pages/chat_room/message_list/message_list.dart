@@ -2164,5 +2164,5 @@ class _ThreadOpeningRowActions implements MessageRowActions {
       ValueNotifier(message.poll);
 
   @override
-  void votePoll(String pollEventId, List<String> answerIds) {}
+  void votePoll(String pollEventId, String answerId) {}
 }

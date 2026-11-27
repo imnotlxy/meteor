@@ -257,11 +257,11 @@ struct PollArgs {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PollVoteArgs {
+struct PollAnswerArgs {
     #[serde(flatten)]
     timeline: TimelineArgs,
     poll_event_id: String,
-    answer_ids: Vec<String>,
+    answer_id: String,
 }
 
 #[derive(Deserialize)]
@@ -545,15 +545,16 @@ async fn run(messages: RoomMessages, name: &str, args: &str, payload: Vec<u8>) -
                 .await
                 .unit()
         }
-        "send_poll_vote" => {
-            let a: PollVoteArgs = parse(args)?;
+        "toggle_poll_answer" => {
+            let a: PollAnswerArgs = parse(args)?;
             messages
-                .send_poll_vote(
+                .toggle_poll_answer(
                     &a.timeline.target()?,
                     &event_id(&a.poll_event_id)?,
-                    a.answer_ids,
+                    a.answer_id,
                 )
                 .await
+                .map(|_| ())
                 .unit()
         }
         "load_composer_draft" => {
@@ -609,7 +610,7 @@ const COMMANDS: &[&str] = &[
     "send_poll",
     "edit_poll",
     "end_poll",
-    "send_poll_vote",
+    "toggle_poll_answer",
     "load_composer_draft",
     "save_composer_draft",
     "room_event_preview",

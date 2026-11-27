@@ -420,7 +420,7 @@ abstract interface class MessageRowActions {
   ValueListenable<ChatPoll?> watchPoll(ChatMessage message);
 
   /// Sends the user's whole choice; an empty one withdraws their vote.
-  void votePoll(String pollEventId, List<String> answerIds);
+  void votePoll(String pollEventId, String answerId);
 
   void endPoll(String pollEventId);
 
@@ -607,9 +607,9 @@ class MessageBubble extends StatelessWidget {
           message: message,
           chatFontScale: chatFontScale,
           onVote: switch (message.eventId) {
-            final eventId? when !isReadOnly => (answerIds) => actions.votePoll(
+            final eventId? when !isReadOnly => (answerId) => actions.votePoll(
               eventId,
-              answerIds,
+              answerId,
             ),
             _ => null,
           },

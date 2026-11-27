@@ -393,7 +393,7 @@ void main() {
 
         await tester.tap(find.text('rice'));
 
-        expect(native.argsOf('send_poll_vote').single['answerIds'], ['rice']);
+        expect(native.argsOf('toggle_poll_answer').single['answerId'], 'rice');
       });
     }
   });
@@ -435,7 +435,7 @@ void main() {
     await tester.tapAt(question, pointer: _reusedPointer);
     await tester.pumpAndSettle();
 
-    expect(native.argsOf('send_poll_vote'), hasLength(1));
+    expect(native.argsOf('toggle_poll_answer'), hasLength(1));
     expect(toggledKeys(), isEmpty);
   });
 

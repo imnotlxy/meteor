@@ -212,16 +212,16 @@ class ChatMessageActions extends ChangeNotifier {
     return removed;
   }
 
-  void _votePoll(String pollEventId, List<String> answerIds) {
+  void _votePoll(String pollEventId, String answerId) {
     unawaited(
       runRoomCommand(
         context,
-        () => Hub.sendPollVote(
+        () => Hub.togglePollAnswer(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           focusedEventId: _focusedTimeline?.focusedEventId,
           pollEventId: pollEventId,
-          answerIds: answerIds,
+          answerId: answerId,
         ),
         context.l10n.chatRoomVoteFailed,
       ),

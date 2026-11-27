@@ -185,27 +185,16 @@ class ChatPoll {
 
   bool get isMultipleChoice => maxSelections > 1;
 
-  /// The user's whole choice after tapping [answerId]: a single choice poll
-  /// takes the tapped answer instead, a multiple choice one toggles it,
-  /// unless that would choose more than [maxSelections]; null then.
-  List<String>? choiceAfterTapping(String answerId) {
-    final selected = [
-      for (final answer in answers)
-        if (answer.isSelected) answer.id,
-    ];
+  /// Whether choosing [answerId] would choose more than [maxSelections].
+  /// A single choice poll takes the tapped answer instead, and a multiple
+  /// choice one can always take an answer back.
+  bool isAtLimitFor(String answerId) {
     if (!isMultipleChoice) {
-      return [answerId];
+      return false;
     }
-    if (selected.contains(answerId)) {
-      return selected.where((id) => id != answerId).toList();
-    }
-    if (selected.length >= maxSelections) {
-      return null;
-    }
-    return [
-      for (final answer in answers)
-        if (answer.isSelected || answer.id == answerId) answer.id,
-    ];
+    final selected = answers.where((answer) => answer.isSelected);
+    return selected.length >= maxSelections &&
+        !selected.any((answer) => answer.id == answerId);
   }
 }
 

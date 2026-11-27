@@ -556,8 +556,8 @@ class _ChatMessageRowActions implements MessageRowActions {
   );
 
   @override
-  void votePoll(String pollEventId, List<String> answerIds) {
-    if (_live) _actions._votePoll(pollEventId, answerIds);
+  void votePoll(String pollEventId, String answerId) {
+    if (_live) _actions._votePoll(pollEventId, answerId);
   }
 
   @override

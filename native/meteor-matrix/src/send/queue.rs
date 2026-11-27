@@ -80,6 +80,12 @@ impl NewRow {
     }
 }
 
+/// A row drawn from what the queue holds, see [`SendQueue::enqueue_drawn`].
+pub(super) struct Drawn {
+    pub(super) row: NewRow,
+    pub(super) moot: Vec<OwnedTransactionId>,
+}
+
 fn encoding_failure(error: serde_json::Error) -> StoreError {
     StoreError::undecodable(error)
 }
@@ -362,6 +368,61 @@ impl SendQueue {
         self.wake(&waited_before);
         self.work_arrived();
         Ok(txn_id)
+    }
+
+    /// Queues the row `make` draws from the room's queue, in the same write as
+    /// taking out the failed rows it names, which the new one makes moot. A
+    /// row of these that is no longer failed stays. Nothing is queued when
+    /// `make` draws no row.
+    pub(super) async fn enqueue_drawn(
+        &self,
+        room_id: &RoomId,
+        make: impl FnOnce(&ReadTx<'_>, &[SendRow]) -> Result<Option<Drawn>, StoreError> + Send + 'static,
+    ) -> Result<Option<OwnedTransactionId>, StoreError> {
+        let txn_id = TransactionId::new();
+        let queued_at = MilliSecondsSinceUnixEpoch::now();
+        let (write_room, write_txn) = (room_id.to_owned(), txn_id.clone());
+        let waited_before = self.waiting_rows();
+        let refresh = self.rooms.row_refresh();
+        let written = self
+            .store
+            .write_durable(move |tx| {
+                let rows = tx.room_sends(&write_room)?;
+                let Some(drawn) = make(tx, &rows)? else {
+                    return Ok(None);
+                };
+                let mut removed = Vec::new();
+                for moot in &drawn.moot {
+                    let row = tx.queued_send(moot)?;
+                    if row.is_some_and(|row| row.stage == SendStage::Failed) {
+                        removed.extend(remove_with_dependents(tx, moot)?);
+                    }
+                }
+                let payload = drawn.row.request.encoded().map_err(encoding_failure)?;
+                let kind = drawn.row.kind;
+                tx.enqueue_send(&write_txn, &write_room, kind, &payload, queued_at)?;
+                let touched = refreshed_rows(&refresh, tx, &write_room);
+                Ok(Some((tx.queued_send(&write_txn)?, removed, touched)))
+            })
+            .await?;
+        let Some((row, removed, touched)) = written else {
+            return Ok(None);
+        };
+        crash_point!("send.enqueue.after");
+        self.stop_waiting(&removed);
+        for transaction_id in removed {
+            self.publish(SendUpdate::Gone {
+                room_id: room_id.to_owned(),
+                transaction_id,
+            });
+        }
+        if let Some(echo) = row.as_ref().and_then(LocalEcho::of) {
+            self.publish(SendUpdate::Echo(echo));
+        }
+        self.publish_rows(touched).await;
+        self.wake(&waited_before);
+        self.work_arrived();
+        Ok(Some(txn_id))
     }
 
     /// Queues the upload of an attachment with the message waiting for it, as

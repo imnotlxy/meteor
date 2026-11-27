@@ -1,6 +1,9 @@
 //! What the send queue tells about its rows, and what the timeline shows of it.
 
-use super::request::{Lane, QueuedRequest, SendFailure, Target};
+use super::{
+    actions::{POLL_END, POLL_RESPONSE},
+    request::{Lane, QueuedRequest, SendFailure, Target},
+};
 use meteor_store::{SendKind, SendRow, SendStage};
 use meteor_timeline::{
     aggregator::{Aggregator, LocalAggregation, LocalEvent},
@@ -58,7 +61,7 @@ impl LocalEcho {
     }
 
     /// What this does to its target, for what doesn't show on its own.
-    fn aggregation(&self) -> Option<(ItemId, LocalAggregation)> {
+    pub(super) fn aggregation(&self) -> Option<(ItemId, LocalAggregation)> {
         let target = self.target.clone()?;
         let timestamp = self.timestamp;
         let aggregation = match self.kind {
@@ -72,7 +75,13 @@ impl LocalEcho {
                 timestamp,
             },
             SendKind::Redaction => LocalAggregation::Redaction,
-            SendKind::Message | SendKind::PollResponse | SendKind::Upload => return None,
+            SendKind::PollResponse if self.event_type == POLL_END => LocalAggregation::PollEnd,
+            SendKind::PollResponse => LocalAggregation::PollResponse {
+                answers: serde_json::from_value(self.content[POLL_RESPONSE]["answers"].clone())
+                    .ok()?,
+                timestamp,
+            },
+            SendKind::Message | SendKind::Upload => return None,
         };
         Some((target, aggregation))
     }

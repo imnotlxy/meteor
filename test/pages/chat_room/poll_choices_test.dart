@@ -53,7 +53,7 @@ ChatMessage _message(ChatPoll poll) => ChatMessage(
 );
 
 void main() {
-  late List<List<String>> votes;
+  late List<String> votes;
   late List<String> shownVoters;
 
   setUp(() {
@@ -72,21 +72,21 @@ void main() {
     ),
   );
 
-  group('choiceAfterTapping', () {
-    test('a single choice poll takes the tapped answer instead', () {
+  group('isAtLimitFor', () {
+    test('a single choice poll takes any answer instead', () {
       final poll = _poll(selected: {'rice'});
-      expect(poll.choiceAfterTapping('soup'), ['soup']);
-      expect(poll.choiceAfterTapping('rice'), ['rice']);
+      expect(poll.isAtLimitFor('soup'), isFalse);
+      expect(poll.isAtLimitFor('rice'), isFalse);
     });
 
-    test('a multiple choice poll toggles answers up to its maximum', () {
+    test('a multiple choice poll takes answers up to its maximum', () {
       final poll = _poll(maxSelections: 2, selected: {'soup'});
-      expect(poll.choiceAfterTapping('noodles'), ['noodles', 'soup']);
-      expect(poll.choiceAfterTapping('soup'), isEmpty);
+      expect(poll.isAtLimitFor('noodles'), isFalse);
+      expect(poll.isAtLimitFor('soup'), isFalse);
 
       final full = _poll(maxSelections: 2, selected: {'noodles', 'soup'});
-      expect(full.choiceAfterTapping('rice'), isNull);
-      expect(full.choiceAfterTapping('noodles'), ['soup']);
+      expect(full.isAtLimitFor('rice'), isTrue);
+      expect(full.isAtLimitFor('noodles'), isFalse);
     });
   });
 
@@ -107,9 +107,7 @@ void main() {
     expect(find.text('0 votes'), findsOneWidget);
   });
 
-  testWidgets('tapping toggles answers and sends the whole choice', (
-    tester,
-  ) async {
+  testWidgets('tapping sends the tapped answers', (tester) async {
     await tester.pumpWidget(buildPoll(_poll(maxSelections: 2)));
     await tester.tap(find.text('rice'));
     await tester.pumpWidget(
@@ -123,11 +121,7 @@ void main() {
     await tester.tap(find.text('rice'));
     await tester.pump();
 
-    expect(votes, [
-      ['rice'],
-      ['noodles', 'rice'],
-      ['noodles'],
-    ]);
+    expect(votes, ['rice', 'noodles', 'rice']);
   });
 
   testWidgets('answers beyond the maximum are shown as unavailable', (
