@@ -103,16 +103,26 @@ export E2E_OUT
     exit 1
   }
   METEOR_E2E_APP=$repo/$app
+  target=$(cargo metadata --no-deps --format-version 1 |
+    sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
   if [ -z "${METEOR_E2E_HEADLESS:-}" ]; then
     cargo build -p headless --bin meteor-headless >>"$E2E_OUT/build.log" 2>&1 || {
       echo "the build failed, see $E2E_OUT/build.log" >&2
       exit 1
     }
-    METEOR_E2E_HEADLESS=$(cargo metadata --no-deps --format-version 1 |
-      sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')/debug/meteor-headless
+    METEOR_E2E_HEADLESS=$target/debug/meteor-headless
+  fi
+  if [ -z "${METEOR_E2E_UNIFIEDPUSH:-}" ]; then
+    cargo build -p unifiedpush-helper --bin meteor-unifiedpush \
+      >>"$E2E_OUT/build.log" 2>&1 || {
+      echo "the build failed, see $E2E_OUT/build.log" >&2
+      exit 1
+    }
+    METEOR_E2E_UNIFIEDPUSH=$target/debug/meteor-unifiedpush
   fi
 } 9<&-
-export METEOR_E2E_APP METEOR_E2E_CONTINUWUITY METEOR_E2E_HEADLESS
+export METEOR_E2E_APP METEOR_E2E_CONTINUWUITY METEOR_E2E_HEADLESS \
+  METEOR_E2E_UNIFIEDPUSH
 
 # What the sessions share. A reused E2E_OUT must not bring back the state of
 # an earlier run.
@@ -135,7 +145,8 @@ for ((session = 1; session <= jobs; session++)); do
     --dev-bind / / --proc /proc --tmpfs /tmp \
     --ro-bind "$repo" "$repo" --bind "$E2E_OUT" "$E2E_OUT" \
     --setenv TMPDIR /tmp --setenv E2E_SESSION_OUT "$session_out" \
-    bash -c 'exec dbus-run-session -- tool/e2e/session.sh \
+    bash -c 'exec dbus-run-session --config-file=tool/e2e/session-bus.conf \
+      -- tool/e2e/session.sh \
       3>&1 >"$E2E_SESSION_OUT/session.log" 2>&1' 9<&- &
   sessions+=($!)
 done

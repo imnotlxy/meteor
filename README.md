@@ -25,7 +25,7 @@ Build it from source. You need [Flutter](https://docs.flutter.dev/get-started/in
 
 - **Linux**: `just flatpak-deps` once, then `just flatpak-install`, and start it with `flatpak run cc.lxy.meteor`.
 - **Windows**: `just msix` builds the package; see [Packaging](docs/packaging.md) for signing.
-- **Android, iOS, macOS**: `flutter build apk`, `flutter build ipa` or `flutter build macos`. On iOS and macOS, set up your Team ID first, as [Building](docs/building.md) describes. Notifications while the app is closed need the Firebase build, see [Push notifications](docs/push.md).
+- **Android, iOS, macOS**: `flutter build apk`, `flutter build ipa` or `flutter build macos`. On iOS and macOS, set up your Team ID first, as [Building](docs/building.md) describes. Notifications while the app is closed need the Firebase build or, on Android, a UnifiedPush distributor such as ntfy, see [Push notifications](docs/push.md).
 
 ## Privacy
 

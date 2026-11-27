@@ -38,6 +38,7 @@ import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_activation.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
@@ -242,6 +243,9 @@ class _MainAppState extends State<MainApp> {
     super.initState();
     _settings = widget.settings;
     _notificationTaps.onOpen = _handleNotificationOpen;
+    if (Platform.isLinux) {
+      unawaited(NotificationActivation(_notificationTaps).listen());
+    }
     _notificationCoordinator = NotificationCoordinator(
       settings: _settings,
       taps: _notificationTaps,

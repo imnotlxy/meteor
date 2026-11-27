@@ -9,11 +9,14 @@ import 'dart:io';
 const rustLicensesPath = 'assets/licenses/rust_crates.json';
 
 /// The crates whose libraries the build hooks bundle, and the operating
-/// systems they are built for (`targetOSes` in each hook).
+/// systems they are built for (`targetOSes` in each hook), and the crates of
+/// the programs that ship beside the app: the UnifiedPush helper of the
+/// Flatpak (`flatpak/cc.lxy.meteor.yml`).
 const _libraries = {
   'hub': {'android', 'ios', 'linux', 'macos', 'windows'},
   'meteor_files': {'macos', 'windows'},
   'meteor_gstreamer': {'linux', 'windows'},
+  'unifiedpush-helper': {'linux'},
 };
 
 /// The Rust targets the app is built for on each operating system, named as

@@ -2,18 +2,33 @@
 //! and notification buttons run on.
 
 use super::super::{accounts::manager, runtime};
+use super::support::parse;
 use super::{Call, Routed};
+use crate::ffi::runtime::CommandOutput;
 use meteor_dto::AccountId;
 use meteor_matrix::{
     accounts::{Account, layout::AccountDir},
     notify::{self, ActionOutcome, NotificationScope, Resolving, Silence},
 };
+use serde::Deserialize;
 use std::{future::Future, path::PathBuf, sync::Arc};
 use tokio::runtime::Builder;
 use tokio_util::sync::CancellationToken;
 
 pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
-    Err(call)
+    match call.name {
+        "discover_push_gateway" => Ok(Box::pin(async move {
+            let a: DiscoverPushGatewayArgs = parse(call.args)?;
+            let found = meteor_net::discover_push_gateway(&a.endpoint).await?;
+            CommandOutput::json(&found)
+        })),
+        _ => Err(call),
+    }
+}
+
+#[derive(Deserialize)]
+struct DiscoverPushGatewayArgs {
+    endpoint: String,
 }
 
 /// Taking in to-device events goes deeper than the threads callers come on

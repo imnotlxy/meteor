@@ -24,6 +24,7 @@ class _LaunchedFromPushProvider implements PushProvider {
 
   PushMessage? _launchPush;
   final StreamController<PushMessage> opened = StreamController.broadcast();
+  final StreamController<void> losses = StreamController.broadcast();
 
   @override
   Future<void> start() async {}
@@ -43,6 +44,9 @@ class _LaunchedFromPushProvider implements PushProvider {
 
   @override
   Stream<PushMessage> get openedPushes => opened.stream;
+
+  @override
+  Stream<void> get endpointLosses => losses.stream;
 
   @override
   Future<void> invalidateEndpoint() async {}
@@ -105,6 +109,9 @@ class _PusherNative extends MeteorNative {
 
   final List<String> commands = [];
 
+  /// Turns down every `set_pusher`, like a homeserver that is down.
+  bool refusePushers = false;
+
   @override
   Stream<NativeEvent> get events => const Stream.empty();
 
@@ -116,6 +123,14 @@ class _PusherNative extends MeteorNative {
     String? accountId,
   ]) async {
     commands.add('$name ${args['pushkey']}');
+    if (refusePushers && name == 'set_pusher') {
+      return NativeCommandResult(
+        ok: false,
+        error: 'down',
+        json: null,
+        bytes: null,
+      );
+    }
     return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
   }
 }
@@ -179,7 +194,8 @@ void main() {
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
         PushProviderKind.fcm => _LaunchedFromPushProvider('!launch:localhost'),
-        PushProviderKind.disabled => DisabledPushProvider(),
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
     addTearDown(manager.dispose);
@@ -234,7 +250,8 @@ void main() {
         dataDir: dataDir.path,
         createProvider: (kind) => switch (kind) {
           PushProviderKind.fcm => provider,
-          PushProviderKind.disabled => DisabledPushProvider(),
+          PushProviderKind.disabled ||
+          PushProviderKind.unifiedPush => DisabledPushProvider(),
         },
       );
       addTearDown(manager.dispose);
@@ -261,7 +278,8 @@ void main() {
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
         PushProviderKind.fcm => provider,
-        PushProviderKind.disabled => DisabledPushProvider(),
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
 
@@ -296,7 +314,8 @@ void main() {
       store: store,
       createProvider: (kind) => switch (kind) {
         PushProviderKind.fcm => _RegisteredProvider(_endpoint('new-token')),
-        PushProviderKind.disabled => DisabledPushProvider(),
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
     addTearDown(manager.dispose);
@@ -346,7 +365,8 @@ void main() {
         dataDir: dataDir.path,
         createProvider: (kind) => switch (kind) {
           PushProviderKind.fcm => provider,
-          PushProviderKind.disabled => DisabledPushProvider(),
+          PushProviderKind.disabled ||
+          PushProviderKind.unifiedPush => DisabledPushProvider(),
         },
       );
       addTearDown(manager.dispose);
@@ -443,4 +463,135 @@ void main() {
       expect(opened, isEmpty);
     });
   });
+
+  test('removes the pusher of an endpoint the provider lost', () async {
+    final native = _PusherNative();
+    MeteorNative.instanceForTesting = native;
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    final provider = _RegisteredProvider(_endpoint('endpoint'));
+    final manager = PushManager.forTesting(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      dataDir: dataDir.path,
+      createProvider: (kind) => switch (kind) {
+        PushProviderKind.fcm => provider,
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
+      },
+    );
+    addTearDown(manager.dispose);
+    await manager.start();
+    manager.setAuthenticated(true);
+    await pumpEventQueue();
+    expect(native.commands, ['set_pusher endpoint']);
+
+    provider.losses.add(null);
+    await pumpEventQueue();
+
+    expect(native.commands, ['set_pusher endpoint', 'delete_pusher endpoint']);
+    expect(await PushRegistrationStore(dataDir: dataDir.path).load(), isNull);
+  });
+
+  test('a lost endpoint leaves the pusher of another provider', () async {
+    final native = _PusherNative();
+    MeteorNative.instanceForTesting = native;
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    await PushRegistrationStore(dataDir: dataDir.path).save(
+      PushRegistration(
+        providerId: PushProviderKind.unifiedPush.id,
+        endpoint: _endpoint('other'),
+      ),
+    );
+    final provider = _LaunchedFromPushProvider(null);
+    final manager = PushManager.forTesting(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      dataDir: dataDir.path,
+      createProvider: (kind) => switch (kind) {
+        PushProviderKind.fcm => provider,
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
+      },
+    );
+    addTearDown(manager.dispose);
+    await manager.start();
+    await pumpEventQueue();
+
+    provider.losses.add(null);
+    await pumpEventQueue();
+
+    expect(native.commands, isEmpty);
+    expect(
+      (await PushRegistrationStore(dataDir: dataDir.path).load())?.providerId,
+      PushProviderKind.unifiedPush.id,
+    );
+  });
+
+  test('does not try again to register an endpoint lost meanwhile', () async {
+    final native = _PusherNative()..refusePushers = true;
+    MeteorNative.instanceForTesting = native;
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    final provider = _RegisteredProvider(_endpoint('endpoint'));
+    final manager = PushManager.forTesting(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      dataDir: dataDir.path,
+      createProvider: (kind) => switch (kind) {
+        PushProviderKind.fcm => provider,
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
+      },
+    );
+    addTearDown(manager.dispose);
+    await manager.start();
+    manager.setAuthenticated(true);
+    await pumpEventQueue();
+    expect(native.commands, ['set_pusher endpoint']);
+    expect(manager.retryPending, isTrue);
+
+    provider.losses.add(null);
+    await pumpEventQueue();
+
+    expect(manager.retryPending, isFalse);
+  });
+
+  test('a loss told of before the endpoint was registered leaves the '
+      'registration', () async {
+    final native = _PusherNative();
+    MeteorNative.instanceForTesting = native;
+    addTearDown(() => MeteorNative.instanceForTesting = null);
+    final provider = _LosingOnStartProvider(_endpoint('endpoint'));
+    final manager = PushManager.forTesting(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      dataDir: dataDir.path,
+      createProvider: (kind) => switch (kind) {
+        PushProviderKind.fcm => provider,
+        PushProviderKind.disabled ||
+        PushProviderKind.unifiedPush => DisabledPushProvider(),
+      },
+    );
+    addTearDown(manager.dispose);
+
+    await manager.start();
+    manager.setAuthenticated(true);
+    await pumpEventQueue();
+
+    expect(native.commands, ['set_pusher endpoint']);
+    expect(
+      (await PushRegistrationStore(
+        dataDir: dataDir.path,
+      ).load())?.endpoint.pushkey,
+      'endpoint',
+    );
+  });
+}
+
+/// Tells on starting that the endpoint of an earlier run is gone, as the
+/// UnifiedPush provider does before its distributor gave a new one.
+class _LosingOnStartProvider extends _RegisteredProvider {
+  _LosingOnStartProvider(super.endpoint);
+
+  @override
+  Future<void> start() async => losses.add(null);
 }

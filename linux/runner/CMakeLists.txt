@@ -9,6 +9,7 @@ project(runner LANGUAGES CXX)
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "notification_activation.cc"
   "system_links.cc"
   "window_attention.cc"
   "window_frame.cc"

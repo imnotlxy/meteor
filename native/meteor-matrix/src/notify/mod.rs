@@ -21,6 +21,7 @@
 
 mod actions;
 mod avatar;
+mod gateway_push;
 mod in_session;
 mod inbox;
 mod preview;
@@ -37,6 +38,7 @@ pub(crate) use wanted_keys::WANTED_KEYS_DIR;
 
 pub use crate::rtc::Silence;
 pub use actions::ActionOutcome;
+pub use gateway_push::parse_gateway_push;
 pub use inbox::keep_taking_in_actions;
 pub use wanted_keys::keep_asking_for_wanted_keys;
 

@@ -59,6 +59,7 @@ pub use account_profile::{
     AvatarChange, account_avatar, account_info, account_management, cached_account_info,
     change_password, deactivate_account, update_account_profile,
 };
+pub(crate) use account_push::{ACCOUNT_PUSHER_DATA, DEFAULT_PAYLOAD_PUSHER_DATA};
 pub use account_push::{NewPusher, delete_pusher, set_pusher, set_room_notification_mode};
 pub use account_push_defaults::{
     notification_defaults, notification_defaults_turn, set_default_notification_mode,

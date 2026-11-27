@@ -16,6 +16,7 @@ mod file_lock;
 #[cfg(any(target_os = "android", test))]
 pub mod platform_tls;
 mod private_files;
+mod push_gateway;
 pub mod refresh;
 mod retry;
 mod session;
@@ -37,6 +38,7 @@ pub use error::{
 #[cfg(not(target_os = "ios"))]
 pub use file_lock::FileRefreshLock;
 pub use private_files::{create_private_file, create_private_folder, make_private};
+pub use push_gateway::discover_push_gateway;
 pub use refresh::{HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent};
 pub use retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions};
 pub use session::{

@@ -194,6 +194,13 @@ class Actor {
     return (members['joined'] as Map<String, Object?>).keys.toSet();
   }
 
+  /// The pushers of this actor's user, those of the app's device among them,
+  /// as the server has them.
+  Future<List<Map<String, Object?>>> pushers() async {
+    final answer = await _request('GET', '$_clientApi/pushers');
+    return (answer['pushers'] as List<Object?>).cast<Map<String, Object?>>();
+  }
+
   Future<void> join(String roomId) =>
       _request('POST', '$_clientApi/join/${Uri.encodeComponent(roomId)}', {});
 

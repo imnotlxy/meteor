@@ -41,6 +41,7 @@
     "delete_room_folder",
     "deny_qr_verification",
     "discard_unsent_message",
+    "discover_push_gateway",
     "discover_rooms",
     "dismiss_sas_verification",
     "edit_message",

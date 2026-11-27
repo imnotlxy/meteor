@@ -6,6 +6,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "notification_activation.h"
 #include "system_links.h"
 #include "window_attention.h"
 #include "window_frame.h"
@@ -17,6 +18,7 @@ struct _MyApplication {
   // a window.
   gchar* activation_token;
   SystemLinks* system_links;
+  NotificationActivation* notification_activation;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -97,6 +99,12 @@ static void my_application_show_window(MyApplication* self) {
   system_links_register_channel(
       self->system_links,
       fl_plugin_registrar_get_messenger(system_links_registrar));
+  g_autoptr(FlPluginRegistrar) notification_activation_registrar =
+      fl_plugin_registry_get_registrar_for_plugin(
+          FL_PLUGIN_REGISTRY(view), "MeteorNotificationActivation");
+  notification_activation_register_channel(
+      self->notification_activation,
+      fl_plugin_registrar_get_messenger(notification_activation_registrar));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -196,13 +204,20 @@ static void my_application_after_emit(GApplication* application,
       ->after_emit(application, platform_data);
 }
 
+static void my_application_show_window_of(GApplication* application) {
+  my_application_show_window(MY_APPLICATION(application));
+}
+
 // Implements GApplication::startup.
+//
+// The primary instance's actions, which the notification portal activates
+// over D-Bus, starting the app first if it does not run (the Flatpak's
+// cc.lxy.meteor.service with `--gapplication-service`).
 static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application startup.
-
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  notification_activation_add_action(
+      MY_APPLICATION(application)->notification_activation, application,
+      my_application_show_window_of);
 }
 
 // Implements GApplication::shutdown.
@@ -220,6 +235,8 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_pointer(&self->activation_token, g_free);
   g_clear_pointer(&self->system_links, system_links_free);
+  g_clear_pointer(&self->notification_activation,
+                  notification_activation_free);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -239,6 +256,7 @@ static void my_application_class_init(MyApplicationClass* klass) {
 
 static void my_application_init(MyApplication* self) {
   self->system_links = system_links_new();
+  self->notification_activation = notification_activation_new();
 }
 
 MyApplication* my_application_new() {

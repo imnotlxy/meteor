@@ -144,6 +144,11 @@ abstract class PushProvider {
   /// which need not be the one running.
   Stream<PushMessage> get openedPushes;
 
+  /// Emits when the endpoint is gone for good while the app runs on, such as
+  /// when a UnifiedPush distributor ends the registration; the manager
+  /// removes the pusher.
+  Stream<void> get endpointLosses;
+
   /// Makes the current endpoint unusable (token deletion) so a stale pusher
   /// cannot keep delivering after logout or after switching providers.
   Future<void> invalidateEndpoint();

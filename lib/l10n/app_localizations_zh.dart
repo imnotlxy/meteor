@@ -1937,6 +1937,70 @@ class AppLocalizationsZh extends AppLocalizations {
       'Push delivery is not available in this build of Meteor.';
 
   @override
+  String get settingsPushProviderUnifiedPushDescription =>
+      'Deliver notifications through a UnifiedPush distributor app while Meteor is closed';
+
+  @override
+  String get settingsPushProviderUnifiedPushLinuxDescription =>
+      'While Meteor is closed, a UnifiedPush distributor delivers notifications; while it runs, Meteor gets them itself';
+
+  @override
+  String get settingsUnifiedPushNoDistributor =>
+      'Install a UnifiedPush distributor, such as ntfy, to receive notifications this way.';
+
+  @override
+  String get settingsUnifiedPushLookAgain => 'Look again';
+
+  @override
+  String get settingsUnifiedPushChoose =>
+      'Choose the app that delivers notifications.';
+
+  @override
+  String get settingsUnifiedPushDistributor => 'Distributor';
+
+  @override
+  String settingsUnifiedPushRegistering(String distributor) {
+    return 'Waiting for $distributor…';
+  }
+
+  @override
+  String settingsUnifiedPushRegistered(String distributor) {
+    return 'Notifications come through $distributor.';
+  }
+
+  @override
+  String settingsUnifiedPushFailed(String distributor) {
+    return '$distributor could not set up notifications for Meteor.';
+  }
+
+  @override
+  String settingsUnifiedPushFailedNetwork(String distributor) {
+    return '$distributor could not reach its server.';
+  }
+
+  @override
+  String settingsUnifiedPushFailedActionRequired(String distributor) {
+    return 'Open $distributor to finish setting it up.';
+  }
+
+  @override
+  String get settingsUnifiedPushUnavailable =>
+      'Meteor can\'t reach the distributors on this device right now.';
+
+  @override
+  String get settingsUnifiedPushEnded =>
+      'The distributor ended Meteor\'s registration. Choose a distributor to receive notifications again.';
+
+  @override
+  String settingsUnifiedPushFailedUnreachable(String distributor) {
+    return '$distributor isn\'t running. Meteor registers as soon as it starts.';
+  }
+
+  @override
+  String get settingsUnifiedPushFailedNameTaken =>
+      'Another program holds Meteor\'s name on the session bus, so distributors can\'t reach Meteor.';
+
+  @override
   String get settingsTheme => 'Theme';
 
   @override
@@ -9394,6 +9458,67 @@ class AppLocalizationsZhHans extends AppLocalizationsZh {
 
   @override
   String get settingsPushUnavailable => '此版本的 Meteor 暂不支持推送。';
+
+  @override
+  String get settingsPushProviderUnifiedPushDescription =>
+      'Meteor 关闭时通过 UnifiedPush 分发器应用送达通知';
+
+  @override
+  String get settingsPushProviderUnifiedPushLinuxDescription =>
+      'Meteor 关闭时由 UnifiedPush 分发器送达通知，运行时由 Meteor 自己接收';
+
+  @override
+  String get settingsUnifiedPushNoDistributor =>
+      '先安装一个 UnifiedPush 分发器（比如 ntfy），才能用这种方式接收通知。';
+
+  @override
+  String get settingsUnifiedPushLookAgain => '重新查找';
+
+  @override
+  String get settingsUnifiedPushChoose => '选择送达通知的应用。';
+
+  @override
+  String get settingsUnifiedPushDistributor => '分发器';
+
+  @override
+  String settingsUnifiedPushRegistering(String distributor) {
+    return '正在等待 $distributor…';
+  }
+
+  @override
+  String settingsUnifiedPushRegistered(String distributor) {
+    return '通知经由 $distributor 送达。';
+  }
+
+  @override
+  String settingsUnifiedPushFailed(String distributor) {
+    return '$distributor 无法为 Meteor 设置通知。';
+  }
+
+  @override
+  String settingsUnifiedPushFailedNetwork(String distributor) {
+    return '$distributor 连不上它的服务器。';
+  }
+
+  @override
+  String settingsUnifiedPushFailedActionRequired(String distributor) {
+    return '打开 $distributor 完成设置。';
+  }
+
+  @override
+  String get settingsUnifiedPushUnavailable => 'Meteor 现在无法连接此设备上的分发器。';
+
+  @override
+  String get settingsUnifiedPushEnded => '分发器结束了 Meteor 的注册。选择一个分发器即可重新接收通知。';
+
+  @override
+  String settingsUnifiedPushFailedUnreachable(String distributor) {
+    return '$distributor 没有运行，它启动后 Meteor 会立即注册。';
+  }
+
+  @override
+  String get settingsUnifiedPushFailedNameTaken =>
+      '另一个程序占用了 Meteor 在会话总线上的名称，分发器无法联系 Meteor。';
 
   @override
   String get settingsTheme => '主题';

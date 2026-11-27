@@ -77,8 +77,11 @@ void main() {
     };
 
     expect(everywhere, isNot(contains('cc')));
-    expect(everywhere, isNot(contains('syn')));
     expect(everywhere, isNot(contains('serde_derive')));
+    // Proc macros of the UnifiedPush helper. `syn` itself is no test: zbus
+    // links it as a library, through zbus_utils.
+    expect(everywhere, isNot(contains('zbus_macros')));
+    expect(everywhere, isNot(contains('tokio-macros')));
     expect(everywhere, isNot(contains('hub')));
   });
 }

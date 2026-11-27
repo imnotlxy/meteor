@@ -27,6 +27,14 @@ abstract final class E2eEnvironment {
 
   static String get headlessBinary => _require('METEOR_E2E_HEADLESS');
 
+  /// The UnifiedPush helper `meteor-unifiedpush` the Flatpak's session bus
+  /// starts for pushes while the app does not run.
+  static String get unifiedPushHelper => _require('METEOR_E2E_UNIFIEDPUSH');
+
+  /// Where the session bus of the sandbox looks for services to start
+  /// (`tool/e2e/session-bus.conf`).
+  static Directory get busServices => Directory('/tmp/dbus-services');
+
   /// Whether the machine the app records from has an audio input, as
   /// `tool/e2e/macos/audio_input.sh` finds for a Mac; null where the run does
   /// not look, as nothing there records from the machine's own.

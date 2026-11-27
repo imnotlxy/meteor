@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=cc.lxy.meteor
+Exec=/app/bin/meteor --gapplication-service

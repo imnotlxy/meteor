@@ -34,8 +34,8 @@ const APP_DISPLAY_NAME: &str = "Meteor";
 /// the pusher's data, that is all Sygnal copies into a push, at its top level,
 /// while hedwig passes the whole data on as JSON in the push's `devices`. The
 /// push entry points read both.
-const ACCOUNT_PUSHER_DATA: &str = "meteor_account";
-const DEFAULT_PAYLOAD_PUSHER_DATA: &str = "default_payload";
+pub(crate) const ACCOUNT_PUSHER_DATA: &str = "meteor_account";
+pub(crate) const DEFAULT_PAYLOAD_PUSHER_DATA: &str = "default_payload";
 const MODE_FAILURE: &str = "Failed to update the room notification mode";
 
 pub struct NewPusher {

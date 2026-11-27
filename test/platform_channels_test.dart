@@ -31,6 +31,7 @@ void main() {
       'call_panel': {macos},
       'call_audio': {ios},
       'window_frame': {linux},
+      'notification_activation': {linux},
       'taskbar_badge': {windows},
       'window': {windows},
       'toast_history': {windows},
@@ -58,6 +59,11 @@ void main() {
     },
     'packages/meteor_speech': {
       'audio_transcription': {ios, macos},
+    },
+    'packages/meteor_unifiedpush': {
+      'unifiedpush': {android},
+      'unifiedpush/events': {android},
+      'unifiedpush/background': {android},
     },
     'packages/meteor_telecom': {
       'telecom': {android},

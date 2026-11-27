@@ -19,6 +19,9 @@ class DisabledPushProvider implements PushProvider {
   Stream<PushMessage> get openedPushes => const Stream.empty();
 
   @override
+  Stream<void> get endpointLosses => const Stream.empty();
+
+  @override
   Future<void> invalidateEndpoint() async {}
 
   @override

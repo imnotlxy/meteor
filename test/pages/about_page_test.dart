@@ -59,10 +59,7 @@ void main() {
   /// of the test does not run.
   Future<void> settleLoading(WidgetTester tester) async {
     await tester.pump();
-    final loading = find.byType(
-      CircularProgressIndicator,
-      skipOffstage: false,
-    );
+    final loading = find.byType(CircularProgressIndicator, skipOffstage: false);
     while (loading.evaluate().isNotEmpty) {
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump();

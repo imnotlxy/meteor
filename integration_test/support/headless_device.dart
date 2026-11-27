@@ -127,6 +127,37 @@ class HeadlessDevice {
     }
   }
 
+  /// Returns once this device's room list has the room [roomId], looking
+  /// again whenever the list changes.
+  Future<void> waitForRoom(String roomId) async {
+    final changes = StreamIterator(
+      _events.stream.where((event) => event['event'] == 'room_list_changed'),
+    );
+    try {
+      while (true) {
+        final rooms = await _run('room_list') as List<Object?>;
+        if (rooms.any((room) => (room! as Map)['id'] == roomId)) {
+          return;
+        }
+        if (!await changes.moveNext()) {
+          throw StateError('the headless device ended');
+        }
+      }
+    } finally {
+      await changes.cancel();
+    }
+  }
+
+  /// Sends [body] to [roomId] from this device, encrypted in an encrypted
+  /// room, as the app's composer does.
+  Future<void> sendText(String roomId, String body) async {
+    await _run('send_message', {
+      'roomId': roomId,
+      'body': body,
+      'mentions': const <String>[],
+    });
+  }
+
   /// Returns once this device knows the keys of another one, the app's.
   Future<void> waitForOtherDevice() async {
     bool knowsAnother(Object? status) =>

@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=cc.lxy.meteor.UnifiedPush
+Exec=/app/bin/meteor-unifiedpush

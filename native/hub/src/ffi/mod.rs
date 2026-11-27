@@ -452,6 +452,25 @@ unsafe fn optional_c_str<'a>(ptr: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(ptr) }.to_str().ok()
 }
 
+/// The event a Matrix push gateway's notify body tells of, as a
+/// NUL-terminated JSON `GatewayPushData` released with `meteor_string_free`.
+/// Null for what is no such body or names no event. Needs no runtime.
+///
+/// # Safety
+/// `body` must point to `len` readable bytes, or be null with `len` 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_parse_gateway_push(body: *const u8, len: usize) -> *mut c_char {
+    let bytes = if body.is_null() {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(body, len) }
+    };
+    meteor_matrix::notify::parse_gateway_push(bytes)
+        .and_then(|push| serde_json::to_string(&push).ok())
+        .and_then(|json| CString::new(json).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
 /// Resolves an `event_id_only` push into a NUL-terminated JSON
 /// `PushNotificationData` document, released with `meteor_string_free`. Null
 /// means a push that could not be resolved. Blocks; must not be called on a

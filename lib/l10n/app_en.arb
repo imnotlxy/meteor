@@ -1480,6 +1480,64 @@
   "settingsPushProviderFcmDescription": "Deliver notifications through Google/Apple push services while Meteor is closed",
   "settingsPushService": "Push service",
   "settingsPushUnavailable": "Push delivery is not available in this build of Meteor.",
+  "settingsPushProviderUnifiedPushDescription": "Deliver notifications through a UnifiedPush distributor app while Meteor is closed",
+  "settingsPushProviderUnifiedPushLinuxDescription": "While Meteor is closed, a UnifiedPush distributor delivers notifications; while it runs, Meteor gets them itself",
+  "settingsUnifiedPushNoDistributor": "Install a UnifiedPush distributor, such as ntfy, to receive notifications this way.",
+  "settingsUnifiedPushLookAgain": "Look again",
+  "settingsUnifiedPushChoose": "Choose the app that delivers notifications.",
+  "settingsUnifiedPushDistributor": "Distributor",
+  "settingsUnifiedPushRegistering": "Waiting for {distributor}…",
+  "@settingsUnifiedPushRegistering": {
+    "description": "While the chosen UnifiedPush distributor has not answered yet.",
+    "placeholders": {
+      "distributor": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUnifiedPushRegistered": "Notifications come through {distributor}.",
+  "@settingsUnifiedPushRegistered": {
+    "placeholders": {
+      "distributor": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUnifiedPushFailed": "{distributor} could not set up notifications for Meteor.",
+  "@settingsUnifiedPushFailed": {
+    "placeholders": {
+      "distributor": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUnifiedPushFailedNetwork": "{distributor} could not reach its server.",
+  "@settingsUnifiedPushFailedNetwork": {
+    "placeholders": {
+      "distributor": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUnifiedPushFailedActionRequired": "Open {distributor} to finish setting it up.",
+  "@settingsUnifiedPushFailedActionRequired": {
+    "placeholders": {
+      "distributor": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUnifiedPushUnavailable": "Meteor can't reach the distributors on this device right now.",
+  "settingsUnifiedPushEnded": "The distributor ended Meteor's registration. Choose a distributor to receive notifications again.",
+  "settingsUnifiedPushFailedUnreachable": "{distributor} isn't running. Meteor registers as soon as it starts.",
+  "@settingsUnifiedPushFailedUnreachable": {
+    "placeholders": {
+      "distributor": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsUnifiedPushFailedNameTaken": "Another program holds Meteor's name on the session bus, so distributors can't reach Meteor.",
   "settingsTheme": "Theme",
   "settingsThemeSystem": "System",
   "@settingsThemeSystem": {

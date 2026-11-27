@@ -150,6 +150,10 @@ class FcmPushProvider implements PushProvider {
   @override
   Stream<PushMessage> get openedPushes => _openedPushes.stream;
 
+  /// A token is never lost for good, only replaced.
+  @override
+  Stream<void> get endpointLosses => const Stream.empty();
+
   @override
   Future<void> invalidateEndpoint() async {
     if (Firebase.apps.isEmpty) {

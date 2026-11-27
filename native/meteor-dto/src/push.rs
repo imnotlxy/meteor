@@ -315,3 +315,27 @@ pub enum NotificationSwitchData {
     Invites,
     Calls,
 }
+
+/// What the server of a UnifiedPush endpoint says about a Matrix push gateway
+/// of its own, mirrored by `PushGateway` in `lib/models/push_gateway.dart`.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PushGatewayData {
+    /// The gateway's `/_matrix/push/v1/notify`, or `None` where the server
+    /// has none.
+    pub gateway_url: Option<String>,
+}
+
+/// A push as a Matrix push gateway hands it on to a UnifiedPush endpoint: the
+/// homeserver's `/_matrix/push/v1/notify` body, read by
+/// `meteor_matrix::notify::parse_gateway_push`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayPushData {
+    pub room_id: String,
+    pub event_id: String,
+    /// The account directory the pusher was registered for, `None` where the
+    /// push names none.
+    pub account_id: Option<String>,
+    pub unread_count: Option<u64>,
+}

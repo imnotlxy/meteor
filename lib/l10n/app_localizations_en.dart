@@ -1937,6 +1937,70 @@ class AppLocalizationsEn extends AppLocalizations {
       'Push delivery is not available in this build of Meteor.';
 
   @override
+  String get settingsPushProviderUnifiedPushDescription =>
+      'Deliver notifications through a UnifiedPush distributor app while Meteor is closed';
+
+  @override
+  String get settingsPushProviderUnifiedPushLinuxDescription =>
+      'While Meteor is closed, a UnifiedPush distributor delivers notifications; while it runs, Meteor gets them itself';
+
+  @override
+  String get settingsUnifiedPushNoDistributor =>
+      'Install a UnifiedPush distributor, such as ntfy, to receive notifications this way.';
+
+  @override
+  String get settingsUnifiedPushLookAgain => 'Look again';
+
+  @override
+  String get settingsUnifiedPushChoose =>
+      'Choose the app that delivers notifications.';
+
+  @override
+  String get settingsUnifiedPushDistributor => 'Distributor';
+
+  @override
+  String settingsUnifiedPushRegistering(String distributor) {
+    return 'Waiting for $distributor…';
+  }
+
+  @override
+  String settingsUnifiedPushRegistered(String distributor) {
+    return 'Notifications come through $distributor.';
+  }
+
+  @override
+  String settingsUnifiedPushFailed(String distributor) {
+    return '$distributor could not set up notifications for Meteor.';
+  }
+
+  @override
+  String settingsUnifiedPushFailedNetwork(String distributor) {
+    return '$distributor could not reach its server.';
+  }
+
+  @override
+  String settingsUnifiedPushFailedActionRequired(String distributor) {
+    return 'Open $distributor to finish setting it up.';
+  }
+
+  @override
+  String get settingsUnifiedPushUnavailable =>
+      'Meteor can\'t reach the distributors on this device right now.';
+
+  @override
+  String get settingsUnifiedPushEnded =>
+      'The distributor ended Meteor\'s registration. Choose a distributor to receive notifications again.';
+
+  @override
+  String settingsUnifiedPushFailedUnreachable(String distributor) {
+    return '$distributor isn\'t running. Meteor registers as soon as it starts.';
+  }
+
+  @override
+  String get settingsUnifiedPushFailedNameTaken =>
+      'Another program holds Meteor\'s name on the session bus, so distributors can\'t reach Meteor.';
+
+  @override
   String get settingsTheme => 'Theme';
 
   @override

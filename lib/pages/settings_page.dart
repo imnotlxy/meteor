@@ -39,6 +39,7 @@ import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/widgets/unified_push_settings.dart';
 import 'package:meteor/widgets/unsaved_settings_notice.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -496,6 +497,7 @@ class _PushProviderSection extends StatelessWidget {
     return switch (kind) {
       PushProviderKind.disabled => l10n.settingsPushProviderDisabled,
       PushProviderKind.fcm => 'Firebase Cloud Messaging',
+      PushProviderKind.unifiedPush => 'UnifiedPush',
     };
   }
 
@@ -503,6 +505,10 @@ class _PushProviderSection extends StatelessWidget {
     return switch (kind) {
       PushProviderKind.disabled => l10n.settingsPushProviderDisabledDescription,
       PushProviderKind.fcm => l10n.settingsPushProviderFcmDescription,
+      PushProviderKind.unifiedPush =>
+        Platform.isLinux
+            ? l10n.settingsPushProviderUnifiedPushLinuxDescription
+            : l10n.settingsPushProviderUnifiedPushDescription,
     };
   }
 
@@ -542,6 +548,9 @@ class _PushProviderSection extends StatelessWidget {
             ],
           ),
         ),
+        if (selected == PushProviderKind.unifiedPush &&
+            kinds.contains(PushProviderKind.unifiedPush))
+          UnifiedPushSettings(enabled: enabled),
         if (kinds.length == 1)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),

@@ -26,6 +26,7 @@ import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/notification_defaults.dart';
 import 'package:meteor/models/pinned_messages.dart';
+import 'package:meteor/models/push_gateway.dart';
 import 'package:meteor/models/qr_login.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
@@ -2240,6 +2241,12 @@ final class ForegroundHub extends AccountCommands {
   /// [scheme], the one Android's manifest claims for this build.
   Future<void> setBrowserLoginScheme(String scheme) =>
       _noAccount._call('set_browser_login_scheme', {'scheme': scheme});
+
+  /// The Matrix push gateway on the server of the UnifiedPush [endpoint].
+  Future<PushGateway> discoverPushGateway(String endpoint) =>
+      _noAccount._decode('discover_push_gateway', {
+        'endpoint': endpoint,
+      }, PushGateway.fromJson);
 
   Future<LoginTypes> probeLoginTypes(String serverNameOrUrl) =>
       _noAccount._decode('probe_login_types', {

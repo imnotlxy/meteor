@@ -5,13 +5,14 @@ import 'package:meteor/services/push/fcm_registration.dart';
 
 export 'package:meteor_push/meteor_push.dart';
 
-/// Available push transports. New transports (UnifiedPush, a plain
-/// background-sync fallback, ...) are added here and get their own
+/// Available push transports. New transports (a plain background-sync
+/// fallback, ...) are added here and get their own
 /// [PushProvider] implementation; everything else in the app only talks to the
 /// abstraction.
 enum PushProviderKind {
   disabled(id: 'disabled'),
-  fcm(id: 'fcm');
+  fcm(id: 'fcm'),
+  unifiedPush(id: 'unifiedpush');
 
   const PushProviderKind({required this.id});
 
@@ -27,6 +28,7 @@ enum PushProviderKind {
       fcm =>
         fcmTransport != null &&
             (Platform.isAndroid || Platform.isIOS || Platform.isMacOS),
+      unifiedPush => Platform.isAndroid || Platform.isLinux,
     };
   }
 

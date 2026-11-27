@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/widgets.dart';
@@ -10,6 +11,11 @@ import 'package:meteor/services/push/disabled_push_provider.dart';
 import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
+import 'package:meteor/services/push/unified_push/push_gateway_choice.dart';
+import 'package:meteor/services/push/unified_push/unified_push_background.dart';
+import 'package:meteor/services/push/unified_push/unified_push_provider.dart';
+import 'package:meteor_unifiedpush/meteor_unifiedpush.dart'
+    show AndroidUnifiedPushConnector;
 
 /// Keeps the homeserver pusher in sync with the selected [PushProviderKind]
 /// and the session state.
@@ -28,7 +34,7 @@ class PushManager {
          settings,
          taps,
          PushRegistrationStore(dataDir: dataDir),
-         _createProvider,
+         (kind) => _createProvider(kind, dataDir),
        );
 
   @visibleForTesting
@@ -72,8 +78,13 @@ class PushManager {
   Future<void> _queue = Future.value();
   StreamSubscription<PushEndpoint>? _endpointSubscription;
   StreamSubscription<PushMessage>? _openedSubscription;
+  StreamSubscription<void>? _lossSubscription;
   Timer? _retryTimer;
   int _retryAttempt = 0;
+
+  /// Counts the attempts at registering, so that a loss the provider told of
+  /// before one is not taken for the endpoint registered after it.
+  int _registerAttempts = 0;
 
   /// Loading the stored registration is the first queued step, so a
   /// reconcile triggered by [setAuthenticated] or a settings change always
@@ -87,6 +98,14 @@ class PushManager {
     _enqueue(_loadRegistration);
     return _enqueue(_reconcile);
   }
+
+  /// Completes once the work queued so far is done.
+  @visibleForTesting
+  Future<void> get idle => _enqueue(() async {});
+
+  /// Whether a registration that failed waits to be tried again.
+  @visibleForTesting
+  bool get retryPending => _retryTimer?.isActive ?? false;
 
   void setAuthenticated(bool authenticated) {
     if (_authenticated == authenticated) {
@@ -126,6 +145,7 @@ class PushManager {
     _settings.removeListener(_handleSettingsChanged);
     _endpointSubscription?.cancel();
     _openedSubscription?.cancel();
+    _lossSubscription?.cancel();
     unawaited(_provider.stop());
   }
 
@@ -211,8 +231,10 @@ class PushManager {
   Future<void> _switchProvider(PushProviderKind kind) async {
     await _endpointSubscription?.cancel();
     await _openedSubscription?.cancel();
+    await _lossSubscription?.cancel();
     _endpointSubscription = null;
     _openedSubscription = null;
+    _lossSubscription = null;
 
     final previous = _provider;
     if (_registration != null &&
@@ -229,11 +251,23 @@ class PushManager {
     _providerKind = kind;
   }
 
-  static PushProvider _createProvider(PushProviderKind kind) {
+  static PushProvider _createProvider(PushProviderKind kind, String dataDir) {
     return switch (kind) {
       PushProviderKind.disabled => DisabledPushProvider(),
       PushProviderKind.fcm =>
         fcmTransport?.createProvider() ?? DisabledPushProvider(),
+      PushProviderKind.unifiedPush => switch (unifiedPushConnector(dataDir)) {
+        final connector? => UnifiedPushProvider(
+          connector: connector,
+          gateways: PushGatewayChoice(dataDir: dataDir),
+          beforeStart: Platform.isAndroid
+              ? () => AndroidUnifiedPushConnector.setBackgroundHandler(
+                  unifiedPushBackgroundMain,
+                )
+              : null,
+        ),
+        null => DisabledPushProvider(),
+      },
     };
   }
 
@@ -244,6 +278,25 @@ class PushManager {
     _openedSubscription ??= _provider.openedPushes.listen(
       (push) => _taps.open(_targetOf(push)),
     );
+    _lossSubscription ??= _provider.endpointLosses.listen((_) {
+      final attemptsBefore = _registerAttempts;
+      _enqueue(() => _dropLostRegistration(attemptsBefore));
+    });
+  }
+
+  /// The endpoint behind the provider's pusher is gone, so the pusher only
+  /// makes the homeserver push into nothing. A registration attempted since
+  /// the loss was told of is of a later endpoint, which stays.
+  Future<void> _dropLostRegistration(int attemptsBefore) async {
+    if (_registerAttempts != attemptsBefore) {
+      return;
+    }
+    // A retry would register the lost endpoint again.
+    _retryTimer?.cancel();
+    _retryAttempt = 0;
+    if (_registration?.providerId == _providerKind.id) {
+      await _deleteRegistration();
+    }
   }
 
   /// A push names the account its pusher was registered for, so that the tap
@@ -258,6 +311,7 @@ class PushManager {
     if (!_authenticated || _disposed) {
       return;
     }
+    _registerAttempts++;
     final session = _session;
     try {
       await Hub.setPusher(

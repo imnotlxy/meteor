@@ -18,6 +18,7 @@ workspace:
   - packages/meteor_screen_share
   - packages/meteor_speech
   - packages/meteor_telecom
+  - packages/meteor_unifiedpush
 
 dependencies:
   flutter:
@@ -53,6 +54,8 @@ dependencies:
     path: packages/meteor_speech
   meteor_telecom:
     path: packages/meteor_telecom
+  meteor_unifiedpush:
+    path: packages/meteor_unifiedpush
   code_assets: ^2.2.0
   hooks: ^2.2.0
   path_provider: ^2.1.6

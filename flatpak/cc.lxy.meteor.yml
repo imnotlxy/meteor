@@ -15,6 +15,9 @@ finish-args:
   - --device=dri
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=com.canonical.Unity
+  # UnifiedPush distributors; the app's own cc.lxy.meteor.UnifiedPush, which
+  # they call back, is under the app id and needs no --own-name.
+  - --talk-name=org.unifiedpush.Distributor.*
 
 cleanup:
   - /include
@@ -46,6 +49,12 @@ modules:
       - cp -r build/linux/*/release/bundle /app/meteor
       - install -d /app/bin
       - ln -s ../meteor/meteor /app/bin/meteor
+      # What the session bus starts for UnifiedPush while Meteor does not
+      # run, and Meteor itself for a click on what that showed.
+      - cargo --offline build --release -p unifiedpush-helper --bin meteor-unifiedpush
+      - install -Dm755 target/release/meteor-unifiedpush -t /app/bin
+      - install -Dm644 flatpak/cc.lxy.meteor.UnifiedPush.service -t /app/share/dbus-1/services
+      - install -Dm644 flatpak/cc.lxy.meteor.service -t /app/share/dbus-1/services
       - install -Dm644 flatpak/cc.lxy.meteor.desktop -t /app/share/applications
       - install -Dm644 flatpak/cc.lxy.meteor.metainfo.xml -t /app/share/metainfo
       - install -d /app/share/icons

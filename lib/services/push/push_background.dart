@@ -6,6 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/push/gateway_push.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/services/push/push_notification_fetcher.dart';
 import 'package:meteor/services/push/push_provider.dart';
@@ -24,8 +25,24 @@ import 'package:meteor/services/push/push_ring.dart';
 Future<void> handleBackgroundPush(
   Map<String, Object?> data, {
   bool standsInForProvider = false,
+}) => _handle(
+  PushMessage.fromData(data),
+  isFromProvider: (kind) =>
+      standsInForProvider || kind != PushProviderKind.disabled,
+);
+
+/// Handles the body of a UnifiedPush message, which a Matrix gateway forwards
+/// as it got it from the homeserver, the way [handleBackgroundPush] handles
+/// FCM's data.
+Future<void> handleUnifiedPush(Uint8List content) => _handle(
+  gatewayPushOf(content),
+  isFromProvider: (kind) => kind == PushProviderKind.unifiedPush,
+);
+
+Future<void> _handle(
+  PushMessage? push, {
+  required bool Function(PushProviderKind kind) isFromProvider,
 }) async {
-  final push = PushMessage.fromData(data);
   if (push == null) {
     return;
   }
@@ -34,8 +51,7 @@ Future<void> handleBackgroundPush(
   final settings = AppSettingsController(dataDir: dataDir);
   await settings.load();
   if (!settings.notificationsEnabled ||
-      (!standsInForProvider &&
-          settings.pushProviderKind == PushProviderKind.disabled)) {
+      !isFromProvider(settings.pushProviderKind)) {
     return;
   }
 

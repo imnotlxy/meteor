@@ -3117,6 +3117,96 @@ abstract class AppLocalizations {
   /// **'Push delivery is not available in this build of Meteor.'**
   String get settingsPushUnavailable;
 
+  /// No description provided for @settingsPushProviderUnifiedPushDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Deliver notifications through a UnifiedPush distributor app while Meteor is closed'**
+  String get settingsPushProviderUnifiedPushDescription;
+
+  /// No description provided for @settingsPushProviderUnifiedPushLinuxDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'While Meteor is closed, a UnifiedPush distributor delivers notifications; while it runs, Meteor gets them itself'**
+  String get settingsPushProviderUnifiedPushLinuxDescription;
+
+  /// No description provided for @settingsUnifiedPushNoDistributor.
+  ///
+  /// In en, this message translates to:
+  /// **'Install a UnifiedPush distributor, such as ntfy, to receive notifications this way.'**
+  String get settingsUnifiedPushNoDistributor;
+
+  /// No description provided for @settingsUnifiedPushLookAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Look again'**
+  String get settingsUnifiedPushLookAgain;
+
+  /// No description provided for @settingsUnifiedPushChoose.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the app that delivers notifications.'**
+  String get settingsUnifiedPushChoose;
+
+  /// No description provided for @settingsUnifiedPushDistributor.
+  ///
+  /// In en, this message translates to:
+  /// **'Distributor'**
+  String get settingsUnifiedPushDistributor;
+
+  /// While the chosen UnifiedPush distributor has not answered yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for {distributor}…'**
+  String settingsUnifiedPushRegistering(String distributor);
+
+  /// No description provided for @settingsUnifiedPushRegistered.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications come through {distributor}.'**
+  String settingsUnifiedPushRegistered(String distributor);
+
+  /// No description provided for @settingsUnifiedPushFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'{distributor} could not set up notifications for Meteor.'**
+  String settingsUnifiedPushFailed(String distributor);
+
+  /// No description provided for @settingsUnifiedPushFailedNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'{distributor} could not reach its server.'**
+  String settingsUnifiedPushFailedNetwork(String distributor);
+
+  /// No description provided for @settingsUnifiedPushFailedActionRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Open {distributor} to finish setting it up.'**
+  String settingsUnifiedPushFailedActionRequired(String distributor);
+
+  /// No description provided for @settingsUnifiedPushUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Meteor can\'t reach the distributors on this device right now.'**
+  String get settingsUnifiedPushUnavailable;
+
+  /// No description provided for @settingsUnifiedPushEnded.
+  ///
+  /// In en, this message translates to:
+  /// **'The distributor ended Meteor\'s registration. Choose a distributor to receive notifications again.'**
+  String get settingsUnifiedPushEnded;
+
+  /// No description provided for @settingsUnifiedPushFailedUnreachable.
+  ///
+  /// In en, this message translates to:
+  /// **'{distributor} isn\'t running. Meteor registers as soon as it starts.'**
+  String settingsUnifiedPushFailedUnreachable(String distributor);
+
+  /// No description provided for @settingsUnifiedPushFailedNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'Another program holds Meteor\'s name on the session bus, so distributors can\'t reach Meteor.'**
+  String get settingsUnifiedPushFailedNameTaken;
+
   /// No description provided for @settingsTheme.
   ///
   /// In en, this message translates to:
