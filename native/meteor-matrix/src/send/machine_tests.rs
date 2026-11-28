@@ -9,14 +9,27 @@ use super::{
 };
 use crate::{
     crypto::{
-        CryptoError, pause,
-        test_server::{ALICE, BOB, TestDevice},
+        CryptoError, HoldBack, pause,
+        test_server::{ALICE, BOB, RoomsApi, TestDevice, owned_user},
     },
+    rtc::{DelayedEvent, StickyError},
     runtime::{Session, reload_members, testing::member},
 };
-use meteor_net::SendOptions;
-use ruma::{OwnedEventId, events::room::message::MessageType};
+use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
+use meteor_net::{SendOptions, testing::Route};
+use ruma::{
+    OwnedEventId,
+    events::{
+        AnyMessageLikeEventContent,
+        room::{
+            encryption::RoomEncryptionEventContent, history_visibility::HistoryVisibility,
+            message::MessageType,
+        },
+    },
+    serde::Raw,
+};
 use serde_json::json;
+use std::time::Duration;
 use tokio::task::JoinHandle;
 
 const KEY_DELIVERY: &str = "/sendToDevice/";
@@ -329,4 +342,183 @@ async fn a_visibility_the_store_has_not_heard_of_leaves_every_event_readable() {
         assert!(decrypts(&room.bob, &chat.event(event)).await);
         assert!(decrypts(&room.carol, &chat.event(event)).await);
     }
+}
+
+/// What the machine sends that carries a room key.
+#[derive(Clone, Copy, Debug)]
+enum MachineEvent {
+    VerificationStep,
+    Sticky,
+    Delayed,
+}
+
+impl MachineEvent {
+    async fn sent_in(self, chat: &Chat) {
+        let content = raw_content(json!({ "sticky_key": "ALICE" }));
+        let rtc = &chat.session.rtc;
+        match self {
+            Self::VerificationStep => {
+                let sent = verification_step(&chat.session, "step").await;
+                assert!(sent.is_ok(), "{sent:?}");
+            }
+            Self::Sticky => {
+                let duration = Duration::from_secs(3600);
+                let sent = rtc.sticky.send(room(), RTC_MEMBER, content, duration).await;
+                // The test server keeps no event sticky, which is beside the point.
+                assert!(matches!(sent, Err(StickyError::NotHonoured(_))), "{sent:?}");
+            }
+            Self::Delayed => {
+                let event = DelayedEvent {
+                    room_id: room().to_owned(),
+                    event_type: RTC_MEMBER.to_owned(),
+                    content,
+                    delay: Duration::from_secs(20),
+                    sticky_duration: None,
+                };
+                let scheduled = rtc.delayed.schedule(event).await;
+                assert!(scheduled.is_ok(), "{scheduled:?}");
+            }
+        }
+    }
+}
+
+const RTC_MEMBER: &str = "org.matrix.msc4143.rtc.member";
+
+fn raw_content(value: serde_json::Value) -> Raw<AnyMessageLikeEventContent> {
+    match serde_json::value::to_raw_value(&value) {
+        Ok(json) => Raw::from_json(json),
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// A server that schedules delayed events at the stable paths.
+async fn scheduling(chat: &Chat) {
+    let api: RoomsApi = Box::new(|line, _| {
+        if line.contains("/versions") {
+            let versions = json!({
+                "versions": ["v1.11"],
+                "unstable_features": {
+                    "org.matrix.simplified_msc3575": true,
+                    "org.matrix.msc4140.stable": true,
+                },
+            });
+            Some(Route::ok(versions))
+        } else if line.contains("/capabilities") {
+            Some(Route::ok(json!({ "capabilities": {
+                "m.delayed_events": { "max_delay_ms": 86_400_000, "max_scheduled": 100 },
+            } })))
+        } else if line.contains("/delayed_event/") {
+            Some(Route::ok(json!({ "delay_id": "scheduled" })))
+        } else {
+            None
+        }
+    });
+    chat.app.server.state().rooms_api = Some(api);
+    chat.session.net.forget_supported_versions().await;
+}
+
+/// Alice and Carol joined and Bob invited to an encrypted room of
+/// `visibility`, with their devices on the server.
+async fn bob_invited(name: &str, visibility: &str) -> (Chat, TestDevice, TestDevice) {
+    let chat = Chat::in_room(name, true).await;
+    let bob = chat.bob().await;
+    let carol = TestDevice::new(&chat.app.server, CAROL, "CAROL").await;
+    let sent = carol.outgoing.send_pending().await;
+    assert!(sent.is_ok(), "{sent:?}");
+    chat.encrypted_on_the_server();
+    let key = (
+        ROOM.to_owned(),
+        "m.room.history_visibility".to_owned(),
+        String::new(),
+    );
+    let content = json!({ "history_visibility": visibility });
+    chat.app.server.state().room_state.insert(key, content);
+    chat.server_members(vec![
+        member(ALICE, "join", None),
+        member(BOB, "invite", None),
+        member(CAROL, "join", None),
+    ]);
+    scheduling(&chat).await;
+    (chat, bob, carol)
+}
+
+fn to_device_count(chat: &Chat, user: &str, device: &str) -> usize {
+    chat.app.server.state().inbox(user, device).len()
+}
+
+async fn who_gets_the_key(event: MachineEvent) {
+    for visibility in ["joined", "invited", "shared", "world_readable"] {
+        let name = format!("send-machine-{event:?}-{visibility}");
+        let (chat, _bob, _carol) = bob_invited(&name, visibility).await;
+
+        event.sent_in(&chat).await;
+
+        let bob_got_it = to_device_count(&chat, BOB, "BOB") > 0;
+        assert_eq!(
+            bob_got_it,
+            visibility != "joined",
+            "{event:?} in {visibility}"
+        );
+        assert!(
+            to_device_count(&chat, CAROL, "CAROL") > 0,
+            "{event:?} in {visibility}"
+        );
+    }
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_verification_step_shares_its_key_with_the_invited_as_the_room_says() {
+    who_gets_the_key(MachineEvent::VerificationStep).await;
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_sticky_event_shares_its_key_with_the_invited_as_the_room_says() {
+    who_gets_the_key(MachineEvent::Sticky).await;
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_delayed_event_shares_its_key_with_the_invited_as_the_room_says() {
+    who_gets_the_key(MachineEvent::Delayed).await;
+}
+
+/// A key that reached an invited member where the room has them join first,
+/// as earlier builds shared it, is not used again.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_key_the_invited_got_in_a_room_they_have_to_join_is_replaced() {
+    let (chat, _bob, _carol) = bob_invited("send-machine-replaced", "joined").await;
+    let everyone = [ALICE, BOB, CAROL].map(owned_user).into_iter().collect();
+    let encryption = RoomEncryptionEventContent::with_recommended_defaults();
+    let settings = EncryptionSettings::new(
+        encryption,
+        HistoryVisibility::Joined,
+        CollectStrategy::default(),
+    );
+    let outgoing = chat.session.security.outgoing();
+    let content = raw_content(json!({ "body": "before" }));
+    let hold_back = HoldBack::EveryChangedIdentity;
+    let before = outgoing
+        .encrypt_for(
+            room(),
+            &everyone,
+            settings,
+            hold_back,
+            "m.room.message",
+            &content,
+        )
+        .await;
+    let before = match before {
+        Ok(before) => before.get_field::<String>("session_id"),
+        Err(error) => panic!("{error:?}"),
+    };
+    let before = match before {
+        Ok(Some(session_id)) => session_id,
+        other => panic!("{other:?}"),
+    };
+    let bob_had = to_device_count(&chat, BOB, "BOB");
+    assert!(bob_had > 0);
+
+    let step = finished(Sender::Machine.starts_in(&chat)).await;
+
+    assert_ne!(chat.session_of(&step), before);
+    assert_eq!(to_device_count(&chat, BOB, "BOB"), bob_had);
 }

@@ -12,13 +12,15 @@
 //! The sticky and delayed events of calls go out the same way, through
 //! requests of their own: see [`MachineMessages::send_through`].
 
-use super::limits::{LimitScope, RoomGates, crypto_net_error, plain_net_error};
+use super::{
+    limits::{LimitScope, RoomGates, crypto_net_error, plain_net_error},
+    pipeline::{KeyMembers, Recipients},
+};
 use crate::{
     crypto::{CryptoError, HoldBack, OutgoingRequests, RoomEvents},
     rooms::is_known_encrypted,
 };
 use futures_util::future::BoxFuture;
-use matrix_sdk_crypto::{CollectStrategy, EncryptionSettings};
 use meteor_net::{AuthInput, EndpointFailure, Net, NetError, PathInput};
 use meteor_store::Store;
 use ruma::{
@@ -43,6 +45,8 @@ use ruma::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 use tokio::sync::Mutex;
+
+type Members = BTreeSet<OwnedUserId>;
 
 /// Sends one message at a time, as the steps of a verification have to arrive
 /// in order.
@@ -172,12 +176,6 @@ impl MachineMessages {
         let Some(encryption) = self.encryption_of(room_id).await? else {
             return Ok((event_type.into(), content));
         };
-        let users = self.active_members(room_id).await?;
-        if self.asks_for_devices {
-            outgoing
-                .query_users(users.iter().map(AsRef::as_ref))
-                .await?;
-        }
         let visibility = self
             .state_of::<RoomHistoryVisibilityEventContent>(
                 room_id,
@@ -187,7 +185,14 @@ impl MachineMessages {
             .map_or(HistoryVisibility::Shared, |content| {
                 content.history_visibility
             });
-        let settings = EncryptionSettings::new(encryption, visibility, CollectStrategy::default());
+        let (joined, invited) = self.members(room_id).await?;
+        let members = KeyMembers { joined, invited };
+        let Recipients { users, settings } = members.recipients(encryption, visibility);
+        if self.asks_for_devices {
+            outgoing
+                .query_users(users.iter().map(AsRef::as_ref))
+                .await?;
+        }
         let encrypted = self
             .gates
             .past_limits(LimitScope::ToDevice, crypto_net_error, || {
@@ -245,23 +250,23 @@ impl MachineMessages {
         Ok(known.await?)
     }
 
-    /// Who the room key has to reach, also the invited: a verification in a
-    /// new direct room starts before the other user joins.
-    async fn active_members(&self, room_id: &RoomId) -> Result<BTreeSet<OwnedUserId>, CryptoError> {
+    /// The joined and the invited, as the server has them now: a verification
+    /// in a new direct room starts before the other user joins.
+    async fn members(&self, room_id: &RoomId) -> Result<(Members, Members), CryptoError> {
         let request = get_member_events::v3::Request::new(room_id.to_owned());
         let response = self.net.send(request).await?;
-        Ok(response
+        let members: Vec<_> = response
             .chunk
             .iter()
             .filter_map(|event| event.deserialize_as_unchecked::<SyncRoomMemberEvent>().ok())
-            .filter(|event| {
-                matches!(
-                    event.membership(),
-                    MembershipState::Join | MembershipState::Invite
-                )
-            })
-            .map(|event| event.state_key().clone())
-            .collect())
+            .collect();
+        let with = |membership: MembershipState| {
+            let members = members
+                .iter()
+                .filter(|event| event.membership() == &membership);
+            members.map(|event| event.state_key().clone()).collect()
+        };
+        Ok((with(MembershipState::Join), with(MembershipState::Invite)))
     }
 }
 

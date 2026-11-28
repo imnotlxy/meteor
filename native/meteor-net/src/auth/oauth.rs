@@ -431,8 +431,8 @@ pub(crate) async fn revoke_at(
         .send()
         .await
         .map_err(|error| OAuthError::Revocation(TransportError::from(error).into()))?;
-    let status = response.status();
-    if status.as_u16() < StatusCode::BAD_REQUEST.as_u16() {
+    // A redirect isn't followed, so it says nothing about the token.
+    if response.status().is_success() {
         return Ok(());
     }
     let body = response

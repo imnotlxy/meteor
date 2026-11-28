@@ -5,8 +5,10 @@
 //! service next to the SFU took OpenID tokens, and `.well-known` named the
 //! service as an `rtc_foci` entry with `livekit_service_url`.
 
+use meteor_net::Net;
 use ruma::{OwnedServerName, serde::JsonObject};
 use serde_json::Value;
+use url::Url;
 
 /// The transport type of MSC4195.
 const STABLE_TYPE: &str = "m.livekit";
@@ -41,7 +43,8 @@ pub struct LiveKitTransport {
 }
 
 impl LiveKitTransport {
-    /// `None` for a transport of another type, or one without a way in.
+    /// `None` for a transport of another type, or one without a way in, or
+    /// with an SFU that isn't [secure](secure_sfu).
     pub fn from_json(json: JsonObject) -> Option<Self> {
         let kind = json.get("type").and_then(Value::as_str)?;
         if kind != STABLE_TYPE && kind != REFERENCE_TYPE {
@@ -52,8 +55,8 @@ impl LiveKitTransport {
         // the way of the JWT service, which only the JWT service gives out.
         let access = match (field("livekit_service_url"), field("url")) {
             (Some(service_url), _) => LiveKitAccess::JwtService { service_url },
-            (None, Some(url)) => LiveKitAccess::Homeserver { url },
-            (None, None) => return None,
+            (None, Some(url)) if secure_sfu(&url).is_some() => LiveKitAccess::Homeserver { url },
+            (None, _) => return None,
         };
         let server_name = field("server_name").and_then(|name| name.try_into().ok());
         Some(Self {
@@ -94,6 +97,32 @@ pub(super) fn in_well_known(mut well_known: JsonObject) -> Option<LiveKitTranspo
             Some(Value::Array(transports)) => preferred(transports),
             _ => None,
         })
+}
+
+/// The SFU at `url` as it is connected to, if the media and the token sent
+/// to it stay between the two ends: a WebSocket over TLS, or a plain one that
+/// never leaves the machine, as [`Net::is_secure_address`] has it for HTTP.
+///
+/// The URL checked is the one connected to, as it is parsed here, since the
+/// Dart side parses the server's text by other rules: a backslash ends the
+/// host here but not there, and only here are tabs and line breaks dropped.
+/// Text that the two could read as different hosts, or with credentials, is
+/// no SFU at all.
+pub(super) fn secure_sfu(url: &str) -> Option<Url> {
+    if url.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let url = Url::parse(url).ok()?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    let as_http = match url.scheme() {
+        "wss" => "https",
+        "ws" => "http",
+        _ => return None,
+    };
+    let mut http = url.clone();
+    (http.set_scheme(as_http).is_ok() && Net::is_secure_address(&http)).then_some(url)
 }
 
 #[cfg(test)]

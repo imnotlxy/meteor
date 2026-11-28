@@ -163,24 +163,22 @@ impl From<MembersError> for Stopped {
 }
 
 /// What the room says about who gets to read a message.
-struct Recipients {
-    users: BTreeSet<OwnedUserId>,
-    settings: EncryptionSettings,
+pub(super) struct Recipients {
+    pub(super) users: BTreeSet<OwnedUserId>,
+    pub(super) settings: EncryptionSettings,
 }
 
-/// What the store knows of an encrypted room with all its members.
-struct EncryptedRoom {
-    joined: BTreeSet<OwnedUserId>,
-    invited: BTreeSet<OwnedUserId>,
-    /// A room this account just created has none until its first sync.
-    encryption: Option<RoomEncryptionEventContent>,
-    visibility: HistoryVisibility,
+/// The members of an encrypted room who may get its key, from the store for
+/// the queue and from the server for what the machine sends.
+pub(super) struct KeyMembers {
+    pub(super) joined: BTreeSet<OwnedUserId>,
+    pub(super) invited: BTreeSet<OwnedUserId>,
 }
 
-impl EncryptedRoom {
+impl KeyMembers {
     /// Invited members read from their invite on, unless the room says they
     /// have to join for that.
-    fn recipients(
+    pub(super) fn recipients(
         mut self,
         encryption: RoomEncryptionEventContent,
         visibility: HistoryVisibility,
@@ -194,6 +192,14 @@ impl EncryptedRoom {
             settings: EncryptionSettings::new(encryption, visibility, strategy),
         }
     }
+}
+
+/// What the store knows of an encrypted room with all its members.
+struct EncryptedRoom {
+    members: KeyMembers,
+    /// A room this account just created has none until its first sync.
+    encryption: Option<RoomEncryptionEventContent>,
+    visibility: HistoryVisibility,
 }
 
 /// What the store says about sending to a room.
@@ -246,8 +252,10 @@ fn room_for_sending(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<RoomForSending,
         members.map(|member| member.user_id.clone()).collect()
     };
     Ok(RoomForSending::Encrypted(EncryptedRoom {
-        joined: with(MembershipState::Join),
-        invited: with(MembershipState::Invite),
+        members: KeyMembers {
+            joined: with(MembershipState::Join),
+            invited: with(MembershipState::Invite),
+        },
         encryption,
         visibility,
     }))
@@ -337,15 +345,15 @@ impl RoomMessages {
                     return Err(Stopped::Failed(SendFailure::NotJoined));
                 }
                 RoomForSending::Clear => return Ok(None),
-                RoomForSending::Encrypted(mut room) => {
-                    let (encryption, visibility) = match room.encryption.take() {
-                        Some(encryption) => (encryption, room.visibility.clone()),
+                RoomForSending::Encrypted(room) => {
+                    let (encryption, visibility) = match room.encryption {
+                        Some(encryption) => (encryption, room.visibility),
                         None => (
                             self.encryption_on_server(room_id).await?,
                             self.visibility_on_server(room_id).await?,
                         ),
                     };
-                    return Ok(Some(room.recipients(encryption, visibility)));
+                    return Ok(Some(room.members.recipients(encryption, visibility)));
                 }
                 RoomForSending::EncryptionUnknown => {
                     settle_room_encryption(&self.session, room_id, SendOptions::until_cancelled())

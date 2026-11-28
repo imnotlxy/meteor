@@ -20,6 +20,8 @@ const OPENID: &str = "/openid/request_token";
 const SFU_GET: &str = "POST /jwt/sfu/get";
 const SERVICE_GET_TOKEN: &str = "POST /jwt/get_token";
 const SFU: &str = "wss://sfu.example.com";
+/// [`SFU`] as it is connected to.
+const SFU_CONNECTED: &str = "wss://sfu.example.com/";
 const ROOM: &str = "!room:localhost";
 const SLOT: &str = "m.call#ROOM";
 const MEMBER: &str = "member-1";
@@ -262,7 +264,7 @@ async fn the_homeserver_hands_out_the_token_for_its_sfu() -> TestResult {
     let token = livekit_of(&fixture)
         .token(request(&transport, SfuRole::Publisher))
         .await?;
-    assert_eq!(token.url, SFU);
+    assert_eq!(token.url, SFU_CONNECTED);
     assert_eq!(token.jwt, hashed_jwt());
     assert_eq!(
         token.claims,
@@ -404,7 +406,7 @@ async fn a_publisher_gets_its_token_from_the_jwt_service_for_an_openid_token() -
     let token = livekit_of(&fixture)
         .token(request(&transport, SfuRole::Publisher))
         .await?;
-    assert_eq!(token.url, SFU);
+    assert_eq!(token.url, SFU_CONNECTED);
     assert_eq!(token.claims.identity, "@alice:localhost:ALICE");
     assert_eq!(
         fixture.server.requests.json_body(SFU_GET),
@@ -419,6 +421,53 @@ async fn a_publisher_gets_its_token_from_the_jwt_service_for_an_openid_token() -
             "device_id": "ALICE",
         }))
     );
+    Ok(())
+}
+
+/// The token for the SFU the JWT service names at `url`.
+async fn token_for_sfu_named(url: &'static str) -> Result<LiveKitToken, LiveKitError> {
+    let fixture = Fixture::new().await;
+    let token = jwt(
+        &legacy_livekit_identity("@alice:localhost", "ALICE"),
+        &livekit_room_name(ROOM, SLOT),
+    );
+    fixture.script(move |line, _| {
+        if line.contains(OPENID) {
+            Some(openid())
+        } else if line.starts_with(SFU_GET) {
+            Some(Route::ok(json!({ "url": url, "jwt": token.clone() })))
+        } else {
+            None
+        }
+    });
+    let transport = service_transport(&fixture);
+    livekit_of(&fixture)
+        .token(request(&transport, SfuRole::Publisher))
+        .await
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_sfu_the_jwt_service_names_without_tls_is_no_way_in() -> TestResult {
+    for insecure in [
+        "ws://sfu.example.com",
+        r"ws://127.0.0.1\@sfu.example.com",
+        "ws://127.0.0.1\t@sfu.example.com",
+    ] {
+        let answer = token_for_sfu_named(insecure).await;
+        assert!(
+            matches!(answer, Err(LiveKitError::InsecureSfu)),
+            "{insecure:?}: {answer:?}"
+        );
+    }
+    Ok(())
+}
+
+/// What connects is handed the URL that was checked, not the text the
+/// service sent, which another parser could read another host out of.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_sfu_is_connected_to_as_it_was_checked() -> TestResult {
+    let token = token_for_sfu_named("WSS://SFU.Example.com:443/livekit").await?;
+    assert_eq!(token.url, "wss://sfu.example.com/livekit");
     Ok(())
 }
 

@@ -114,6 +114,9 @@ fn serve(app: &App, offered: Offered, not_found: usize) -> Heard {
         if line.contains("/delegate_delayed_leave") {
             return Some(Route::ok(json!({})));
         }
+        if line.contains("/get_token") && offered.homeserver_sfu {
+            return Some(Route::ok(json!({ "jwt": sfu_jwt() })));
+        }
         if line.contains("/rtc/transports") {
             return Some(Route::ok(json!({
                 "rtc_transports": [{ "type": "livekit", "livekit_service_url": SERVICE }],
@@ -155,6 +158,18 @@ fn serve(app: &App, offered: Offered, not_found: usize) -> Heard {
     };
     app.server.state().rooms_api = Some(Box::new(api));
     Heard(hearing)
+}
+
+/// A LiveKit token of the homeserver's SFU, which only gets read.
+fn sfu_jwt() -> String {
+    use ruma::serde::{Base64, base64::UrlSafe};
+    let encode = |value: Value| Base64::<UrlSafe>::new(value.to_string().into_bytes()).encode();
+    let claims = json!({ "sub": "alice", "video": { "room": "call", "roomJoin": true } });
+    format!(
+        "{}.{}.c2lnbmF0dXJl",
+        encode(json!({ "alg": "HS256", "typ": "JWT" })),
+        encode(claims)
+    )
 }
 
 fn power_levels(users: Value) -> Value {
@@ -1081,6 +1096,30 @@ async fn the_leave_is_restarted_while_the_membership_is_still_on_its_way() {
     assert!(restart.contains("/d0/restart"), "{restart}");
     publishing.release();
     assert!(matches!(joining.await, Ok(Ok(()))));
+}
+
+/// The app connects to the SFU URL that was checked, as it was parsed, not
+/// to the text the server sent, which Dart could read another host out of.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_app_is_handed_the_sfu_url_as_it_was_checked() {
+    let homeserver_sfu = Offered {
+        homeserver_sfu: true,
+        ..STATE_ONLY
+    };
+    let (_app, account, mut heard) =
+        in_room("calls-token-url", open_slot(), homeserver_sfu, 0).await;
+    assert!(
+        join_call(&account, ROOM, CallIntentData::Video)
+            .await
+            .is_ok()
+    );
+    heard.next("/state/org.matrix.msc3401.call.member/").await;
+
+    let token = call_livekit_token(&account, ROOM).await;
+
+    let answer = token.map(|token| serde_json::to_value(token).ok());
+    let url = answer.map(|answer| answer.map(|answer| answer["url"].clone()));
+    assert_eq!(url.ok().flatten(), Some(json!(format!("{SFU}/"))));
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

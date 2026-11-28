@@ -14,7 +14,7 @@ use super::livekit_requests::{
     Call, ServiceGetToken, SfuConfig, SfuGet, StableDelegate, StableGetToken, StableTransports,
     UnstableDelegate, UnstableGetToken, UnstableTransports, WellKnown,
 };
-use super::transports::{LiveKitAccess, LiveKitTransport, in_well_known, preferred};
+use super::transports::{LiveKitAccess, LiveKitTransport, in_well_known, preferred, secure_sfu};
 use futures_util::{FutureExt, future::BoxFuture};
 use meteor_net::{Net, NetError, SendOptions};
 use ruma::{
@@ -68,7 +68,7 @@ pub struct DelayedLeave<'a> {
 /// What connects to the SFU.
 #[derive(Clone, Debug)]
 pub struct LiveKitToken {
-    /// The SFU's WebSocket URL.
+    /// The SFU's WebSocket URL, as it was checked.
     pub url: String,
     pub jwt: String,
     /// The identity and LiveKit room the token is for.
@@ -86,6 +86,9 @@ pub enum LiveKitError {
     /// The JWT service would get the user's OpenID token over plain HTTP.
     #[error("the LiveKit service is not reached over HTTPS")]
     InsecureService,
+    /// The SFU is not reached over TLS, or its address is not clear.
+    #[error("the SFU is not reached over a secure WebSocket")]
+    InsecureSfu,
     #[error(transparent)]
     Net(#[from] NetError),
 }
@@ -208,6 +211,8 @@ impl LiveKit {
                 (config.url, config.jwt)
             }
         };
+        // The JWT service names the SFU only now, past the checks of discovery.
+        let url = secure_sfu(&url).ok_or(LiveKitError::InsecureSfu)?.into();
         let claims = LiveKitClaims::of(&jwt).ok_or(LiveKitError::UnreadableToken)?;
         Ok(LiveKitToken { url, jwt, claims })
     }

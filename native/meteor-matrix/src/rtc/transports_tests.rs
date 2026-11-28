@@ -107,3 +107,77 @@ fn well_known_names_the_jwt_service_under_either_field() {
     }
     assert_eq!(in_well_known(object(json!({ "m.homeserver": {} }))), None);
 }
+
+#[test]
+fn an_sfu_is_reached_over_tls_or_on_this_machine_only() {
+    let reached = |url: &str| {
+        let json = object(json!({ "type": "livekit", "url": url }));
+        LiveKitTransport::from_json(json).is_some()
+    };
+    for (secure, connected) in [
+        ("wss://sfu.example.com", "wss://sfu.example.com/"),
+        (
+            "wss://sfu.example.com:7880/path",
+            "wss://sfu.example.com:7880/path",
+        ),
+        ("WSS://SFU.example.com", "wss://sfu.example.com/"),
+        ("ws://127.0.0.1:7880", "ws://127.0.0.1:7880/"),
+        ("ws://[::1]:7880", "ws://[::1]:7880/"),
+        ("ws://localhost:7880", "ws://localhost:7880/"),
+    ] {
+        assert!(reached(secure), "{secure}");
+        assert_eq!(
+            secure_sfu(secure).map(String::from).as_deref(),
+            Some(connected)
+        );
+    }
+    for insecure in [
+        "ws://sfu.example.com",
+        "ws://sfu.localhost",
+        "ws://192.168.1.2:7880",
+        "ws://localhost.:7880",
+        "ws://localhost@sfu.example.com",
+        "https://sfu.example.com",
+        "http://127.0.0.1:7880",
+        "sfu.example.com",
+        "",
+    ] {
+        assert!(!reached(insecure), "{insecure}");
+        assert_eq!(secure_sfu(insecure), None, "{insecure}");
+    }
+}
+
+/// Dart reads these with another host than the URL parser here, or drops
+/// nothing of them where the parser here drops the tab or line break.
+#[test]
+fn an_sfu_whose_host_the_two_sides_could_read_apart_is_none() {
+    for unclear in [
+        r"ws://127.0.0.1\@sfu.example.com",
+        r"ws://127.0.0.1:7880\@sfu.example.com",
+        r"wss://sfu.example.com\path",
+        "ws://local\thost:7880",
+        "ws://127.0.0.1\n:7880",
+        "wss://sfu.example.com\r\n",
+        " wss://sfu.example.com",
+        "ws://user:secret@127.0.0.1:7880",
+        "wss://user@sfu.example.com",
+    ] {
+        assert_eq!(secure_sfu(unclear), None, "{unclear:?}");
+        let json = object(json!({ "type": "livekit", "url": unclear }));
+        assert_eq!(LiveKitTransport::from_json(json), None, "{unclear:?}");
+    }
+}
+
+#[test]
+fn an_insecure_sfu_leaves_the_choice_to_the_others() {
+    let chosen = preferred(vec![
+        json!({ "type": "m.livekit", "url": "wss://stable.example.com" }),
+        json!({ "type": "livekit", "url": "ws://reference.example.com" }),
+    ]);
+    assert_eq!(
+        chosen.map(|transport| transport.access),
+        Some(LiveKitAccess::Homeserver {
+            url: "wss://stable.example.com".to_owned()
+        })
+    );
+}

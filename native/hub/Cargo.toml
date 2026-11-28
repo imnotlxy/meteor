@@ -34,7 +34,7 @@ ruma = { workspace = true }
 meteor-net = { path = "../meteor-net" }
 meteor-qr = { path = "../meteor-qr" }
 meteor-timeline = { path = "../meteor-timeline" }
-url = "2.5.8"
+url = "2.5.9"
 tokio-util = { version = "0.7.19", features = ["rt"] }
 futures-util = "0.3.34"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }

@@ -1514,3 +1514,36 @@ async fn a_redirected_revocation_takes_no_token_elsewhere() {
     assert!(requests.has("/oauth2/revoke"), "{:?}", requests.lines());
     assert_eq!(followed.lines(), Vec::<String>::new());
 }
+
+async fn revoked_where_the_server_answers(answer: Route) -> Result<(), crate::NetError> {
+    let (server, _requests) = scripted_server(move |_, _, _| answer.clone()).await;
+    let url = |path: &str| match Url::parse(&format!("{server}{path}")) {
+        Ok(url) => url,
+        Err(error) => panic!("{error}"),
+    };
+    let net = match crate::Net::anonymous(url("/")) {
+        Ok(net) => net,
+        Err(error) => panic!("{error}"),
+    };
+    let endpoint = url("/oauth2/revoke");
+    super::oauth::revoke_at(&net, endpoint, "client", "token").await
+}
+
+#[tokio::test]
+async fn a_revocation_counts_only_when_the_server_says_it_is_done() {
+    let done = revoked_where_the_server_answers(Route::ok(json!({}))).await;
+    let redirected = revoked_where_the_server_answers(Route::redirect_to("/elsewhere")).await;
+    let not_modified = revoked_where_the_server_answers(Route::page("304 Not Modified", "")).await;
+
+    assert!(done.is_ok(), "{done:?}");
+    for failed in [redirected, not_modified] {
+        let failed = match failed {
+            Err(crate::NetError::OAuth(failed)) => failed,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            matches!(failed, crate::OAuthError::Revocation(_)),
+            "{failed:?}"
+        );
+    }
+}
