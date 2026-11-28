@@ -515,6 +515,19 @@ impl CryptoStoreAccess {
         Ok(Self::on(store, user_id, device_id, holder))
     }
 
+    /// [`Self::open`] for the holder of the account's `.lock`, which an
+    /// upgrade of the store keeps until it is over.
+    pub async fn open_leased(
+        lease: &AccountLease,
+        dir: &Path,
+        user_id: OwnedUserId,
+        device_id: OwnedDeviceId,
+        holder: Holder,
+    ) -> Result<Self, CryptoError> {
+        let store = open_store(dir, Some(lease), holder).await?;
+        Ok(Self::on(store, user_id, device_id, holder))
+    }
+
     fn on(store: OlmStore, user_id: OwnedUserId, device_id: OwnedDeviceId, holder: Holder) -> Self {
         Self {
             fence: store.fence(),
@@ -651,9 +664,13 @@ impl CryptoStoreAccess {
     }
 
     /// See [`CryptoDriver::close`], which this is for a process that may not
-    /// have got as far as a driver.
+    /// have got as far as a driver. With one, it closes the driver's store
+    /// as well.
     pub async fn close(&self) {
         close_leases(&self.gate, &self.fence, &self.lease_hold).await;
+        if let Err(error) = self.store.close().await {
+            eprintln!("meteor: closing the crypto store failed: {error}");
+        }
     }
 }
 
@@ -755,21 +772,6 @@ impl CryptoDriver {
     ) -> Result<Self, CryptoError> {
         CryptoStoreAccess::open(dir, user_id, device_id, holder)
             .await?
-            .driver()
-            .await
-    }
-
-    /// [`Self::open`] for the holder of the account's `.lock`, which an
-    /// upgrade of the store keeps until it is over.
-    pub async fn open_leased(
-        lease: &AccountLease,
-        dir: &Path,
-        user_id: OwnedUserId,
-        device_id: OwnedDeviceId,
-        holder: Holder,
-    ) -> Result<Self, CryptoError> {
-        let store = open_store(dir, Some(lease), holder).await?;
-        CryptoStoreAccess::on(store, user_id, device_id, holder)
             .driver()
             .await
     }
@@ -1350,6 +1352,7 @@ pub(super) async fn wait_for_lease(
             };
         }
         refused();
+        pause::at("crypto.lease.refused").await;
         looks.wait().await;
     }
 }

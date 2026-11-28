@@ -1,13 +1,17 @@
 use crate::accounts::Account;
 use crate::accounts::account::CREATING_THE_CHAT_BACKGROUNDS;
-use crate::accounts::{AccountRuntime, PasswordLogin, SyncPolicy, layout};
+use crate::accounts::removal::StoresOpenAtRemoval;
+use crate::accounts::{AccountRuntime, PasswordLogin, SyncPolicy, layout, layout::AccountDir};
 use crate::crypto::pause;
 use crate::crypto::test_server::{
     ALICE, TestServer, lease_as_another_process, refresh_lease_as_another_process,
 };
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
-use crate::runtime::{OPENING_THE_STATE_STORE, STATE_STORE_SETTLED};
+use crate::runtime::{
+    CRYPTO_DRIVEN, OPENING_THE_ROOMS, OPENING_THE_STATE_STORE, SESSION_OPENED, STATE_STORE_OPENED,
+    STATE_STORE_SETTLED,
+};
 use crate::search::OPENING_THE_INDEX;
 use crate::send::{OutgoingMentions, OutgoingText, RoomMessages, SendTarget};
 use futures_util::future::BoxFuture;
@@ -15,12 +19,12 @@ use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::{
     AuthFlow, LoggedIn, NetError, SessionEvent, SessionTokens, StoredAuthSession, StoredSession,
     TokenExpiry,
-    testing::{HeldAnswers, Route},
+    testing::{HeldAnswers, OpenStores, Route, ScratchDir},
 };
 use ruma::{OwnedRoomId, api::client::account::whoami};
 use serde_json::json;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -778,6 +782,11 @@ async fn signing_in_again_to_an_account_removed_meanwhile_does_not_bring_it_back
     assert!(Arc::ptr_eq(&app.foreground(), &bob));
     assert_eq!(layout::account_dirs(&app.dir), [bob.dir().clone()]);
     assert_eq!(app.server.state().logouts, ["DEVICE3"]);
+    assert_eq!(stores_open_at_removal(), [] as [PathBuf; 0]);
+}
+
+fn stores_open_at_removal() -> Vec<PathBuf> {
+    crate::testing::scope::part::<StoresOpenAtRemoval>().all()
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
@@ -802,6 +811,101 @@ async fn removing_an_account_whose_start_is_opening_its_state_store_leaves_nothi
     assert!(removed.is_ok(), "{removed:?}");
     assert!(settled.has_arrived());
     assert_eq!(layout::account_dirs(&app.dir), [bob.dir().clone()]);
+    assert_eq!(stores_open_at_removal(), [] as [PathBuf; 0]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn removing_an_account_whose_start_waits_for_the_crypto_lease_leaves_nothing_of_it() {
+    let (app, alice, bob) = alice_and_bob("remove-while-waiting-for-lease").await;
+    let (server, dir) = app.stop().await;
+    lease_as_another_process(&alice.store(), LONGER_THAN_ANY_TEST_MS).await;
+    let refused = pause::arm("crypto.lease.refused");
+    let app = started_again(server, dir).await;
+    refused.until_arrived().await;
+
+    let removed = remove_signed_out(&app, &alice).await;
+
+    assert!(removed.is_ok(), "{removed:?}");
+    assert_eq!(layout::account_dirs(&app.dir), [bob]);
+    assert_eq!(stores_open_at_removal(), [] as [PathBuf; 0]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_start_called_off_once_it_has_its_crypto_lease_opens_nothing_more() {
+    let (app, alice, bob) = alice_and_bob("call-off-after-crypto").await;
+    let (server, dir) = app.stop().await;
+    let driven = pause::arm_of(CRYPTO_DRIVEN, alice.path().display().to_string());
+    let opening = pause::arm_of(
+        OPENING_THE_STATE_STORE,
+        alice.native().display().to_string(),
+    );
+    opening.release();
+    let app = started_again(server, dir).await;
+    driven.until_arrived().await;
+
+    let removed = remove_signed_out(&app, &alice).await;
+
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!opening.has_arrived());
+    assert_eq!(layout::account_dirs(&app.dir), [bob]);
+    assert_eq!(stores_open_at_removal(), [] as [PathBuf; 0]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_start_called_off_once_its_state_store_is_open_closes_it_and_goes_no_further() {
+    let (app, alice, bob) = alice_and_bob("call-off-after-state-store").await;
+    let (server, dir) = app.stop().await;
+    let opened = pause::arm_of(STATE_STORE_OPENED, alice.path().display().to_string());
+    let session = pause::arm_of(SESSION_OPENED, alice.path().display().to_string());
+    session.release();
+    let app = started_again(server, dir).await;
+    opened.until_arrived().await;
+
+    let removed = remove_signed_out(&app, &alice).await;
+
+    assert!(removed.is_ok(), "{removed:?}");
+    assert!(!session.has_arrived());
+    assert_eq!(layout::account_dirs(&app.dir), [bob]);
+    assert_eq!(stores_open_at_removal(), [] as [PathBuf; 0]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_start_that_fails_on_an_open_state_store_closes_it() {
+    let (app, alice, _bob) = alice_and_bob("fail-on-state-store").await;
+    let (server, dir) = app.stop().await;
+    pause::fail_next_of(OPENING_THE_ROOMS, alice.path().display().to_string());
+
+    let app = started_again(server, dir).await;
+    app.manager.background_start_finished(&alice).await;
+
+    let left_open = OpenStores::of_this_scope().under(alice.path());
+    assert_eq!(left_open, [] as [PathBuf; 0]);
+    let accounts = app.manager.accounts();
+    assert!(accounts.iter().all(|account| account.dir() != &alice));
+}
+
+/// Bob in front of Alice, whose start the app does behind him.
+async fn alice_and_bob(test: &str) -> (App, AccountDir, AccountDir) {
+    let app = App::start(test).await;
+    let alice = app.login("alice").await.dir().clone();
+    let bob = app.login("bob").await.dir().clone();
+    app.manager.background_start_finished(&alice).await;
+    (app, alice, bob)
+}
+
+async fn started_again(server: TestServer, dir: ScratchDir) -> App {
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    App::on(server, dir, runtime, ender).await
+}
+
+/// Removing an account that is signed in takes a sign-out at the server
+/// first, which these tests are not about.
+async fn remove_signed_out(app: &App, account: &AccountDir) -> Result<(), HubError> {
+    let marked = account.set_needs_sign_in(true);
+    assert!(marked.is_ok(), "{marked:?}");
+    let id = account.id().unwrap_or_default();
+    app.manager.remove_account(&app.issued(), id).await
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

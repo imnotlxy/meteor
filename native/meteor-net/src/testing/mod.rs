@@ -2,6 +2,7 @@
 //! real homeserver or knows about the rest of Meteor.
 
 mod device_grant;
+mod open_stores;
 mod rendezvous;
 pub mod scope;
 pub mod scoped;
@@ -17,6 +18,7 @@ mod tls;
 mod umask;
 
 pub use device_grant::{FakeDeviceGrant, USER_CODE};
+pub use open_stores::OpenStores;
 pub use rendezvous::FakeRendezvous;
 pub use scratch::{ScratchDir, scratch_dir, scratch_dir_in};
 pub use server::{

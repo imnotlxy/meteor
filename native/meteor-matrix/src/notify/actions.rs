@@ -180,9 +180,19 @@ async fn with_own_session(
     cancel: &CancellationToken,
 ) -> ActionOutcome {
     let account = opened.account().clone();
-    let session = match Session::open(&account, SessionRole::NotificationAction).await {
-        Ok(session) => Arc::new(session),
-        Err(error) => {
+    // Dropped, the opening still ends by itself and closes what it opened,
+    // which `finish` waits for: the app may want the account meanwhile.
+    let session = tokio::select! {
+        session = Session::open(&account, SessionRole::NotificationAction) => Some(session),
+        () = opened.called_off().cancelled() => None,
+    };
+    let session = match session {
+        Some(Ok(session)) => Arc::new(session),
+        None => {
+            opened.finish().await;
+            return ActionOutcome::Deferred;
+        }
+        Some(Err(error)) => {
             eprintln!("meteor: opening an account for a notification failed: {error}");
             opened.finish().await;
             return ActionOutcome::Deferred;

@@ -3,7 +3,7 @@
 
 use super::supervision::SyncControl;
 use crate::accounts::{Account, layout::AccountDir};
-use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
+use crate::crypto::{CryptoDriver, CryptoError, CryptoStoreAccess, Holder, Security};
 use crate::media::Media;
 use crate::ops::{
     AccountOps, CallLog, Calls, DirectChatLocks, FolderEdits, KeyedLocks, LinkPreviews,
@@ -24,7 +24,7 @@ use meteor_net::{
 use meteor_store::{Store, StoreError, is_database_damage, remove_database};
 use ruma::{OwnedRoomId, api::OutgoingRequest};
 use std::{path::Path, sync::Arc, time::Duration};
-use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 pub(crate) const STATE_DATABASE: &str = "meteor.sqlite3";
 
@@ -162,7 +162,36 @@ impl Session {
 
     /// Needs nothing of the network. [`ErrorCode::NeedsSignIn`] means that only
     /// a new login brings the account back, and marks it so.
+    ///
+    /// A start called off drops this, which must not leave the stores to
+    /// close by themselves some time later: the account's files are only free
+    /// once they are, and Windows deletes no file that is open. So the opening
+    /// goes on under the account's lease, closes what nobody took, and once
+    /// called off cuts a wait for the crypto lease short and opens no store
+    /// after the one at hand.
     pub(crate) async fn open(account: &Arc<Account>, role: SessionRole) -> Result<Self, HubError> {
+        let lease = account.lease().ok_or_else(account_ended)?;
+        let opening = {
+            let (account, lease) = (account.clone(), lease.clone());
+            move |called_off: CancellationToken| async move {
+                Self::open_unless_called_off(&account, &lease, role, &called_off).await
+            }
+        };
+        let closing = |opened: Result<Self, HubError>| async move {
+            if let Ok(session) = opened {
+                session.close().await;
+            }
+        };
+        let opened = lease.run_to_end(opening, closing).await;
+        opened.unwrap_or_else(|| Err(shutting_down()))
+    }
+
+    async fn open_unless_called_off(
+        account: &Arc<Account>,
+        lease: &AccountLease,
+        role: SessionRole,
+        called_off: &CancellationToken,
+    ) -> Result<Self, HubError> {
         let dir = account.dir().clone();
         if session_was_ended(&dir).await {
             return Err(HubError::new(
@@ -178,24 +207,38 @@ impl Session {
         };
         let meta = stored.session.meta().clone();
         let user_id = meta.user_id.clone();
-        let lease = account.lease().ok_or_else(account_ended)?;
-        let crypto = CryptoDriver::open_leased(
-            &lease,
+        let access = CryptoStoreAccess::open_leased(
+            lease,
             &dir.store(),
             meta.user_id.clone(),
             meta.device_id,
             role.holder(),
         )
         .await;
-        let crypto = match crypto {
-            Ok(crypto) => crypto,
+        let access = match access {
+            Ok(access) => access,
             Err(error) => return Err(needs_sign_in_if_so(account, crypto_failure(error)).await),
         };
-        let opened = open_rest(account, &lease, stored, sessions, &crypto, role).await;
+        let crypto = match called_off.run_until_cancelled(access.driver()).await {
+            Some(Ok(crypto)) => crypto,
+            Some(Err(error)) => {
+                access.close().await;
+                return Err(needs_sign_in_if_so(account, crypto_failure(error)).await);
+            }
+            None => {
+                access.close().await;
+                return Err(account_ended());
+            }
+        };
+        let opened = match unless_called_off(CRYPTO_DRIVEN, &dir, called_off).await {
+            Ok(()) => open_rest(account, lease, stored, sessions, &crypto, role, called_off).await,
+            Err(error) => Err(error),
+        };
         if opened.is_err() {
             crypto.close().await;
         }
         let (net, store, rooms) = opened?;
+        crate::crypto::pause::at_of(SESSION_OPENED, || dir.path().display().to_string()).await;
         let gates = Arc::<RoomGates>::default();
         let machine_messages = Arc::new(MachineMessages::new(
             net.clone(),
@@ -313,6 +356,7 @@ async fn open_rest(
     sessions: SessionStore,
     crypto: &CryptoDriver,
     role: SessionRole,
+    called_off: &CancellationToken,
 ) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), HubError> {
     let user_id = stored.session.meta().user_id.clone();
     let rules = Arc::new(RoomRules::new(
@@ -320,17 +364,52 @@ async fn open_rest(
         draft_wording,
     ));
     let store = Arc::new(open_state_store(lease, &account.dir().native(), role).await?);
-    let rooms = RoomsModel::open(store.clone(), user_id, rules)
-        .await
-        .map_err(store_failure)?;
-    let net = Net::restore(
-        stored,
-        sessions,
-        Arc::new(crypto.refresh_lock()),
-        account.session_tasks().clone(),
-    )
-    .map_err(|error| error.to_hub("Failed to restore the session"))?;
-    Ok((net, store, Arc::new(rooms)))
+    let on_store = async {
+        unless_called_off(STATE_STORE_OPENED, account.dir(), called_off).await?;
+        if crate::crypto::pause::fails_of(OPENING_THE_ROOMS, || {
+            account.dir().path().display().to_string()
+        }) {
+            return Err(HubError::new(
+                ErrorCode::Unknown,
+                "Opening the rooms failed",
+            ));
+        }
+        let rooms = RoomsModel::open(store.clone(), user_id, rules)
+            .await
+            .map_err(store_failure)?;
+        let net = Net::restore(
+            stored,
+            sessions,
+            Arc::new(crypto.refresh_lock()),
+            account.session_tasks().clone(),
+        )
+        .map_err(|error| error.to_hub("Failed to restore the session"))?;
+        Ok((net, Arc::new(rooms)))
+    };
+    match on_store.await {
+        Ok((net, rooms)) => Ok((net, store, rooms)),
+        Err(error) => {
+            if let Err(error) = store.close().await {
+                eprintln!("meteor: closing the store failed: {error}");
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Where an opening called off stops going on, as nobody waits for it any
+/// more. A test calls it off at `point`.
+async fn unless_called_off(
+    point: &'static str,
+    dir: &AccountDir,
+    called_off: &CancellationToken,
+) -> Result<(), HubError> {
+    let reached = crate::crypto::pause::at_of(point, || dir.path().display().to_string());
+    called_off.run_until_cancelled(reached).await;
+    match called_off.is_cancelled() {
+        true => Err(account_ended()),
+        false => Ok(()),
+    }
 }
 
 /// What the file says, off the runtime's threads.
@@ -395,37 +474,33 @@ fn crypto_failure(error: CryptoError) -> Failure {
     }
 }
 
+pub(crate) const CRYPTO_DRIVEN: &str = "runtime.crypto.driven";
+pub(crate) const STATE_STORE_OPENED: &str = "runtime.state_store.opened";
+pub(crate) const OPENING_THE_ROOMS: &str = "runtime.rooms.open";
+pub(crate) const SESSION_OPENED: &str = "runtime.session.opened";
 pub(crate) const OPENING_THE_STATE_STORE: &str = "runtime.state_store.open";
 pub(crate) const STATE_STORE_SETTLED: &str = "runtime.state_store.settled";
 
-/// Under `lease`, as SQLite opens on a thread of its own that goes on when a
-/// start is called off: the account only ends, and its files are only free,
-/// once a store nobody took any more is closed again.
+/// Under `lease`, taking turns with the upgrades of other stores. A start
+/// called off doesn't stop this, see [`Session::open`].
 async fn open_state_store(
     lease: &AccountLease,
     native_dir: &Path,
     role: SessionRole,
 ) -> Result<Store, HubError> {
     let native_dir = native_dir.to_owned();
-    let (taken, opened) = oneshot::channel();
     let open = async move {
         crate::crypto::pause::at_of(OPENING_THE_STATE_STORE, || native_dir.display().to_string())
             .await;
         let store = open_or_rebuild_state_store(&native_dir, role).await;
-        if let Err(Ok(store)) = taken.send(store)
-            && let Err(error) = store.close().await
-        {
-            eprintln!("meteor: closing a state store nobody took failed: {error}");
-        }
         crate::crypto::pause::at_of(STATE_STORE_SETTLED, || native_dir.display().to_string()).await;
+        store
     };
-    lease
-        .run(open)
-        .await
-        .map_err(|_| HubError::new(ErrorCode::SessionEnded, "The app is shutting down"))?;
-    opened
-        .await
-        .map_err(|_| HubError::new(ErrorCode::SessionEnded, "The app is shutting down"))?
+    lease.run(open).await.map_err(|_| shutting_down())?
+}
+
+fn shutting_down() -> HubError {
+    HubError::new(ErrorCode::SessionEnded, "The app is shutting down")
 }
 
 /// What a damaged state database held comes back with the next sync, except

@@ -194,15 +194,26 @@ impl Live {
 pub(crate) struct Connections {
     path: PathBuf,
     live: Mutex<Option<Live>>,
+    #[cfg(feature = "test-scope")]
+    open_stores: Arc<meteor_net::testing::OpenStores>,
 }
 
 impl Connections {
     pub(crate) async fn open(path: PathBuf) -> Result<Self> {
         let live = Self::opened(path.clone()).await?;
-        Ok(Self {
+        let connections = Self {
             path,
             live: Mutex::new(Some(live)),
-        })
+            #[cfg(feature = "test-scope")]
+            open_stores: meteor_net::testing::OpenStores::of_this_scope(),
+        };
+        connections.note_opened();
+        Ok(connections)
+    }
+
+    fn note_opened(&self) {
+        #[cfg(feature = "test-scope")]
+        self.open_stores.opened(&self.path);
     }
 
     async fn opened(path: PathBuf) -> Result<Live> {
@@ -302,6 +313,8 @@ impl Connections {
             writer.close();
         });
         let _ = ending.await;
+        #[cfg(feature = "test-scope")]
+        self.open_stores.closed(&self.path);
     }
 
     pub(crate) async fn reopen(&self) -> Result<()> {
@@ -309,7 +322,12 @@ impl Connections {
             return Ok(());
         }
         let live = Self::opened(self.path.clone()).await?;
-        self.live_slot().get_or_insert(live);
+        let mut slot = self.live_slot();
+        if slot.is_none() {
+            *slot = Some(live);
+            drop(slot);
+            self.note_opened();
+        }
         Ok(())
     }
 }

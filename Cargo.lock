@@ -2584,6 +2584,7 @@ dependencies = [
  "matrix-sdk-crypto",
  "matrix-sdk-sqlite",
  "matrix-sdk-test",
+ "meteor-net",
  "rmp-serde",
  "ruma",
  "rusqlite",

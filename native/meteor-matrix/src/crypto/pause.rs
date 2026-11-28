@@ -26,8 +26,14 @@ pub(crate) fn fails(_point: &'static str) -> bool {
     false
 }
 
+/// [`fails`] for one of several that pass `point`, the one that `of` names.
+#[cfg(not(test))]
+pub(crate) fn fails_of(_point: &'static str, _of: impl FnOnce() -> String) -> bool {
+    false
+}
+
 #[cfg(test)]
-pub(crate) use armed::{Pause, arm, arm_of, at, at_of, fail_next, fails};
+pub(crate) use armed::{Pause, arm, arm_of, at, at_of, fail_next, fail_next_of, fails, fails_of};
 
 #[cfg(test)]
 mod armed {
@@ -44,6 +50,7 @@ mod armed {
         armed: Mutex<BTreeMap<&'static str, Arc<Pause>>>,
         armed_of: Mutex<BTreeMap<(&'static str, String), Arc<Pause>>>,
         failing: Mutex<BTreeSet<&'static str>>,
+        failing_of: Mutex<BTreeSet<(&'static str, String)>>,
     }
 
     /// Has the next one to pass `point` fail.
@@ -61,6 +68,23 @@ mod armed {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(point)
+    }
+
+    /// Has the next of those that `of` names to pass `point` fail.
+    pub(crate) fn fail_next_of(point: &'static str, of: String) {
+        scope::part::<Armed>()
+            .failing_of
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((point, of));
+    }
+
+    pub(crate) fn fails_of(point: &'static str, of: impl FnOnce() -> String) -> bool {
+        scope::part::<Armed>()
+            .failing_of
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&(point, of()))
     }
 
     /// Stops the next one to pass a point.

@@ -26,6 +26,8 @@ const DATABASE_FILE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 pub struct Store {
     jobs: mpsc::Sender<Message>,
     reader: ReadStore,
+    #[cfg(feature = "test-scope")]
+    open_stores: (std::sync::Arc<meteor_net::testing::OpenStores>, PathBuf),
 }
 
 impl Store {
@@ -39,11 +41,13 @@ impl Store {
         let writer_path = path.clone();
         #[cfg(feature = "test-scope")]
         let opener_scope = meteor_net::testing::scope::current();
+        #[cfg(feature = "test-scope")]
+        let writer_scope = opener_scope.clone();
         thread::Builder::new()
             .name("meteor-store-writer".to_owned())
             .spawn(move || {
                 #[cfg(feature = "test-scope")]
-                meteor_net::testing::scope::enter(&opener_scope);
+                meteor_net::testing::scope::enter(&writer_scope);
                 match open_migrated(&writer_path) {
                     Ok(connection) => {
                         let _ = opened.send(Ok(()));
@@ -55,9 +59,17 @@ impl Store {
                 }
             })?;
         open_result.await.map_err(|_| StoreError::Panicked)??;
+        #[cfg(feature = "test-scope")]
+        let open_stores = {
+            let open_stores = opener_scope.part::<meteor_net::testing::OpenStores>();
+            open_stores.opened(&path);
+            (open_stores, path.clone())
+        };
         Ok(Self {
             jobs,
             reader: ReadStore::over_migrated(path),
+            #[cfg(feature = "test-scope")]
+            open_stores,
         })
     }
 
@@ -135,7 +147,10 @@ impl Store {
         self.jobs
             .send(Message::End(ending, ended))
             .map_err(|_| StoreError::Closed)?;
-        done.await.map_err(|_| StoreError::Closed)?
+        let ended = done.await.map_err(|_| StoreError::Closed)?;
+        #[cfg(feature = "test-scope")]
+        self.open_stores.0.closed(&self.open_stores.1);
+        ended
     }
 }
 

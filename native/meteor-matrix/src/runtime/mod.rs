@@ -17,7 +17,10 @@ mod sender_members;
 mod server;
 mod session;
 #[cfg(test)]
-pub(crate) use session::{OPENING_THE_STATE_STORE, STATE_STORE_SETTLED};
+pub(crate) use session::{
+    CRYPTO_DRIVEN, OPENING_THE_ROOMS, OPENING_THE_STATE_STORE, SESSION_OPENED, STATE_STORE_OPENED,
+    STATE_STORE_SETTLED,
+};
 mod status;
 mod supervision;
 #[cfg(test)]

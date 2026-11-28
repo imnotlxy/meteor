@@ -9,7 +9,8 @@ workspace = true
 [features]
 # Lets tests hold a change to a number of statements and rows instead of a time.
 query-stats = ["rusqlite/trace"]
-# Puts the writer thread of a store in the test scope of whoever opened it.
+# Puts the writer thread of a store in the test scope of whoever opened it,
+# and records there which stores are open.
 test-scope = ["dep:meteor-net"]
 
 [dependencies]

@@ -34,6 +34,8 @@ pub(super) fn remove_account_if(
 /// start, which would otherwise take the account for one that lost its
 /// session. Call under [`layout::take_layout`], holding the account's `.lock`.
 fn discard_account(account: &AccountDir) -> io::Result<()> {
+    #[cfg(test)]
+    crate::testing::scope::part::<StoresOpenAtRemoval>().note(account);
     account.mark_for_discard()?;
     let session = account.lock_session_file()?;
     let _ = std::fs::remove_file(account.session_file());
@@ -45,6 +47,31 @@ fn discard_account(account: &AccountDir) -> io::Result<()> {
     remove_shared_caches_without_accounts(account);
     layout::remove_if_empty(account);
     Ok(())
+}
+
+/// The databases of an account that were still open, or were dropped without
+/// being closed, when this process began removing the account, for tests to
+/// see that the account closed them before it ended.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct StoresOpenAtRemoval(std::sync::Mutex<Vec<std::path::PathBuf>>);
+
+#[cfg(test)]
+impl StoresOpenAtRemoval {
+    fn note(&self, account: &AccountDir) {
+        let open = meteor_net::testing::OpenStores::of_this_scope().under(account.path());
+        self.found().extend(open);
+    }
+
+    fn found(&self) -> std::sync::MutexGuard<'_, Vec<std::path::PathBuf>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn all(&self) -> Vec<std::path::PathBuf> {
+        self.found().clone()
+    }
 }
 
 /// The media cache and the notifications' avatars are shared between

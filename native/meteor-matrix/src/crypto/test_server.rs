@@ -1416,11 +1416,13 @@ pub(crate) async fn lease_as_another_process_once_free(dir: &Path) {
             .try_take_leased_lock(u32::MAX, super::driver::LOCK_KEY, "another-process")
             .await;
         match taken {
-            Ok(Some(_)) => return,
+            Ok(Some(_)) => break,
             Ok(None) => tokio::task::yield_now().await,
             Err(error) => panic!("taking the lease failed: {error}"),
         }
     }
+    let closed = store.close().await;
+    assert!(closed.is_ok(), "{closed:?}");
 }
 
 pub(crate) async fn refresh_lease_as_another_process(dir: &Path, duration_ms: u32) {
@@ -1437,4 +1439,6 @@ async fn take_lease_as_another_process(dir: &Path, key: &str, duration_ms: u32) 
         .try_take_leased_lock(duration_ms, key, "another-process")
         .await;
     assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
+    let closed = store.close().await;
+    assert!(closed.is_ok(), "{closed:?}");
 }

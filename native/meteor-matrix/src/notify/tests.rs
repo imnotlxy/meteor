@@ -9,8 +9,8 @@ use super::{
 };
 use crate::accounts::{Account, layout::AccountDir};
 use crate::crypto::{
-    CryptoDriver, Holder, take_in_for_test,
-    test_server::{ALICE, BOB, TestDevice, TestServer, owned_user},
+    CryptoDriver, Holder, pause, take_in_for_test,
+    test_server::{ALICE, BOB, TestDevice, TestServer, lease_as_another_process, owned_user},
 };
 use crate::runtime::{
     MatrixRuntime, STATE_DATABASE,
@@ -873,6 +873,41 @@ async fn the_app_starting_up_takes_over_from_an_action_and_sends_its_reply() {
     }
     drop(running);
     app.stop().await;
+}
+
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+async fn the_app_starting_up_takes_over_from_an_action_waiting_for_the_crypto_lease() {
+    let gone = stopped_in_room("notify-call-off-lease").await;
+    lease_as_another_process(&gone.account.store(), 600_000).await;
+    let refused = pause::arm("crypto.lease.refused");
+    let scope = gone.scope();
+    let action = tokio::spawn(async move {
+        let reply = Some("in a moment".to_owned());
+        perform_action(scope, ROOM, None, reply, CancellationToken::new(), &|_| {
+            None
+        })
+        .await
+    });
+    refused.until_arrived().await;
+
+    let store = gone.account.store();
+    let starting = tokio::spawn(async move {
+        let ender = SessionEnder::default();
+        let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+        App::on(gone.server, gone.dir, runtime, ender).await
+    });
+    let outcome = action.await;
+
+    assert!(
+        matches!(outcome, Ok(ActionOutcome::Deferred)),
+        "{outcome:?}"
+    );
+    // The app waits for the lease in turn, until the other process lets it lapse.
+    lease_as_another_process(&store, 1).await;
+    match starting.await {
+        Ok(app) => drop(app.stop().await),
+        Err(error) => panic!("{error}"),
+    }
 }
 
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]

@@ -53,6 +53,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
 # Finds a server's address in copied stores without reading them at debug speed.
 memchr = "2.8.3"
 meteor-dto = { path = "../meteor-dto", features = ["testing"] }
+meteor-crypto-store = { path = "../meteor-crypto-store", features = ["test-scope"] }
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
 # Reads the QR codes verification shows, as a camera would.
