@@ -23,7 +23,7 @@ workspace:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_svg: ^2.3.2
+  flutter_svg: ^2.4.0
   ffi: ^2.2.0
   crypto: ^3.0.8
   file_selector: ^1.1.0
@@ -32,7 +32,8 @@ dependencies:
   image_picker_platform_interface: ^2.11.2
   just_audio: ^0.10.6
   just_audio_windows: ^0.2.3
-  livekit_client: ^2.13.2
+  # 2.14 brings in the new livekit_ffi package; held back until it is vetted.
+  livekit_client: ">=2.13.2 <2.14.0"
   connectivity_plus: ^7.3.2
   connectivity_plus_platform_interface: ^2.1.0
   flutter_webrtc: ^1.6.3
@@ -59,16 +60,17 @@ dependencies:
   code_assets: ^2.2.0
   hooks: ^2.2.0
   path_provider: ^2.1.6
-  record: ^7.1.2
+  # 7.2 brings in the new record_darwin package; held back until it is vetted.
+  record: ">=7.1.2 <7.2.0"
   tuple: ^2.0.2
   characters: ^1.4.1
   url_launcher: ^6.3.3
   video_player: ^2.14.1
-  flutter_local_notifications: ^22.3.3
+  flutter_local_notifications: ^23.0.2
   dbus: ^0.8.0
-  image: ^4.12.0
+  image: ^4.13.1
 
-  material_ui: ^1.10.0
+  material_ui: ^1.11.0
   meta: ^1.19.0
   markdown: ^7.3.1
   html: ^0.15.7

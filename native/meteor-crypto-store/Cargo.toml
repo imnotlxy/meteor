@@ -22,8 +22,8 @@ rusqlite = { workspace = true, features = ["cache", "fallible_uint"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = "2.0.21"
-tokio = { version = "1.53.1", features = ["rt", "sync"] }
-zeroize = "1"
+tokio = { version = "1.54.1", features = ["rt", "sync"] }
+zeroize = "1.9.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
@@ -38,4 +38,4 @@ matrix-sdk-crypto = { workspace = true, features = ["testing"] }
 matrix-sdk-sqlite = { workspace = true }
 matrix-sdk-test = "0.19.1"
 tempfile = "3.27.0"
-tokio = { version = "1.53.1", features = ["fs", "macros", "rt-multi-thread", "time"] }
+tokio = { version = "1.54.1", features = ["fs", "macros", "rt-multi-thread", "time"] }

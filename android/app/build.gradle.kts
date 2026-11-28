@@ -153,7 +153,8 @@ gradle.taskGraph.whenReady {
 
 android {
     namespace = "cc.lxy.meteor"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications and androidx.core 1.19 need API 37 to compile against; Flutter 3.47's default is 36.
+    compileSdk = maxOf(flutter.compileSdkVersion, 37)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

@@ -9,9 +9,9 @@ workspace = true
 [dependencies]
 url = "2.5.9"
 async-trait = "0.1.92"
-bytes = "1"
+bytes = "1.12.1"
 blurhash = { version = "0.2.3", default-features = false }
-http = "1"
+http = "1.5.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 matrix-sdk-common = { workspace = true }
 matrix-sdk-crypto = { workspace = true }
@@ -28,18 +28,18 @@ ruma = { workspace = true }
 rusqlite = { workspace = true }
 futures-util = "0.3.34"
 getrandom = "0.3.4"
-mime = "0.3.17"
+mime = "0.3.18"
 parking_lot = "0.13.0"
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11.1"
 tantivy = { version = "0.27.0", default-features = false, features = ["mmap", "lz4-compression"] }
 thiserror = "2.0.21"
-tokio = { version = "1.53.1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
-tokio-util = { version = "0.7.19", features = ["rt"] }
-unicode-normalization = "0.1.25"
+tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "time", "fs", "io-util"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+unicode-normalization = "0.1.26"
 unicode-segmentation = "1.13.3"
-zeroize = "1"
+zeroize = "1.9.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Asks for the folder documents being saved are written in on the volume of
@@ -59,4 +59,4 @@ meteor-net = { path = "../meteor-net", features = ["testing"] }
 meteor-qr = { path = "../meteor-qr" }
 meteor-store = { path = "../meteor-store", features = ["query-stats", "test-scope"] }
 tempfile = "3.27.0"
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "test-util"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "test-util"] }

@@ -14,17 +14,17 @@ path = "src/main.rs"
 crash-points = ["dep:meteor-faults", "meteor-faults/crash-points"]
 
 [dependencies]
-base64 = "0.22.1"
+base64 = "0.23.1"
 futures-util = "0.3.34"
 hub = { path = "../hub", features = ["headless"] }
-libc = "0.2"
+libc = "0.2.191"
 meteor-dto = { path = "../meteor-dto" }
 meteor-faults = { path = "../meteor-faults", optional = true }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { workspace = true }
-tokio = { version = "1.53.1", features = ["macros", "rt", "sync"] }
+tokio = { version = "1.54.1", features = ["macros", "rt", "sync"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
 
 [dev-dependencies]
 meteor-net = { path = "../meteor-net", features = ["testing"] }
-tokio = { version = "1.53.1", features = ["rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread"] }
