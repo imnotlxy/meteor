@@ -238,6 +238,13 @@ impl Account {
         &self.tasks
     }
 
+    /// The card, read off the runtime's threads, as a read on Windows waits
+    /// for a writer replacing it. `None` once the account has ended.
+    pub async fn card(&self) -> Option<AccountCard> {
+        let dir = self.dir.clone();
+        self.tasks.run_blocking(move || dir.card()).await
+    }
+
     pub(crate) fn session_tasks(&self) -> &AccountTasks {
         &self.session_tasks
     }
@@ -627,7 +634,9 @@ mod tests {
         let mut end = Box::pin(account.end());
         assert!(end.as_mut().now_or_never().is_none());
         assert!(matches!(dir.lock(), Err(AccountLockError::Held)));
-        assert_eq!(dir.card().display_name, None);
+        // Not through `card()`, which waits on Windows for the paused writer.
+        let on_disk = std::fs::read_to_string(dir.card_file()).unwrap_or_default();
+        assert!(!on_disk.contains("Written"), "{on_disk}");
 
         assert!(update.release.send(()).is_ok());
         end.await;

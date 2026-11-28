@@ -163,7 +163,7 @@ impl AccountManager {
         let left = self.foreground().map(|left| left.dir().clone());
         // Before anything stops: failing here leaves the running account as
         // it is.
-        if let Err(error) = self.remember_as_active(&dir) {
+        if let Err(error) = self.remember_as_active(&dir).await {
             remove_failed_login(dir).await;
             return Err(error);
         }

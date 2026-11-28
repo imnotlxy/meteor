@@ -150,7 +150,7 @@ async fn the_profile_is_read_once_and_kept_for_the_next_start() {
         Some("mxc://localhost/a".to_owned()),
     ));
     assert_eq!(shown(info), expected);
-    assert_eq!(shown(cached_account_info(&account)), expected);
+    assert_eq!(shown(cached_account_info(&account).await), expected);
     assert_eq!(requests(&app, "/profile/").len(), 1);
 }
 
@@ -171,7 +171,7 @@ async fn a_failed_read_keeps_the_known_profile() {
 async fn nothing_is_cached_before_a_read() {
     let (_app, account) = signed_in("profile_not_cached").await;
 
-    assert!(cached_account_info(&account).is_none());
+    assert!(cached_account_info(&account).await.is_none());
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

@@ -253,9 +253,20 @@ impl AccountManager {
         };
         // Where none is recorded, or the one recorded can't start, the one
         // started here stays in front from then on.
-        if main.has_session()
-            && let Err(error) = layout::set_active_account(&app_dir, &main)
-        {
+        let remembered = tokio::task::spawn_blocking({
+            let (app_dir, main) = (app_dir.clone(), main.clone());
+            move || {
+                if main.has_session() {
+                    layout::set_active_account(&app_dir, &main)
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .flatten();
+        if let Err(error) = remembered {
             eprintln!("meteor: remembering the active account failed: {error}");
         }
         let restored = self.bring_to_front(&main).await;
@@ -558,13 +569,13 @@ impl AccountManager {
     pub async fn switch_account(&self, issued: &Issued, account_id: &str) -> Result<(), HubError> {
         let _moves = self.moves.lock().await;
         self.ensure_foreground_unchanged(issued)?;
-        let dir = self.signed_in_account(account_id)?.0;
+        let dir = self.signed_in_account(account_id).await?.0;
         let left = self.foreground();
         if left.as_ref().is_some_and(|left| *left.dir() == dir) {
             return Ok(());
         }
         // Before anything stops: failing here leaves the account in front.
-        self.remember_as_active(&dir)?;
+        self.remember_as_active(&dir).await?;
         let left = left.map(|left| left.dir().clone());
         self.leave_foreground().await;
         self.emit_switching(false);
@@ -582,7 +593,7 @@ impl AccountManager {
     pub async fn remove_account(&self, issued: &Issued, account_id: &str) -> Result<(), HubError> {
         let _moves = self.moves.lock().await;
         self.ensure_foreground_unchanged(issued)?;
-        let (dir, card) = self.signed_in_account(account_id)?;
+        let (dir, card) = self.signed_in_account(account_id).await?;
         if !dir.waits_for_sign_in(&card) {
             return Err(not_waiting_for_sign_in());
         }
@@ -625,24 +636,38 @@ impl AccountManager {
         }
     }
 
-    fn signed_in_account(&self, account_id: &str) -> Result<(AccountDir, AccountCard), HubError> {
-        self.app_dir()
-            .into_iter()
-            .flat_map(layout::signed_in_account_dirs)
-            .find(|(dir, _)| dir.id() == Some(account_id))
-            .ok_or_else(|| HubError::new(ErrorCode::NotFound, "No such account"))
+    async fn signed_in_account(
+        &self,
+        account_id: &str,
+    ) -> Result<(AccountDir, AccountCard), HubError> {
+        let app_dir = self.app_dir().map(Path::to_path_buf);
+        let account_id = account_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            app_dir
+                .into_iter()
+                .flat_map(|app_dir| layout::signed_in_account_dirs(&app_dir))
+                .find(|(dir, _)| dir.id() == Some(account_id.as_str()))
+        })
+        .await
+        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
+        .ok_or_else(|| HubError::new(ErrorCode::NotFound, "No such account"))
     }
 
-    pub(super) fn remember_as_active(&self, dir: &AccountDir) -> Result<(), HubError> {
-        let Some(app_dir) = self.app_dir() else {
+    pub(super) async fn remember_as_active(&self, dir: &AccountDir) -> Result<(), HubError> {
+        let Some(app_dir) = self.app_dir().map(Path::to_path_buf) else {
             return Ok(());
         };
-        layout::set_active_account(app_dir, dir).map_err(|error| {
-            HubError::new(
-                ErrorCode::Unknown,
-                format!("Failed to remember the active account: {error}"),
-            )
-        })
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || layout::set_active_account(&app_dir, &dir))
+            .await
+            .map_err(std::io::Error::other)
+            .flatten()
+            .map_err(|error| {
+                HubError::new(
+                    ErrorCode::Unknown,
+                    format!("Failed to remember the active account: {error}"),
+                )
+            })
     }
 
     /// Nothing is in front afterwards. Under [`SyncPolicy::ForegroundOnly`]
@@ -693,7 +718,7 @@ impl AccountManager {
         for account in accounts {
             // Nothing here is left to stop for: the marker only tells the next
             // launch which account to start, and any is better than none.
-            if let Err(error) = self.remember_as_active(&account) {
+            if let Err(error) = self.remember_as_active(&account).await {
                 eprintln!("meteor: {}", error.message);
             }
             match self.bring_to_front(&account).await {

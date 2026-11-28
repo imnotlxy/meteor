@@ -18,6 +18,7 @@ pub mod platform_tls;
 mod private_files;
 mod push_gateway;
 pub mod refresh;
+mod replaced_files;
 mod retry;
 mod session;
 mod tasks;
@@ -43,6 +44,7 @@ pub use refresh::{
     HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent, land_refreshes_before_quitting,
     observe_refreshes_in_air,
 };
+pub use replaced_files::{while_not_replaced, while_not_replaced_making_lock};
 pub use retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions};
 pub use session::{
     FlightEnd, FlightStart, REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, RefreshFlight,

@@ -77,7 +77,7 @@ pub async fn account_info(account: &Account) -> Option<AccountInfoData> {
     let _ = fetch_into_card(account, &session, &user_id, options)
         .await
         .ok()?;
-    let card = account.dir().card();
+    let card = account.card().await?;
     Some(AccountInfoData {
         matrix_id: user_id.to_string(),
         display_name: card.display_name.unwrap_or_else(|| user_id.to_string()),
@@ -87,10 +87,10 @@ pub async fn account_info(account: &Account) -> Option<AccountInfoData> {
 
 /// The profile without the network. `None` until a fetch has recorded a
 /// display name.
-pub fn cached_account_info(account: &Account) -> Option<AccountInfoData> {
+pub async fn cached_account_info(account: &Account) -> Option<AccountInfoData> {
     let session = account.session()?;
     let user_id = own_user(&session).ok()?;
-    let card = account.dir().card();
+    let card = account.card().await?;
     Some(AccountInfoData {
         matrix_id: user_id.to_string(),
         display_name: card.display_name?,

@@ -103,14 +103,12 @@ async fn account_dir(app_dir: &Path, account_id: &str) -> HubResult<(File, Accou
     let (app_dir, account_id) = (app_dir.to_path_buf(), account_id.to_owned());
     let found = blocking(move || -> std::io::Result<(File, Option<AccountDir>)> {
         let held = layout::hold_layout(&app_dir)?;
-        let dir = layout::account_for_push(&app_dir, Some(&account_id));
+        let dir = layout::account_for_push(&app_dir, Some(&account_id))
+            .filter(|dir| !dir.waits_for_sign_in(&dir.card()));
         Ok((held, dir))
     });
     let (held, dir) = found.await?.map_err(failure)?;
     let dir = dir.ok_or_else(needs_sign_in)?;
-    if dir.waits_for_sign_in(&dir.card()) {
-        return Err(needs_sign_in());
-    }
     Ok((held, dir))
 }
 

@@ -14,7 +14,7 @@
 //! than the one it holds, so a late answer never takes back a newer profile.
 
 use super::support::{own_user, while_running};
-use crate::accounts::Account;
+use crate::accounts::{Account, layout::AccountDir};
 use crate::media::small_avatar_once;
 use crate::runtime::Session;
 use meteor_dto::{HubError, SyncState};
@@ -367,8 +367,15 @@ enum Missing {
     Profile,
 }
 
-fn missing_from(account: &Account) -> Missing {
-    let dir = account.dir();
+async fn missing_from(account: &Account) -> Missing {
+    let dir = account.dir().clone();
+    let missing = account
+        .tasks()
+        .run_blocking(move || missing_from_card(&dir));
+    missing.await.unwrap_or(Missing::Nothing)
+}
+
+fn missing_from_card(dir: &AccountDir) -> Missing {
     let card = dir.card();
     if card.display_name.is_none() || card.profile_stale {
         Missing::Profile
@@ -394,7 +401,9 @@ pub(crate) async fn keep_own_profile(
         mut losses,
     } = sync;
     let own = session.account.own_profile.clone();
-    let card = account.dir().card();
+    let Some(card) = account.card().await else {
+        return;
+    };
     own.tickets().known = card.display_name.map(|display_name| Profile {
         display_name,
         avatar_url: card.avatar_url,
@@ -404,7 +413,7 @@ pub(crate) async fn keep_own_profile(
         ..Keeping::default()
     };
     loop {
-        keeping.pending = missing_from(&account) != Missing::Nothing;
+        keeping.pending = missing_from(&account).await != Missing::Nothing;
         keeping.attempting = false;
         own.keeping.send_replace(keeping);
         let mut changed = tokio::select! {
@@ -476,7 +485,7 @@ async fn complete_card(account: &Account, session: &Session) {
     let Ok(user_id) = own_user(session) else {
         return;
     };
-    if missing_from(account) == Missing::Profile {
+    if missing_from(account).await == Missing::Profile {
         match fetch_into_card(account, session, &user_id, SendOptions::default()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
@@ -486,14 +495,14 @@ async fn complete_card(account: &Account, session: &Session) {
             Err(_) => return,
         }
     }
-    if missing_from(account) == Missing::AvatarCopy {
+    if missing_from(account).await == Missing::AvatarCopy {
         keep_avatar_copy(account, session).await;
     }
     account.tell_accounts_changed();
 }
 
 async fn keep_avatar_copy(account: &Account, session: &Session) {
-    let Some(avatar_url) = account.dir().card().avatar_url else {
+    let Some(avatar_url) = account.card().await.and_then(|card| card.avatar_url) else {
         return;
     };
     let uri = ruma::OwnedMxcUri::from(avatar_url.clone());

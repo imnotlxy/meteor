@@ -21,7 +21,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             CommandOutput::json(&ops::account_info(call.account()?).await)
         })),
         "cached_account_info" => Ok(Box::pin(async move {
-            CommandOutput::json(&ops::cached_account_info(call.account()?))
+            CommandOutput::json(&ops::cached_account_info(call.account()?).await)
         })),
         "account_avatar" => Ok(Box::pin(async move {
             let a: AccountAvatarArgs = parse(call.args)?;

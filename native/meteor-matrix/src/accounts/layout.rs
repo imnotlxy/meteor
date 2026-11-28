@@ -27,6 +27,7 @@
 //!                             in again for, kept with the keys it may hold
 //!                             until the account is signed out
 //!   active_account            the id of the account the next launch starts
+//!   active_account.lock       held across every change of that
 //!   layout.lock               see hold_layout
 //!   media-cache/              plain copies of media for the players; shared by
 //!                             content, so every account can use them
@@ -50,7 +51,9 @@
 //! Opening takes it under [`hold_layout`] and removing under [`take_layout`],
 //! so an account's directory can't go, or come back, between an opener looking
 //! at it and locking it. The card's lock is only held for the file access of
-//! one update, and nothing is waited for under it.
+//! one update, and nothing is waited for under it. On Windows readers of the
+//! card, the session and `active_account` wait for the lock their writers
+//! hold, see [`while_not_replaced`].
 //!
 //! On Unix only their owner may enter the app data directory and the account
 //! directories, see [`keep_private`].
@@ -59,7 +62,10 @@ use meteor_dto::AccountUnreadData;
 pub use meteor_net::{
     REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE,
 };
-use meteor_net::{SessionStore, create_private_folder, make_private};
+use meteor_net::{
+    SessionStore, create_private_folder, make_private, while_not_replaced,
+    while_not_replaced_making_lock,
+};
 use std::{
     fs::{File, TryLockError},
     io,
@@ -70,6 +76,7 @@ use std::{
 
 const ACCOUNTS_DIR: &str = "accounts";
 const ACTIVE_ACCOUNT_FILE: &str = "active_account";
+const ACTIVE_ACCOUNT_LOCK_FILE: &str = "active_account.lock";
 const ACCOUNT_LOCK_FILE: &str = ".lock";
 const ACCOUNT_CARD_FILE: &str = "meteor_account.json";
 const ACCOUNT_CARD_LOCK_FILE: &str = "meteor_account.lock";
@@ -206,7 +213,7 @@ impl AccountDir {
     /// picture for the new: the old copies go once the card names the new.
     pub fn keep_avatar(&self, avatar_url: &str, bytes: &[u8]) -> io::Result<()> {
         let _writer = self.lock_card()?;
-        let mut card = self.card();
+        let mut card = self.card_held();
         if card.avatar_url.as_deref() != Some(avatar_url) {
             return Ok(());
         }
@@ -259,6 +266,12 @@ impl AccountDir {
 
     /// What was last recorded of the account, empty when nothing was.
     pub fn card(&self) -> AccountCard {
+        while_not_replaced(&self.0.join(ACCOUNT_CARD_LOCK_FILE), || self.card_held())
+    }
+
+    /// [`Self::card`] for the holder of the card's lock, who would wait for
+    /// itself.
+    fn card_held(&self) -> AccountCard {
         std::fs::read_to_string(self.card_file())
             .ok()
             .and_then(|contents| serde_json::from_str(&contents).ok())
@@ -267,13 +280,14 @@ impl AccountDir {
 
     /// The one way to change the card: `update` sees what is recorded now, and
     /// no other update, in any process, comes between that and the write.
-    /// Blocks, and holds off the others, for as long as `update` takes.
+    /// Blocks, and holds off the others, for as long as `update` takes, which
+    /// on Windows includes readers.
     pub fn update_card(
         &self,
         update: impl FnOnce(&mut AccountCard) -> io::Result<()>,
     ) -> io::Result<()> {
         let _writer = self.lock_card()?;
-        let mut card = self.card();
+        let mut card = self.card_held();
         let before = card.clone();
         update(&mut card)?;
         if card == before {
@@ -298,7 +312,7 @@ impl AccountDir {
     }
 
     pub fn has_session(&self) -> bool {
-        self.session_file().is_file()
+        self.session_store().exists()
     }
 
     /// Whether the directory is meant to go, which is all that allows a start
@@ -307,9 +321,16 @@ impl AccountDir {
         self.discard_marker().exists()
     }
 
+    /// Never replaces a marker already there, which readers on Windows
+    /// would find missing while it is replaced.
     pub fn mark_for_discard(&self) -> io::Result<()> {
         create_private_folder(&self.0)?;
-        write_atomically(&self.discard_marker(), b"")
+        File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.discard_marker())
+            .map(drop)
     }
 
     pub fn unmark_for_discard(&self) -> io::Result<()> {
@@ -468,7 +489,10 @@ fn lock_exclusively(file: &File) -> io::Result<()> {
 }
 
 /// Readers see the old contents or the new, whoever else writes `path` at the
-/// same time: each writer has a temporary file of its own.
+/// same time: each writer has a temporary file of its own. On Windows only
+/// readers that wait in [`while_not_replaced`] for the writer's lock do, and
+/// a write can fail with [`io::ErrorKind::PermissionDenied`] while another
+/// replaces `path`, so the writers of a file others use hold its lock.
 pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let write = WRITES.fetch_add(1, Ordering::Relaxed);
@@ -542,7 +566,10 @@ pub fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
 /// new one. An account that has to sign in again only counts without another.
 pub fn main_account_dir(app_dir: &Path) -> AccountDir {
     let signed_in = signed_in_account_dirs(app_dir);
-    let active = std::fs::read_to_string(app_dir.join(ACTIVE_ACCOUNT_FILE)).ok();
+    // Installs from before the lock have the marker without it.
+    let active = while_not_replaced_making_lock(&app_dir.join(ACTIVE_ACCOUNT_LOCK_FILE), || {
+        std::fs::read_to_string(app_dir.join(ACTIVE_ACCOUNT_FILE)).ok()
+    });
     let mut can_start = signed_in.iter().filter(|(_, card)| !card.needs_sign_in);
     if let Some(active) = active.as_deref().map(str::trim)
         && let Some((dir, _)) = can_start.clone().find(|(dir, _)| dir.id() == Some(active))
@@ -582,10 +609,16 @@ pub fn set_active_account(app_dir: &Path, dir: &AccountDir) -> io::Result<()> {
         return Ok(());
     };
     let marker = app_dir.join(ACTIVE_ACCOUNT_FILE);
+    create_private_folder(app_dir)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(app_dir.join(ACTIVE_ACCOUNT_LOCK_FILE))?;
+    lock_exclusively(&lock)?;
     if std::fs::read_to_string(&marker).is_ok_and(|active| active.trim() == id) {
         return Ok(());
     }
-    create_private_folder(app_dir)?;
     write_atomically(&marker, id.as_bytes())
 }
 
@@ -786,13 +819,15 @@ fn remove_file_if_present(file: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
-        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, keep_private,
-        main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
-        write_atomically,
+        ACCOUNT_CARD_LOCK_FILE, ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError,
+        SESSION_FILE, SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account,
+        keep_private, main_account_dir, remove_if_empty, set_active_account,
+        signed_in_account_dirs, write_atomically,
     };
     use crate::testing::scratch_dir;
+    use meteor_net::while_not_replaced;
     use std::{
+        io,
         path::{Path, PathBuf},
         sync::atomic::{AtomicBool, Ordering},
     };
@@ -1277,7 +1312,10 @@ mod tests {
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| {
                 while !writers_done.load(Ordering::SeqCst) {
-                    let contents = std::fs::read_to_string(account.card_file());
+                    let contents =
+                        while_not_replaced(&account.path().join(ACCOUNT_CARD_LOCK_FILE), || {
+                            std::fs::read_to_string(account.card_file())
+                        });
                     let card = contents.map(|card| serde_json::from_str::<AccountCard>(&card));
                     assert!(matches!(card, Ok(Ok(_))), "{card:?}");
                 }
@@ -1306,6 +1344,54 @@ mod tests {
     }
 
     #[test]
+    fn marking_for_discard_again_keeps_the_marker_and_leaves_nothing_else() {
+        let app = scratch_dir("marked-twice");
+        let account = AccountDir::at(app.join("accounts").join("a"));
+
+        let marked = account
+            .mark_for_discard()
+            .and_then(|()| account.mark_for_discard());
+
+        assert!(marked.is_ok(), "{marked:?}");
+        assert!(account.is_marked_for_discard());
+        assert_eq!(
+            std::fs::read_dir(account.path()).map(Iterator::count).ok(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_main_account_is_one_of_those_made_active_while_they_change() {
+        let app = scratch_dir("active-changing");
+        // What a launch would start without the marker, never made active.
+        signed_in(&app.join("accounts").join("0"));
+        let first = app.join("accounts").join("a");
+        let second = app.join("accounts").join("b");
+        signed_in(&first);
+        signed_in(&second);
+        let (first, second) = (AccountDir::at(first), AccountDir::at(second));
+        let activated = set_active_account(&app, &second);
+        assert!(activated.is_ok(), "{activated:?}");
+        let switched_all = AtomicBool::new(false);
+
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                while !switched_all.load(Ordering::SeqCst) {
+                    let main = main_account_dir(&app);
+                    assert!(main == first || main == second, "{main:?}");
+                }
+            });
+            for round in 0..200 {
+                let active = if round % 2 == 0 { &first } else { &second };
+                let activated = set_active_account(&app, active);
+                assert!(activated.is_ok(), "{activated:?}");
+            }
+            switched_all.store(true, Ordering::SeqCst);
+            assert!(reader.join().is_ok());
+        });
+    }
+
+    #[test]
     fn writers_of_one_file_do_not_share_a_temporary_file() {
         let app = scratch_dir("atomic-writers");
         let path = app.join("file");
@@ -1316,7 +1402,9 @@ mod tests {
                 scope.spawn(move || {
                     for _ in 0..100 {
                         let written = write_atomically(path, &[writer; 4096]);
-                        assert!(written.is_ok(), "{written:?}");
+                        let refused_on_windows = cfg!(windows)
+                            && matches!(&written, Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
+                        assert!(written.is_ok() || refused_on_windows, "{written:?}");
                     }
                 });
             }

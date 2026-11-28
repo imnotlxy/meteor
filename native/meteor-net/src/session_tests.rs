@@ -560,3 +560,44 @@ fn a_temporary_file_left_by_a_dead_process_of_the_same_id_is_replaced() {
     assert_eq!(fs::read(&temporary).ok().as_deref(), Some(&b"tokens"[..]));
     assert_eq!(mode_of(&temporary), 0o600);
 }
+
+#[test]
+fn readers_of_the_session_never_find_it_missing_while_it_is_saved() {
+    let dir = scratch_dir("session-readers");
+    let store = SessionStore::at(&*dir);
+    // Under the lock, as every write but those of tests is.
+    let saved = store.save(
+        "http://127.0.0.1:1",
+        session_of("@me:localhost", tokens("a0", "r0")),
+    );
+    assert!(saved.is_ok(), "{saved:?}");
+    let saved_all = std::sync::atomic::AtomicBool::new(false);
+
+    std::thread::scope(|scope| {
+        let readers: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    while !saved_all.load(std::sync::atomic::Ordering::SeqCst) {
+                        assert!(store.exists());
+                        let parsed = store.parse();
+                        assert!(matches!(parsed, Ok(Ok(_))), "{parsed:?}");
+                    }
+                })
+            })
+            .collect();
+        for round in 1..=200 {
+            let session = session_of(
+                "@me:localhost",
+                tokens(&format!("a{round}"), &format!("r{round}")),
+            );
+            let saved = store.save("http://127.0.0.1:1", session);
+            assert!(saved.is_ok(), "{saved:?}");
+        }
+        saved_all.store(true, std::sync::atomic::Ordering::SeqCst);
+        for reader in readers {
+            assert!(reader.join().is_ok());
+        }
+    });
+
+    assert_eq!(stored_tokens(&store).0, Some(tokens("a200", "r200")));
+}
