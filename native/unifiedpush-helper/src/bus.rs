@@ -143,6 +143,7 @@ fn call_of(message: &Message) -> Result<Call, zbus::fdo::Error> {
     }
 }
 
-#[cfg(test)]
+// On a session bus `dbus-daemon` starts, as in `crate::testing`.
+#[cfg(all(test, target_os = "linux"))]
 #[path = "bus_tests.rs"]
 mod tests;

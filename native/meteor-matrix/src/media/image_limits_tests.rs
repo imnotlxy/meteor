@@ -6,7 +6,7 @@ use super::{
     super::{
         memory_budget::MemoryBudget,
         small_avatar::DRAWING_A_PICTURE_SMALLER,
-        test_server::{BodyEnd, Content, HeldBody, Rig, camera_photo, write_pattern_file},
+        test_server::{BodyEnd, Content, HeldBody, Rig, camera_photo},
     },
     *,
 };
@@ -142,7 +142,7 @@ async fn an_original_of_unknown_length_is_cut_off_at_its_limit() {
     let rig = rig_within("image-unsized", limits(5 * MEBIBYTE, budget(64 * MEBIBYTE))).await;
     rig.server.send_no_length();
     let endless = rig.path("endless");
-    write_pattern_file(&endless, 64 << 20);
+    super::super::test_server::write_pattern_file(&endless, 64 << 20);
     rig.server.serve("photo", Content::File(endless));
 
     assert_cut_off_within_limit(&rig, plain("photo")).await;
@@ -158,7 +158,7 @@ async fn an_encrypted_original_is_cut_off_before_it_is_decrypted() {
     .await;
     rig.server.send_no_length();
     let large = rig.path("large");
-    write_pattern_file(&large, 64 << 20);
+    super::super::test_server::write_pattern_file(&large, 64 << 20);
     let source = encrypt_file(&large, &rig.path("ciphertext"), "photo");
     rig.server
         .serve("photo", Content::File(rig.path("ciphertext")));

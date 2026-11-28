@@ -17,9 +17,11 @@ mod registration;
 mod settings;
 mod wording;
 
-#[cfg(test)]
+// These start a session bus of their own with `dbus-daemon`, which only the
+// Linux the helper is for has.
+#[cfg(all(test, target_os = "linux"))]
 mod testing;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "main_tests.rs"]
 mod tests;
 

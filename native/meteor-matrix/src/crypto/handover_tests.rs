@@ -30,7 +30,6 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     env,
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     pin::pin,
     process::Command,
@@ -42,7 +41,6 @@ const KEY_QUERY: &str = "/keys/query";
 const TO_DEVICE: &str = "/sendToDevice/";
 const DIR: &str = "METEOR_HANDOVER_CRASH_DIR";
 const URL: &str = "METEOR_HANDOVER_CRASH_URL";
-const SIGKILL: i32 = 9;
 const NOW: u64 = 1_700_000_000_000;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
@@ -568,7 +566,10 @@ async fn killed_at(point: &'static str, workload: &str, dir: &Path, url: &str) {
     let status = must(must(
         tokio::task::spawn_blocking(move || child.wait()).await,
     ));
-    assert_eq!(status.signal(), Some(SIGKILL), "{point}: {status}");
+    assert!(
+        crate::testing::died_at_crash_point(status),
+        "{point}: {status}"
+    );
 }
 
 /// A push is killed at `point`, and the app gets the request once, from

@@ -21,7 +21,6 @@ use ruma::{
 use std::{
     env, fs,
     io::Write,
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -29,7 +28,6 @@ use std::{
 const HOMESERVER: &str = "METEOR_TEST_HOMESERVER";
 const CHILD_DIR: &str = "METEOR_CRYPTO_LIVE_DIR";
 const CHILD_WANTS: &str = "METEOR_CRYPTO_LIVE_WANTS";
-const SIGKILL: i32 = 9;
 const LOG: &str = "events.log";
 const UNDECRYPTABLE: &str = "undecryptable";
 
@@ -229,7 +227,10 @@ async fn live_a_killed_process_takes_in_each_key_once() {
         let mut killed = child(&dir, KEYS);
         killed.env("METEOR_CRASH_AT", point);
         let status = finished(killed);
-        assert_eq!(status.signal(), Some(SIGKILL), "{point}: {status}");
+        assert!(
+            crate::testing::died_at_crash_point(status),
+            "{point}: {status}"
+        );
         let status = finished(child(&dir, KEYS));
         assert!(status.success(), "{point}: {status}");
 

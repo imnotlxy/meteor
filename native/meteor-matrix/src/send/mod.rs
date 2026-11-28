@@ -44,7 +44,7 @@ pub use queue::{SendOutcome, SendQueue};
 pub use request::{ChangedIdentity, SendFailure, unsent_attachment};
 pub use runner::run;
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
 mod identity_tests;

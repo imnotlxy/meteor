@@ -14,7 +14,6 @@ use super::{
 use crate::crypto::DecryptedEvents;
 use crate::testing::scratch_dir;
 use std::{
-    collections::BTreeSet,
     path::Path,
     sync::{
         Arc,
@@ -405,7 +404,7 @@ async fn a_failed_commit_keeps_the_events_waiting_for_their_keys() {
     assert_eq!(waiting(&index), Some(["$a".to_owned()].into()));
 
     indexed(&index).await;
-    assert_eq!(waiting(&index), Some(BTreeSet::new()));
+    assert_eq!(waiting(&index), Some(std::collections::BTreeSet::new()));
 }
 
 fn three_chunks() -> std::sync::Arc<FakeSource> {

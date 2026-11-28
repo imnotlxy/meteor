@@ -6,7 +6,9 @@
 #[cfg(target_os = "linux")]
 use crate::camera::{self, Camera, CameraFailure, FrameSink, OfferFrame, ReleaseDecoder};
 use crate::dart_port::{DartPort, PostCObject};
-use crate::events::{self, Event, emit, emit_to};
+#[cfg(target_os = "linux")]
+use crate::events::emit;
+use crate::events::{self, Event, emit_to};
 use crate::failure::Failure;
 use crate::player::{self, Kind, Player};
 use crate::probe;

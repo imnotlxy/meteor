@@ -649,6 +649,9 @@ async fn a_homeserver_on_this_machine_is_not_asked_about() {
 
 /// Off this machine as far as the address tells: an IPv4-mapped loopback
 /// address is not taken for loopback.
+// Windows connects to no IPv4-mapped address, as its IPv6 sockets take only
+// IPv6.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_homeserver_at_plain_http_elsewhere_is_asked_about() {
     let (homeserver, _) = scripted_server(|line, _, _| {

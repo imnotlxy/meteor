@@ -222,7 +222,9 @@ mod tests {
         if making_one {
             new_identity_kept(&device.driver).await;
         }
-        crate::crypto::kept_identities(&device.driver.machine()).await
+        let kept = crate::crypto::kept_identities(&device.driver.machine()).await;
+        device.close().await;
+        kept
     }
 
     #[tokio::test(crate = "crate::testing::scoped")]

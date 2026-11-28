@@ -16,8 +16,8 @@ use crate::{
     file_lock::FileRefreshLock,
     retry::{Retry, SendOptions},
     session::{
-        FlightStart, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
-        StoredAuthSession, StoredSession, TokenExpiry, UserSession,
+        FlightStart, SESSION_FILE, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
+        StoredSession, TokenExpiry, UserSession,
     },
     tasks::AccountTasks,
     testing::{HeldAnswers, Requests, Route, ScratchDir, scratch_dir, scripted_server},
@@ -328,6 +328,7 @@ fn live_tokens(server: &Mutex<AuthServer>) -> SessionTokens {
     live
 }
 
+#[cfg(unix)]
 fn refused_access_tokens(server: &Mutex<AuthServer>) -> Vec<String> {
     locked(server).refused_access.clone()
 }
@@ -776,7 +777,7 @@ async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
     );
     held.release();
 
-    let lock_file = dir.join(SESSION_LOCK_FILE);
+    let lock_file = dir.join(crate::session::SESSION_LOCK_FILE);
     let probe = tokio::task::spawn_blocking(move || {
         let mut fifo = fs::File::options().write(true).open(session_file).ok()?;
         let lock = fs::File::options().write(true).open(lock_file).ok()?;

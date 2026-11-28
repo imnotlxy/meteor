@@ -788,8 +788,8 @@ mod tests {
     use super::{
         ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
         SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, keep_private,
-        main_account_dir, new_login_dir, remove_if_empty, set_active_account,
-        signed_in_account_dirs, write_atomically,
+        main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
+        write_atomically,
     };
     use crate::testing::scratch_dir;
     use std::{
@@ -821,7 +821,7 @@ mod tests {
         let parent = scratch_dir("private-login");
         let app = parent.join("app");
 
-        let dir = new_login_dir(&app);
+        let dir = super::new_login_dir(&app);
 
         assert_eq!(mode_of(&app), 0o700);
         assert_eq!(mode_of(&app.join("accounts")), 0o700);

@@ -391,6 +391,7 @@ fn link(path: &Path, to: &str) {
     }
 }
 
+#[cfg(unix)]
 fn is_link(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|metadata| metadata.file_type().is_symlink())

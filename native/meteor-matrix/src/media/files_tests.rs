@@ -538,6 +538,7 @@ async fn a_download_the_user_asked_for_fails_as_a_full_disk_when_the_disk_is_ful
     );
 }
 
+#[cfg(target_os = "linux")]
 fn name_of_clip() -> String {
     match cache_name(&plain("clip"), Some("clip.mp4"), None) {
         Some(name) => name,

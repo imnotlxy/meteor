@@ -33,7 +33,6 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
     sync::Arc,
@@ -47,7 +46,6 @@ const ROOM: &str = "!room:localhost";
 const WORKING: &str = "!working:localhost";
 const RESUMED: &str = "!resumed:localhost";
 const ACCEPTED: &str = "accepted.log";
-const SIGKILL: i32 = 9;
 const MESSAGES: [&str; 3] = ["one", "two", "three"];
 const REACTION: &str = "reaction";
 const REDACTION: &str = "redaction";
@@ -447,7 +445,10 @@ async fn scenario(stage: &str, kill: Option<&str>, trace: Option<&Path>) -> usiz
     }
     let status = finished(working).await;
     if kill.is_some() {
-        assert_eq!(status.signal(), Some(SIGKILL), "{kill:?}: {status}");
+        assert!(
+            crate::testing::died_at_crash_point(status),
+            "{kill:?}: {status}"
+        );
     } else {
         assert!(status.success(), "{status}");
     }
@@ -619,7 +620,7 @@ async fn changing_its_mind_survives(start: &mut Start, kill: Option<&str>, trace
     }
     let status = finished(working).await;
     assert!(
-        status.success() || status.signal() == Some(SIGKILL),
+        status.success() || crate::testing::died_at_crash_point(status),
         "{kill:?}: {status}"
     );
 
@@ -762,7 +763,7 @@ async fn a_crash_before_the_receipt_sends_it_on_the_next_start() {
     reading.env("METEOR_CRASH_AT", "read.receipt.before:1");
     let status = finished(reading).await;
 
-    assert_eq!(status.signal(), Some(SIGKILL), "{status}");
+    assert!(crate::testing::died_at_crash_point(status), "{status}");
     assert_eq!(server.requests.count("/receipt/"), 0);
 
     room_arrives(&server);
@@ -797,7 +798,7 @@ async fn a_crash_before_read_progress_goes_out_sends_it_on_the_next_start() {
     reading.env("METEOR_CRASH_AT", "read.progress.before:1");
     let status = finished(reading).await;
 
-    assert_eq!(status.signal(), Some(SIGKILL), "{status}");
+    assert!(crate::testing::died_at_crash_point(status), "{status}");
     assert_eq!(server.requests.count("/receipt/"), 0);
 
     room_arrives(&server);
@@ -835,7 +836,7 @@ async fn a_crash_after_read_progress_went_out_sends_nothing_again() {
     reading.env("METEOR_CRASH_AT", "read.progress.after:1");
     let status = finished(reading).await;
 
-    assert_eq!(status.signal(), Some(SIGKILL), "{status}");
+    assert!(crate::testing::died_at_crash_point(status), "{status}");
     assert_eq!(server.requests.count("/receipt/m.fully_read/"), 1);
     assert_eq!(server.requests.count("/receipt/m.read/"), 1);
 

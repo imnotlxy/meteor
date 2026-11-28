@@ -22,7 +22,6 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::Write,
-    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
 };
@@ -31,7 +30,6 @@ const DIR: &str = "METEOR_CRYPTO_CRASH_DIR";
 const URL: &str = "METEOR_CRYPTO_CRASH_URL";
 const STAGE: &str = "METEOR_CRYPTO_CRASH_STAGE";
 const EVENTS: usize = 3;
-const SIGKILL: i32 = 9;
 const LOG: &str = "events.log";
 const UNDECRYPTABLE: &str = "undecryptable";
 const ROOM_KEY: &str = "room-key";
@@ -163,7 +161,10 @@ async fn run_stage(dir: &Path, url: &str, stage: Stage, kill: Option<&Kill>, tra
         let mut killed = child(dir, url, stage);
         killed.env("METEOR_CRASH_AT", &at);
         let status = finished(killed).await;
-        assert_eq!(status.signal(), Some(SIGKILL), "{at}: {status}");
+        assert!(
+            crate::testing::died_at_crash_point(status),
+            "{at}: {status}"
+        );
     }
     let mut command = child(dir, url, stage);
     if let Some(trace) = trace {

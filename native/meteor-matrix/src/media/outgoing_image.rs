@@ -457,14 +457,13 @@ pub(crate) fn file_name_for(file_name: &str, mime_type: &mime::Mime) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ALREADY_SMALL_BYTES, HEADER_MAX_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage,
-        SENDING, THUMBNAIL_LONG_SIDE, declares_at_most, decoded_size, decoder_within_budget,
-        file_name_for, fits_memory_budget, prepare_outgoing_image as prepare,
+        ALREADY_SMALL_BYTES, MAX_DECODED_BYTES, MAX_LONG_SIDE, OutgoingImage, SENDING,
+        THUMBNAIL_LONG_SIDE, declares_at_most, decoder_within_budget, file_name_for,
+        fits_memory_budget, prepare_outgoing_image as prepare,
     };
     use image::{
-        DynamicImage, ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, Rgb,
-        RgbImage, Rgba, RgbaImage,
-        codecs::{gif::GifEncoder, jpeg::JpegEncoder, png::PngEncoder},
+        DynamicImage, GenericImageView, ImageFormat, Rgb, RgbImage, Rgba, RgbaImage,
+        codecs::{gif::GifEncoder, jpeg::JpegEncoder},
     };
     use meteor_dto::ErrorCode;
 
@@ -476,7 +475,9 @@ mod tests {
     }
 
     /// A few kilobytes that say they hold a colour profile of `profile_bytes`.
+    #[cfg(target_os = "linux")]
     fn png_with_profile(profile_bytes: usize) -> Vec<u8> {
+        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
         let mut bytes = Vec::new();
         let mut encoder = PngEncoder::new(&mut bytes);
         let profiled = encoder.set_icc_profile(vec![0; profile_bytes]);
@@ -491,6 +492,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_header_inflates_no_further_than_it_may() {
+        use super::{HEADER_MAX_BYTES, decoded_size};
         use crate::media::heap_peak::{peak_growth, start_measuring};
         let bomb = png_with_profile(12 * HEADER_MAX_BYTES as usize);
         assert!(bomb.len() < 128 << 10, "{}", bomb.len());

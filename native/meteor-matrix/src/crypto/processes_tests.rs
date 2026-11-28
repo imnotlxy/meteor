@@ -3,7 +3,7 @@
 //! wrote to disk, which threads sharing a machine could not show.
 
 use super::{
-    CryptoDriver, CryptoError, HoldBack, Holder, OutgoingRequests, RoomMembersChange, pause,
+    CryptoDriver, CryptoError, HoldBack, Holder, OutgoingRequests, pause,
     test_server::{ALICE, BOB, NoRooms, TestDevice, TestServer, net_at},
 };
 use crate::testing::{Streams, scratch_dir, spawn};
@@ -12,11 +12,7 @@ use matrix_sdk_crypto::{
     TrustRequirement,
     vodozemac::{megolm::MegolmMessage, olm::Account},
 };
-use meteor_net::{
-    Net, RefreshLock, SessionMeta, SessionStore, SessionTokens, StoredAuthSession, StoredSession,
-    UserSession,
-    testing::{HeldAnswers, Requests, Route, scripted_server},
-};
+use meteor_net::{Net, RefreshLock, SessionStore, testing::Route};
 use ruma::{
     OwnedUserId,
     api::client::sync::sync_events::DeviceLists,
@@ -34,7 +30,6 @@ use std::{
     process::{Child, ChildStdin, Command},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver},
     },
     thread,
@@ -220,7 +215,19 @@ fn net_with_lock_of(driver: &CryptoDriver, dir: &Path) -> Net {
 
 /// A server that hands out new tokens for each refresh, and holds back the
 /// answer to the first.
-async fn refreshing_server(dir: &Path) -> (HeldAnswers, Requests) {
+#[cfg(unix)]
+async fn refreshing_server(
+    dir: &Path,
+) -> (
+    meteor_net::testing::HeldAnswers,
+    meteor_net::testing::Requests,
+) {
+    use meteor_net::{
+        SessionMeta, SessionTokens, StoredAuthSession, StoredSession, UserSession,
+        testing::{HeldAnswers, scripted_server},
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     let held = HeldAnswers::default();
     let first_answer = held.clone();
     let refreshes = AtomicUsize::new(0);
@@ -259,6 +266,7 @@ async fn refreshing_server(dir: &Path) -> (HeldAnswers, Requests) {
     (held, requests)
 }
 
+#[cfg(unix)]
 fn stored_access_token(dir: &Path) -> Option<String> {
     let stored = SessionStore::at(dir.to_owned()).read()?;
     Some(stored.session.tokens().access_token.clone())
@@ -717,7 +725,7 @@ async fn a_device_refresh_outrun_says_so_and_goes_through_on_the_next_turn() {
     let everyone = bob();
     must(
         main.driver
-            .follow_room_members(RoomMembersChange {
+            .follow_room_members(super::RoomMembersChange {
                 is_encrypted: true,
                 was_encrypted: false,
                 changed: &everyone,

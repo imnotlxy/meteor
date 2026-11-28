@@ -5,7 +5,7 @@ use super::{
     super::{
         Destination, FileAttachment, KeepMetadata, VideoAttachment, VideoThumbnailFile, fetch,
         outbox::LARGE_FILE_BYTES,
-        test_server::{Content, Rig, file_sha256, write_pattern_file},
+        test_server::{Content, Rig, file_sha256},
     },
     *,
 };
@@ -143,7 +143,7 @@ async fn a_large_encrypted_upload_passes_through_memory_a_chunk_at_a_time() {
     rig.server.set_room_encrypted();
     rig.server.keep_uploads_in(&rig.dir);
     let picked = rig.path("picked");
-    write_pattern_file(&picked, LARGE);
+    super::super::test_server::write_pattern_file(&picked, LARGE);
     let file = attachment(&picked, LARGE as u64);
     let recipe = match rig.media.stage_file(destination(), file, json!({})).await {
         Ok(recipe) => recipe,

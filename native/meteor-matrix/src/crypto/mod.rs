@@ -76,13 +76,13 @@ pub(crate) use processes_tests::take_in as take_in_for_test;
 mod between_syncs_tests;
 #[cfg(test)]
 mod bootstrap_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
 mod driver_tests;
 #[cfg(test)]
 mod identity_reset_tests;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod outgoing_tests;

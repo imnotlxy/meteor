@@ -5,9 +5,12 @@
 //! stays locked by the copy, and that test finds it held. So the new process
 //! is started from a thread that has none of them open.
 
+#[cfg(unix)]
+use std::os::fd::OwnedFd as OwnedStream;
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle as OwnedStream;
 use std::{
     io,
-    os::fd::OwnedFd,
     process::{Child, Command, Stdio},
 };
 
@@ -22,10 +25,10 @@ pub enum Stream {
     Piped,
     /// A file, a pipe or a socket the test has open, which is the process's
     /// from then on.
-    Fd(OwnedFd),
+    Fd(OwnedStream),
 }
 
-impl<T: Into<OwnedFd>> From<T> for Stream {
+impl<T: Into<OwnedStream>> From<T> for Stream {
     fn from(fd: T) -> Self {
         Self::Fd(fd.into())
     }
@@ -81,7 +84,7 @@ fn forget_streams(command: &mut Command) {
 #[cfg(target_os = "linux")]
 pub fn spawn(mut command: Command, streams: Streams) -> io::Result<Child> {
     use std::{
-        os::fd::{AsRawFd, FromRawFd, RawFd},
+        os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
         process::{ChildStderr, ChildStdin, ChildStdout},
         thread,
     };
@@ -252,6 +255,7 @@ pub fn spawn(mut command: Command, streams: Streams) -> io::Result<Child> {
         .spawn()
 }
 
+// The processes these start are `sh` scripts.
 #[cfg(all(test, unix))]
 mod tests {
     use super::{Stream, Streams, spawn};
