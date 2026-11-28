@@ -1287,10 +1287,11 @@ async fn drafts_have_a_slot_per_kind_and_thread() -> TestResult {
             b"thread",
         ),
     ];
+    let written = rows.clone();
     fixture
         .store
         .write_durable(move |tx| {
-            for row in &rows {
+            for row in &written {
                 tx.put_draft(row)?;
             }
             Ok(())
@@ -1318,6 +1319,11 @@ async fn drafts_have_a_slot_per_kind_and_thread() -> TestResult {
             None
         ]
     );
+    let mut all = fixture.store.read(|tx| tx.drafts()).await?;
+    all.sort_by_key(|row| row.body.clone());
+    let mut expected = rows.to_vec();
+    expected.sort_by_key(|row| row.body.clone());
+    assert_eq!(all, expected);
 
     fixture
         .store

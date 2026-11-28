@@ -66,6 +66,7 @@
     "join_space_room",
     "join_successor_room",
     "jump_to_date_supported",
+    "keep_composer_drafts",
     "kick_room_member",
     "knock_discovered_room",
     "knock_requests",

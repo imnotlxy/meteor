@@ -90,3 +90,27 @@ class ComposerDraft {
   @override
   int get hashCode => Object.hash(plainText, htmlText, target);
 }
+
+/// A draft its composer had not stored when its account left the front,
+/// mirroring `LeftDraftArgs` in `native/hub/src/ffi/commands/session.rs`.
+@immutable
+class LeftComposerDraft {
+  final String roomId;
+  final String? threadRootEventId;
+  final ComposerDraftSlot slot;
+  final ComposerDraft draft;
+
+  const LeftComposerDraft({
+    required this.roomId,
+    required this.threadRootEventId,
+    required this.slot,
+    required this.draft,
+  });
+
+  JsonMap toJson() => {
+    'roomId': roomId,
+    'threadRootEventId': threadRootEventId,
+    'slot': slot.name,
+    'draft': draft.toJson(),
+  };
+}

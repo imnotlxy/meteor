@@ -19,6 +19,7 @@ use std::{
     io,
     sync::{Arc, Mutex, PoisonError, RwLock},
 };
+use tokio::sync::Notify;
 use tokio_util::task::TaskTracker;
 
 #[cfg(test)]
@@ -64,6 +65,8 @@ pub struct Account {
     lock: Mutex<Option<Arc<File>>>,
     /// What runs under an [`AccountLease`], which ending the account waits for.
     leased: TaskTracker,
+    /// Told when the stores of accounts this one replaced moved in.
+    stores_replaced: Notify,
 }
 
 /// Why an account could not be opened.
@@ -196,7 +199,19 @@ impl Account {
             login_secrets: Mutex::new(None),
             lock: Mutex::new(Some(Arc::new(lock))),
             leased: TaskTracker::new(),
+            stores_replaced: Notify::new(),
         })
+    }
+
+    /// The stores of accounts this one replaced moved in, and wait for their
+    /// keys to be taken in.
+    pub(crate) fn took_replaced_stores(&self) {
+        self.stores_replaced.notify_one();
+    }
+
+    /// Returns at once if stores moved in since the last call.
+    pub(crate) async fn replaced_stores_arrived(&self) {
+        self.stores_replaced.notified().await;
     }
 
     pub fn id(&self) -> &AccountId {

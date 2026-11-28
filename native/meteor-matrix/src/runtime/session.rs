@@ -2,7 +2,7 @@
 //! goes through, ready before anything connects.
 
 use super::supervision::SyncControl;
-use crate::accounts::Account;
+use crate::accounts::{Account, layout::AccountDir};
 use crate::crypto::{CryptoDriver, CryptoError, Holder, Security};
 use crate::media::Media;
 use crate::ops::{
@@ -164,6 +164,12 @@ impl Session {
     /// a new login brings the account back, and marks it so.
     pub(crate) async fn open(account: &Arc<Account>, role: SessionRole) -> Result<Self, HubError> {
         let dir = account.dir().clone();
+        if session_was_ended(&dir).await {
+            return Err(HubError::new(
+                ErrorCode::NeedsSignIn,
+                "The server ended this session",
+            ));
+        }
         let sessions = SessionStore::at(dir.path());
         let stored = stored_session(&sessions).await;
         let stored = match stored {
@@ -344,6 +350,15 @@ async fn stored_session(sessions: &SessionStore) -> Result<StoredSession, Failur
             error.to_string(),
         ))),
     }
+}
+
+/// Trying the stored session again would be another request the server
+/// turns down, and for an OAuth session a refresh token it saw before.
+async fn session_was_ended(dir: &AccountDir) -> bool {
+    let dir = dir.clone();
+    tokio::task::spawn_blocking(move || dir.card().session_ended)
+        .await
+        .unwrap_or(false)
 }
 
 /// How a restore failed, for the account's next start.

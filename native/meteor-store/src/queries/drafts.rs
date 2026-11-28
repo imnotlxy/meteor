@@ -43,6 +43,45 @@ impl ReadTx<'_> {
     }
 }
 
+impl ReadTx<'_> {
+    /// Every stored draft. One whose room or thread is not a valid ID any
+    /// more is left out.
+    pub fn drafts(&self) -> Result<Vec<DraftRow>, StoreError> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT room_id, thread, kind, body FROM drafts")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, DraftKind>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+            ))
+        })?;
+        let mut drafts = Vec::new();
+        for row in rows {
+            let (room_id, thread, kind, body) = row?;
+            let Ok(room_id) = OwnedRoomId::try_from(room_id) else {
+                continue;
+            };
+            let thread = match thread.as_str() {
+                "" => None,
+                thread => match OwnedEventId::try_from(thread) {
+                    Ok(thread) => Some(thread),
+                    Err(_) => continue,
+                },
+            };
+            drafts.push(DraftRow {
+                room_id,
+                thread,
+                kind,
+                body,
+            });
+        }
+        Ok(drafts)
+    }
+}
+
 impl DurableTx<'_> {
     pub fn put_draft(&mut self, draft: &DraftRow) -> Result<(), StoreError> {
         self.connection

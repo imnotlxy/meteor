@@ -55,6 +55,16 @@ class _MemoryBackend implements ComposerDraftBackend {
       drafts[(roomId, threadRootEventId, slot)] = draft;
     }
   }
+
+  @override
+  String? accountId = '@me:localhost';
+
+  final Map<String, List<LeftComposerDraft>> kept = {};
+
+  @override
+  Future<void> keep(String accountId, List<LeftComposerDraft> drafts) async {
+    kept.putIfAbsent(accountId, () => []).addAll(drafts);
+  }
 }
 
 ComposerDraft _edit(String text, String eventId) =>
@@ -183,7 +193,9 @@ void main() {
     registry = ComposerDraftRegistry(backend);
   });
 
-  tearDown(() => registry.clear());
+  // Not awaited: the writes of a widget test run in its fake time, which has
+  // ended by now.
+  tearDown(() => unawaited(registry.clear()));
 
   ComposerDraftAttachment attach(
     String roomId, [
@@ -998,6 +1010,69 @@ void main() {
         expect(drafts.message.isEmpty, isTrue);
       },
     );
+  });
+
+  group('clear', () {
+    test('hands what the debounce held back to the account it was typed '
+        'in', () async {
+      final drafts = await loaded('!a:localhost');
+      drafts.updateShown(const ComposerDraft(plainText: 'typed last'));
+      backend.accountId = null;
+
+      await registry.clear();
+
+      final kept = backend.kept['@me:localhost']!.single;
+      expect(kept.roomId, '!a:localhost');
+      expect(kept.threadRootEventId, isNull);
+      expect(kept.slot, ComposerDraftSlot.message);
+      expect(kept.draft.plainText, 'typed last');
+      expect(backend.message('!a:localhost', null), isNull);
+    });
+
+    test('hands over what failed to be written as the account '
+        'ended', () async {
+      final drafts = await loaded('!a:localhost', r'$thread');
+      backend.failSaves = true;
+      drafts.updateShown(const ComposerDraft(plainText: 'in the thread'));
+      await drafts.flush();
+
+      await registry.clear();
+
+      final kept = backend.kept['@me:localhost']!.single;
+      expect(kept.threadRootEventId, r'$thread');
+      expect(kept.draft.plainText, 'in the thread');
+    });
+
+    test('hands over a message cleared before it was stored', () async {
+      backend.drafts[('!a:localhost', null, ComposerDraftSlot.message)] =
+          const ComposerDraft(plainText: 'stored');
+      final drafts = await loaded('!a:localhost');
+      drafts.updateShown(ComposerDraft.empty);
+
+      await registry.clear();
+
+      expect(backend.kept['@me:localhost']!.single.draft.isEmpty, isTrue);
+    });
+
+    test('hands over nothing that is stored already', () async {
+      final drafts = await loaded('!a:localhost');
+      drafts.updateShown(const ComposerDraft(plainText: 'stored'));
+      await drafts.flush();
+
+      await registry.clear();
+
+      expect(backend.kept, isEmpty);
+    });
+
+    test('leaves a slot alone whose stored draft could not be read', () async {
+      backend.failLoads = true;
+      final drafts = await loaded('!a:localhost');
+      drafts.updateShown(const ComposerDraft(plainText: 'typed'));
+
+      await registry.clear();
+
+      expect(backend.kept, isEmpty);
+    });
   });
 
   group('appendToMessage', () {

@@ -5,11 +5,15 @@ use super::support::{UnitResultExt, optional_bytes, parse, unit};
 use super::{Call, CommandResult, Routed};
 use crate::ffi::accounts::browser_logins;
 use crate::ffi::runtime::CommandOutput;
-use meteor_dto::{BrowserLoginPage, SyncState, SyncStatusData};
+use meteor_dto::{
+    BrowserLoginPage, ComposerDraftData, ComposerDraftSlotData, SyncState, SyncStatusData,
+};
 use meteor_matrix::accounts::{
     AppEvent, PasswordLogin, QrGrantStart, QrLoginInput, QrLoginStart, events::LoginCompleted,
 };
+use meteor_matrix::send::LeftDraft;
 use meteor_net::OAuthIntent;
+use ruma::{OwnedEventId, OwnedRoomId};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -161,6 +165,23 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let manager = call.manager;
             manager
                 .remove_account(&call.issued, &a.account_id)
+                .await
+                .unit()
+        })),
+        "keep_composer_drafts" => Ok(Box::pin(async move {
+            let a: KeepComposerDraftsArgs = parse(call.args)?;
+            let drafts = a
+                .drafts
+                .into_iter()
+                .map(|draft| LeftDraft {
+                    room_id: draft.room_id,
+                    thread: draft.thread_root_event_id,
+                    slot: draft.slot,
+                    draft: draft.draft,
+                })
+                .collect();
+            call.manager
+                .keep_left_drafts(&a.account_id, drafts)
                 .await
                 .unit()
         })),
@@ -328,6 +349,23 @@ struct QrAttemptArgs {
 #[serde(rename_all = "camelCase")]
 struct AccountArgs {
     account_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KeepComposerDraftsArgs {
+    account_id: String,
+    drafts: Vec<LeftDraftArgs>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LeftDraftArgs {
+    room_id: OwnedRoomId,
+    #[serde(default)]
+    thread_root_event_id: Option<OwnedEventId>,
+    slot: ComposerDraftSlotData,
+    draft: ComposerDraftData,
 }
 
 #[cfg(test)]

@@ -387,6 +387,14 @@ fn exponential(attempt: u32, base: Duration, longest: Duration) -> Duration {
         .min(longest)
 }
 
+/// What a crash or a failure left of the replaced stores goes first.
+async fn take_in_replaced_stores(account: Arc<Account>, session: Arc<Session>) {
+    loop {
+        super::replaced_stores::take_in(account.dir(), &session).await;
+        account.replaced_stores_arrived().await;
+    }
+}
+
 /// Starts everything of `account` as its tasks. Takes no time and needs no
 /// network: nothing here may hold up whoever is starting the account.
 pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_over: OnSessionOver) {
@@ -425,6 +433,10 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
     let security = running.session.security.clone();
     tasks.spawn(async move { search.run(sync, security).await });
     tasks.spawn(run_crypto(running.clone()));
+    tasks.spawn(take_in_replaced_stores(
+        account.clone(),
+        running.session.clone(),
+    ));
     tasks.spawn(running.session.rtc.sticky.clone().run());
     tasks.spawn(crate::ops::follow_calls(
         account.clone(),

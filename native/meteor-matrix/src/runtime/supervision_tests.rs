@@ -136,13 +136,46 @@ async fn an_unknown_position_starts_over_from_nothing_without_a_failure_showing(
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn the_server_ending_the_session_signs_out() {
-    let (app, _account) = running_app("session-over").await;
+async fn the_server_ending_the_session_signs_out_and_keeps_the_account_for_a_sign_in() {
+    let (app, account) = running_app("session-over").await;
     app.server.state().failures.push(("/sync", revoked()));
     app.heard
         .until(|heard| heard.iter().any(|heard| heard.name == "logged_out"))
         .await;
     assert!(app.manager.foreground().is_none());
+
+    assert!(account.dir().card().session_ended);
+    assert!(account.dir().native().exists());
+    let listed = app.manager.list_accounts().await.accounts;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].needs_sign_in);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_session_the_server_ended_is_not_tried_again_on_the_next_launch() {
+    let (app, account) = running_app("session-over-restart").await;
+    app.server.state().failures.push(("/sync", revoked()));
+    app.heard
+        .until(|heard| heard.iter().any(|heard| heard.name == "logged_out"))
+        .await;
+    // What a restore that succeeds would clear: the next launch must not
+    // tell the ended session from one that only failed to start.
+    let cleared = account.dir().set_needs_sign_in(false);
+    assert!(cleared.is_ok(), "{cleared:?}");
+    let (server, dir) = app.stop().await;
+    let asked_before = server.requests.lines();
+
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    let app = App::on(server, dir, runtime, ender).await;
+
+    assert_eq!(app.heard.named("session_restored"), [json!(false)]);
+    assert!(app.manager.foreground().is_none());
+    let listed = app.manager.list_accounts().await.accounts;
+    assert_eq!(listed.len(), 1);
+    assert!(listed[0].needs_sign_in);
+    app.manager.shutdown().await;
+    assert_eq!(app.server.requests.lines(), asked_before);
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

@@ -91,6 +91,13 @@ abstract interface class ComposerDraftBackend {
     ComposerDraftSlot slot,
     ComposerDraft draft,
   );
+
+  /// The account whose drafts are read and written now, `null` while there
+  /// is none.
+  String? get accountId;
+
+  /// Stores [drafts] in [accountId], which has left the front.
+  Future<void> keep(String accountId, List<LeftComposerDraft> drafts);
 }
 
 class _HubComposerDraftBackend implements ComposerDraftBackend {
@@ -116,6 +123,13 @@ class _HubComposerDraftBackend implements ComposerDraftBackend {
     draft,
     threadRootEventId: threadRootEventId,
   );
+
+  @override
+  String? get accountId => Hub.accountId;
+
+  @override
+  Future<void> keep(String accountId, List<LeftComposerDraft> drafts) =>
+      Hub.keepComposerDrafts(accountId, drafts);
 }
 
 /// [unsent] followed by [current] on a new line; [current]'s reply or edit
@@ -163,8 +177,10 @@ class ComposerDraftRegistry {
 
   final ComposerDraftBackend _backend;
 
-  /// How long typing has to pause before the drafts are written.
-  final Duration debounce;
+  /// How long typing has to pause before the drafts are written. Scenarios
+  /// lengthen it to hold back what was typed for as long as they need.
+  @visibleForTesting
+  Duration debounce;
   final Map<_DraftLocation, ComposerDraftController> _controllers = {};
 
   /// Where something was just added to the message, so that the next
@@ -222,13 +238,41 @@ class ComposerDraftRegistry {
     for (final controller in _controllers.values.toList()) controller.flush(),
   ]);
 
-  /// Forgets all drafts in memory, e.g. once the account has signed out;
-  /// nothing of it is written any more.
-  void clear() {
-    for (final controller in _controllers.values) {
+  /// Forgets all drafts in memory once their account has left the front;
+  /// nothing of it is written here any more. Dart only hears of that once the
+  /// account is gone, as when the server ended its session, so what the
+  /// debounce still held back, or what failed to be written meanwhile, goes
+  /// to the account with [ComposerDraftBackend.keep]. Resolves once it has.
+  Future<void> clear() {
+    final controllers = _controllers.values.toList();
+    for (final controller in controllers) {
       controller._close();
     }
     _controllers.clear();
+    return _handOver(controllers);
+  }
+
+  Future<void> _handOver(List<ComposerDraftController> controllers) async {
+    final unstoredByAccount = <String, List<LeftComposerDraft>>{};
+    for (final controller in controllers) {
+      final accountId = controller._accountId;
+      if (accountId == null) continue;
+      // A write already on its way either stored its draft or left it
+      // unstored for this.
+      await controller._tail;
+      unstoredByAccount
+          .putIfAbsent(accountId, () => [])
+          .addAll(controller._unstored());
+    }
+    for (final MapEntry(key: accountId, value: drafts)
+        in unstoredByAccount.entries) {
+      if (drafts.isEmpty) continue;
+      try {
+        await _backend.keep(accountId, drafts);
+      } catch (error) {
+        debugPrint('Failed to keep the composer drafts: $error');
+      }
+    }
   }
 
   void _release(ComposerDraftController controller) {
@@ -275,9 +319,11 @@ class ComposerDraftController extends ChangeNotifier {
     this.roomId,
     this.threadRootEventId, {
     this._showsMessageFirst = false,
-  }) {
+  }) : _accountId = _registry._backend.accountId {
     _tail = _load();
   }
+
+  final String? _accountId;
 
   /// Whether a stored edit waits behind the message instead of being shown.
   final bool _showsMessageFirst;
@@ -576,6 +622,19 @@ class ComposerDraftController extends ChangeNotifier {
     final desired = _desired(slot);
     return !(desired == stored || (desired.isEmpty && stored.isEmpty));
   }
+
+  /// What storage lacks of the slots whose stored drafts are known. One that
+  /// could not be read stays as it is, as [_write] would leave it.
+  List<LeftComposerDraft> _unstored() => [
+    for (final slot in ComposerDraftSlot.values)
+      if (_stored[slot] != null && _needsWrite(slot))
+        LeftComposerDraft(
+          roomId: roomId,
+          threadRootEventId: threadRootEventId,
+          slot: slot,
+          draft: _desired(slot),
+        ),
+  ];
 
   /// A slot whose stored draft could not be read is read again before it is
   /// written, and not written while that keeps failing. The edit slot goes

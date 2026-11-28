@@ -300,6 +300,31 @@ async fn a_failing_sync_fails_the_push() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
+async fn a_push_for_an_account_whose_session_ended_shows_nothing_and_asks_nobody() {
+    let gone = signed_in_and_gone("notify-session-ended").await;
+    let marked = gone.account.set_session_ended();
+    assert!(marked.is_ok(), "{marked:?}");
+    let room = room_with(vec![message(EVENT, BOB, "hello")]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+    let asked_before = gone.server.requests.lines();
+    let unnamed = NotificationScope {
+        app_dir: gone.dir.to_path_buf(),
+        account_id: None,
+    };
+
+    let named = gone.fetch().await;
+    let by_the_only_account = fetch(unnamed, ROOM, EVENT, Resolving::default(), &|_| None).await;
+
+    assert_status(&named, PushNotificationStatus::FilteredOut);
+    assert_status(&by_the_only_account, PushNotificationStatus::FilteredOut);
+    assert_eq!(gone.server.requests.lines(), asked_before);
+    assert_eq!(gone.account.card().unread.unread_count, 0);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_push_for_an_account_that_is_gone_shows_nothing() {
     let gone = signed_in_and_gone("notify-other-account").await;
     let scope = NotificationScope {

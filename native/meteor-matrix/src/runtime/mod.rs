@@ -9,6 +9,7 @@
 
 mod members;
 mod multi;
+mod replaced_stores;
 mod room_changes;
 mod room_list;
 mod rooms_sync;
@@ -25,6 +26,7 @@ pub(crate) mod testing;
 pub(crate) use members::{
     MembersError, reload_members, reload_members_in_key_turn, settle_room_encryption,
 };
+pub(crate) use replaced_stores::keep_drafts_of;
 pub use room_list::room_list_changed;
 pub(crate) use server::ServerApi;
 pub use session::Session;

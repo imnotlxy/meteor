@@ -19,7 +19,7 @@ use ruma::api::client::{
     session::logout,
     uiaa::{AuthData, MatrixUserIdentifier, Password, UserIdentifier},
 };
-use std::{fs::File, path::Path, time::Duration};
+use std::{fs::File, path::Path, sync::Arc, time::Duration};
 
 const REMOTE_LOGOUT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -182,6 +182,9 @@ impl AccountManager {
             self.call_off_background_start(&replaced).await;
             retire_replaced_account(replaced, dir.clone()).await;
         }
+        if let Some(account) = self.open_account_at(&dir) {
+            account.took_replaced_stores();
+        }
         self.let_others_catch_up();
         Ok(())
     }
@@ -222,29 +225,66 @@ impl AccountManager {
     }
 
     /// The server ended the session of `account_id` and no other tokens
-    /// are left to try, so nothing remains to tell it. Reported by more than
-    /// one part of a running account at times, which is why it may find the
-    /// account gone.
+    /// are left to try, so nothing remains to tell it. More than one part of
+    /// a running account may report it, and the later reports find the
+    /// account ended already.
+    ///
+    /// Nothing of the account is removed, also when it was in front: its
+    /// stores may hold the only copy of its keys, and a session can end
+    /// without the user wanting it to, such as when a server turns down a
+    /// refresh token whose answer never arrived. The account then waits for a
+    /// sign-in, which takes its stores over, or for the user to give up on it.
     pub async fn session_over(&self, account_id: &AccountId) {
         let _moves = self.moves.lock().await;
         let Some(account) = self.account(account_id) else {
             return;
         };
-        if !self.is_in_front(&account) {
-            self.end(&account).await;
-            self.wait_for_sign_in(account.dir()).await;
-            return;
-        }
+        let was_in_front = self.is_in_front(&account);
         self.end(&account).await;
-        self.forget_ended_account(account.dir(), true).await;
+        self.wait_for_sign_in(account.dir()).await;
+        if was_in_front {
+            self.continue_without(account.dir()).await;
+        }
     }
 
-    /// The user is busy with another account and did not see this one go, so
-    /// nothing of it is removed: the switcher offers to sign in again, or to
-    /// give up on what it holds.
+    /// `account` was deactivated on the server, so nothing of it is of use
+    /// any more. Its session ended with that, and whatever heard of it first
+    /// may have ended the account already: it goes all the same.
+    pub async fn account_deactivated(&self, account: &Arc<Account>) {
+        let _moves = self.moves.lock().await;
+        let running = self.account(account.id());
+        let was_in_front = running
+            .as_ref()
+            .is_some_and(|running| self.is_in_front(running));
+        if let Some(running) = running {
+            self.end(&running).await;
+        }
+        self.call_off_background_start(account.dir()).await;
+        self.forget_ended_account(account.dir(), was_in_front).await;
+    }
+
+    /// The account in front can't go on: another one that can takes its
+    /// place, and without one the app shows the login, which lists the
+    /// accounts waiting for a sign-in.
+    async fn continue_without(&self, dir: &AccountDir) {
+        let others = other_accounts(dir);
+        if others.is_empty() {
+            self.emit_app(AppEvent::LoggedOut(()));
+            return;
+        }
+        self.emit_app(AppEvent::AccountSwitching(AccountSwitching {
+            signed_out: true,
+        }));
+        if !self.continue_with_any_of(others).await {
+            self.emit_app(AppEvent::SessionRestored(false));
+        }
+    }
+
+    /// Nothing of the account is removed: the switcher offers to sign in
+    /// again, or to give up on what it holds.
     async fn wait_for_sign_in(&self, dir: &AccountDir) {
         let marking = dir.clone();
-        let marked = tokio::task::spawn_blocking(move || marking.set_needs_sign_in(true)).await;
+        let marked = tokio::task::spawn_blocking(move || marking.set_session_ended()).await;
         if !matches!(marked, Ok(Ok(()))) {
             eprintln!("meteor: marking the account as signed out failed");
         }
@@ -265,17 +305,7 @@ impl AccountManager {
             self.emit_app(AppEvent::AccountsChanged(()));
             return;
         }
-        let others = other_accounts(dir);
-        if others.is_empty() {
-            self.emit_app(AppEvent::LoggedOut(()));
-            return;
-        }
-        self.emit_app(AppEvent::AccountSwitching(AccountSwitching {
-            signed_out: true,
-        }));
-        if !self.continue_with_any_of(others).await {
-            self.emit_app(AppEvent::SessionRestored(false));
-        }
+        self.continue_without(dir).await;
     }
 
     pub(super) fn configured_app_dir(&self) -> HubResult<std::path::PathBuf> {
@@ -432,8 +462,10 @@ async fn remove_failed_login(dir: AccountDir) {
 
 /// Ends `replaced`, whose user just signed in again as `successor`. Only its
 /// session goes: its stores may hold keys found nowhere else, so they move to
-/// `successor`, and the account stays as it is if that fails.
+/// `successor` along with its drafts, and the account stays as it is if that
+/// fails.
 async fn retire_replaced_account(replaced: AccountDir, successor: AccountDir) {
+    crate::runtime::keep_drafts_of(&replaced).await;
     let moved = tokio::task::spawn_blocking(move || {
         let moved = {
             let _layout = replaced.app_dir().map(layout::take_layout).transpose()?;

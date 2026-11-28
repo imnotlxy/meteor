@@ -101,6 +101,30 @@ class Actor {
     };
   }
 
+  /// Signs [deviceId] out, as the user does from another of their devices,
+  /// which ends that device's session on the server.
+  Future<void> signOutDevice(String deviceId) async {
+    final path = '$_clientApi/devices/$deviceId';
+    final String session;
+    try {
+      await _request('DELETE', path, {});
+      throw StateError('signing a device out needs no password here');
+    } on ActorRequestFailed catch (failure) {
+      if (failure.status != HttpStatus.unauthorized) rethrow;
+      session =
+          (jsonDecode(failure.body) as Map<String, Object?>)['session']
+              as String;
+    }
+    await _request('DELETE', path, {
+      'auth': {
+        'type': 'm.login.password',
+        'identifier': {'type': 'm.id.user', 'user': localpart},
+        'password': password,
+        'session': session,
+      },
+    });
+  }
+
   /// A token that signs in as this actor once, as an SSO login hands out.
   Future<String> mintLoginToken() async {
     const path = '/_matrix/client/v1/login/get_token';

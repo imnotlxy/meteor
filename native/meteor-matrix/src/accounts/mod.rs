@@ -9,6 +9,7 @@
 mod account;
 pub mod events;
 pub mod layout;
+mod left_drafts;
 mod manager;
 pub mod qr_login;
 mod removal;

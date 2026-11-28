@@ -93,14 +93,37 @@ pub struct Resolving {
 /// The account of `dir` if it runs in this process.
 pub type RunningAccount<'a> = &'a (dyn Fn(&AccountDir) -> Option<Arc<Account>> + Send + Sync);
 
+/// Which account a push is for, as far as this process may go with it.
+enum Located {
+    Account(AccountDir),
+    /// The account's session ended, and only a new login brings it back:
+    /// trying the stored one would only fail, and for an OAuth session hand
+    /// the server a refresh token it saw before.
+    WaitsForSignIn,
+    Nowhere,
+}
+
+impl Located {
+    fn into_dir(self) -> Option<AccountDir> {
+        match self {
+            Self::Account(dir) => Some(dir),
+            Self::WaitsForSignIn | Self::Nowhere => None,
+        }
+    }
+}
+
 /// The directory of the scope's account, with the hold that keeps it there.
-async fn locate(scope: &NotificationScope) -> io::Result<(File, Option<AccountDir>)> {
+async fn locate(scope: &NotificationScope) -> io::Result<(File, Located)> {
     let app_dir = scope.app_dir.clone();
     let account_id = scope.account_id.clone();
     let located = tokio::task::spawn_blocking(move || {
         let hold = layout::hold_layout(&app_dir)?;
-        let dir = layout::account_for_push(&app_dir, account_id.as_deref());
-        Ok((hold, dir))
+        let located = match layout::account_for_push(&app_dir, account_id.as_deref()) {
+            Some(dir) if dir.waits_for_sign_in(&dir.card()) => Located::WaitsForSignIn,
+            Some(dir) => Located::Account(dir),
+            None => Located::Nowhere,
+        };
+        Ok((hold, located))
     });
     located
         .await
@@ -135,18 +158,22 @@ pub async fn fetch(
         room_id: parsed_room,
         event_id: parsed_event,
     };
-    let (hold, dir) = match resolving.cancel.run_until_cancelled(locate(&scope)).await {
+    let (hold, located) = match resolving.cancel.run_until_cancelled(locate(&scope)).await {
         Some(Ok(located)) => located,
         Some(Err(error)) => {
             return pushed.failed(format!("Failed to lock the data directory: {error}"));
         }
         None => return pushed.failed(CALLED_OFF),
     };
-    let Some(dir) = dir else {
-        return match scope.account_id {
-            Some(_) => pushed.empty(PushNotificationStatus::FilteredOut),
-            None => pushed.failed("No account to fetch the push with"),
-        };
+    let dir = match located {
+        Located::Account(dir) => dir,
+        Located::WaitsForSignIn => return pushed.empty(PushNotificationStatus::FilteredOut),
+        Located::Nowhere => {
+            return match scope.account_id {
+                Some(_) => pushed.empty(PushNotificationStatus::FilteredOut),
+                None => pushed.failed("No account to fetch the push with"),
+            };
+        }
     };
     let account = running(&dir);
     let resolved = match account
@@ -185,8 +212,8 @@ pub async fn watch_ring(
         return None;
     };
     let pushed = Pushed { room_id, event_id };
-    let (hold, dir) = cancel.run_until_cancelled(locate(&scope)).await?.ok()?;
-    let dir = dir?;
+    let (hold, located) = cancel.run_until_cancelled(locate(&scope)).await?.ok()?;
+    let dir = located.into_dir()?;
     if let Some(account) = running(&dir)
         && let Some(session) = account.session()
     {
@@ -316,7 +343,7 @@ async fn perform(
     cancel: CancellationToken,
     running: RunningAccount<'_>,
 ) -> ActionOutcome {
-    let Ok((hold, Some(dir))) = locate(&scope).await else {
+    let Ok((hold, Located::Account(dir))) = locate(&scope).await else {
         return given_up;
     };
     if let Err(error) = inbox::save(&dir, &entry) {

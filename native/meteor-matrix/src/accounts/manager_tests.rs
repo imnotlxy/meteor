@@ -1771,3 +1771,51 @@ async fn with_all_accounts_online_one_that_caught_up_stays_and_coming_back_start
     assert!(fixture.manager.switch_account(&issued, "a").await.is_ok());
     assert!(account_of(&fixture.manager, "b").is_running());
 }
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_account_in_front_whose_session_ended_waits_for_a_sign_in_behind_the_next_one() {
+    let app = scratch_dir("front-session-over");
+    let ended = signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("a"));
+
+    fixture.manager.session_over(&id("a")).await;
+
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("b"));
+    assert!(ended.has_session());
+    assert!(ended.waits_for_sign_in(&ended.card()));
+    let listed = fixture.manager.list_accounts().await.accounts;
+    let waiting: Vec<(&str, bool)> = listed
+        .iter()
+        .map(|account| (account.id.as_str(), account.needs_sign_in))
+        .collect();
+    assert_eq!(waiting, [("a", true), ("b", false)]);
+    let events = fixture.sink.app_events();
+    assert!(
+        events
+            .iter()
+            .any(|event| event.starts_with("account_switching") && event.contains("true")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_deactivated_account_goes_also_when_its_session_was_seen_ending_first() {
+    let app = scratch_dir("deactivated-after-session-over");
+    let deactivated = signed_in(&app, "a", 1);
+    signed_in(&app, "b", 2);
+    let fixture = fixture(SyncPolicy::ForegroundOnly);
+    fixture.manager.configure(app.to_path_buf()).await;
+    let account = account_of(&fixture.manager, "a");
+
+    fixture.manager.session_over(&id("a")).await;
+    fixture.manager.account_deactivated(&account).await;
+
+    assert!(!deactivated.path().exists());
+    assert_eq!(foreground_of(&fixture.manager).as_deref(), Some("b"));
+    let listed = fixture.manager.list_accounts().await.accounts;
+    let ids: Vec<&str> = listed.iter().map(|account| account.id.as_str()).collect();
+    assert_eq!(ids, ["b"]);
+}

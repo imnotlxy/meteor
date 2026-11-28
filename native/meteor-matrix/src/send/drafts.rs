@@ -8,8 +8,8 @@
 use super::events::hub_failure;
 use super::queue::SendQueue;
 use meteor_dto::{ComposerDraftData, ComposerDraftSlotData, ComposerDraftTargetData, HubError};
-use meteor_store::{DraftKind, DraftRow};
-use ruma::{EventId, OwnedEventId, RoomId};
+use meteor_store::{DraftKind, DraftRow, Store};
+use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use std::collections::BTreeSet;
 
 /// Room list previews only show one line, so long drafts are cut short
@@ -122,33 +122,98 @@ impl SendQueue {
         slot: ComposerDraftSlotData,
         draft: ComposerDraftData,
     ) -> Result<(), HubError> {
-        let body = encoded(slot, draft)?;
-        let write_room = room_id.to_owned();
-        let write_thread = thread.map(ToOwned::to_owned);
-        let changed = self
-            .store()
-            .write_durable(move |tx| {
+        self.save_drafts(vec![LeftDraft {
+            room_id: room_id.to_owned(),
+            thread: thread.map(ToOwned::to_owned),
+            slot,
+            draft,
+        }])
+        .await
+    }
+
+    /// Stores each draft like [`Self::save_draft`], all at once.
+    pub async fn save_drafts(&self, drafts: Vec<LeftDraft>) -> Result<(), HubError> {
+        let shown = save_drafts(self.store(), drafts).await?;
+        if !shown.is_empty() {
+            self.rooms().refresh(shown).await.map_err(hub_failure)?;
+        }
+        Ok(())
+    }
+}
+
+/// A draft the composer had not stored yet when its account left the front.
+#[derive(Debug, Clone)]
+pub struct LeftDraft {
+    pub room_id: OwnedRoomId,
+    pub thread: Option<OwnedEventId>,
+    pub slot: ComposerDraftSlotData,
+    pub draft: ComposerDraftData,
+}
+
+/// Stores each draft like [`SendQueue::save_draft`] in one transaction, and
+/// returns the rooms whose shown draft changed.
+pub(crate) async fn save_drafts(
+    store: &Store,
+    drafts: Vec<LeftDraft>,
+) -> Result<BTreeSet<OwnedRoomId>, HubError> {
+    let mut rows = Vec::with_capacity(drafts.len());
+    for draft in drafts {
+        let body = encoded(draft.slot, draft.draft)?;
+        rows.push((draft.room_id, draft.thread, draft.slot, body));
+    }
+    store
+        .write_durable(move |tx| {
+            let mut shown = BTreeSet::new();
+            for (room_id, thread, slot, body) in rows {
                 let kind = kind_of(slot);
-                let thread = write_thread.as_deref();
-                if tx.draft(&write_room, thread, kind)? == body {
-                    return Ok(false);
+                if tx.draft(&room_id, thread.as_deref(), kind)? == body {
+                    continue;
                 }
                 match body {
                     Some(body) => tx.put_draft(&DraftRow {
-                        room_id: write_room,
-                        thread: write_thread,
+                        room_id: room_id.clone(),
+                        thread: thread.clone(),
                         kind,
                         body,
                     })?,
-                    None => tx.remove_draft(&write_room, thread, kind)?,
+                    None => tx.remove_draft(&room_id, thread.as_deref(), kind)?,
                 }
-                Ok(true)
+                if thread.is_none() && slot == ComposerDraftSlotData::Message {
+                    shown.insert(room_id);
+                }
+            }
+            Ok(shown)
+        })
+        .await
+        .map_err(hub_failure)
+}
+
+impl SendQueue {
+    /// Stores the drafts an account this one replaced left, where this one
+    /// has none of its own.
+    pub async fn take_in_drafts(&self, drafts: Vec<DraftRow>) -> Result<(), HubError> {
+        let shown = self
+            .store()
+            .write_durable(move |tx| {
+                let mut shown = BTreeSet::new();
+                for draft in drafts {
+                    if tx
+                        .draft(&draft.room_id, draft.thread.as_deref(), draft.kind)?
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    tx.put_draft(&draft)?;
+                    if draft.thread.is_none() && draft.kind == DraftKind::Message {
+                        shown.insert(draft.room_id);
+                    }
+                }
+                Ok(shown)
             })
             .await
             .map_err(hub_failure)?;
-        if changed && thread.is_none() && slot == ComposerDraftSlotData::Message {
-            let rooms = BTreeSet::from([room_id.to_owned()]);
-            self.rooms().refresh(rooms).await.map_err(hub_failure)?;
+        if !shown.is_empty() {
+            self.rooms().refresh(shown).await.map_err(hub_failure)?;
         }
         Ok(())
     }

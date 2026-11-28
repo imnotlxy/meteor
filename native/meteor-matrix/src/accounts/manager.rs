@@ -817,7 +817,7 @@ impl AccountManager {
         self.read_open().foreground.as_ref() == Some(account.id())
     }
 
-    fn open_account_at(&self, dir: &AccountDir) -> Option<Arc<Account>> {
+    pub(super) fn open_account_at(&self, dir: &AccountDir) -> Option<Arc<Account>> {
         self.account(&AccountId::new(dir.id()?))
     }
 

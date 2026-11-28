@@ -135,7 +135,7 @@ void resetAccountScopedCaches() {
   MediaByteCache.instance.clear();
   clearChatRoomCaches();
   NativeTimeline.clearSessionState();
-  ComposerDraftRegistry.instance.clear();
+  unawaited(ComposerDraftRegistry.instance.clear());
   FileDownloads.instance.clear();
   TransferStore.instance.clear();
   NotificationAvatarLoader.instance.clear();

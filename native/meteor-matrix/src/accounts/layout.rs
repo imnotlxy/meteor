@@ -142,6 +142,7 @@ impl AccountDir {
     /// since it last did.
     pub fn waits_for_sign_in(&self, card: &AccountCard) -> bool {
         card.needs_sign_in
+            || card.session_ended
             || self.lost_its_session()
             || matches!(self.session_store().parse(), Ok(Err(_)))
     }
@@ -166,6 +167,18 @@ impl AccountDir {
 
     fn replaced_stores(&self) -> PathBuf {
         self.0.join(REPLACED_STORES_DIR)
+    }
+
+    /// The stores this account took over from those it replaced, see
+    /// [`Self::take_stores_of`].
+    pub fn replaced_store_dirs(&self) -> io::Result<Vec<PathBuf>> {
+        match std::fs::read_dir(self.replaced_stores()) {
+            Ok(entries) => entries
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn search_index(&self) -> PathBuf {
@@ -340,6 +353,15 @@ impl AccountDir {
         Ok(file)
     }
 
+    /// Marks the account as one whose session the server ended, which no
+    /// restore brings back.
+    pub fn set_session_ended(&self) -> io::Result<()> {
+        self.update_card(|card| {
+            card.session_ended = true;
+            Ok(())
+        })
+    }
+
     pub fn set_needs_sign_in(&self, needs_sign_in: bool) -> io::Result<()> {
         self.update_card(|card| {
             card.needs_sign_in = needs_sign_in;
@@ -415,6 +437,11 @@ pub struct AccountCard {
     /// start: a restore that succeeds after all clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_sign_in: bool,
+    /// The server ended the account's session. Unlike `needs_sign_in` this is
+    /// no guess: the stored session can't work again, so nothing tries it,
+    /// and only a new login or the removal of the account ends this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub session_ended: bool,
     /// What waited in the account when it last left the front, for a device
     /// that does not keep it running after that.
     #[serde(default, skip_serializing_if = "is_nothing_unread")]

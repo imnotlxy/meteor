@@ -56,7 +56,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let a: DeactivateAccountArgs = parse(call.args)?;
             let account = call.account()?;
             ops::deactivate_account(account, a.password).await?;
-            call.manager.session_over(account.id()).await;
+            call.manager.account_deactivated(account).await;
             Ok(CommandOutput::default())
         })),
 

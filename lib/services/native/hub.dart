@@ -2311,6 +2311,16 @@ final class ForegroundHub extends AccountCommands {
   Future<void> removeAccount(String accountId) =>
       _noAccount._call('remove_account', {'accountId': accountId});
 
+  /// Stores [drafts] in [accountId], which has left the front, or does
+  /// nothing when it is gone.
+  Future<void> keepComposerDrafts(
+    String accountId,
+    List<LeftComposerDraft> drafts,
+  ) => _noAccount._call('keep_composer_drafts', {
+    'accountId': accountId,
+    'drafts': [for (final draft in drafts) draft.toJson()],
+  });
+
   /// [expectedUserId] is the account the login has to end up in, for signing
   /// in again to one that lost its session. With [createAccount] the browser
   /// starts at the server's registration, which only a server whose
