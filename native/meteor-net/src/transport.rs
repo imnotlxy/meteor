@@ -32,7 +32,7 @@ use url::{Host, Url};
 /// The default for a request without a timeout of its own.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-const USER_AGENT: &str = concat!("Meteor/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!("Meteor/", env!("METEOR_APP_VERSION"));
 
 pub const SLIDING_SYNC_UNSUPPORTED: &str = "This homeserver does not support sliding sync \
      (MSC4186), which Meteor requires. Ask the server admin to enable it or use another server.";

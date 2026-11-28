@@ -1,6 +1,6 @@
 //! What goes over the wire for a request.
 
-use super::{Net, follows_confined, follows_never_downgraded, is_secure_upgrade};
+use super::{Net, USER_AGENT, follows_confined, follows_never_downgraded, is_secure_upgrade};
 use crate::{
     error::{NetError, TransportErrorKind},
     file_lock::FileRefreshLock,
@@ -1223,4 +1223,21 @@ async fn a_redirect_from_https_to_https_on_another_host_is_followed() {
         assert!(asked_in_session.is_ok(), "{status}: {asked_in_session:?}");
         assert_eq!(followed.count("/whoami"), 2, "{status}");
     }
+}
+
+#[test]
+fn user_agent_names_the_app_version() {
+    let pubspec =
+        match std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../pubspec.yaml")) {
+            Ok(text) => text,
+            Err(error) => panic!("reading pubspec.yaml: {error}"),
+        };
+    let Some(version) = pubspec
+        .lines()
+        .find_map(|line| line.strip_prefix("version:"))
+        .and_then(|value| value.trim().split('+').next())
+    else {
+        panic!("pubspec.yaml has no version");
+    };
+    assert_eq!(USER_AGENT, format!("Meteor/{version}"));
 }
