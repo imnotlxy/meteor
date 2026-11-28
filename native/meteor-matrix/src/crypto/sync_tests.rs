@@ -1,5 +1,6 @@
 use super::{
     CryptoError, E2eeChanges, E2eeHost, E2eeSync, Holder, KeysTrouble, Round, SyncEnd, WaitingKeys,
+    driver::{LEASE_GIVEN_UP, LEASE_TAKEN},
     pause,
     sync::{earliest_of, sync_failure, take_in_waiting_keys},
     test_server::{
@@ -501,13 +502,35 @@ async fn nobody_waits_for_a_connection_behind_another_process() {
     }
 }
 
-/// What another process does when this one slept through its lease: it took
-/// over, and counted up the generation that says so.
-async fn another_process_takes_over(dir: &std::path::Path) {
-    let sqlite = OlmStore::open(dir, "another-process").await;
-    let Ok(sqlite) = sqlite else {
-        panic!("opening the store failed");
+/// The crypto store in `dir` as another process opens it.
+async fn another_process(dir: &std::path::Path) -> OlmStore {
+    match OlmStore::open(dir, "another-process").await {
+        Ok(store) => store,
+        Err(error) => panic!("opening the store failed: {error}"),
+    }
+}
+
+/// Waits until the lease of `device` is free for `other`. The renewal task of
+/// the last guard gives it up some time after that guard ended, which can be
+/// after a request went out, and renews it until then.
+async fn lease_given_up(device: &TestDevice, other: &OlmStore) {
+    let given_up = pause::arm_of(LEASE_GIVEN_UP, device.driver.lease());
+    given_up.release();
+    let held = other.lease_hold().lease_is_with_another().await;
+    let Ok(held) = held else {
+        panic!("reading the lease failed: {held:?}");
     };
+    if held {
+        given_up.until_arrived().await;
+    }
+}
+
+/// What another process does when this one slept through its lease. Its
+/// renewal task is stopped meanwhile, which would otherwise renew the lease
+/// between it lapsing and being taken.
+async fn another_process_takes_over_while_asleep(dir: &std::path::Path, device: &TestDevice) {
+    let renewal = pause::arm_of(LEASE_TAKEN, device.driver.lease());
+    renewal.until_arrived().await;
     let lapsed = rusqlite::Connection::open(dir.join(meteor_crypto_store::DATABASE_NAME)).and_then(
         |connection| {
             connection.execute(
@@ -517,21 +540,25 @@ async fn another_process_takes_over(dir: &std::path::Path) {
         },
     );
     assert!(lapsed.is_ok(), "{lapsed:?}");
-    let taken = sqlite
+    another_process_takes_over(&another_process(dir).await).await;
+    renewal.release();
+}
+
+/// Takes the lease, which has to be free, and counts up the generation that
+/// says another process took over.
+async fn another_process_takes_over(other: &OlmStore) {
+    let taken = other
         .try_take_leased_lock(60_000, LOCK_KEY, "another-process")
         .await;
     let Ok(Some(generation)) = taken else {
         panic!("taking the lease failed: {taken:?}");
     };
-    sqlite.fence().lease_taken(generation);
-    let set = CryptoStore::set_custom_value(
-        &sqlite,
-        "generation-counter",
-        u64::MAX.to_le_bytes().to_vec(),
-    )
-    .await;
+    other.fence().lease_taken(generation);
+    let set =
+        CryptoStore::set_custom_value(other, "generation-counter", u64::MAX.to_le_bytes().to_vec())
+            .await;
     assert!(set.is_ok(), "{set:?}");
-    let given_up = sqlite.lease_hold().give_up_lease(LOCK_KEY).await;
+    let given_up = other.lease_hold().give_up_lease(LOCK_KEY).await;
     assert!(given_up.is_ok(), "{given_up:?}");
 }
 
@@ -608,7 +635,9 @@ async fn a_batch_answered_after_another_process_took_a_turn_is_saved_by_a_new_ma
     let round = sync.round();
     let (round, ()) = tokio::join!(round, async {
         answer.until_arrived().await;
-        another_process_takes_over(&dir).await;
+        let other = another_process(&dir).await;
+        lease_given_up(&alice, &other).await;
+        another_process_takes_over(&other).await;
         answer.release();
     });
 
@@ -790,7 +819,7 @@ async fn keys_answered_after_another_process_took_over_are_not_saved() {
 
     let (taken, ()) = tokio::join!(take_in_waiting_keys(&alice.driver, &alice.net), async {
         answer.until_arrived().await;
-        another_process_takes_over(&dir).await;
+        another_process_takes_over_while_asleep(&dir, &alice).await;
         answer.release();
     });
 
