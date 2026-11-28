@@ -30,7 +30,7 @@ pub(crate) use server::ServerApi;
 pub use session::Session;
 pub(crate) use session::{STATE_DATABASE, SessionRole};
 pub use supervision::SyncControl;
-pub(crate) use supervision::probe_backoff;
+pub(crate) use supervision::{probe_backoff, refresh_ahead};
 
 use crate::accounts::{Account, AccountRuntime};
 use futures_util::future::BoxFuture;

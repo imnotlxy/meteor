@@ -14,11 +14,14 @@ use crate::crypto::{
 };
 use crate::runtime::{
     MatrixRuntime, STATE_DATABASE,
-    testing::{App, SessionEnder, member, new_room, state_event},
+    testing::{
+        App, SessionEnder, expired, member, new_room, oauth_metadata, sign_in_with_oauth,
+        state_event,
+    },
 };
 use matrix_sdk_crypto::EncryptionSettings;
 use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
 use meteor_store::Store;
 use ruma::{OwnedDeviceId, events::room::message::RoomMessageEventContent, owned_room_id};
 use serde_json::{Value, json};
@@ -883,4 +886,55 @@ async fn a_key_the_session_gets_while_the_push_waits_decrypts_it() {
         Err(error) => panic!("{error}"),
     };
     assert_eq!(body_of(&data), Some("just in time"));
+}
+
+/// The extension's time running out calls the look off, and the process
+/// may end right after: an answer that is still to come is lost, and servers
+/// that take a refresh token only once, like continuwuity, turn down the one
+/// that went out when the next process tries it.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_push_called_off_waits_for_the_answer_to_a_token_that_went_out() {
+    let gone = signed_in_and_gone("notify-refresh").await;
+    let session_file = gone.account.path().join("meteor_session.json");
+    let access_token = sign_in_with_oauth(&session_file);
+    let held = HeldAnswers::default();
+    {
+        let (holding, base) = (held.clone(), gone.server.url.clone());
+        let mut state = gone.server.state();
+        state.failures.push(("/sync", expired()));
+        state.rooms_api = Some(Box::new(move |line, _| {
+            if line.contains("auth_metadata") {
+                return Some(Route::ok(oauth_metadata(&base)));
+            }
+            line.contains("/oauth2/token").then(|| {
+                Route::ok(json!({
+                    "access_token": access_token,
+                    "token_type": "Bearer",
+                    "refresh_token": "the next one",
+                    "expires_in": 60,
+                }))
+                .held_by(&holding)
+            })
+        }));
+    }
+    let resolving = Resolving::default();
+    let calling_off = resolving.cancel.clone();
+    let fetching = fetch(gone.scope(), ROOM, EVENT, resolving, &|_| None);
+    let called_off = async {
+        held.until_arrived().await;
+        let opened = crate::testing::scope::part::<super::standalone::OpenedTasks>().last();
+        let Some(ending) = opened else {
+            panic!("the push opened no account");
+        };
+        calling_off.cancel();
+        // Too late for a refresh that the end drops.
+        ending.cancelled().await;
+        held.release();
+    };
+
+    let (data, ()) = tokio::join!(fetching, called_off);
+
+    let session = std::fs::read_to_string(&session_file);
+    assert!(session.is_ok_and(|session| session.contains("the next one")));
+    assert_status(&data, PushNotificationStatus::Failed);
 }

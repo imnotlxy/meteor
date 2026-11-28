@@ -39,12 +39,15 @@ pub use error::{
 pub use file_lock::FileRefreshLock;
 pub use private_files::{create_private_file, create_private_folder, make_private};
 pub use push_gateway::discover_push_gateway;
-pub use refresh::{HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent};
+pub use refresh::{
+    HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent, land_refreshes_before_quitting,
+    observe_refreshes_in_air,
+};
 pub use retry::{EarlyEnd, Retry, RetryState, RetryWait, RetryWatch, SendOptions};
 pub use session::{
     FlightEnd, FlightStart, REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, RefreshFlight,
     SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,
-    StoredSession, TokenAdoption, UserSession,
+    StoredSession, TokenAdoption, TokenExpiry, UserSession,
 };
 pub use tasks::AccountTasks;
 pub use transport::{AuthInput, Net, PathInput, SLIDING_SYNC_UNSUPPORTED};

@@ -39,6 +39,23 @@ impl AccountTasks {
         self.tracker.spawn(task);
     }
 
+    /// Spawns `task` unless the account has ended, and returns whether it
+    /// did. Like [`Self::spawn_winding_down`], the end of the account waits
+    /// for it, so it has to watch [`Self::token`] itself wherever it must not
+    /// hold that up.
+    pub fn spawn_unless_ended(&self, task: impl Future<Output = ()> + Send + 'static) -> bool {
+        // In this order, as in `run_blocking`.
+        let admitted = self.tracker.token();
+        if self.is_ended() {
+            return false;
+        }
+        tokio::spawn(async move {
+            let _admitted = admitted;
+            task.await;
+        });
+        true
+    }
+
     /// Runs `work` on a blocking thread, unless the account has ended, which
     /// gives `None`. Unlike a task, blocking work cannot be dropped halfway, so
     /// the end of the account waits for it even if the caller gave up.
@@ -153,6 +170,14 @@ mod tests {
         let tasks = AccountTasks::new();
         tasks.end().await;
         assert_eq!(tasks.run_blocking(|| 1).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_task_that_winds_down_by_itself_is_not_spawned_once_the_account_ended() {
+        let tasks = AccountTasks::new();
+        tasks.end().await;
+        assert!(!tasks.spawn_unless_ended(async {}));
+        assert_eq!(tasks.running_tasks(), 0);
     }
 
     #[tokio::test]

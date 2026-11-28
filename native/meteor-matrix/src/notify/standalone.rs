@@ -79,7 +79,28 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Everything this process needs to reach the server and the keys.
 struct Standalone {
     net: Net,
+    /// What `net` runs beside its requests, like the refresh of its tokens.
+    tasks: AccountTasks,
     access: CryptoStoreAccess,
+}
+
+/// When the tasks of the last [`Standalone`] opened end, for tests to act on.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct OpenedTasks(Mutex<Option<CancellationToken>>);
+
+#[cfg(test)]
+impl OpenedTasks {
+    fn note(&self, tasks: &AccountTasks) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(tasks.token().clone());
+    }
+
+    pub(super) fn last(&self) -> Option<CancellationToken> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// The crypto store of `dir` for a process that doesn't hold the account's
@@ -146,15 +167,13 @@ impl Standalone {
             .ok_or_else(|| CALLED_OFF.to_owned())?;
         let access = crypto_store_of(dir, &stored, Holder::Push).await?;
         let refresh_lock = Arc::new(access.refresh_lock());
-        let net = Net::restore(
-            stored,
-            dir.session_store(),
-            refresh_lock,
-            AccountTasks::new(),
-        );
+        let tasks = AccountTasks::new();
+        #[cfg(test)]
+        crate::testing::scope::part::<OpenedTasks>().note(&tasks);
+        let net = Net::restore(stored, dir.session_store(), refresh_lock, tasks.clone());
         drop(turn);
         match net {
-            Ok(net) => Ok(Self { net, access }),
+            Ok(net) => Ok(Self { net, tasks, access }),
             Err(error) => {
                 access.close().await;
                 Err(error.to_string())
@@ -162,7 +181,12 @@ impl Standalone {
         }
     }
 
+    /// A refresh whose token went out is waited for: the process may end
+    /// right after this, and servers that take a refresh token only once,
+    /// such as continuwuity, would turn it down when the next one tries it.
     async fn close(self, dir: &AccountDir) {
+        self.net.close_to_requests();
+        self.tasks.end().await;
         let turns = STANDALONE_TURNS.of(dir.path());
         let turn = turns.lock().await;
         self.access.close().await;
@@ -239,7 +263,7 @@ async fn wait_for_key(
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Waited {
-    let Standalone { net, access } = standalone;
+    let Standalone { net, access, .. } = standalone;
     let reader = match access.reader().await {
         Ok(Some(reader)) => reader,
         Ok(None) => return Waited::SessionOver,
@@ -739,7 +763,7 @@ async fn take_in_keys(
     room_id: &RoomId,
     event: &StoredEvent,
 ) -> Result<Option<StoredEvent>, KeysTrouble> {
-    let Standalone { net, access } = standalone;
+    let Standalone { net, access, .. } = standalone;
     let Some(driver) = driver_for_waiting_keys(access, net, keys).await? else {
         return Ok(None);
     };
@@ -1257,7 +1281,7 @@ impl<'a> RingWatch<'a> {
         match decrypt_sticky_with(&self.view.store, &reader).await {
             Ok(false) => {}
             Ok(true) => {
-                let Standalone { net, access } = &self.standalone;
+                let Standalone { net, access, .. } = &self.standalone;
                 if let Ok(Some(driver)) =
                     driver_for_waiting_keys(access, net, &mut WaitingKeys::default()).await
                 {

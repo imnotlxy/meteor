@@ -27,8 +27,22 @@
 //! In a process, requests rejected together share one run of all that, which
 //! is a task of its own: a caller giving up must not lose a rotated token.
 //! It is one of the account's tasks, as nothing may touch the session's files
-//! once the account ended. An answer that this leaves unheard costs nothing:
-//! its flight stays on record, and the next start spends the token again.
+//! once the account ended, and the end waits for it once its token went out:
+//! servers without a grace for a rotated token, such as continuwuity, turn the
+//! token down if it comes again. An answer that is lost all the same, to a
+//! process that died or a connection that broke, leaves its flight on record,
+//! and the next start spends the token again, which only servers with that
+//! grace still take.
+//!
+//! Those losses are likeliest in the processes the system cuts short, the
+//! notification service extension above all, so the main app refreshes ahead
+//! of the end of the access token while it runs, see
+//! [`crate::TokenExpiry::is_past_half_life`], and leaves them tokens that
+//! still work.
+//!
+//! A token that went out is also why a process that the system may suspend
+//! or end hears of it, see [`observe_refreshes_in_air`], and why quitting
+//! waits for its answer, see [`land_refreshes_before_quitting`].
 //!
 //! The session only ends with the server turning down every token there is,
 //! as [`SessionEvent::Revoked`]. Everything else leaves it as it is.
@@ -39,7 +53,7 @@ use crate::{
     retry::SendOptions,
     session::{
         FlightEnd, FlightStart, RefreshFlight, SessionMeta, SessionStore, SessionTokens,
-        StoredAuthSession, StoredSession, TokenAdoption, hold_lock,
+        StoredAuthSession, StoredSession, TokenAdoption, TokenExpiry, hold_lock,
     },
     tasks::AccountTasks,
     transport::Net,
@@ -54,11 +68,12 @@ use std::{
     io,
     pin::Pin,
     sync::{
-        Arc, Mutex, MutexGuard, RwLock,
+        Arc, LazyLock, Mutex, MutexGuard, RwLock,
         atomic::{AtomicBool, Ordering},
     },
 };
 use tokio::sync::{broadcast, watch};
+use url::Url;
 
 /// What became of the session behind a [`Net`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +159,31 @@ pub(crate) struct ActiveSession {
     recovering: Mutex<Option<Recovering>>,
     events: broadcast::Sender<SessionEvent>,
     meta: SessionMeta,
+}
+
+/// Where [`ActiveSession::prepare_flight`] left a recovery.
+enum Prepared {
+    Done(Recovery),
+    LeaseLost,
+    Unstored(Unstored),
+    NoRefreshToken(SessionTokens),
+    Flight {
+        exchange: Exchange,
+        spent: SessionTokens,
+        refresh_token: String,
+        flight: RefreshFlight,
+        held: File,
+        in_air: InAir,
+    },
+}
+
+/// Where a refresh token goes, found out before it does.
+enum Exchange {
+    Matrix,
+    OAuth {
+        client_id: String,
+        token_endpoint: Url,
+    },
 }
 
 /// The flight stays held: for anyone else, its token would look free to spend.
@@ -295,13 +335,16 @@ impl ActiveSession {
         let (outcome, running) = watch::channel(None);
         *recovering = Some(running.clone());
         let session = self.clone();
-        self.tasks.spawn(async move {
+        let spawned = self.tasks.spawn_unless_ended(async move {
             let result = session
                 .run_recovery(&net, &rejected_access_token, spending)
                 .await;
             *session.recovering() = None;
             let _ = outcome.send(Some(result));
         });
+        if !spawned {
+            *recovering = None;
+        }
         running
     }
 
@@ -319,59 +362,43 @@ impl ActiveSession {
     }
 
     /// `None` when the lock went to someone else before a token was spent.
+    /// The end of the account stops this only until a token goes out: from
+    /// then on it waits for the answer to be stored, as servers that rotate
+    /// refresh tokens without a grace, such as continuwuity, turn the spent
+    /// one down when it comes again.
     async fn recover_under_lock(
         &self,
         net: &Net,
         rejected: &str,
         spending: Spending,
     ) -> Result<Option<Recovery>, NetError> {
-        if self.unstored().is_none() && self.tokens().access_token != rejected {
-            return Ok(Some(Recovery::Adopted));
-        }
-        let lease = self.lock.acquire().await?;
-        let unstored = self.unstored().take();
-        if let Some(unstored) = unstored {
-            return self.commit(unstored).await.map(Some);
-        }
-        if self.adopt_stored_tokens().await? {
-            return Ok(Some(Recovery::Adopted));
-        }
-        if spending == Spending::OnlyStoredTokens {
-            return Ok(Some(Recovery::NothingNewer));
-        }
-
-        let session = self.current();
-        let spent = session.tokens().clone();
-        let Some(refresh_token) = spent.refresh_token.clone() else {
-            return self
-                .fall_back_from(spent, RefreshError::NoRefreshToken)
-                .await
-                .map(Some);
-        };
-
-        let store = self.store.clone();
-        let flight_lock = self.local(move || store.flight_lock_file()).await?;
-        // Not local work: the end of the account can't wait for a request of
-        // another process, and waiting does nothing to the files.
-        let held = blocking(move || hold_lock(flight_lock)).await?;
-        if lease.is_lost() {
-            return Ok(None);
-        }
-        let store = self.store.clone();
-        let (meta, expected) = (self.meta.clone(), spent.clone());
-        let started = self
-            .local(move || store.begin_refresh(&meta, &expected))
-            .await?;
-        let flight = match started {
-            FlightStart::Started(flight) => flight,
-            FlightStart::TokensMoved => {
-                self.adopt_stored_tokens().await?;
-                return Ok(Some(Recovery::Adopted));
+        let prepared = self
+            .tasks
+            .token()
+            .run_until_cancelled(self.prepare_flight(net, rejected, spending))
+            .await
+            .unwrap_or(Err(NetError::NotSignedIn))?;
+        let (exchange, spent, refresh_token, flight, held, _in_air) = match prepared {
+            Prepared::Done(recovery) => return Ok(Some(recovery)),
+            Prepared::LeaseLost => return Ok(None),
+            Prepared::Unstored(unstored) => return self.commit(unstored).await.map(Some),
+            Prepared::NoRefreshToken(spent) => {
+                return self
+                    .fall_back_from(spent, RefreshError::NoRefreshToken)
+                    .await
+                    .map(Some);
             }
-            FlightStart::SignedOut => return Err(NetError::NotSignedIn),
+            Prepared::Flight {
+                exchange,
+                spent,
+                refresh_token,
+                flight,
+                held,
+                in_air,
+            } => (exchange, spent, refresh_token, flight, held, in_air),
         };
         crash_point!("net.refresh.flight.after");
-        match exchange(net, &session, refresh_token).await {
+        match exchange.spend(net, refresh_token).await {
             Ok(tokens) => {
                 let unstored = Unstored {
                     tokens,
@@ -384,6 +411,68 @@ impl ActiveSession {
                 self.fall_back_from(spent, rejected).await.map(Some)
             }
             Err(failed) => Err(failed.into()),
+        }
+    }
+
+    /// Everything up to the token going out, which the end of the account may
+    /// stop at any await. That includes asking the server where the token
+    /// goes, so that only the request that carries it holds up the end.
+    async fn prepare_flight(
+        &self,
+        net: &Net,
+        rejected: &str,
+        spending: Spending,
+    ) -> Result<Prepared, NetError> {
+        if self.unstored().is_none() && self.tokens().access_token != rejected {
+            return Ok(Prepared::Done(Recovery::Adopted));
+        }
+        let lease = self.lock.acquire().await?;
+        let unstored = self.unstored().take();
+        if let Some(unstored) = unstored {
+            return Ok(Prepared::Unstored(unstored));
+        }
+        if self.adopt_stored_tokens().await? {
+            return Ok(Prepared::Done(Recovery::Adopted));
+        }
+        if spending == Spending::OnlyStoredTokens {
+            return Ok(Prepared::Done(Recovery::NothingNewer));
+        }
+
+        let session = self.current();
+        let spent = session.tokens().clone();
+        let Some(refresh_token) = spent.refresh_token.clone() else {
+            return Ok(Prepared::NoRefreshToken(spent));
+        };
+        let exchange = Exchange::find(net, &session).await?;
+
+        let store = self.store.clone();
+        let flight_lock = self.local(move || store.flight_lock_file()).await?;
+        // Not local work: the end of the account can't wait for a request of
+        // another process, and waiting does nothing to the files.
+        let held = blocking(move || hold_lock(flight_lock)).await?;
+        if lease.is_lost() {
+            return Ok(Prepared::LeaseLost);
+        }
+        let in_air = InAir::take_off().await;
+        let store = self.store.clone();
+        let (meta, expected) = (self.meta.clone(), spent.clone());
+        let started = self
+            .local(move || store.begin_refresh(&meta, &expected))
+            .await?;
+        match started {
+            FlightStart::Started(flight) => Ok(Prepared::Flight {
+                exchange,
+                spent,
+                refresh_token,
+                flight,
+                held,
+                in_air,
+            }),
+            FlightStart::TokensMoved => {
+                self.adopt_stored_tokens().await?;
+                Ok(Prepared::Done(Recovery::Adopted))
+            }
+            FlightStart::SignedOut => Err(NetError::NotSignedIn),
         }
     }
 
@@ -412,9 +501,14 @@ impl ActiveSession {
         crash_point!("net.refresh.commit.before");
         let store = self.store.clone();
         let (flight, tokens) = (unstored.flight.clone(), unstored.tokens.clone());
-        let stored = self
-            .local(move || store.finish_refresh(&flight, tokens))
-            .await;
+        // Not through `local`, which the end of the account turns away: the
+        // task this runs in is one the end waits for.
+        let stored = blocking(move || store.finish_refresh(&flight, tokens))
+            .await
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => NetError::NotSignedIn,
+                _ => error.into(),
+            });
         match stored {
             Ok(FlightEnd::Stored) => {
                 crash_point!("net.refresh.commit.after");
@@ -424,6 +518,10 @@ impl ActiveSession {
             }
             Ok(FlightEnd::Superseded) => self.after_superseded_flight().await,
             Err(NetError::NotSignedIn) => Err(NetError::NotSignedIn),
+            // Nobody comes to try the write again once the account ended, and
+            // the flight lock would stay held for when it is opened anew. The
+            // flight stays on record for that.
+            Err(error) if self.tasks.is_ended() => Err(error),
             Err(error) => {
                 *self.unstored() = Some(unstored);
                 Err(error)
@@ -489,6 +587,106 @@ impl ActiveSession {
     }
 }
 
+/// The refreshes of this process whose token is going out or went out, and
+/// whose answer is not stored yet.
+struct Flights {
+    in_air: usize,
+    quitting: bool,
+    observer: Option<Box<dyn Fn(bool) + Send + Sync>>,
+    /// The flights quitting kept from taking off.
+    #[cfg(test)]
+    grounded: usize,
+}
+
+impl Flights {
+    fn tell(&self, in_air: bool) {
+        if let Some(observer) = &self.observer {
+            observer(in_air);
+        }
+    }
+}
+
+static FLIGHTS: LazyLock<watch::Sender<Flights>> = LazyLock::new(|| {
+    watch::Sender::new(Flights {
+        in_air: 0,
+        quitting: false,
+        observer: None,
+        #[cfg(test)]
+        grounded: 0,
+    })
+});
+
+/// Tells `observer` `true` when this process starts waiting for the answer
+/// to a refresh token, and `false` once it waits for none any more. For a
+/// platform that would suspend the process meanwhile, which loses the answer
+/// and, with servers that take a refresh token only once, the session. It is
+/// called in order with the count locked, so it only passes the news on.
+pub fn observe_refreshes_in_air(observer: impl Fn(bool) + Send + Sync + 'static) {
+    FLIGHTS.send_modify(|flights| {
+        if flights.in_air > 0 {
+            observer(true);
+        }
+        flights.observer = Some(Box::new(observer));
+    });
+}
+
+/// Returns once the answers to the refresh tokens that went out are stored,
+/// and keeps any other token from going out, for a process about to quit.
+pub async fn land_refreshes_before_quitting() {
+    FLIGHTS.send_modify(|flights| flights.quitting = true);
+    let mut flights = FLIGHTS.subscribe();
+    // The sender is static.
+    let _ = flights.wait_for(|flights| flights.in_air == 0).await;
+}
+
+/// One refresh token going out, until its answer is stored or lost.
+struct InAir;
+
+impl InAir {
+    /// In a process about to quit, this waits for the end of the account or
+    /// of the process instead: the token stays where it is, unspent.
+    async fn take_off() -> Self {
+        let mut took_off = false;
+        FLIGHTS.send_modify(|flights| {
+            if flights.quitting {
+                #[cfg(test)]
+                {
+                    flights.grounded += 1;
+                }
+                return;
+            }
+            took_off = true;
+            flights.in_air += 1;
+            if flights.in_air == 1 {
+                flights.tell(true);
+            }
+        });
+        if !took_off {
+            std::future::pending::<()>().await;
+        }
+        Self
+    }
+}
+
+#[cfg(test)]
+async fn until_grounded(flights: usize) {
+    let mut watched = FLIGHTS.subscribe();
+    let _ = watched
+        .wait_for(|watched| watched.grounded == flights)
+        .await;
+}
+
+impl Drop for InAir {
+    fn drop(&mut self) {
+        FLIGHTS.send_modify(|flights| {
+            flights.in_air -= 1;
+            if flights.in_air == 0 {
+                flights.tell(false);
+            }
+        });
+    }
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -504,22 +702,34 @@ async fn blocking<T: Send + 'static>(
         .map_err(io::Error::other)?
 }
 
-/// A server that issues no new refresh token keeps the old one going.
-async fn exchange(
-    net: &Net,
-    session: &StoredAuthSession,
-    refresh_token: String,
-) -> Result<SessionTokens, RefreshError> {
-    let tokens = match session {
-        StoredAuthSession::Matrix(_) => matrix_refresh(net, refresh_token.clone()).await?,
-        StoredAuthSession::OAuth { client_id, .. } => {
-            oauth_refresh(net, client_id, refresh_token.clone()).await?
+impl Exchange {
+    async fn find(net: &Net, session: &StoredAuthSession) -> Result<Self, NetError> {
+        match session {
+            StoredAuthSession::Matrix(_) => {
+                net.prepare_path::<refresh_token::v3::Request>().await?;
+                Ok(Self::Matrix)
+            }
+            StoredAuthSession::OAuth { client_id, .. } => Ok(Self::OAuth {
+                client_id: client_id.clone(),
+                token_endpoint: oauth::token_endpoint(net).await?,
+            }),
         }
-    };
-    Ok(SessionTokens {
-        refresh_token: tokens.refresh_token.or(Some(refresh_token)),
-        ..tokens
-    })
+    }
+
+    /// A server that issues no new refresh token keeps the old one going.
+    async fn spend(self, net: &Net, refresh_token: String) -> Result<SessionTokens, RefreshError> {
+        let tokens = match self {
+            Self::Matrix => matrix_refresh(net, refresh_token.clone()).await?,
+            Self::OAuth {
+                client_id,
+                token_endpoint,
+            } => oauth_refresh(net, &client_id, token_endpoint, refresh_token.clone()).await?,
+        };
+        Ok(SessionTokens {
+            refresh_token: tokens.refresh_token.or(Some(refresh_token)),
+            ..tokens
+        })
+    }
 }
 
 async fn matrix_refresh(net: &Net, refresh_token: String) -> Result<SessionTokens, RefreshError> {
@@ -528,6 +738,7 @@ async fn matrix_refresh(net: &Net, refresh_token: String) -> Result<SessionToken
         Ok(response) => Ok(SessionTokens {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
+            access_token_expiry: response.expires_in_ms.map(TokenExpiry::starting_now),
         }),
         Err(NetError::Api(error))
             if matches!(error.error_kind(), Some(ErrorKind::UnknownToken(_))) =>
@@ -541,9 +752,10 @@ async fn matrix_refresh(net: &Net, refresh_token: String) -> Result<SessionToken
 async fn oauth_refresh(
     net: &Net,
     client_id: &str,
+    token_endpoint: Url,
     refresh_token: String,
 ) -> Result<SessionTokens, RefreshError> {
-    match oauth::refresh(net, client_id, refresh_token).await {
+    match oauth::refresh(net, client_id, token_endpoint, refresh_token).await {
         Ok(tokens) => Ok(tokens),
         Err(OAuthError::Refresh(
             error @ OAuthTokenError::Server {

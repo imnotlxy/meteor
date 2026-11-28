@@ -275,6 +275,21 @@ impl AccountManager {
         self.let_others_catch_up();
     }
 
+    /// Refreshes the tokens of every running account whose access token is
+    /// past half its life, as the app comes back to the foreground, see
+    /// [`meteor_net::TokenExpiry::is_past_half_life`]. Returns before that.
+    pub fn refresh_tokens_ahead(&self) {
+        for account in self.accounts() {
+            let Some(session) = account.session() else {
+                continue;
+            };
+            let net = session.net.clone();
+            account
+                .tasks()
+                .spawn(async move { crate::runtime::refresh_ahead(&net).await });
+        }
+    }
+
     /// The caller holds [`Self::moves`].
     pub(super) fn let_others_catch_up(&self) {
         if self.policy == SyncPolicy::ForegroundOnly

@@ -137,6 +137,16 @@ pub extern "C" fn meteor_retry_command(request_id: u64) {
     runtime::retry_command_now(request_id);
 }
 
+/// Has `observer` hear `true` when this process starts waiting for the answer
+/// to a refresh token and `false` once it waits for none, on whatever thread
+/// that happens, see [`meteor_net::observe_refreshes_in_air`]. iOS keeps the
+/// app running meanwhile, which it would suspend in the background, losing
+/// the answer. It is called in order, so it must only pass the news on.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_observe_refreshes_in_air(observer: extern "C" fn(bool)) {
+    meteor_net::observe_refreshes_in_air(move |in_air| observer(in_air));
+}
+
 /// The word `meteor_call_media_guard_swap` keeps; see there.
 static CALL_MEDIA_GUARD: AtomicUsize = AtomicUsize::new(0);
 

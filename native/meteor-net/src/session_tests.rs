@@ -43,6 +43,7 @@ fn tokens(access: &str, refresh: &str) -> SessionTokens {
     SessionTokens {
         access_token: access.to_owned(),
         refresh_token: Some(refresh.to_owned()),
+        access_token_expiry: None,
     }
 }
 

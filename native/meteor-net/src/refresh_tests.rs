@@ -7,14 +7,17 @@
 //! The suspended main app holds a [`LapsedLock`]: that stands in for its lease
 //! lapsing. Everyone else holds the real lock.
 
-use super::{Acquiring, ActiveSession, HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent};
+use super::{
+    Acquiring, ActiveSession, HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent,
+    land_refreshes_before_quitting, observe_refreshes_in_air,
+};
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
     file_lock::FileRefreshLock,
     retry::{Retry, SendOptions},
     session::{
         FlightStart, SESSION_FILE, SESSION_LOCK_FILE, SessionMeta, SessionStore, SessionTokens,
-        StoredAuthSession, StoredSession, UserSession,
+        StoredAuthSession, StoredSession, TokenExpiry, UserSession,
     },
     tasks::AccountTasks,
     testing::{HeldAnswers, Requests, Route, ScratchDir, scratch_dir, scripted_server},
@@ -30,7 +33,7 @@ use std::{
         Arc, Mutex, MutexGuard, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     sync::{broadcast, watch},
@@ -58,6 +61,7 @@ fn tokens(access: &str, refresh: &str) -> SessionTokens {
     SessionTokens {
         access_token: access.to_owned(),
         refresh_token: Some(refresh.to_owned()),
+        access_token_expiry: None,
     }
 }
 
@@ -99,11 +103,19 @@ fn store(dir: &Path, stored: &StoredSession) {
     assert!(written.is_ok(), "{written:?}");
 }
 
+/// The lifetime the server gives is left out: it starts with each answer.
+fn without_expiry(tokens: SessionTokens) -> SessionTokens {
+    SessionTokens {
+        access_token_expiry: None,
+        ..tokens
+    }
+}
+
 fn stored_tokens(dir: &Path) -> (Option<SessionTokens>, Option<SessionTokens>) {
     match SessionStore::at(dir).read() {
         Some(stored) => (
-            Some(stored.session.tokens().clone()),
-            stored.replaced_tokens,
+            Some(without_expiry(stored.session.tokens().clone())),
+            stored.replaced_tokens.map(without_expiry),
         ),
         None => (None, None),
     }
@@ -117,9 +129,12 @@ struct RefreshToken {
 /// Rotates refresh tokens like Matrix Authentication Service: a token can be
 /// redeemed again until the tokens of its first redemption were used, which
 /// revokes those. That grace is what makes the race possible: both processes
-/// succeed, and the one whose answer came first holds revoked tokens.
+/// succeed, and the one whose answer came first holds revoked tokens. With
+/// `without_grace` it rotates like continuwuity instead, which turns down a
+/// token the moment it was redeemed once.
 #[derive(Default)]
 struct AuthServer {
+    without_grace: bool,
     active_access: HashSet<String>,
     used_access: HashSet<String>,
     refresh_tokens: HashMap<String, RefreshToken>,
@@ -129,6 +144,7 @@ struct AuthServer {
     refused_access: Vec<String>,
     held: HashMap<String, HeldAnswers>,
     held_whoami: Option<HeldAnswers>,
+    held_metadata: Option<HeldAnswers>,
 }
 
 impl AuthServer {
@@ -152,6 +168,9 @@ impl AuthServer {
 
     fn rotate(&mut self, presented: &str) -> Option<SessionTokens> {
         let previous_result = self.refresh_tokens.get(presented)?.next.clone();
+        if previous_result.is_some() && self.without_grace {
+            return None;
+        }
         if let Some(next) = previous_result {
             let next_token = self.refresh_tokens.get(&next)?;
             if next_token.next.is_some() || self.used_access.contains(&next_token.access) {
@@ -189,7 +208,11 @@ impl AuthServer {
             return Route::ok(json!({ "versions": ["v1.11", "v1.15"] }));
         }
         if path.ends_with("auth_metadata") {
-            return Route::ok(metadata(base));
+            let route = Route::ok(metadata(base));
+            return match self.held_metadata.take() {
+                Some(held) => route.held_by(&held),
+                None => route,
+            };
         }
         if path == "/oauth2/token" {
             return self.answer_refresh(body);
@@ -487,7 +510,7 @@ async fn nobody_spends_a_token_while_its_flight_is_under_way() {
     finished(push_refresh).await;
 
     assert_eq!(refreshes_issued(&server), 1);
-    assert_eq!(late_push.tokens(), Some(issued(1)));
+    assert_eq!(late_push.tokens().map(without_expiry), Some(issued(1)));
     let stored = SessionStore::at(dir.to_path_buf()).read();
     assert_eq!(stored.and_then(|s| s.refresh_in_flight), None);
 }
@@ -719,7 +742,10 @@ async fn the_answer_of_a_flight_no_longer_on_record_is_not_stored() {
     finished(refresh).await;
 
     assert_eq!(stored_tokens(&dir).0, Some(tokens("A-new", "R-new")));
-    assert_eq!(net.tokens(), Some(tokens("A-new", "R-new")));
+    assert_eq!(
+        net.tokens().map(without_expiry),
+        Some(tokens("A-new", "R-new"))
+    );
 }
 
 /// A FIFO in place of the session file stops the save in the middle of its
@@ -823,7 +849,10 @@ async fn the_main_app_goes_on_with_the_tokens_its_stale_save_replaced() {
 
     assert!(answered.is_ok(), "{answered:?}");
     assert!(refreshes_issued(&server) >= 3);
-    assert_eq!(restarted.tokens(), Some(live_tokens(&server)));
+    assert_eq!(
+        restarted.tokens().map(without_expiry),
+        Some(live_tokens(&server))
+    );
     assert!(dir.join(SESSION_FILE).exists());
     assert_eq!(rejected_tokens(&server), ["issued-refresh-1"]);
     assert_only_the_race_replayed_a_refresh_token(&server);
@@ -843,7 +872,10 @@ async fn the_main_app_adopts_tokens_a_push_recovered_while_it_runs() {
 
     assert!(answered.is_ok(), "{answered:?}");
     assert!(refreshes_issued(&server) >= 3);
-    assert_eq!(main_app.tokens(), Some(live_tokens(&server)));
+    assert_eq!(
+        main_app.tokens().map(without_expiry),
+        Some(live_tokens(&server))
+    );
     assert_eq!(next_events(&mut events), [SessionEvent::TokensChanged]);
     assert_only_the_race_replayed_a_refresh_token(&server);
 }
@@ -957,7 +989,7 @@ async fn tokens_that_could_not_be_stored_are_not_used() {
     assert!(matches!(first, Err(NetError::Storage(_))), "{first:?}");
     assert!(matches!(second, Err(NetError::Storage(_))), "{second:?}");
     assert_eq!(next_events(&mut events), []);
-    assert_eq!(net.tokens(), Some(tokens("A1", "R1")));
+    assert_eq!(net.tokens().map(without_expiry), Some(tokens("A1", "R1")));
     assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
     assert_eq!(refreshes_issued(&server), 1);
     assert_eq!(locked(&server).used_access, HashSet::new());
@@ -1001,7 +1033,7 @@ async fn tokens_that_could_not_be_stored_are_stored_before_anything_goes_out() {
     assert_eq!(refused_access_tokens(&server), refused_before);
     assert_eq!(refreshes_issued(&server), 1);
     assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
-    assert_eq!(net.tokens(), Some(issued(1)));
+    assert_eq!(net.tokens().map(without_expiry), Some(issued(1)));
     assert_eq!(next_events(&mut events), [SessionEvent::TokensChanged]);
 }
 
@@ -1065,9 +1097,21 @@ async fn requests_rejected_together_share_one_refresh() {
     assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
 }
 
+/// Ends `tasks` and lets `held` answer once the end has begun, which is too
+/// late for a refresh the end drops.
+async fn end_and_then_answer(tasks: &AccountTasks, held: &HeldAnswers) {
+    let ending = tasks.token().clone();
+    let answer = async {
+        ending.cancelled().await;
+        held.release();
+    };
+    tokio::join!(tasks.end(), answer);
+}
+
 #[tokio::test]
-async fn the_end_of_the_account_drops_a_refresh_and_the_next_run_repeats_it() {
+async fn the_end_of_the_account_waits_for_the_answer_to_a_token_that_went_out() {
     let (server, dir) = expired_session("ended-refresh").await;
+    locked(&server).without_grace = true;
     let tasks = AccountTasks::new();
     let net = restored_in(&dir, None, tasks.clone());
     let held = hold_refresh(&server, "R1");
@@ -1077,17 +1121,230 @@ async fn the_end_of_the_account_drops_a_refresh_and_the_next_run_repeats_it() {
     };
     held.until_arrived().await;
 
-    tasks.end().await;
+    end_and_then_answer(&tasks, &held).await;
 
-    assert!(matches!(request.await, Ok(Err(NetError::NotSignedIn))));
-    held.until_hung_up().await;
-    held.release();
-    assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
-
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+    assert!(matches!(request.await, Ok(Ok(()))));
     let next_run = main_app(&dir);
     let answered = whoami(&next_run).await;
     assert!(answered.is_ok(), "{answered:?}");
     assert_eq!(rejected_tokens(&server), Vec::<String>::new());
+}
+
+/// Never gives the lock, and says when someone came for it.
+#[derive(Debug, Default)]
+struct NeverFree {
+    asked: watch::Sender<bool>,
+}
+
+impl RefreshLock for NeverFree {
+    fn acquire(&self) -> Acquiring<'_> {
+        self.asked.send_replace(true);
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test]
+async fn the_end_of_the_account_does_not_wait_for_a_refresh_lock() {
+    let (server, dir) = expired_session("ended-before-refresh").await;
+    let tasks = AccountTasks::new();
+    let lock = Arc::new(NeverFree::default());
+    let mut asked = lock.asked.subscribe();
+    let net = restored_in(&dir, Some(lock), tasks.clone());
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    let _ = asked.wait_for(|asked| *asked).await;
+
+    tasks.end().await;
+
+    assert!(matches!(request.await, Ok(Err(NetError::NotSignedIn))));
+    assert_eq!(refreshes_issued(&server), 0);
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
+}
+
+#[tokio::test]
+async fn the_end_of_the_account_does_not_wait_to_learn_where_the_token_goes() {
+    let (server, dir) = expired_session("ended-before-token-endpoint").await;
+    let held = HeldAnswers::default();
+    locked(&server).held_metadata = Some(held.clone());
+    let tasks = AccountTasks::new();
+    let net = restored_in(&dir, None, tasks.clone());
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+
+    tasks.end().await;
+
+    assert!(matches!(request.await, Ok(Err(NetError::NotSignedIn))));
+    assert_eq!(refreshes_issued(&server), 0);
+    let stored = SessionStore::at(dir.to_path_buf()).read();
+    assert!(
+        stored
+            .as_ref()
+            .is_some_and(|stored| stored.refresh_in_flight.is_none()),
+        "{stored:?}"
+    );
+}
+
+/// Once the account ended, nobody comes to store the answer later, and the
+/// flight lock would keep the account from being opened again.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_answer_that_cannot_be_stored_after_the_end_lets_the_flight_go() {
+    let (server, dir) = expired_session("ended-unstored").await;
+    create_lock_files(&dir).await;
+    let tasks = AccountTasks::new();
+    let net = restored_in(&dir, None, tasks.clone());
+    let held = hold_refresh(&server, "R1");
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+    set_read_only(&dir, true);
+
+    end_and_then_answer(&tasks, &held).await;
+    let answered = request.await;
+    set_read_only(&dir, false);
+
+    assert!(
+        matches!(answered, Ok(Err(NetError::Storage(_)))),
+        "{answered:?}"
+    );
+    let flight_lock = SessionStore::at(dir.to_path_buf()).flight_lock_file();
+    let Ok(flight_lock) = flight_lock else {
+        panic!("the flight lock can't be opened");
+    };
+    assert!(flight_lock.try_lock().is_ok());
+    drop(net);
+}
+
+fn tokens_expiring(issued_ago: Duration, lifetime: Duration) -> SessionTokens {
+    let issued_at = SystemTime::now() - issued_ago;
+    SessionTokens {
+        access_token_expiry: Some(TokenExpiry::starting_at(issued_at, lifetime)),
+        ..tokens("A1", "R1")
+    }
+}
+
+async fn session_with(name: &str, current: SessionTokens) -> (Arc<Mutex<AuthServer>>, ScratchDir) {
+    let server = Arc::new(Mutex::new(AuthServer::with_valid_tokens("A1", "R1")));
+    let base = serve(server.clone()).await;
+    let dir = scratch_dir(name);
+    store(&dir, &oauth_session(&format!("{base}/"), current, None));
+    (server, dir)
+}
+
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+#[tokio::test]
+async fn a_token_past_half_its_life_is_refreshed_ahead() {
+    let current = tokens_expiring(HOUR / 2, HOUR);
+    let (server, dir) = session_with("refresh-ahead", current).await;
+    let net = main_app(&dir);
+
+    let refreshed = net.refresh_if_past_half_life().await;
+
+    assert!(refreshed.is_ok(), "{refreshed:?}");
+    assert_eq!(refreshes_issued(&server), 1);
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+    let expiry = net.tokens().and_then(|tokens| tokens.access_token_expiry);
+    assert_eq!(
+        expiry.map(|expiry| expiry.lifetime()),
+        Some(Duration::from_secs(300))
+    );
+}
+
+#[tokio::test]
+async fn a_token_in_the_first_half_of_its_life_is_kept() {
+    let current = tokens_expiring(HOUR / 2 - Duration::from_secs(60), HOUR);
+    let (server, dir) = session_with("no-refresh-ahead", current.clone()).await;
+    let net = main_app(&dir);
+
+    let kept = net.refresh_if_past_half_life().await;
+
+    assert!(kept.is_ok(), "{kept:?}");
+    assert_eq!(refreshes_issued(&server), 0);
+    assert_eq!(net.tokens(), Some(current));
+}
+
+#[tokio::test]
+async fn a_token_of_unknown_life_is_kept() {
+    let (server, dir) = session_with("unknown-life", tokens("A1", "R1")).await;
+    let net = main_app(&dir);
+
+    let kept = net.refresh_if_past_half_life().await;
+
+    assert!(kept.is_ok(), "{kept:?}");
+    assert_eq!(refreshes_issued(&server), 0);
+}
+
+#[tokio::test]
+async fn whoever_watches_hears_of_a_token_in_the_air_until_its_answer_is_stored() {
+    let (server, dir) = expired_session("observed-refresh").await;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    observe_refreshes_in_air({
+        let heard = heard.clone();
+        move |in_air| heard.lock().unwrap_or_else(|p| p.into_inner()).push(in_air)
+    });
+    let net = main_app(&dir);
+    let held = hold_refresh(&server, "R1");
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+    let while_waiting = heard.lock().unwrap_or_else(|p| p.into_inner()).clone();
+
+    held.release();
+    let answered = request.await;
+
+    assert!(matches!(answered, Ok(Ok(()))), "{answered:?}");
+    assert_eq!(while_waiting, [true]);
+    assert_eq!(
+        *heard.lock().unwrap_or_else(|p| p.into_inner()),
+        [true, false]
+    );
+}
+
+#[tokio::test]
+async fn quitting_waits_for_the_answer_to_a_token_that_went_out() {
+    let (server, dir) = expired_session("quit-in-flight").await;
+    let net = main_app(&dir);
+    let held = hold_refresh(&server, "R1");
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    held.until_arrived().await;
+
+    tokio::join!(land_refreshes_before_quitting(), async { held.release() });
+
+    assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
+    assert!(matches!(request.await, Ok(Ok(()))));
+}
+
+#[tokio::test]
+async fn no_token_goes_out_once_the_process_quits() {
+    let (server, dir) = expired_session("quit-before-flight").await;
+    land_refreshes_before_quitting().await;
+    let tasks = AccountTasks::new();
+    let net = restored_in(&dir, None, tasks.clone());
+    let request = {
+        let net = net.clone();
+        tokio::spawn(async move { whoami(&net).await })
+    };
+    super::until_grounded(1).await;
+
+    tasks.end().await;
+
+    assert!(matches!(request.await, Ok(Err(NetError::NotSignedIn))));
+    assert_eq!(refreshes_issued(&server), 0);
+    assert_eq!(stored_tokens(&dir).0, Some(tokens("A1", "R1")));
 }
 
 #[tokio::test]
@@ -1169,7 +1426,7 @@ async fn a_caller_giving_up_loses_no_rotated_token() {
 
     assert_eq!(changed.ok(), Some(SessionEvent::TokensChanged));
     assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
-    assert_eq!(net.tokens(), Some(issued(1)));
+    assert_eq!(net.tokens().map(without_expiry), Some(issued(1)));
 }
 
 #[tokio::test]
@@ -1226,6 +1483,7 @@ fn matrix_session(homeserver_url: &str, refresh_token: Option<&str>) -> StoredSe
         session: StoredAuthSession::Matrix(user_session(SessionTokens {
             access_token: EXPIRED_ACCESS_TOKEN.to_owned(),
             refresh_token: refresh_token.map(str::to_owned),
+            access_token_expiry: None,
         })),
         replaced_tokens: None,
         refresh_in_flight: None,
@@ -1490,7 +1748,7 @@ async fn tokens_refreshed_away_before_the_request_is_answered_are_replaced_from_
 
     assert!(refreshed.is_ok(), "{refreshed:?}");
     assert!(matches!(answered, Ok(Ok(()))), "{answered:?}");
-    assert_eq!(net.tokens(), Some(tokens("A3", "R3")));
+    assert_eq!(net.tokens().map(without_expiry), Some(tokens("A3", "R3")));
     assert_eq!(stored_tokens(&dir).0, Some(tokens("A3", "R3")));
     assert_eq!(requests.count("/refresh"), 2);
 }

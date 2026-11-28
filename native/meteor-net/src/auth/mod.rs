@@ -19,7 +19,7 @@ use crate::{
     discovery::{Found, ServerDiscovery},
     error::NetError,
     retry::SendOptions,
-    session::{SessionMeta, SessionTokens, StoredAuthSession, UserSession},
+    session::{SessionMeta, SessionTokens, StoredAuthSession, TokenExpiry, UserSession},
     transport::{Net, SLIDING_SYNC_UNSUPPORTED},
 };
 use meteor_dto::{ErrorCode, HubError, HubResult};
@@ -280,6 +280,7 @@ impl AuthFlow {
                 tokens: SessionTokens {
                     access_token: response.access_token,
                     refresh_token: response.refresh_token,
+                    access_token_expiry: response.expires_in.map(TokenExpiry::starting_now),
                 },
             }),
         }

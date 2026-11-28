@@ -249,6 +249,7 @@ async fn refreshing_server(dir: &Path) -> (HeldAnswers, Requests) {
             tokens: SessionTokens {
                 access_token: "access".to_owned(),
                 refresh_token: Some("refresh".to_owned()),
+                access_token_expiry: None,
             },
         }),
         replaced_tokens: None,

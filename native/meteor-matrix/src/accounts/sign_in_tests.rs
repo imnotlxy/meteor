@@ -13,12 +13,18 @@ use crate::send::{OutgoingMentions, OutgoingText, RoomMessages, SendTarget};
 use futures_util::future::BoxFuture;
 use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::{
-    AuthFlow, LoggedIn, NetError, SessionTokens, StoredAuthSession, StoredSession,
+    AuthFlow, LoggedIn, NetError, SessionEvent, SessionTokens, StoredAuthSession, StoredSession,
+    TokenExpiry,
     testing::{HeldAnswers, Route},
 };
 use ruma::{OwnedRoomId, api::client::account::whoami};
 use serde_json::json;
-use std::{path::Path, pin::Pin, sync::Arc};
+use std::{
+    path::Path,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 const LONGER_THAN_ANY_TEST_MS: u32 = 600_000;
 
@@ -236,10 +242,18 @@ async fn a_refresh_answered_after_a_logout_leaves_nothing_on_disk() {
     let refreshing = tokio::spawn(async move { net.refresh_access_token().await });
     held.until_arrived().await;
 
-    app.manager.logout(&app.issued()).await;
-    held.release();
+    let issued = app.issued();
+    let logout = app.manager.logout(&issued);
+    // The end of the account waits for the answer to a token that went out.
+    let release = async {
+        account.tasks().token().cancelled().await;
+        held.release();
+    };
+    tokio::join!(logout, release);
 
-    assert!(matches!(refreshing.await, Ok(Err(NetError::NotSignedIn))));
+    // Stored before the logout took the folder away.
+    let refreshed = refreshing.await;
+    assert!(matches!(refreshed, Ok(Ok(()))), "{refreshed:?}");
     assert!(!folder.exists());
 }
 
@@ -286,6 +300,17 @@ async fn app_with_a_refresh_token(name: &str) -> (App, String) {
 }
 
 async fn app_with_tokens(name: &str, change: impl FnOnce(&mut StoredSession)) -> (App, String) {
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
+    app_with_tokens_on(name, change, runtime, ender).await
+}
+
+async fn app_with_tokens_on(
+    name: &str,
+    change: impl FnOnce(&mut StoredSession),
+    runtime: Arc<MatrixRuntime>,
+    ender: SessionEnder,
+) -> (App, String) {
     let app = App::start(name).await;
     let account = app.login("alice").await;
     let store = account.dir().session_store();
@@ -298,12 +323,73 @@ async fn app_with_tokens(name: &str, change: impl FnOnce(&mut StoredSession)) ->
     stored.session.set_tokens(SessionTokens {
         access_token: access_token.clone(),
         refresh_token: Some("first-refresh-token".to_owned()),
+        access_token_expiry: None,
     });
     change(&mut stored);
     assert!(store.write(&stored).is_ok());
+    (App::on(server, dir, runtime, ender).await, access_token)
+}
+
+/// A session whose access token is past half its life, and the refresh it
+/// asks for, held back. Nothing rejects its token.
+async fn app_due_for_a_refresh(
+    name: &str,
+    runtime: Arc<MatrixRuntime>,
+    ender: SessionEnder,
+) -> (App, HeldAnswers) {
+    let issued_at = SystemTime::now() - Duration::from_secs(60 * 60);
+    let expiry = TokenExpiry::starting_at(issued_at, Duration::from_secs(60 * 60));
+    let (app, access_token) = app_with_tokens_on(
+        name,
+        |stored| {
+            let mut tokens = stored.session.tokens().clone();
+            tokens.access_token_expiry = Some(expiry);
+            stored.session.set_tokens(tokens);
+        },
+        runtime,
+        ender,
+    )
+    .await;
+    let held = HeldAnswers::default();
+    let refreshed =
+        json!({ "access_token": access_token, "refresh_token": "second-refresh-token" });
+    app.server
+        .state()
+        .failures
+        .push(("/refresh", Route::ok(refreshed).held_by(&held)));
+    (app, held)
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn sync_refreshes_a_token_past_half_its_life_ahead() {
     let ender = SessionEnder::default();
     let runtime = Arc::new(MatrixRuntime::new(ender.callback()));
-    (App::on(server, dir, runtime, ender).await, access_token)
+    let (app, held) = app_due_for_a_refresh("refresh-ahead-sync", runtime, ender).await;
+    let Some(session) = app.foreground().session() else {
+        panic!("the account has no session");
+    };
+    let mut events = session.net.session_events();
+
+    held.until_arrived().await;
+    held.release();
+
+    assert_eq!(events.recv().await.ok(), Some(SessionEvent::TokensChanged));
+    let tokens = session.net.tokens();
+    assert_eq!(
+        tokens.and_then(|tokens| tokens.refresh_token).as_deref(),
+        Some("second-refresh-token")
+    );
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn coming_back_to_the_foreground_refreshes_a_token_past_half_its_life_ahead() {
+    let ender = SessionEnder::default();
+    let runtime = Arc::new(MatrixRuntime::new(ender.callback()).with_sync_on_request());
+    let (app, held) = app_due_for_a_refresh("refresh-ahead-foreground", runtime, ender).await;
+
+    app.manager.refresh_tokens_ahead();
+
+    held.until_arrived().await;
 }
 
 const ROOM: &str = "!room:localhost";

@@ -315,6 +315,7 @@ class _MainAppState extends State<MainApp> {
         }
       },
       onResume: () {
+        unawaited(_refreshTokensAhead());
         unawaited(_reconnectSyncIfNeeded());
         unawaited(_catchUpOtherAccounts());
         unawaited(_settings.refreshSystemAccentColor());
@@ -324,6 +325,7 @@ class _MainAppState extends State<MainApp> {
         await _leaveCalls();
         if (!await _cameraQuestionExit.mayExit()) return AppExitResponse.cancel;
         await _notificationCoordinator.stop();
+        await _landRefreshesBeforeQuitting();
         return AppExitResponse.exit;
       },
     );
@@ -472,6 +474,24 @@ class _MainAppState extends State<MainApp> {
       }
     } on HubException {
       // Sync reconnects on its own; this is only a shortcut.
+    }
+  }
+
+  Future<void> _refreshTokensAhead() async {
+    try {
+      await Hub.refreshTokensAhead();
+    } on HubException {
+      // A rejected token still brings the refresh on.
+    }
+  }
+
+  Future<void> _landRefreshesBeforeQuitting() async {
+    try {
+      await Hub.landRefreshesBeforeQuitting();
+    } on HubException catch (error) {
+      debugPrint(
+        'Waiting for token refreshes before quitting failed: ${error.details}',
+      );
     }
   }
 

@@ -417,6 +417,7 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         running.session.clone(),
     ));
     tasks.spawn(watch_session(running.clone()));
+    tasks.spawn(refresh_tokens_ahead(running.clone()));
     tasks.spawn(follow_settings(running.clone()));
     tasks.spawn(settle_previews(running.clone()));
     tasks.spawn(timelines::run(running.session.timelines.clone()));
@@ -468,6 +469,28 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
         running.control().wanted.subscribe(),
     ));
     tasks.spawn(keep_connected(running));
+}
+
+/// Each answer that sync takes in is a moment to look at how long the access
+/// token has left. A refresh is the most likely to be lost in the processes
+/// the system cuts short, like the notification service extension, so the
+/// app takes it on while it runs, and they find tokens with time left.
+async fn refresh_tokens_ahead(running: Arc<Running>) {
+    let mut progress = running.control().subscribe_to_reachable();
+    while progress.changed().await.is_ok() {
+        refresh_ahead(&running.session.net).await;
+    }
+}
+
+/// Sync, or coming back to the foreground, tries again: a failure is no
+/// reason to wait for anything else.
+pub(crate) async fn refresh_ahead(net: &Net) {
+    if let Err(error) = net.refresh_if_past_half_life().await {
+        eprintln!(
+            "meteor: refreshing tokens ahead of their end failed: {}",
+            describe_error(&error)
+        );
+    }
 }
 
 /// Subscribed before the first request goes out, so that a token revoked

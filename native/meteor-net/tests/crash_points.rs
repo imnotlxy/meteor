@@ -38,6 +38,7 @@ fn tokens_of(generation: u32) -> SessionTokens {
     SessionTokens {
         access_token: format!("access-{generation}"),
         refresh_token: Some(format!("refresh-{generation}")),
+        access_token_expiry: None,
     }
 }
 
@@ -46,6 +47,7 @@ fn revoked_tokens() -> SessionTokens {
     SessionTokens {
         access_token: "revoked-access".to_owned(),
         refresh_token: Some("revoked-refresh".to_owned()),
+        access_token_expiry: None,
     }
 }
 
@@ -217,7 +219,11 @@ async fn check_a_kill_at(directory: &Path, point: &str, passing: u32) -> TestRes
 
     let server = locked(&server);
     let expected = tokens_of(server.generation);
-    let stored = store.load()?.map(|stored| stored.session.tokens().clone());
+    // The lifetime the server gives starts with each answer.
+    let stored = store.load()?.map(|stored| SessionTokens {
+        access_token_expiry: None,
+        ..stored.session.tokens().clone()
+    });
     assert_eq!(stored, Some(expected), "{context}");
     let turned_down: Vec<&String> = server
         .turned_down

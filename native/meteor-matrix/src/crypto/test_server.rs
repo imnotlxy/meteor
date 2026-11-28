@@ -1217,6 +1217,7 @@ pub(crate) fn net_at(dir: &Path, url: &str, user: &str, device: &str) -> Net {
         tokens: SessionTokens {
             access_token: access_token(user, device),
             refresh_token: None,
+            access_token_expiry: None,
         },
     });
     if let Err(error) = store.save(&format!("{url}/"), session) {

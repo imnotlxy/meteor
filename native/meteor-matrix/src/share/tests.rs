@@ -9,7 +9,9 @@ use crate::{
     },
     runtime::{
         STATE_DATABASE,
-        testing::{App, member, new_room, state_event},
+        testing::{
+            App, expired, member, new_room, oauth_metadata, sign_in_with_oauth, state_event,
+        },
     },
     send::{OutgoingMentions, OutgoingText, RoomMessages, SendOutcome, SendTarget},
     testing::ScratchDir,
@@ -1141,49 +1143,8 @@ async fn a_message_the_server_took_without_saying_so_is_not_sent_twice() {
     assert_eq!(shared.app.server.state().uploads.len(), 3);
 }
 
-fn oauth_metadata(base: &str) -> Value {
-    json!({
-        "issuer": format!("{base}/"),
-        "authorization_endpoint": format!("{base}/authorize"),
-        "token_endpoint": format!("{base}/oauth2/token"),
-        "revocation_endpoint": format!("{base}/oauth2/revoke"),
-        "registration_endpoint": format!("{base}/oauth2/registration"),
-        "response_types_supported": ["code"],
-        "response_modes_supported": ["query", "fragment"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
-        "code_challenge_methods_supported": ["S256"],
-    })
-}
-
-/// Turns the stored session into one that refreshes its tokens, and returns
-/// the access token it has.
-fn sign_in_with_oauth(session_file: &Path) -> String {
-    let read = std::fs::read(session_file).map(|bytes| serde_json::from_slice::<Value>(&bytes));
-    let Ok(Ok(mut session)) = read else {
-        panic!("no session at {}", session_file.display());
-    };
-    let mut user_session = session["session"]["Matrix"].take();
-    let access_token = user_session["access_token"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    user_session["refresh_token"] = json!("the first one");
-    session["session"] = json!({
-        "OAuth": { "client_id": "client", "user_session": user_session },
-    });
-    assert!(std::fs::write(session_file, session.to_string()).is_ok());
-    access_token
-}
-
-fn expired() -> Route {
-    Route::with_status(
-        "401 Unauthorized",
-        json!({ "errcode": "M_UNKNOWN_TOKEN", "soft_logout": true, "error": "expired" }),
-    )
-}
-
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn closing_drops_a_token_refresh_under_way_and_the_next_share_repeats_it() {
+async fn closing_waits_for_the_answer_to_a_token_refresh_under_way() {
     let shared = Shared::into_room("share-close-refresh", false).await;
     let request = || shared.request("refresh", Some("hello"), Vec::new());
     let (first, second) = (request(), request());
@@ -1223,9 +1184,23 @@ async fn closing_drops_a_token_refresh_under_way_and_the_next_share_repeats_it()
     let sending = tokio::spawn(async move { send(&app_dir, first, unheard()).await });
     held.until_arrived().await;
 
-    close().await;
+    let ending = {
+        let shares = shares();
+        let sessions = shares.sessions.lock().await;
+        let Some(session) = sessions.values().next() else {
+            panic!("no session is open");
+        };
+        session.tasks.token().clone()
+    };
+    // Too late for a refresh that the end drops.
+    let answer = async {
+        ending.cancelled().await;
+        held.release();
+    };
+    tokio::join!(close(), answer);
 
-    held.until_hung_up().await;
+    let session = std::fs::read_to_string(account.path().join("meteor_session.json"));
+    assert!(session.is_ok_and(|session| session.contains("the next one")));
     let sent = match sending.await {
         Ok(sent) => sent,
         Err(error) => panic!("{error}"),

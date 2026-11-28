@@ -2289,6 +2289,17 @@ final class ForegroundHub extends AccountCommands {
   /// Leaves the calls of every account, as quitting does.
   Future<void> leaveAllCalls() => _noAccount._call('leave_all_calls');
 
+  /// Refreshes the tokens of the running accounts whose access token is past
+  /// half its life, so that the processes the system cuts short, like the
+  /// notification service extension, rarely have to. Returns before that.
+  Future<void> refreshTokensAhead() => _noAccount._call('refresh_tokens_ahead');
+
+  /// Returns once the answers to the refresh tokens that went out are stored,
+  /// and keeps any other from going out. For quitting: an answer the process
+  /// takes with it costs the session where the server takes a token once.
+  Future<void> landRefreshesBeforeQuitting() =>
+      _noAccount._call('land_refreshes_before_quitting');
+
   /// Ends the running account's session and restores [accountId]'s.
   /// [HubEvents.accountSwitching] and then [HubEvents.sessionRestored]
   /// follow, like a launch.

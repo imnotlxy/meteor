@@ -17,6 +17,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 pub const SESSION_FILE: &str = "meteor_session.json";
@@ -40,6 +41,9 @@ pub struct SessionTokens {
     pub access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
+    /// How long the server said the access token lasts, if it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_token_expiry: Option<TokenExpiry>,
 }
 
 impl fmt::Debug for SessionTokens {
@@ -47,8 +51,53 @@ impl fmt::Debug for SessionTokens {
         formatter
             .debug_struct("SessionTokens")
             .field("refresh_token", &self.refresh_token.is_some())
+            .field("access_token_expiry", &self.access_token_expiry)
             .finish_non_exhaustive()
     }
+}
+
+/// The lifetime the server gave an access token, counted from when its answer
+/// came in, by the clock of the device: the session file is read by other
+/// processes, which only share that clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TokenExpiry {
+    issued_at_ms: u64,
+    lifetime_ms: u64,
+}
+
+impl TokenExpiry {
+    /// For a token whose answer just came in, given `lifetime` there.
+    pub fn starting_now(lifetime: Duration) -> Self {
+        Self::starting_at(SystemTime::now(), lifetime)
+    }
+
+    pub fn starting_at(issued_at: SystemTime, lifetime: Duration) -> Self {
+        let since_epoch = issued_at.duration_since(UNIX_EPOCH).unwrap_or_default();
+        Self {
+            issued_at_ms: millis(since_epoch),
+            lifetime_ms: millis(lifetime),
+        }
+    }
+
+    pub fn lifetime(&self) -> Duration {
+        Duration::from_millis(self.lifetime_ms)
+    }
+
+    /// Whether the token is due to be replaced ahead of its end. That is at
+    /// half its lifetime, where DHCP renews a lease (RFC 2131) for the same
+    /// reason: whatever lifetime the server picks, a token the app leaves
+    /// behind has at least half of it left for the processes the system cuts
+    /// short, like the notification service extension, while the app refreshes
+    /// at most twice as often as the server makes it. A clock set back or
+    /// forth only moves the refresh, which a rejected token still brings on.
+    pub fn is_past_half_life(&self, now: SystemTime) -> bool {
+        let now_ms = millis(now.duration_since(UNIX_EPOCH).unwrap_or_default());
+        now_ms.saturating_sub(self.issued_at_ms) >= self.lifetime_ms / 2
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// A signed-in device and its tokens.

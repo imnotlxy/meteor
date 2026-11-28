@@ -169,9 +169,9 @@ impl Session {
         self.delivered().insert(transaction);
     }
 
-    /// Nothing of the session goes on after this: a refresh of its tokens
-    /// under way is dropped like the end of an account drops it, for the
-    /// next process to repeat.
+    /// Nothing of the session goes on after this. Like the end of an account,
+    /// it waits for a refresh of its tokens whose token went out, and drops
+    /// one that has not got that far.
     async fn close(&self) {
         self.net.close_to_requests();
         self.tasks.end().await;

@@ -48,24 +48,37 @@ class NotificationService: UNNotificationServiceExtension {
       }
       let first = fetch(waitForKey: false)
       guard let first, first.awaitingKey else {
-        DispatchQueue.main.async { self?.finish(with: first) }
+        DispatchQueue.main.async { self?.hubReturned(with: first) }
         return
       }
       DispatchQueue.main.async { self?.showAsBestAttempt(first) }
       let readable = fetch(waitForKey: true)
       DispatchQueue.main.async {
-        self?.finish(with: readable?.awaitingKey == false ? readable : first)
+        self?.hubReturned(with: readable?.awaitingKey == false ? readable : first)
       }
     }
   }
 
-  /// The system is about to take the extension away. What the hub has by now
-  /// is in the best attempt, and it gives up all it holds on its own.
+  /// The system is about to take the extension away. A hub still at work
+  /// gives up all it holds and returns with what it has, which then is
+  /// delivered: it returns at once, unless the answer to a refresh token is
+  /// still on its way. That answer is what this waits for, as servers that
+  /// take a refresh token only once, like continuwuity, turn the token down
+  /// when the app tries it again, and the account is signed out. Should the
+  /// system end the extension first, it shows the push as it came.
   override func serviceExtensionTimeWillExpire() {
-    work?.cancel()
+    if let work {
+      work.cancel()
+      return
+    }
     if let content = bestAttemptContent {
       deliver(content)
     }
+  }
+
+  private func hubReturned(with resolved: ResolvedNotification?) {
+    work = nil
+    finish(with: resolved)
   }
 
   /// What shows if the key doesn't come before the system ends the extension.

@@ -420,3 +420,44 @@ pub(crate) fn own_join(name: &str, avatar_url: Option<&str>) -> Value {
 pub(crate) fn room_with_timeline(timeline: Vec<Value>) -> Value {
     json!({ "timeline": timeline })
 }
+
+pub(crate) fn oauth_metadata(base: &str) -> Value {
+    json!({
+        "issuer": format!("{base}/"),
+        "authorization_endpoint": format!("{base}/authorize"),
+        "token_endpoint": format!("{base}/oauth2/token"),
+        "revocation_endpoint": format!("{base}/oauth2/revoke"),
+        "registration_endpoint": format!("{base}/oauth2/registration"),
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query", "fragment"],
+        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "code_challenge_methods_supported": ["S256"],
+    })
+}
+
+/// Turns the stored session into one that refreshes its tokens, and returns
+/// the access token it has.
+pub(crate) fn sign_in_with_oauth(session_file: &std::path::Path) -> String {
+    let read = std::fs::read(session_file).map(|bytes| serde_json::from_slice::<Value>(&bytes));
+    let Ok(Ok(mut session)) = read else {
+        panic!("no session at {}", session_file.display());
+    };
+    let mut user_session = session["session"]["Matrix"].take();
+    let access_token = user_session["access_token"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    user_session["refresh_token"] = json!("the first one");
+    session["session"] = json!({
+        "OAuth": { "client_id": "client", "user_session": user_session },
+    });
+    assert!(std::fs::write(session_file, session.to_string()).is_ok());
+    access_token
+}
+
+pub(crate) fn expired() -> Route {
+    Route::with_status(
+        "401 Unauthorized",
+        json!({ "errcode": "M_UNKNOWN_TOKEN", "soft_logout": true, "error": "expired" }),
+    )
+}

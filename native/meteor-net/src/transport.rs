@@ -20,7 +20,12 @@ use ruma::api::{
     error::Error as ApiError,
     path_builder::{PathBuilder, SinglePath, VersionHistory},
 };
-use std::{borrow::Cow, future::Future, sync::Arc, time::Duration};
+use std::{
+    borrow::Cow,
+    future::Future,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use tokio::sync::{Mutex, broadcast, watch};
 use url::{Host, Url};
 
@@ -271,6 +276,20 @@ impl Net {
     pub async fn refresh_access_token(&self) -> Result<(), NetError> {
         let token = self.access_token().ok_or(NetError::NotSignedIn)?;
         self.recover_rejected_token(&token).await
+    }
+
+    /// Replaces the tokens if the access token is past half its lifetime, see
+    /// [`crate::TokenExpiry::is_past_half_life`]. For the main app, so that
+    /// the processes the system cuts short rarely have to.
+    pub async fn refresh_if_past_half_life(&self) -> Result<(), NetError> {
+        let tokens = self.tokens().ok_or(NetError::NotSignedIn)?;
+        let due = tokens
+            .access_token_expiry
+            .is_some_and(|expiry| expiry.is_past_half_life(SystemTime::now()));
+        if !due {
+            return Ok(());
+        }
+        self.recover_rejected_token(&tokens.access_token).await
     }
 
     pub async fn send<R>(&self, request: R) -> Result<R::IncomingResponse, NetError>
@@ -654,6 +673,19 @@ impl Net {
             status if status.is_redirection() => Err(NetError::Redirected { status }),
             _ => Ok(response),
         }
+    }
+
+    /// Learns what the path of `R` depends on, so that sending it asks the
+    /// server nothing else first.
+    pub(crate) async fn prepare_path<R>(&self) -> Result<(), NetError>
+    where
+        R: OutgoingRequest,
+        R::PathBuilder: PathInput,
+    {
+        if R::PathBuilder::NEEDS_VERSIONS {
+            self.supported_versions().await?;
+        }
+        Ok(())
     }
 
     /// What the homeserver says about itself, asked once per connection.

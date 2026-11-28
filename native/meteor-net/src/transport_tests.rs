@@ -478,6 +478,7 @@ fn a_stored_homeserver_that_is_no_url_cannot_restore_the_session() {
         tokens: SessionTokens {
             access_token: "token".to_owned(),
             refresh_token: None,
+            access_token_expiry: None,
         },
     });
     let stored = StoredSession {
@@ -1144,6 +1145,7 @@ fn restored_at(homeserver: &str) -> Net {
         tokens: SessionTokens {
             access_token: "token".to_owned(),
             refresh_token: None,
+            access_token_expiry: None,
         },
     });
     let stored = StoredSession {

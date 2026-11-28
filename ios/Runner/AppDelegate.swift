@@ -11,6 +11,7 @@ import UserNotifications
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    RefreshesInAir.keepAppRunning()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -355,5 +356,53 @@ final class CallAudioRoutes: NSObject, FlutterPlugin {
       return inputs.first(where: { $0.uid == output.uid })?.uid
         ?? inputs.first(where: { $0.portType == output.portType })?.uid
     }
+  }
+}
+
+/// Keeps the app running in the background for as long as the hub waits for
+/// the answer to a refresh token. Suspended, the app loses that answer, and
+/// servers that take a refresh token only once, like continuwuity, turn the
+/// token down when the app tries it again, which signs the account out.
+enum RefreshesInAir {
+  private typealias Observer = @convention(c) (Bool) -> Void
+  private typealias Observe = @convention(c) (Observer) -> Void
+
+  /// The `hub.framework` the app bundles, which Dart loads as well.
+  private static let libraryPath = "@rpath/hub.framework/hub"
+  private static var backgroundTask = UIBackgroundTaskIdentifier.invalid
+
+  static func keepAppRunning() {
+    guard
+      let hub = dlopen(libraryPath, RTLD_NOW),
+      let symbol = dlsym(hub, "meteor_observe_refreshes_in_air")
+    else {
+      NSLog("Meteor: cannot watch token refreshes: %@", dlerror().map { String(cString: $0) } ?? "")
+      return
+    }
+    let observe = unsafeBitCast(symbol, to: Observe.self)
+    observe { inAir in
+      DispatchQueue.main.async { RefreshesInAir.set(inAir: inAir) }
+    }
+  }
+
+  private static func set(inAir: Bool) {
+    guard inAir else {
+      end()
+      return
+    }
+    guard backgroundTask == .invalid else {
+      return
+    }
+    backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Token refresh") {
+      end()
+    }
+  }
+
+  private static func end() {
+    guard backgroundTask != .invalid else {
+      return
+    }
+    UIApplication.shared.endBackgroundTask(backgroundTask)
+    backgroundTask = .invalid
   }
 }

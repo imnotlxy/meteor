@@ -134,6 +134,14 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             call.manager.catch_up_behind().await;
             unit()
         })),
+        "refresh_tokens_ahead" => Ok(Box::pin(async move {
+            call.manager.refresh_tokens_ahead();
+            unit()
+        })),
+        "land_refreshes_before_quitting" => Ok(Box::pin(async move {
+            meteor_net::land_refreshes_before_quitting().await;
+            unit()
+        })),
         "list_accounts" => Ok(Box::pin(async move {
             CommandOutput::json(&call.manager.list_accounts().await)
         })),

@@ -4,7 +4,7 @@ use crate::{
     auth::{LoggedIn, SessionEnding, UnfinishedLogin, device_display_name},
     error::{NetError, OAuthError, OAuthTokenError, TransportError},
     retry::SendOptions,
-    session::{SessionMeta, SessionTokens, StoredAuthSession, UserSession},
+    session::{SessionMeta, SessionTokens, StoredAuthSession, TokenExpiry, UserSession},
     transport::Net,
 };
 use http::StatusCode;
@@ -256,6 +256,7 @@ pub(crate) fn session_tokens(response: &BasicTokenResponse) -> SessionTokens {
     SessionTokens {
         access_token: response.access_token().secret().clone(),
         refresh_token: response.refresh_token().map(|token| token.secret().clone()),
+        access_token_expiry: response.expires_in().map(TokenExpiry::starting_now),
     }
 }
 
@@ -384,16 +385,21 @@ impl Issued {
     }
 }
 
-/// Spends `refresh_token` at the token endpoint.
+/// Where [`refresh`] spends a refresh token.
+pub(crate) async fn token_endpoint(net: &Net) -> Result<Url, OAuthError> {
+    Ok(server_metadata(net).await?.token_endpoint)
+}
+
+/// Spends `refresh_token` at `token_endpoint`.
 pub(crate) async fn refresh(
     net: &Net,
     client_id: &str,
+    token_endpoint: Url,
     refresh_token: String,
 ) -> Result<SessionTokens, OAuthError> {
-    let metadata = server_metadata(net).await?;
     let http = ReqwestClient::from(net.undirected_http().clone());
     let response = BasicClient::new(ClientId::new(client_id.to_owned()))
-        .set_token_uri(TokenUrl::from_url(metadata.token_endpoint))
+        .set_token_uri(TokenUrl::from_url(token_endpoint))
         .exchange_refresh_token(&RefreshToken::new(refresh_token))
         .request_async(&http)
         .await
