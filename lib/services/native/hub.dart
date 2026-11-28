@@ -1125,6 +1125,13 @@ abstract base class AccountCommands {
     return result.value as String;
   }
 
+  /// Saves [bytes] to [destinationPath], replacing a file there only once
+  /// all of them are written, so a failed save keeps it as it was.
+  Future<void> saveFile({
+    required String destinationPath,
+    required Uint8List bytes,
+  }) => _call('save_file', {'destinationPath': destinationPath}, bytes);
+
   // Transfers
 
   Future<List<Transfer>> transfers() async {

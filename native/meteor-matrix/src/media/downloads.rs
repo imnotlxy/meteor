@@ -3,22 +3,21 @@
 //! if the file is encrypted, then write it to the destination. What a failed
 //! attempt downloaded stays, so that retrying carries on from there.
 //!
-//! The destination is written in place rather than renamed into: a path the
-//! XDG document portal handed out grants access to that one file, not to a
-//! folder that could hold a temporary sibling.
+//! The destination is replaced only by a complete file, see [`super::replace`].
 
 use super::{
     Media,
     disk_cache::create_private_folder,
-    fetch::{self, COPY_CHUNK_SIZE, DownloadError, FetchPlaces, local_failure},
+    fetch::{self, DownloadError, FetchPlaces, local_failure},
+    replace::{ReplaceError, ReplacePlaces, followed_link, replace_file},
     transfers::{Control, DownloadControl, Outcome, Step, TransferError, TransferMachine},
 };
-use meteor_dto::{TransferFailure, TransferPhase};
+use meteor_dto::{ErrorCode, HubError, TransferFailure, TransferPhase};
 use ruma::{OwnedRoomId, events::room::MediaSource};
 use std::{
     collections::HashMap,
     fs::File,
-    io::{ErrorKind, Read, Write},
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex, PoisonError,
@@ -26,26 +25,6 @@ use std::{
     },
 };
 use tokio::sync::OwnedMutexGuard;
-
-/// Slows down writing the destination, so a test can act while it runs.
-#[cfg(test)]
-#[derive(Default)]
-pub(super) struct SaveChunkPause(AtomicU64);
-
-#[cfg(test)]
-impl SaveChunkPause {
-    pub(super) fn set(millis: u64) {
-        crate::testing::scope::part::<Self>()
-            .0
-            .store(millis, Ordering::Relaxed);
-    }
-
-    fn millis() -> u64 {
-        crate::testing::scope::part::<Self>()
-            .0
-            .load(Ordering::Relaxed)
-    }
-}
 
 pub(super) struct DownloadRequest {
     /// As Dart sent it, so Dart can find the download of a message again.
@@ -264,11 +243,19 @@ impl Media {
             }
         };
 
-        let (media, id, destination) = (self.clone(), id.to_owned(), request.destination.clone());
-        let turn = destination_lock(&destination).lock_owned().await;
+        let destination = request.destination.clone();
+        let target = self
+            .run_blocking(move || Ok(followed_link(destination)))
+            .await?;
+        let turn = destination_lock(&target).lock_owned().await;
+        let (media, id) = (self.clone(), id.to_owned());
         self.run_blocking(move || {
-            let _folder = folder;
-            media.save(&id, attempt, &plain, destination, turn)
+            let places = SavePlaces {
+                input: &plain,
+                attempt_folder: &folder.path,
+                target,
+            };
+            media.save(&id, attempt, places, turn)
         })
         .await
     }
@@ -290,20 +277,18 @@ impl Media {
         &self,
         id: &str,
         attempt: u32,
-        input: &Path,
-        destination: PathBuf,
+        places: SavePlaces,
         turn: OwnedMutexGuard<()>,
     ) -> Result<SavedFile, DownloadError> {
+        let SavePlaces {
+            input,
+            attempt_folder,
+            target,
+        } = places;
         let read_error = |error: std::io::Error| {
             TransferError::new(
                 local_failure(&error),
                 format!("Could not read the download: {error}"),
-            )
-        };
-        let write_error = |error: std::io::Error| {
-            TransferError::new(
-                destination_failure(&error),
-                format!("Could not save the file: {error}"),
             )
         };
         let mut reader = File::open(input).map_err(read_error)?;
@@ -314,24 +299,101 @@ impl Media {
             total: Some(total),
         };
         self.report(id, attempt, progress(0))?;
-        let mut writer = File::create(&destination).map_err(write_error)?;
-        let saved = SavedFile::new(destination, turn);
-        let mut buffer = vec![0u8; COPY_CHUNK_SIZE];
-        let mut transferred = 0u64;
-        loop {
-            let read = reader.read(&mut buffer).map_err(read_error)?;
-            if read == 0 {
-                break;
-            }
-            writer.write_all(&buffer[..read]).map_err(write_error)?;
-            transferred += read as u64;
-            #[cfg(test)]
-            std::thread::sleep(std::time::Duration::from_millis(SaveChunkPause::millis()));
-            self.report(id, attempt, progress(transferred))?;
+        let places = ReplacePlaces {
+            journal: &self.inner.saving_journal,
+            private_folder: attempt_folder,
+        };
+        let replaced = replace_file(&target, &mut reader, &places, |transferred| {
+            self.report(id, attempt, progress(transferred))
+        });
+        match replaced {
+            Ok(replaced_a_file) => Ok(SavedFile::at(target, replaced_a_file, turn)),
+            Err(ReplaceError::Stopped(stopped)) => Err(stopped),
+            Err(ReplaceError::Input(error)) => Err(read_error(error).into()),
+            Err(ReplaceError::Local(error)) => Err(TransferError::new(
+                local_failure(&error),
+                format!("Could not prepare saving the file: {error}"),
+            )
+            .into()),
+            Err(ReplaceError::Destination(error)) => Err(TransferError::new(
+                destination_failure(&error),
+                format!("Could not save the file: {error}"),
+            )
+            .into()),
         }
-        writer.sync_all().map_err(write_error)?;
-        Ok(saved)
     }
+}
+
+impl Media {
+    /// Saves `bytes` the app made, such as an edited image, to where the user
+    /// chose, which keeps what was there unless all of them are written.
+    pub async fn save_file(&self, destination: PathBuf, bytes: Vec<u8>) -> Result<(), HubError> {
+        let ended = || HubError::new(ErrorCode::SessionEnded, "Not logged in");
+        let tasks = &self.inner.tasks;
+        let target = tasks
+            .run_blocking(move || followed_link(destination))
+            .await
+            .ok_or_else(ended)?;
+        let turn = destination_lock(&target).lock_owned().await;
+        let media = self.clone();
+        tasks
+            .run_blocking(move || {
+                let _turn = turn;
+                media.save_bytes(&target, &bytes)
+            })
+            .await
+            .ok_or_else(ended)?
+    }
+
+    fn save_bytes(&self, target: &Path, bytes: &[u8]) -> Result<(), HubError> {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let folder = self.inner.temporary.join(format!(
+            "file-save-{}",
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let failure = |code, error: io::Error| {
+            HubError::new(code, format!("Could not save the file: {error}"))
+        };
+        let folder =
+            AttemptFolder::create(&folder).map_err(|error| failure(local_code(&error), error))?;
+        let places = ReplacePlaces {
+            journal: &self.inner.saving_journal,
+            private_folder: &folder.path,
+        };
+        let replaced = replace_file(target, &mut &bytes[..], &places, |_| {
+            Ok::<(), std::convert::Infallible>(())
+        });
+        match replaced {
+            Ok(_) => Ok(()),
+            Err(ReplaceError::Destination(error)) => {
+                let code = match destination_failure(&error) {
+                    TransferFailure::StorageFull => ErrorCode::StorageFull,
+                    TransferFailure::SaveDenied => ErrorCode::Forbidden,
+                    _ => ErrorCode::Unknown,
+                };
+                Err(failure(code, error))
+            }
+            Err(ReplaceError::Input(error) | ReplaceError::Local(error)) => {
+                Err(failure(local_code(&error), error))
+            }
+            Err(ReplaceError::Stopped(never)) => match never {},
+        }
+    }
+}
+
+fn local_code(error: &io::Error) -> ErrorCode {
+    match local_failure(error) {
+        TransferFailure::StorageFull => ErrorCode::StorageFull,
+        _ => ErrorCode::Unknown,
+    }
+}
+
+struct SavePlaces<'a> {
+    /// The whole file, downloaded and decrypted.
+    input: &'a Path,
+    attempt_folder: &'a Path,
+    /// Where the user chose to save, with a link there followed.
+    target: PathBuf,
 }
 
 /// Saves to the same destination take turns. An aborted attempt's blocking
@@ -359,9 +421,10 @@ fn destination_failure(error: &std::io::Error) -> TransferFailure {
     }
 }
 
-/// A file written to the destination, removed again on drop unless the
-/// download completed: a cancelled or failed save must not leave a
-/// truncated file that looks like the real one.
+/// A file the save put at the destination, removed again on drop unless the
+/// download completed: a cancelled or failed save must not leave a file
+/// that looks like the real one. One that replaced the user's file stays, as
+/// what it replaced is gone either way.
 pub(super) struct SavedFile {
     path: Option<PathBuf>,
     /// Released only after the drop removed the file.
@@ -369,9 +432,9 @@ pub(super) struct SavedFile {
 }
 
 impl SavedFile {
-    fn new(path: PathBuf, turn: OwnedMutexGuard<()>) -> Self {
+    fn at(path: PathBuf, replaced_a_file: bool, turn: OwnedMutexGuard<()>) -> Self {
         Self {
-            path: Some(path),
+            path: (!replaced_a_file).then_some(path),
             _turn: turn,
         }
     }

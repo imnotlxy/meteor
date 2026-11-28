@@ -151,6 +151,7 @@
     "room_threads",
     "room_unread_mentions",
     "save_composer_draft",
+    "save_file",
     "save_room_folder",
     "scan_qr_verification",
     "search_direct_chat_users",

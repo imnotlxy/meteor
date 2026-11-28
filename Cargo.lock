@@ -2635,6 +2635,7 @@ dependencies = [
  "meteor-sync",
  "meteor-timeline",
  "mime",
+ "objc2-foundation",
  "parking_lot 0.13.0",
  "reqwest",
  "ruma",
@@ -2650,6 +2651,7 @@ dependencies = [
  "unicode-normalization",
  "unicode-segmentation",
  "url",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

@@ -1817,12 +1817,7 @@ Future<void> _saveEditedImageToFile(
     }
 
     final path = _ensurePngFileExtension(location.path);
-    final image = file_selector.XFile.fromData(
-      bytes,
-      mimeType: 'image/png',
-      name: _fileNameFromPath(path),
-    );
-    await image.saveTo(path);
+    await Hub.saveFile(destinationPath: path, bytes: bytes);
     if (!context.mounted) {
       return;
     }
@@ -1848,12 +1843,4 @@ String _defaultEditedImageSaveName() {
 
 String _ensurePngFileExtension(String path) {
   return path.toLowerCase().endsWith('.png') ? path : '$path.png';
-}
-
-String _fileNameFromPath(String path) {
-  final normalizedPath = path.replaceAll(r'\', '/');
-  final slashIndex = normalizedPath.lastIndexOf('/');
-  return slashIndex < 0
-      ? normalizedPath
-      : normalizedPath.substring(slashIndex + 1);
 }

@@ -1,6 +1,11 @@
 //! Saving a file against a media repository that behaves, and one that
 //! doesn't: resuming, cancelling and what either leaves on disk.
 
+use super::super::replace::{
+    NOTING_A_STAGED_FILE, OPENING_THE_DESTINATION, RENAMING_ACROSS_VOLUMES,
+    REPLACED_THE_DESTINATION, ReplacementFolderStandIn, STAGING_BESIDE, SYNCING_THE_FOLDER,
+    SaveChunkPause, WRITING_A_SAVED_CHUNK, WROTE_A_SAVED_CHUNK, WROTE_THE_SAVED_FILE,
+};
 use super::{
     super::{
         fetch::{OPENED_THE_DOWNLOAD, OPENING_THE_DOWNLOAD},
@@ -10,9 +15,11 @@ use super::{
 };
 use crate::crypto::pause;
 use matrix_sdk_crypto::AttachmentEncryptor;
+use meteor_dto::ErrorCode;
 use meteor_dto::{TransferData, TransferFailure};
 use ruma::{OwnedMxcUri, events::room::EncryptedFile, owned_room_id};
 use serde_json::json;
+use std::io::Read;
 
 const SIZE: usize = 300_000;
 
@@ -358,6 +365,499 @@ async fn a_retry_right_after_cancelling_a_save_keeps_its_file() {
     rig.until_phase(&id, TransferPhase::Completed).await;
 
     assert_eq!(file_sha256(&rig.path("saved.bin")), file_sha256(&path));
+}
+
+/// Waits until no save to `name` holds on to it, as one that was stopped
+/// winds down on its own.
+async fn until_saves_end(rig: &Rig, name: &str) {
+    drop(
+        destination_lock(&followed_link(rig.path(name)))
+            .lock()
+            .await,
+    );
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    let folder = path.parent().unwrap_or(Path::new("."));
+    if let Err(error) = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(path, bytes)) {
+        panic!("{path:?}: {error}");
+    }
+}
+
+#[cfg(unix)]
+fn link(path: &Path, to: &str) {
+    if let Err(error) = std::os::unix::fs::symlink(to, path) {
+        panic!("{path:?}: {error}");
+    }
+}
+
+fn is_link(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
+/// Takes away what may be done in a folder until dropped, so that the
+/// test's scratch directory can be removed.
+#[cfg(unix)]
+struct FolderMode(PathBuf);
+
+#[cfg(unix)]
+impl FolderMode {
+    fn set(folder: &Path, mode: u32) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode))
+        {
+            panic!("{folder:?}: {error}");
+        }
+        Self(folder.to_owned())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FolderMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// What is in the folder the file is saved to, as file names.
+fn saved_folder(rig: &Rig, name: &str) -> Vec<String> {
+    let folder = match rig.path(name).parent() {
+        Some(folder) => folder.to_owned(),
+        None => panic!("{name} has no folder"),
+    };
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut names: Vec<_> = entries
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn cancelling_a_save_over_a_file_keeps_the_file() {
+    let rig = Rig::start("save-over-cancel").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    let wrote = pause::arm(WROTE_A_SAVED_CHUNK);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    wrote.until_arrived().await;
+    assert!(rig.media.cancel_download(&id));
+    wrote.release();
+    rig.until_phase(&id, TransferPhase::Cancelled).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_failed_save_over_a_file_keeps_the_file() {
+    let rig = Rig::start("save-over-fail").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    pause::fail_next(WRITING_A_SAVED_CHUNK);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Failed, "{ended:?}");
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_over_a_file_replaces_it() {
+    let rig = Rig::start("save-over").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    #[cfg(unix)]
+    let mode = || {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(rig.path("chosen/saved.bin"))
+            .map(|metadata| metadata.permissions().mode())
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shared = std::fs::Permissions::from_mode(0o640);
+        if let Err(error) = std::fs::set_permissions(rig.path("chosen/saved.bin"), shared) {
+            panic!("{error}");
+        }
+    }
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    rig.until_phase(&id, TransferPhase::Completed).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(read(&rig.path("chosen/saved.bin")), body());
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+    #[cfg(unix)]
+    assert_eq!(mode().ok().map(|mode| mode & 0o777), Some(0o640));
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_cancelled_once_it_replaced_a_file_keeps_the_new_one() {
+    let rig = Rig::start("save-over-cancel-late").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    let replaced = pause::arm(REPLACED_THE_DESTINATION);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    replaced.until_arrived().await;
+    assert!(rig.media.cancel_download(&id));
+    replaced.release();
+    rig.until_phase(&id, TransferPhase::Cancelled).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(read(&rig.path("chosen/saved.bin")), body());
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_folder_that_takes_no_new_files_has_the_file_written_in_place() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::start("save-over-in-place").await;
+    rig.server.serve("file", Content::bytes(body()));
+    let folder = rig.path("chosen");
+    std::fs::create_dir_all(&folder).ok();
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    let set_mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode));
+    if let Err(error) = set_mode(0o555) {
+        panic!("{error}");
+    }
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+    let _ = set_mode(0o755);
+
+    assert_eq!(ended.phase, TransferPhase::Completed, "{ended:?}");
+    assert_eq!(read(&rig.path("chosen/saved.bin")), body());
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_cancelled_while_its_file_is_synced_keeps_the_file() {
+    let rig = Rig::start("save-over-cancel-sync").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    let synced = pause::arm(WROTE_THE_SAVED_FILE);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    synced.until_arrived().await;
+    assert!(rig.media.cancel_download(&id));
+    synced.release();
+    rig.until_phase(&id, TransferPhase::Cancelled).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_write_in_place_that_cannot_open_the_file_keeps_it() {
+    let rig = Rig::start("save-in-place-unopened").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    let folder = FolderMode::set(&rig.path("chosen"), 0o555);
+    pause::fail_next(OPENING_THE_DESTINATION);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+    drop(folder);
+
+    assert_eq!(ended.phase, TransferPhase::Failed, "{ended:?}");
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_write_in_place_across_volumes_that_cannot_open_the_file_keeps_it() {
+    let rig = Rig::start("save-across-volumes-unopened").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    pause::fail_next(STAGING_BESIDE);
+    pause::fail_next(RENAMING_ACROSS_VOLUMES);
+    pause::fail_next(OPENING_THE_DESTINATION);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Failed, "{ended:?}");
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn saving_a_new_file_into_a_folder_that_takes_none_fails_and_leaves_nothing() {
+    let rig = Rig::start("save-new-in-place").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    let folder = FolderMode::set(&rig.path("chosen"), 0o555);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+    drop(folder);
+
+    assert_eq!(
+        ended.failure,
+        Some(TransferFailure::SaveDenied),
+        "{ended:?}"
+    );
+    assert!(saved_folder(&rig, "chosen/saved.bin").is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_over_a_read_only_file_is_denied() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::start("save-over-read-only").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    let read_only = std::fs::Permissions::from_mode(0o444);
+    if let Err(error) = std::fs::set_permissions(rig.path("chosen/saved.bin"), read_only) {
+        panic!("{error}");
+    }
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(
+        ended.failure,
+        Some(TransferFailure::SaveDenied),
+        "{ended:?}"
+    );
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_that_cannot_note_its_file_fails_and_keeps_the_file() {
+    let rig = Rig::start("save-unnoted").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    pause::fail_next(NOTING_A_STAGED_FILE);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Failed, "{ended:?}");
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn where_the_folder_takes_no_new_file_the_replacement_folder_holds_it() {
+    let rig = Rig::start("save-replacement-folder").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    ReplacementFolderStandIn::set(rig.path("replacing"));
+    pause::fail_next(STAGING_BESIDE);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Completed, "{ended:?}");
+    assert_eq!(read(&rig.path("chosen/saved.bin")), body());
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+    let handed_out = ReplacementFolderStandIn::handed_out();
+    assert_eq!(handed_out.len(), 1);
+    assert!(!handed_out[0].exists(), "{handed_out:?}");
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn cancelling_a_save_in_the_replacement_folder_keeps_the_file() {
+    let rig = Rig::start("save-replacement-folder-cancel").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/saved.bin"), b"what the user had");
+    ReplacementFolderStandIn::set(rig.path("replacing"));
+    pause::fail_next(STAGING_BESIDE);
+    let wrote = pause::arm(WROTE_A_SAVED_CHUNK);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    wrote.until_arrived().await;
+    assert!(rig.media.cancel_download(&id));
+    wrote.release();
+    rig.until_phase(&id, TransferPhase::Cancelled).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
+    let handed_out = ReplacementFolderStandIn::handed_out();
+    assert_eq!(handed_out.len(), 1);
+    assert!(!handed_out[0].exists(), "{handed_out:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_to_a_link_replaces_the_file_it_points_to() {
+    let rig = Rig::start("save-link").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/real.bin"), b"what the user had");
+    link(&rig.path("chosen/link.bin"), "real.bin");
+
+    let id = save(&rig, plain("file"), "chosen/link.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/link.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Completed, "{ended:?}");
+    assert!(is_link(&rig.path("chosen/link.bin")));
+    assert_eq!(read(&rig.path("chosen/real.bin")), body());
+    assert_eq!(
+        saved_folder(&rig, "chosen/real.bin"),
+        ["link.bin", "real.bin"]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn cancelling_a_save_to_a_link_keeps_the_file_it_points_to() {
+    let rig = Rig::start("save-link-cancel").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/real.bin"), b"what the user had");
+    link(&rig.path("chosen/link.bin"), "real.bin");
+    let wrote = pause::arm(WROTE_A_SAVED_CHUNK);
+
+    let id = save(&rig, plain("file"), "chosen/link.bin");
+    wrote.until_arrived().await;
+    assert!(rig.media.cancel_download(&id));
+    wrote.release();
+    rig.until_phase(&id, TransferPhase::Cancelled).await;
+    until_saves_end(&rig, "chosen/link.bin").await;
+
+    assert!(is_link(&rig.path("chosen/link.bin")));
+    assert_eq!(read(&rig.path("chosen/real.bin")), b"what the user had");
+    assert_eq!(
+        saved_folder(&rig, "chosen/real.bin"),
+        ["link.bin", "real.bin"]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_to_a_link_to_no_file_makes_that_file() {
+    let rig = Rig::start("save-dangling-link").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    link(&rig.path("chosen/link.bin"), "real.bin");
+
+    let id = save(&rig, plain("file"), "chosen/link.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/link.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Completed, "{ended:?}");
+    assert!(is_link(&rig.path("chosen/link.bin")));
+    assert_eq!(read(&rig.path("chosen/real.bin")), body());
+}
+
+#[cfg(unix)]
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_save_through_a_link_waits_its_turn_with_saves_to_the_file() {
+    let rig = Rig::start("save-link-turn").await;
+    rig.server.serve("file", Content::bytes(body()));
+    write(&rig.path("chosen/real.bin"), b"what the user had");
+    link(&rig.path("chosen/link.bin"), "real.bin");
+    let turn = destination_lock(&followed_link(rig.path("chosen/link.bin")));
+    let taken = turn.clone().lock_owned().await;
+
+    let id = save(&rig, plain("file"), "chosen/link.bin");
+    let waiting = async {
+        // The map, this test, its guard and the waiting save hold it.
+        while Arc::strong_count(&turn) < 4 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        () = waiting => {}
+        ended = until_ended(&rig, &id) => panic!("saved without waiting its turn: {ended:?}"),
+    }
+    drop(taken);
+    rig.until_phase(&id, TransferPhase::Completed).await;
+
+    assert_eq!(read(&rig.path("chosen/real.bin")), body());
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_rename_that_may_not_be_on_disk_stays_noted_until_the_next_start() {
+    let rig = Rig::start("save-unsynced-folder").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    pause::fail_next(SYNCING_THE_FOLDER);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    rig.until_phase(&id, TransferPhase::Completed).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+    assert_eq!(saved_folder(&rig, "media/saving/entry").len(), 1);
+
+    rig.media.recover_from_last_run().await;
+
+    assert_eq!(read(&rig.path("chosen/saved.bin")), body());
+    assert!(saved_folder(&rig, "media/saving/entry").is_empty());
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn saving_bytes_replaces_the_file() {
+    let rig = Rig::start("save-bytes").await;
+    write(&rig.path("chosen/saved.png"), b"what the user had");
+
+    let saved = rig
+        .media
+        .save_file(rig.path("chosen/saved.png"), body())
+        .await;
+
+    assert!(saved.is_ok(), "{saved:?}");
+    assert_eq!(read(&rig.path("chosen/saved.png")), body());
+    assert_eq!(saved_folder(&rig, "chosen/saved.png"), ["saved.png"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_failed_save_of_bytes_keeps_the_file() {
+    let rig = Rig::start("save-bytes-fail").await;
+    write(&rig.path("chosen/saved.png"), b"what the user had");
+    pause::fail_next(WRITING_A_SAVED_CHUNK);
+
+    let saved = rig
+        .media
+        .save_file(rig.path("chosen/saved.png"), body())
+        .await;
+
+    assert_eq!(
+        saved.map_err(|error| error.code),
+        Err(ErrorCode::StorageFull)
+    );
+    assert_eq!(read(&rig.path("chosen/saved.png")), b"what the user had");
+    assert_eq!(saved_folder(&rig, "chosen/saved.png"), ["saved.png"]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_failed_save_to_a_new_file_leaves_nothing() {
+    let rig = Rig::start("save-new-fail").await;
+    rig.server.serve("file", Content::bytes(body()));
+    std::fs::create_dir_all(rig.path("chosen")).ok();
+    pause::fail_next(WRITING_A_SAVED_CHUNK);
+
+    let id = save(&rig, plain("file"), "chosen/saved.bin");
+    let ended = until_ended(&rig, &id).await;
+    until_saves_end(&rig, "chosen/saved.bin").await;
+
+    assert_eq!(ended.phase, TransferPhase::Failed, "{ended:?}");
+    assert!(saved_folder(&rig, "chosen/saved.bin").is_empty());
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

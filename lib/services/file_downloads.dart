@@ -57,7 +57,8 @@ typedef DownloadExporter = Future<bool> Function({
 /// any, is still in the [TransferStore] to pick up again.
 ///
 /// Desktop asks where to save through `file_selector`, which goes through the
-/// XDG portal on Linux, and Rust writes straight to the granted file. Mobile
+/// XDG portal on Linux, and Rust replaces the granted file with the whole
+/// file once it has it, so a cancelled save leaves what was there. Mobile
 /// has no such dialog: Rust downloads to a temporary file that is then handed
 /// to the platform exporter, and removed afterwards.
 class FileDownloads {

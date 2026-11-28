@@ -106,6 +106,17 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             });
             CommandOutput::json(&id)
         })),
+        "save_file" => Ok(Box::pin(async move {
+            let args: SaveFileArgs = parse(call.args)?;
+            if args.destination_path.is_empty() {
+                return Err(HubError::invalid("Invalid save location"));
+            }
+            session_of(call.account()?)?
+                .media
+                .save_file(PathBuf::from(args.destination_path), call.payload)
+                .await
+                .unit()
+        })),
         "room_media_history" => Ok(Box::pin(async move {
             let args: RoomMediaHistoryArgs = parse(call.args)?;
             let session = session_of(call.account()?)?;
@@ -235,4 +246,11 @@ struct RoomMediaHistoryArgs {
 #[serde(rename_all = "camelCase")]
 struct TransferArgs {
     transfer_id: String,
+}
+
+/// The bytes to save are the command payload.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveFileArgs {
+    destination_path: String,
 }

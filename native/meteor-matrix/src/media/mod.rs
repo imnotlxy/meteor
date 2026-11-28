@@ -22,6 +22,7 @@ mod outgoing;
 
 mod outgoing_image;
 mod pack_copy;
+mod replace;
 mod room_history;
 mod small_avatar;
 pub(crate) use small_avatar::{AvatarReach, small_avatar, small_avatar_once};
@@ -128,6 +129,8 @@ struct Inner {
     image_limits: images::ImageLimits,
     /// Holds what running downloads got so far.
     temporary: PathBuf,
+    /// Names the files that saves write next to their destinations.
+    saving_journal: PathBuf,
     transfers: Transfers,
     /// What goes out until the server has it.
     outbox: Outbox,
@@ -161,6 +164,7 @@ impl Media {
                 pending_images: PendingImages::default(),
                 image_limits: images::ImageLimits::default(),
                 temporary: root.join("transfers"),
+                saving_journal: root.join("saving"),
                 transfers: Transfers::new(emitter.clone(), tasks.clone(), root.join("outbox")),
                 outbox: Outbox::new(root.join("outbox")),
                 running_uploads: Mutex::default(),
@@ -196,6 +200,7 @@ impl Media {
                 media.inner.files.remove_partial_files();
                 media.inner.images.remove_partial_files();
                 let _ = std::fs::remove_dir_all(&media.inner.temporary);
+                replace::remove_staged_leftovers(&media.inner.saving_journal);
                 if let Some(rows) = rows {
                     media
                         .inner
