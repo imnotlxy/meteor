@@ -1,7 +1,8 @@
 //! A homeserver with just enough of the key and to-device endpoints for real
 //! Olm traffic between devices, in what it does for the failures that matter:
 //! to-device events stay until a later `since` acknowledges them, whatever the
-//! position, and a one-time key can't change once uploaded.
+//! position (or, like Continuwuity, a later position, whatever the `since`),
+//! and a one-time key can't change once uploaded.
 
 use super::{CryptoDriver, CryptoError, E2eeSync, Holder, OutgoingHost, OutgoingRequests};
 use crate::testing::scratch_dir;
@@ -156,6 +157,13 @@ pub(crate) struct ServerState {
     pub(crate) backup: Option<Value>,
     /// The most events one response carries.
     pub(crate) to_device_limit: Option<usize>,
+    /// As Continuwuity's sliding sync does, which ignores `since`: a request
+    /// acknowledges the to-device events its position was given out with,
+    /// and gets those after them.
+    pub(crate) acknowledges_by_position: bool,
+    /// Each position given out, with the number of the last to-device event
+    /// it was given out with, for [`Self::acknowledges_by_position`].
+    to_device_positions: HashMap<String, u64>,
     pub(crate) requires_auth_for_signing_keys: bool,
     /// Tells the devices of a user whose keys took signatures, as servers
     /// do, which only the tests that wait for it ask for.
@@ -251,6 +259,8 @@ impl ServerState {
             key_conflicts: self.key_conflicts.clone(),
             backup: self.backup.clone(),
             to_device_limit: self.to_device_limit,
+            acknowledges_by_position: self.acknowledges_by_position,
+            to_device_positions: self.to_device_positions.clone(),
             requires_auth_for_signing_keys: self.requires_auth_for_signing_keys,
             announces_signatures: self.announces_signatures,
             requires_auth_for_profiles: self.requires_auth_for_profiles,
@@ -326,6 +336,14 @@ fn identity_of(token: Option<&str>) -> Option<(String, String)> {
 impl ServerState {
     fn device(&mut self, identity: &(String, String)) -> &mut Device {
         self.devices.entry(identity.clone()).or_default()
+    }
+
+    /// How many to-device events the server still holds for a device.
+    pub(crate) fn to_device_held(&self, user_id: &str, device_id: &str) -> usize {
+        let identity = (user_id.to_owned(), device_id.to_owned());
+        self.devices
+            .get(&identity)
+            .map_or(0, |device| device.inbox.len())
     }
 
     /// Tells every device of `to` that the keys of `user` changed.
@@ -1038,12 +1056,17 @@ impl ServerState {
         }
         let limit = self.to_device_limit.unwrap_or(usize::MAX);
 
+        let acknowledged = match self.acknowledges_by_position {
+            true => pos
+                .as_ref()
+                .and_then(|pos| self.to_device_positions.get(pos).copied()),
+            false => since
+                .as_deref()
+                .and_then(|since| since.strip_prefix("token-"))
+                .and_then(|since| since.parse().ok()),
+        };
+        let acknowledged = acknowledged.unwrap_or(0);
         let device = self.device(identity);
-        let acknowledged = since
-            .as_deref()
-            .and_then(|since| since.strip_prefix("token-"))
-            .and_then(|since| since.parse().ok())
-            .unwrap_or(0);
         device.inbox.retain(|(number, _)| *number > acknowledged);
         let events: Vec<_> = device.inbox.iter().take(limit).cloned().collect();
         let next_batch = events.last().map_or(acknowledged, |(number, _)| *number);
@@ -1061,6 +1084,7 @@ impl ServerState {
                 false => vec!["signed_curve25519"],
             };
         let nothing_new = events.is_empty() && changed.is_empty();
+        self.to_device_positions.insert(new_pos.clone(), next_batch);
         let wait = match connection == PUSH_KEY_NEWS_CONNECTION && nothing_new {
             true => QUIET_SYNC_WAIT,
             false => self.quiet_wait(nothing_new, line),

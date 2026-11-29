@@ -332,8 +332,10 @@ impl Connection {
 
     /// Holds a request open until the server has to-device messages past the
     /// token. Nothing it brings is to be taken in: the token only ever is one
-    /// the crypto store holds, so that listening acknowledges nothing that
-    /// isn't stored, and the messages stay for whoever takes them in.
+    /// the crypto store holds, and an answer with messages is set aside, not
+    /// committed, as some servers take a position as acknowledging what it
+    /// was given out with. So listening acknowledges nothing that isn't
+    /// stored, and the messages stay for whoever takes them in.
     pub fn key_news(generation: Generation) -> Self {
         Self::new(PUSH_KEY_NEWS_CONNECTION, None, generation, None)
     }

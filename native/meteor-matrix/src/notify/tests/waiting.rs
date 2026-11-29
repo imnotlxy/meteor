@@ -13,9 +13,12 @@ use crate::notify::standalone::{
 };
 use crate::testing::ScratchDir;
 use futures_util::FutureExt;
+use matrix_sdk_crypto::{DecryptionSettings, EncryptionSyncChanges, TrustRequirement};
 use meteor_sync::{
     PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION, ROOMS_CONNECTION,
 };
+use ruma::api::client::sync::sync_events::DeviceLists;
+use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::{sync::mpsc::UnboundedReceiver, task::JoinHandle};
 
@@ -366,6 +369,50 @@ async fn a_wait_asks_the_server_once_for_what_the_app_keeps_it_from_taking_in() 
     main.close().await;
     assert_eq!(body_of(&finished(fetching.await)), Some("at last"));
     assert_eq!(news_requests(&gone.server), 1);
+}
+
+/// The app takes in a round that came before the message, which moves the
+/// token of the crypto store on and leaves the message on the server.
+async fn app_moves_on(main: &CryptoDriver) {
+    let before = main.to_device_token().await;
+    let guard = main.guard().await;
+    let guard = guard.unwrap_or_else(|error| panic!("{error}"));
+    let changes = EncryptionSyncChanges {
+        to_device_events: Vec::new(),
+        changed_devices: &DeviceLists::new(),
+        one_time_keys_counts: &BTreeMap::new(),
+        unused_fallback_keys: None,
+        next_batch_token: Some("token-of-the-app".to_owned()),
+    };
+    let settings = DecryptionSettings {
+        sender_device_trust_requirement: TrustRequirement::Untrusted,
+    };
+    let taken_in = guard.receive_sync_changes_msc4186(changes, &settings).await;
+    assert!(taken_in.is_ok(), "{taken_in:?}");
+    drop(guard);
+    assert_ne!(main.to_device_token().await.ok(), before.ok());
+}
+
+/// Continuwuity goes by the position of a request and not by its `since`:
+/// each request takes the to-device messages its position was given out
+/// with as acknowledged. Asking for news again once the app moved on must
+/// not acknowledge what the news was of, as the app has yet to take it in.
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+async fn news_leaves_the_message_on_a_server_that_acknowledges_by_position() {
+    let (gone, device) = pushed_without_its_key("notify-wait-by-position").await;
+    gone.server.state().acknowledges_by_position = true;
+    let (main, hold) = kept_by_the_app(&gone, device.clone()).await;
+    let fetching = start_waiting(&gone, &CancellationToken::new());
+    until_kept_from_the_store(1).await;
+
+    app_moves_on(&main).await;
+    until_asked_for_news(&gone.server, 2, &fetching).await;
+
+    let held = gone.server.state().to_device_held(ALICE, device.as_str());
+    assert_eq!(held, 1);
+    drop(hold);
+    main.close().await;
+    assert_eq!(body_of(&finished(fetching.await)), Some("at last"));
 }
 
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]

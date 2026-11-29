@@ -496,7 +496,16 @@ async fn next_news(net: &Net, news: &mut Connection, token: Option<String>) -> N
                 return News::Nothing;
             };
             let has_messages = !batch.encryption.to_device_events.is_empty();
-            if news.commit(batch.id()).is_err() {
+            // Some servers, Continuwuity among them, go by the position of a
+            // request and not by its `since`, and take what the position was
+            // given out with as acknowledged. So the connection only moves
+            // past answers without messages, and the messages stay for
+            // whoever takes them in.
+            let settled = match has_messages {
+                true => news.set_aside(batch.id()),
+                false => news.commit(batch.id()),
+            };
+            if settled.is_err() {
                 *news = Connection::key_news(Generation::default());
             }
             return match has_messages {
