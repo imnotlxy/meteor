@@ -27,9 +27,11 @@ use super::verification::VERIFICATION_LIFETIME;
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use ruma::{OwnedDeviceId, OwnedUserId, events::AnyToDeviceEvent, serde::Raw};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub(super) const HANDED_OVER: &str = "meteor.handed-over-verifications";
+pub(super) const SENT_TO_THE_APP: &str = "meteor.verifications-sent-to-the-app";
 const VERIFICATION_PREFIX: &str = "m.key.verification.";
 const CANCEL: &str = "m.key.verification.cancel";
 
@@ -56,8 +58,13 @@ pub(super) fn is_verification(event: &Raw<AnyToDeviceEvent>) -> bool {
         .is_some_and(|event_type| event_type.starts_with(VERIFICATION_PREFIX))
 }
 
+/// By what the JSON says, as a server may write an event out anew each time.
 fn same(left: &Raw<AnyToDeviceEvent>, right: &Raw<AnyToDeviceEvent>) -> bool {
-    left.json().get() == right.json().get()
+    let value = |event: &Raw<AnyToDeviceEvent>| event.deserialize_as_unchecked::<Value>().ok();
+    match (value(left), value(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => left.json().get() == right.json().get(),
+    }
 }
 
 /// The verification events among what the machine made of `given`, as the
@@ -118,6 +125,51 @@ pub(super) fn appended(
         true => Ok(None),
         false => serde_json::to_vec(&waiting).map(Some),
     }
+}
+
+/// What the app keeps of a batch the server sent it: the steps that came in
+/// the clear. A server that takes a request as acknowledging what its
+/// position was given out with, whatever its `since`, as Continuwuity does,
+/// holds them until the next request of the app is answered, a whole long
+/// poll later, and sends them again to whoever asks meanwhile without that
+/// position: the notification process, or the app itself once its position
+/// was reset or not saved before it died. An Olm message the app took in
+/// fails to decrypt a second time, a step in the clear does not. Each batch
+/// is acknowledged by the request after it, so only the last one with
+/// to-device messages can come again.
+pub(super) fn sent_to_the_app(
+    given: &[Raw<AnyToDeviceEvent>],
+) -> Result<Option<Vec<u8>>, serde_json::Error> {
+    let steps: Vec<_> = given
+        .iter()
+        .filter(|event| is_verification(event))
+        .collect();
+    match steps.is_empty() {
+        true => Ok(None),
+        false => serde_json::to_vec(&steps).map(Some),
+    }
+}
+
+/// `events` but for the steps the server sent to the app already, which the
+/// app took in.
+pub(super) fn not_sent_to_the_app(
+    events: Vec<Raw<AnyToDeviceEvent>>,
+    sent: Option<&[u8]>,
+) -> Vec<Raw<AnyToDeviceEvent>> {
+    let Some(sent) = sent else {
+        return events;
+    };
+    let sent: Vec<Raw<AnyToDeviceEvent>> = match serde_json::from_slice(sent) {
+        Ok(sent) => sent,
+        Err(error) => {
+            eprintln!("meteor: ignoring unreadable verification events sent to the app: {error}");
+            return events;
+        }
+    };
+    events
+        .into_iter()
+        .filter(|event| sent.iter().all(|sent| !same(sent, event)))
+        .collect()
 }
 
 /// What of a step tells whose flow it belongs to and which device sent it.

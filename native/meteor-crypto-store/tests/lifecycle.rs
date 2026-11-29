@@ -8,7 +8,9 @@ use matrix_sdk_crypto::{
         types::{Changes, DeviceChanges, PendingChanges},
     },
 };
-use meteor_crypto_store::{Clock, DATABASE_NAME, LOCK_KEY, LeaseHold, OlmStore, StoreError};
+use meteor_crypto_store::{
+    Clock, CustomEdit, DATABASE_NAME, LOCK_KEY, LeaseHold, OlmStore, StoreError,
+};
 use ruma::{device_id, room_id, user_id};
 use rusqlite::Connection;
 use std::{
@@ -683,6 +685,27 @@ async fn a_held_save_reaches_the_file_with_what_is_committed_along() -> TestResu
     assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
     assert_eq!(store.get_custom_value(HANDED_ON).await?, Some(vec![1, 2]));
     assert!(!store.fence().is_lost());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_held_save_reaches_the_file_with_every_value_committed_along() -> TestResult {
+    let dir = tempdir()?;
+    let store = OlmStore::open(dir.path(), "app").await?;
+    taken_by(&store, 500, "app").await?;
+    store.set_custom_value(HANDED_ON, vec![1]).await?;
+
+    let held = store.hold_sync_saves().await;
+    held.scope(store.save_changes(sync_save("t1"))).await?;
+    let edits: Vec<(String, CustomEdit)> = vec![
+        (HANDED_ON.to_owned(), Box::new(appended(2))),
+        (KEY.to_owned(), Box::new(appended(3))),
+    ];
+    held.commit_with_each(edits).await?;
+
+    assert_eq!(store.next_batch_token().await?.as_deref(), Some("t1"));
+    assert_eq!(store.get_custom_value(HANDED_ON).await?, Some(vec![1, 2]));
+    assert_eq!(store.get_custom_value(KEY).await?, Some(vec![3]));
     Ok(())
 }
 

@@ -4,8 +4,11 @@
 //! that acknowledges to-device events lives in the crypto store only, read
 //! from it for each request and written along with the Olm changes. The
 //! position follows afterwards: a crash in between repeats a request whose
-//! device lists do no harm twice, and whose to-device events are gone from the
-//! server. The other way around, they would be lost.
+//! device lists do no harm twice. Its to-device events are gone from a server
+//! that goes by `since`. One that goes by position sends them again: their
+//! Olm messages fail to decrypt a second time, and the steps in the clear are
+//! known by what the app kept of them, see [`handover::sent_to_the_app`].
+//! The other way around, they would be lost.
 //!
 //! The request goes out without the lease, which would otherwise be renewed
 //! for as long as the server sits on a long poll, an fsync'd write every few

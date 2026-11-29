@@ -635,7 +635,7 @@ impl HeldSave {
     /// Saves what was held in one transaction: all of it reaches the file or
     /// nothing does.
     pub async fn commit(self) -> Result<()> {
-        self.commit_along(None).await
+        self.commit_along(Vec::new()).await
     }
 
     /// [`Self::commit`] along with what `edit` makes of the custom value
@@ -646,14 +646,20 @@ impl HeldSave {
         key: &str,
         edit: impl FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>> + Send + 'static,
     ) -> Result<()> {
-        self.commit_along(Some((key.to_owned(), Box::new(edit))))
+        self.commit_along(vec![(key.to_owned(), Box::new(edit))])
             .await
+    }
+
+    /// [`Self::commit_with`] for several custom values, edited in the order
+    /// given.
+    pub async fn commit_with_each(self, edits: Vec<(String, CustomEdit)>) -> Result<()> {
+        self.commit_along(edits).await
     }
 
     /// A commit that fails, or is dropped before its write is known to be
     /// done, may leave the machine ahead of the store, as a commit the lease
     /// refused does, so the turn counts as lost, see [`Drop`].
-    async fn commit_along(mut self, along: Option<(String, Edit)>) -> Result<()> {
+    async fn commit_along(mut self, along: Vec<(String, CustomEdit)>) -> Result<()> {
         let saving = self.store.0.saving.lock().await;
         let (behind, failed, sessions, to_commit) = {
             let mut stash = self.store.stash();
@@ -668,16 +674,15 @@ impl HeldSave {
         };
         let saved = match failed {
             true => Err(StoreError::SyncSaveFailed),
-            false if !behind && along.is_none() => Ok(()),
+            false if !behind && along.is_empty() => Ok(()),
             false => {
                 let pickled = to_commit.with_sessions(sessions).await;
                 self.store
                     .write(move |transaction| {
                         pickled.save(transaction)?;
-                        match along {
-                            Some((key, edit)) => edit_kv(transaction, &key, edit),
-                            None => Ok(()),
-                        }
+                        along
+                            .into_iter()
+                            .try_for_each(|(key, edit)| edit_kv(transaction, &key, edit))
                     })
                     .await
             }
@@ -689,9 +694,11 @@ impl HeldSave {
     }
 }
 
-type Edit = Box<dyn FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>> + Send>;
+/// What [`HeldSave::commit_with_each`] makes of one custom value, given it as
+/// the transaction finds it.
+pub type CustomEdit = Box<dyn FnOnce(Option<Vec<u8>>) -> Result<Option<Vec<u8>>> + Send>;
 
-fn edit_kv(transaction: &Transaction<'_>, key: &str, edit: Edit) -> Result<()> {
+fn edit_kv(transaction: &Transaction<'_>, key: &str, edit: CustomEdit) -> Result<()> {
     let stored = kv(transaction, key)?;
     let edited = edit(stored.clone())?;
     if edited == stored {

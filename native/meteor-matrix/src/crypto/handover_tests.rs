@@ -13,7 +13,8 @@ use super::{
         verification::VERIFICATION_LIFETIME,
         verification_sas_tests::{Peer, first_and_second, flushed, until_ended, until_flow, user},
     },
-    HANDED_OVER, appended, joined, senders_to_know, still_mattering, verification_events,
+    HANDED_OVER, SENT_TO_THE_APP, appended, joined, not_sent_to_the_app, senders_to_know,
+    still_mattering, verification_events,
 };
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use meteor_dto::VerificationFlowStateData;
@@ -136,6 +137,24 @@ fn only_verification_events_that_were_given_are_handed_over() {
     let handed_over = verification_events(&given, &processed);
 
     assert_eq!(as_json(&handed_over), as_json(&[request]));
+}
+
+/// A server may write an event out anew each time it sends it.
+#[test]
+fn a_step_sent_again_with_its_fields_in_another_order_is_known() {
+    let written = |json: &str| must(Raw::from_json_string(json.to_owned()));
+    let sent = written(
+        r#"{"type":"m.key.verification.request","sender":"@alice:localhost","content":{"transaction_id":"a"}}"#,
+    );
+    let again = written(
+        r#"{ "content": { "transaction_id": "a" }, "sender": "@alice:localhost", "type": "m.key.verification.request" }"#,
+    );
+    let other = step("cancel", "a");
+    let kept = must(serde_json::to_vec(&[sent]));
+
+    let left = not_sent_to_the_app(vec![again, other.clone()], Some(&kept));
+
+    assert_eq!(as_json(&left), as_json(&[other]));
 }
 
 fn step_from(device: &str, step: &str, flow_id: &str) -> Raw<AnyToDeviceEvent> {
@@ -733,4 +752,158 @@ async fn an_answer_to_a_request_of_an_app_that_is_gone_is_answered_by_no_later_o
     assert_eq!(handed_over(&app).await, None);
     assert!(app.security.flows().is_empty());
     assert_eq!(requests_to(&server, TO_DEVICE), sent);
+}
+
+/// The second device asks, the app takes the request in and the user turns
+/// it down. The server goes by position, and the next request of the app has
+/// not reached it yet, so it still holds the request.
+async fn turned_down_with_the_request_still_on_the_server() -> (TestServer, Account, Peer, String) {
+    let (server, first, second) = first_and_second().await;
+    server.state().acknowledges_by_position = true;
+    let flow_id = second
+        .requests_with(ALICE, "FIRST", vec![VerificationMethod::SasV1])
+        .await;
+    first.synced().await;
+    until_requested(&first, &flow_id).await;
+    must(first.security.cancel_verification(ALICE, &flow_id).await);
+    flushed(&first).await;
+    until_ended(&first, &flow_id).await;
+    assert_eq!(server.state().unacknowledged(ALICE, "FIRST"), 1);
+    (server, first, second, flow_id)
+}
+
+/// An app that starts again knows nothing of the request any more, and would
+/// show it once more if it were handed over.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_request_the_app_took_in_is_not_handed_over_by_a_server_that_goes_by_position() {
+    let (server, first, _second, flow_id) =
+        turned_down_with_the_request_still_on_the_server().await;
+
+    push_takes_in(&first, &server).await;
+
+    assert_eq!(handed_over(&first).await, None);
+    first.device.driver.close().await;
+    let again = app_at(&first.device.dir, &server.url).await;
+    again.synced().await;
+    assert!(again.security.flows().is_empty());
+    let machine = again.device.driver.machine();
+    assert!(
+        machine
+            .get_verification_request(&user(ALICE), &flow_id)
+            .is_none()
+    );
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn what_came_after_a_request_the_app_took_in_is_handed_over_all_the_same() {
+    let (server, first, second, flow_id) = turned_down_with_the_request_still_on_the_server().await;
+    second.send(second.request(ALICE, &flow_id).cancel()).await;
+
+    push_takes_in(&first, &server).await;
+
+    let waiting = handed_over(&first).await.unwrap_or_default();
+    let waiting: Vec<Value> = must(serde_json::from_slice(&waiting));
+    let types: Vec<_> = waiting
+        .iter()
+        .map(|waiting| waiting["event"]["type"].as_str())
+        .collect();
+    assert_eq!(types, [Some("m.key.verification.cancel")]);
+}
+
+/// Continuwuity forgot the connection of the app, which starts over and is
+/// sent what it took in last once more.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_request_the_app_took_in_is_not_taken_in_again_once_its_position_is_reset() {
+    let (server, first, _second, flow_id) =
+        turned_down_with_the_request_still_on_the_server().await;
+    server.state().forget_positions();
+    let mut sync = first.device.e2ee_sync().await;
+    assert!(matches!(must(sync.round().await), Round::Failed(_)));
+
+    let Round::Applied(changes) = must(sync.round().await) else {
+        panic!("the round was not applied");
+    };
+
+    first
+        .security
+        .on_to_device_events(&changes.to_device_events)
+        .await;
+    assert!(changes.to_device_events.is_empty());
+    let machine = first.device.driver.machine();
+    assert!(
+        machine
+            .get_verification_request(&user(ALICE), &flow_id)
+            .is_none()
+    );
+}
+
+/// The app dies once the round that brought the request is in the crypto
+/// store and before its position is, so the next one asks from where the
+/// one before left off. A server that goes by `since` does not send the
+/// request again, and neither does the app take it in again from one that
+/// goes by position.
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+async fn a_request_the_app_died_with_before_its_position_was_saved_is_taken_in_once() {
+    let dir = scratch_dir("app");
+    let (server, second) = an_app_that_is_not_running(&dir).await;
+    server.state().acknowledges_by_position = true;
+    let flow_id = second
+        .requests_with(ALICE, "FIRST", vec![VerificationMethod::SasV1])
+        .await;
+    killed_at("crypto.sync.pos.before", "app_workload", &dir, &server.url).await;
+
+    let app = app_at(&dir, &server.url).await;
+    app.synced().await;
+
+    assert_eq!(server.state().unacknowledged(ALICE, "FIRST"), 1);
+    assert!(app.security.flows().is_empty());
+    let machine = app.device.driver.machine();
+    assert!(
+        machine
+            .get_verification_request(&user(ALICE), &flow_id)
+            .is_none()
+    );
+}
+
+async fn kept_as_sent_to(app: &Account) -> Option<Vec<Option<String>>> {
+    let machine = app.device.driver.machine();
+    let kept = must(machine.store().get_custom_value(SENT_TO_THE_APP).await)?;
+    let kept: Vec<Value> = must(serde_json::from_slice(&kept));
+    let types = kept
+        .iter()
+        .map(|event| event["type"].as_str().map(str::to_owned));
+    Some(types.collect())
+}
+
+/// What the app keeps is of the last batch the server sent it with to-device
+/// messages: not of what was handed over, nor of a batch without any.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_app_keeps_the_steps_of_the_last_batch_with_to_device_messages() {
+    let (server, first, second) = first_and_second().await;
+    let flow_id = second
+        .requests_with(ALICE, "FIRST", vec![VerificationMethod::SasV1])
+        .await;
+    first.synced().await;
+    until_requested(&first, &flow_id).await;
+    let request = Some(vec![Some("m.key.verification.request".to_owned())]);
+    assert_eq!(kept_as_sent_to(&first).await, request);
+    must(first.security.cancel_verification(ALICE, &flow_id).await);
+    flushed(&first).await;
+    second.send(second.request(ALICE, &flow_id).cancel()).await;
+    push_takes_in(&first, &server).await;
+
+    first.synced().await;
+    first.synced().await;
+
+    assert_eq!(handed_over(&first).await, None);
+    assert_eq!(kept_as_sent_to(&first).await, request);
+    let to = BTreeSet::from([(owned_user(ALICE), owned_device("FIRST"))]);
+    let reached = second
+        .0
+        .security
+        .send_encrypted_to_devices("m.dummy", &json!({}), &to)
+        .await;
+    assert_eq!(must(reached), to);
+    first.synced().await;
+    assert_eq!(kept_as_sent_to(&first).await, None);
 }

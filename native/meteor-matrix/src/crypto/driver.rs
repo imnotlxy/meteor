@@ -8,7 +8,7 @@ use super::{
     bootstrap::OwnVerification,
     catch_up::CatchUp,
     early_dones::EarlyDones,
-    handover::{self, HANDED_OVER, is_verification},
+    handover::{self, HANDED_OVER, SENT_TO_THE_APP, is_verification},
     key_queries::KeyQueries,
     outgoing, pause,
     reader_store::{ReaderStore, Unsaved},
@@ -27,7 +27,8 @@ use matrix_sdk_crypto::{
     store::{CryptoStoreError, DynCryptoStore, IntoCryptoStore, types::RoomKeyInfo},
 };
 use meteor_crypto_store::{
-    BetweenSyncs, Clock, Fence, LeaseHold, OlmStore, StoreError as OlmStoreError, SystemClock,
+    BetweenSyncs, Clock, CustomEdit, Fence, LeaseHold, OlmStore, StoreError as OlmStoreError,
+    SystemClock,
 };
 use meteor_faults::crash_point;
 use meteor_net::{Net, NetError, SendOptions};
@@ -968,7 +969,10 @@ impl CryptoDriver {
     /// waits for that, so the token and the Olm changes reach the store with
     /// the steps or not at all. The server sends a token with every event,
     /// which is what the wait is for. The app does the same while steps wait
-    /// for it that it could not take in yet, see [`handover::joined`].
+    /// for it that it could not take in yet, see [`handover::joined`]. What
+    /// the server sent the app may come again, to the notification process
+    /// or to the app itself, and neither takes a step of it in a second time,
+    /// see [`handover::sent_to_the_app`].
     ///
     /// From before the machine takes the sync in until it is saved or given
     /// up, nothing of [`Self::guard_between_syncs`] runs.
@@ -981,11 +985,22 @@ impl CryptoDriver {
             sender_device_trust_requirement: TrustRequirement::Untrusted,
         };
         let mut changes = changes;
+        let follows_verifications = self.follows_verifications();
+        let from_the_server =
+            changes.next_batch_token.is_some() && !changes.to_device_events.is_empty();
+        let sent_now = match follows_verifications && from_the_server {
+            true => Some(handover::sent_to_the_app(&changes.to_device_events)),
+            false => None,
+        };
+        if sent_now.is_some() && changes.to_device_events.iter().any(is_verification) {
+            let sent = machine.store().get_custom_value(SENT_TO_THE_APP).await?;
+            let given = std::mem::take(&mut changes.to_device_events);
+            changes.to_device_events = handover::not_sent_to_the_app(given, sent.as_deref());
+        }
         let mut verification_hold = None;
-        if self.follows_verifications() && changes.to_device_events.iter().any(is_verification) {
+        if follows_verifications && changes.to_device_events.iter().any(is_verification) {
             verification_hold = Some(self.keep_machine().await?);
         }
-        let follows_verifications = self.follows_verifications();
         let handing_over = match follows_verifications {
             _ if changes.to_device_events.is_empty() => false,
             true => machine
@@ -996,6 +1011,11 @@ impl CryptoDriver {
             false => true,
         };
         let handing_over = handing_over.then(|| changes.to_device_events.clone());
+        let sent_to_the_app = match follows_verifications {
+            true => None,
+            false if handing_over.is_none() => None,
+            false => machine.store().get_custom_value(SENT_TO_THE_APP).await?,
+        };
         let held_save = self.inner.olm_store.hold_sync_saves().await;
         let mut early_dones = self.inner.flow_steps.lock().await;
         pause::at("crypto.sync.taking_in").await;
@@ -1029,19 +1049,24 @@ impl CryptoDriver {
                 return Err(CryptoError::Unsaved(Box::new(error.into())));
             }
         };
+        let mut edits: Vec<(String, CustomEdit)> = Vec::new();
+        if let Some(sent_now) = sent_now {
+            edits.push((SENT_TO_THE_APP.to_owned(), Box::new(move |_| Ok(sent_now?))));
+        }
         let committed = match handing_over {
             Some(given) => {
                 let steps = handover::verification_events(&given, &to_device_events);
+                let steps = handover::not_sent_to_the_app(steps, sent_to_the_app.as_deref());
                 let now = store_clock().wall();
-                crash_point!("handover.commit.before");
-                let committed = held_save
-                    .commit_with(HANDED_OVER, move |waiting| {
-                        Ok(match follows_verifications {
-                            true => handover::joined(waiting, steps, now)?,
-                            false => handover::appended(waiting, steps, now)?,
-                        })
+                let hand_over: CustomEdit = Box::new(move |waiting| {
+                    Ok(match follows_verifications {
+                        true => handover::joined(waiting, steps, now)?,
+                        false => handover::appended(waiting, steps, now)?,
                     })
-                    .await;
+                });
+                edits.push((HANDED_OVER.to_owned(), hand_over));
+                crash_point!("handover.commit.before");
+                let committed = held_save.commit_with_each(edits).await;
                 if committed.is_ok() {
                     crash_point!("handover.commit.after");
                 }
@@ -1050,7 +1075,7 @@ impl CryptoDriver {
             None => {
                 pause::at("crypto.sync.committing").await;
                 crash_point!("crypto.sync.commit.before");
-                let committed = held_save.commit().await;
+                let committed = held_save.commit_with_each(edits).await;
                 if committed.is_ok() {
                     crash_point!("crypto.sync.commit.after");
                 }
