@@ -1144,6 +1144,16 @@ fn one_by_one(room_keys: &Value) -> Vec<(String, Route)> {
         .collect()
 }
 
+/// Holds every request for a single key of the room. What waits for the room
+/// to be filled in needs that: a key that came in by itself before would leave
+/// too few lacking to fill the room in.
+fn hold_one_by_one(chat: &Chat, room_keys: &Value) -> Vec<HeldAnswers> {
+    sessions_of(room_keys)
+        .iter()
+        .map(|(session, _)| chat.app.server.requests.hold(&in_the_path(session)))
+        .collect()
+}
+
 /// A key that is sound as far as the backup goes, but that no session can be
 /// made of.
 fn impossible_key(key: &BackupDecryptionKey, backed_up: &Value) -> Value {
@@ -1167,10 +1177,7 @@ async fn the_keys_of_a_room_come_by_one_request() {
     let chat = Chat::start("whole-room", true).await;
     let bob = Writer::new(&chat).await;
     let (key, room_keys) = two_messages_in_a_backup(&chat, &bob).await;
-    let held: Vec<_> = sessions_of(&room_keys)
-        .iter()
-        .map(|(session, _)| chat.app.server.requests.hold(&in_the_path(session)))
-        .collect();
+    let held = hold_one_by_one(&chat, &room_keys);
     serve_only(
         &chat,
         &key,
@@ -1190,8 +1197,7 @@ async fn what_is_on_screen_reads_while_the_room_is_still_being_filled_in() {
     let chat = Chat::start("slow-room", true).await;
     let bob = Writer::new(&chat).await;
     let (key, room_keys) = two_messages_in_a_backup(&chat, &bob).await;
-    let sessions = sessions_of(&room_keys);
-    let first = chat.app.server.requests.hold(&in_the_path(&sessions[0].0));
+    let one_by_one_held = hold_one_by_one(&chat, &room_keys);
     let filling_in = chat.app.server.requests.hold(&whole_room());
     let mut routes = one_by_one(&room_keys);
     routes.push((whole_room(), Route::ok(room_keys.clone())));
@@ -1200,7 +1206,7 @@ async fn what_is_on_screen_reads_while_the_room_is_still_being_filled_in() {
 
     let target = chat.open().await;
     filling_in.until_arrived().await;
-    first.release();
+    one_by_one_held.iter().for_each(HeldAnswers::release);
 
     chat.until_bodies(&target, &["first", "second"]).await;
     filling_in.release();
@@ -1211,10 +1217,7 @@ async fn a_slow_key_leaves_the_rest_of_the_screen_alone() {
     let chat = Chat::start("slow-key", true).await;
     let bob = Writer::new(&chat).await;
     let (key, room_keys) = two_messages_in_a_backup(&chat, &bob).await;
-    let held: Vec<_> = sessions_of(&room_keys)
-        .iter()
-        .map(|(session, _)| chat.app.server.requests.hold(&in_the_path(session)))
-        .collect();
+    let held = hold_one_by_one(&chat, &room_keys);
     serve_only(&chat, &key, one_by_one(&room_keys));
     open_backup(&chat, &key.to_base64()).await;
 
@@ -1297,10 +1300,9 @@ async fn a_key_of_a_room_answer_no_session_can_be_made_of_is_asked_for_again() {
     let chat = Chat::start("impossible-room-key", true).await;
     let bob = Writer::new(&chat).await;
     let (key, room_keys) = two_messages_in_a_backup(&chat, &bob).await;
-    let sessions = sessions_of(&room_keys);
-    let first = chat.app.server.requests.hold(&in_the_path(&sessions[0].0));
+    let one_by_one_held = hold_one_by_one(&chat, &room_keys);
     let mut impossible = room_keys.clone();
-    for (session, backed_up) in &sessions {
+    for (session, backed_up) in &sessions_of(&room_keys) {
         impossible["sessions"][session] = impossible_key(&key, backed_up);
     }
     let filling_in = chat.app.server.requests.hold(&whole_room());
@@ -1309,7 +1311,7 @@ async fn a_key_of_a_room_answer_no_session_can_be_made_of_is_asked_for_again() {
     let target = chat.open().await;
     filling_in.until_arrived().await;
     filling_in.release();
-    first.release();
+    one_by_one_held.iter().for_each(HeldAnswers::release);
     until_key_download(&chat, "keysNotInBackup").await;
     let flow = verification_about_to_finish(&chat).await;
 
