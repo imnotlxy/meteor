@@ -346,8 +346,9 @@ impl Search {
                 sync.subscribe_to_states(),
                 sync.subscribe_to_reachable(),
                 &self.backfill_seat,
-                announce,
+                &announce,
             ),
+            backfill::announce_coverage_changes(&index, &announce),
         );
     }
 

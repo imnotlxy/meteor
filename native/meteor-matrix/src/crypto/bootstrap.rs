@@ -158,7 +158,22 @@ impl CryptoDriver {
         net.send_with(upload, SendOptions::until_cancelled())
             .await?;
         crash_point!("crypto.bootstrap.keys.after");
-        upload_signatures(net, upload_signatures_req).await
+        upload_signatures(net, upload_signatures_req).await?;
+        self.learn_own_signature(net).await;
+        Ok(())
+    }
+
+    /// The machine takes this device as signed only once the server says so,
+    /// which sync would only tell with its next answer, as late as the end of
+    /// a long poll. Only that earlier: should asking fail, sync still tells,
+    /// and the bootstrap, whose uploads all went through, stays a success.
+    async fn learn_own_signature(&self, net: &Net) {
+        let machine = self.machine();
+        let (request_id, request) = machine.query_keys_for_users([machine.user_id()]);
+        drop(machine);
+        if let Err(error) = query_keys(self, net, &request_id, request.device_keys, None).await {
+            eprintln!("meteor: asking whether this device is signed now failed: {error}");
+        }
     }
 
     /// The server has an identity. If it is the one this device holds the
@@ -198,7 +213,9 @@ impl CryptoDriver {
         if let Some(request) = upload_keys_req {
             outgoing.send(request).await?;
         }
-        upload_signatures(net, upload_signatures_req).await
+        upload_signatures(net, upload_signatures_req).await?;
+        self.learn_own_signature(net).await;
+        Ok(())
     }
 }
 

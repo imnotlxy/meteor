@@ -149,6 +149,20 @@ class _SlowStore extends PushRegistrationStore {
   }
 }
 
+/// Lets the events given to [manager] arrive, then waits for the work they
+/// queued, which writes to the disk and takes as long as the disk takes.
+Future<void> _settled(PushManager manager) async {
+  await pumpEventQueue();
+  await manager.idle;
+}
+
+/// Disposes [manager] once its queued work is done, so that none of it is
+/// still writing when the test's data directory goes.
+void _disposeWhenIdle(PushManager manager) => addTearDown(() async {
+  await manager.idle;
+  manager.dispose();
+});
+
 PushMessage _push(String roomId, {String? accountId}) =>
     PushMessage(roomId: roomId, eventId: r'$event', accountId: accountId);
 
@@ -318,7 +332,7 @@ void main() {
         PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
-    addTearDown(manager.dispose);
+    _disposeWhenIdle(manager);
 
     final started = manager.start();
     manager.setAuthenticated(true);
@@ -327,7 +341,7 @@ void main() {
 
     store.loaded.complete();
     await started;
-    await pumpEventQueue();
+    await _settled(manager);
 
     expect(native.commands.take(2), [
       'set_pusher new-token',
@@ -479,14 +493,14 @@ void main() {
         PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
-    addTearDown(manager.dispose);
+    _disposeWhenIdle(manager);
     await manager.start();
     manager.setAuthenticated(true);
-    await pumpEventQueue();
+    await _settled(manager);
     expect(native.commands, ['set_pusher endpoint']);
 
     provider.losses.add(null);
-    await pumpEventQueue();
+    await _settled(manager);
 
     expect(native.commands, ['set_pusher endpoint', 'delete_pusher endpoint']);
     expect(await PushRegistrationStore(dataDir: dataDir.path).load(), isNull);
@@ -513,12 +527,12 @@ void main() {
         PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
-    addTearDown(manager.dispose);
+    _disposeWhenIdle(manager);
     await manager.start();
-    await pumpEventQueue();
+    await _settled(manager);
 
     provider.losses.add(null);
-    await pumpEventQueue();
+    await _settled(manager);
 
     expect(native.commands, isEmpty);
     expect(
@@ -542,15 +556,15 @@ void main() {
         PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
-    addTearDown(manager.dispose);
+    _disposeWhenIdle(manager);
     await manager.start();
     manager.setAuthenticated(true);
-    await pumpEventQueue();
+    await _settled(manager);
     expect(native.commands, ['set_pusher endpoint']);
     expect(manager.retryPending, isTrue);
 
     provider.losses.add(null);
-    await pumpEventQueue();
+    await _settled(manager);
 
     expect(manager.retryPending, isFalse);
   });
@@ -571,11 +585,11 @@ void main() {
         PushProviderKind.unifiedPush => DisabledPushProvider(),
       },
     );
-    addTearDown(manager.dispose);
+    _disposeWhenIdle(manager);
 
     await manager.start();
     manager.setAuthenticated(true);
-    await pumpEventQueue();
+    await _settled(manager);
 
     expect(native.commands, ['set_pusher endpoint']);
     expect(

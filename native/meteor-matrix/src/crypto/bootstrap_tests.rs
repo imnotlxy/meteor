@@ -32,15 +32,6 @@ async fn an_account_without_an_identity_gets_one_and_its_device_is_signed() {
             .await
             .is_complete()
     );
-
-    let (id, request) = alice
-        .driver
-        .machine()
-        .query_keys_for_users([user_id!("@alice:localhost")]);
-    let queried =
-        super::outgoing::query_keys(&alice.driver, &alice.net, &id, request.device_keys, None)
-            .await;
-    assert!(queried.is_ok(), "{queried:?}");
     assert_eq!(
         *alice.driver.own_verification().borrow(),
         OwnVerification::Verified
@@ -139,6 +130,40 @@ async fn a_refused_signature_upload_is_finished_by_the_next_try() {
     assert!(finished.is_ok(), "{finished:?}");
     assert!(server.state().is_cross_signed(ALICE, "ALICE"));
     assert_eq!(server.requests.count(SIGNING_KEYS), 1);
+    assert_eq!(
+        *alice.driver.own_verification().borrow(),
+        OwnVerification::Verified
+    );
+}
+
+/// Asking for the own keys afterwards only learns earlier what sync tells
+/// anyway, so its failure leaves a bootstrap whose uploads went through a
+/// success, and the device to sync.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_failed_look_at_the_own_signature_leaves_the_bootstrap_done() {
+    let server = TestServer::start().await;
+    let alice = with_keys_up(&server, "ALICE").await;
+    let mut signed = false;
+    server.state().rooms_api = Some(Box::new(move |line, _| {
+        if line.contains(SIGNATURES) {
+            signed = true;
+        }
+        (signed && line.contains("/keys/query")).then(|| {
+            Route::with_status(
+                "400 Bad Request",
+                json!({ "errcode": "M_UNKNOWN", "error": "no" }),
+            )
+        })
+    }));
+
+    let result = bootstrapped(&alice, None).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(server.state().is_cross_signed(ALICE, "ALICE"));
+    assert_eq!(
+        *alice.driver.own_verification().borrow(),
+        OwnVerification::Unverified
+    );
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

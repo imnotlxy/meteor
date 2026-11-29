@@ -69,7 +69,9 @@ record=
 reader=
 stop() {
   local forward target
-  [ -z "$reader" ] || kill "$reader" 2>/dev/null
+  # SIGKILL: the reader may still be the copy of this shell that bash forks
+  # before it runs cat, which would run these traps as well.
+  [ -z "$reader" ] || kill -KILL "$reader" 2>/dev/null
   if [ -n "$record" ]; then
     # adb lists `<transport> <device port> <target>`.
     while read -r forward target; do

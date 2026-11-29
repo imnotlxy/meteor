@@ -1,6 +1,6 @@
 //! The backfill against a source whose server serves a room's history in pages.
 
-use super::super::backfill::run_backfill;
+use super::super::backfill::{announce_coverage_changes, run_backfill};
 use super::super::index::IndexProgress;
 use super::super::indexer::AccountSearchIndex;
 use super::super::source::{ChunkContent, SourcePage};
@@ -53,7 +53,10 @@ impl Running {
             let announce = |_: &RoomId, coverage: &SearchIndexCoverageData| {
                 let _ = announced.send(coverage.clone());
             };
-            run_backfill(&index, sync_states, signs_of_life, &seat, announce).await;
+            tokio::join!(
+                run_backfill(&index, sync_states, signs_of_life, &seat, &announce),
+                announce_coverage_changes(&index, &announce),
+            );
         });
         Self {
             sync,
@@ -166,6 +169,25 @@ async fn history_this_device_never_saw_can_be_searched() {
         progress.and_then(|progress| progress.oldest_indexed),
         Some(10)
     );
+}
+
+/// The search page says how far back it searches while a page is still on
+/// its way, however long the server takes over it.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn what_the_index_holds_is_announced_before_the_first_page_arrives() {
+    let source = FakeSource::of_three_pages();
+    source.hold("p0");
+    let dir = scratch_dir("backfill");
+    let index = shared_index(&dir, &source);
+
+    let mut running = Running::start(&index, SyncState::Idle);
+    source.until_fetched("p0").await;
+    running
+        .until(|coverage| coverage.backfilling && coverage.oldest_indexed == Some(40))
+        .await;
+    running.stop().await;
+
+    assert_eq!(source.fetched(), ["p0"]);
 }
 
 /// A page the source put in the timeline's order is no sign of the walk

@@ -2,11 +2,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/services/native/native_timeline.dart';
-import 'package:pointycastle/export.dart';
+import 'package:pointycastle/export.dart' hide Digest;
 
 import 'support/attachment_picking.dart';
 import 'support/meteor_app.dart';
@@ -43,6 +43,39 @@ Future<void> _sendFile(MeteorApp app, File file) async {
     'the preview to close',
     () => !find.text('Send').tryEvaluate(),
   );
+}
+
+/// The SHA-256 of [file], fed to the hash a few MiB at a time: about as fast
+/// as hashing it whole, which the chunks of a read stream are four times
+/// slower than, without holding all of it.
+Future<Digest> _sha256Of(File file) async {
+  final digest = _DigestSink();
+  final hashing = sha256.startChunkedConversion(digest);
+  final handle = await file.open();
+  try {
+    final buffer = Uint8List(4 << 20);
+    for (
+      var read = await handle.readInto(buffer);
+      read > 0;
+      read = await handle.readInto(buffer)
+    ) {
+      hashing.add(Uint8List.sublistView(buffer, 0, read));
+    }
+  } finally {
+    await handle.close();
+  }
+  hashing.close();
+  return digest.value!;
+}
+
+class _DigestSink implements Sink<Digest> {
+  Digest? value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
 }
 
 /// Base64 without padding, as Matrix writes it, in either alphabet.
@@ -87,7 +120,7 @@ void main() {
     expect((content['info'] as Map)['size'], _plainSize);
     expect(
       sha256.convert(await friend.download(content['url'] as String)),
-      await sha256.bind(plainFile.openRead()).first,
+      await _sha256Of(plainFile),
     );
     await app.waitFor(find.text('plain.bin'));
     await app.shot('sent-in-timeline');
@@ -136,7 +169,7 @@ void main() {
       );
     expect(
       sha256.convert(cipher.process(ciphertext)),
-      await sha256.bind(secretFile.openRead()).first,
+      await _sha256Of(secretFile),
     );
 
     await directory.delete(recursive: true);

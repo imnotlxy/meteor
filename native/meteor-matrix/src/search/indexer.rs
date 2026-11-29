@@ -93,6 +93,10 @@ pub(super) struct AccountSearchIndex {
     pub(super) backfilling: parking_lot::Mutex<Option<OwnedRoomId>>,
     pub(super) searched: parking_lot::Mutex<Option<OwnedRoomId>>,
     pub(super) searched_anew: parking_lot::Mutex<Option<OwnedRoomId>>,
+    /// Rooms that the index now reaches further back in, for the search page,
+    /// whose note on that would otherwise wait for the backfill's next page.
+    pub(super) coverage_changed: parking_lot::Mutex<BTreeSet<OwnedRoomId>>,
+    pub(super) coverage_wake: Notify,
     /// Counts how often the backfill stopped to wait, as what it does not do
     /// leaves nothing else to wait for.
     #[cfg(test)]
@@ -232,6 +236,8 @@ impl AccountSearchIndex {
             backfilling: parking_lot::Mutex::default(),
             searched: parking_lot::Mutex::default(),
             searched_anew: parking_lot::Mutex::default(),
+            coverage_changed: parking_lot::Mutex::default(),
+            coverage_wake: Notify::new(),
             #[cfg(test)]
             backfill_rests: watch::channel(0).0,
         })
@@ -495,18 +501,32 @@ impl AccountSearchIndex {
         if !changes.is_empty() {
             self.commit(changes).await?;
         }
+        let reached_before;
         if let Some(progress) = state.progress.rooms.get_mut(room_id.as_str()) {
             for event_id in decrypted {
                 progress.undecrypted.remove(event_id);
             }
+            reached_before = progress.oldest_indexed;
             progress.oldest_indexed = progress.oldest_indexed.into_iter().chain(oldest).min();
-        } else if oldest.is_some() {
-            state
-                .progress
-                .rooms
-                .entry(room_id.to_string())
-                .or_default()
-                .oldest_indexed = oldest;
+        } else {
+            reached_before = None;
+            if oldest.is_some() {
+                state
+                    .progress
+                    .rooms
+                    .entry(room_id.to_string())
+                    .or_default()
+                    .oldest_indexed = oldest;
+            }
+        }
+        let reached = state
+            .progress
+            .rooms
+            .get(room_id.as_str())
+            .and_then(|progress| progress.oldest_indexed);
+        if reached != reached_before {
+            self.coverage_changed.lock().insert(room_id.to_owned());
+            self.coverage_wake.notify_one();
         }
         Ok(())
     }

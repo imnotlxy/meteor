@@ -70,7 +70,9 @@ fi
 booted=
 reader=
 stop() {
-  [ -z "$reader" ] || kill "$reader" 2>/dev/null
+  # SIGKILL: the reader may still be the copy of this shell that bash forks
+  # before it runs cat, which would run these traps, and shut down twice.
+  [ -z "$reader" ] || kill -KILL "$reader" 2>/dev/null
   if [ -n "$booted" ]; then
     echo "shutting down $udid" >&2
     xcrun simctl shutdown "$udid" >&2

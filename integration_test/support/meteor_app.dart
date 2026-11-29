@@ -58,6 +58,9 @@ class MeteorApp {
   /// Never decides a result: only stops a scenario from hanging forever.
   static const scenarioLimit = Duration(minutes: 3);
 
+  /// 12 logical pixels a frame, at the 1.5 of each move of [dragMouseFrom].
+  static const _mouseMovesPerFrame = 8;
+
   static Future<MeteorApp> launch(
     WidgetTester tester, {
     required Uri homeserver,
@@ -404,9 +407,12 @@ class MeteorApp {
       start,
       kind: PointerDeviceKind.mouse,
     );
-    for (var step = 0; step < steps; step++) {
+    for (var step = 1; step <= steps; step++) {
       await gesture.moveBy(by / steps.toDouble());
-      await _tester.pump();
+      // A mouse reports several moves for every frame drawn.
+      if (step % _mouseMovesPerFrame == 0 || step == steps) {
+        await _tester.pump();
+      }
     }
     await gesture.up();
     // Every test mouse is device 1, so a mouse left here would already be

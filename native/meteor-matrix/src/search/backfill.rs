@@ -139,6 +139,26 @@ pub(super) async fn run_backfill(
     }
 }
 
+/// Tells the search page of history the index took in beside the backfill
+/// in the room it is at, such as what sync brought while a page is on its
+/// way. The backfill announces everything else it changes itself.
+pub(super) async fn announce_coverage_changes(
+    index: &AccountSearchIndex,
+    announce: impl Fn(&RoomId, &SearchIndexCoverageData),
+) {
+    loop {
+        index.coverage_wake.notified().await;
+        let rooms = std::mem::take(&mut *index.coverage_changed.lock());
+        let backfilled = index.backfilling.lock().clone();
+        for room_id in rooms
+            .into_iter()
+            .filter(|room_id| Some(room_id) == backfilled.as_ref())
+        {
+            announce(&room_id, &index.coverage(&room_id).await);
+        }
+    }
+}
+
 async fn until(wake: Option<Instant>) {
     match wake {
         Some(wake) => tokio::time::sleep_until(wake).await,
