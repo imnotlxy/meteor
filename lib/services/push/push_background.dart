@@ -107,7 +107,8 @@ Future<void> presentPush(
     return;
   }
   await notifications.setLocalizations(l10n);
-  final moment = DateTime.now();
+  // An invite has no moment of its own.
+  final moment = content.timestamp ?? DateTime.now();
   final shown = _passes(content, mentionsOnly: mentionsOnly)
       ? _notificationOf(content, push, l10n, moment)
       : null;
@@ -188,11 +189,13 @@ RoomNotification _notificationOf(
   isDirect: content.isDirect,
   isMention: content.isMention,
   eventId: content.eventId,
+  isUnreadable: content.isUnreadable,
   line: NotificationLine(
     senderId: content.senderId ?? content.roomId,
     senderName: content.senderName ?? content.senderId ?? content.displayTitle,
     text: content.displayText(l10n),
     body: content.displayBody(l10n),
     timestamp: moment,
+    eventId: content.eventId,
   ),
 );

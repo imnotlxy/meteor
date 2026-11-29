@@ -25,6 +25,7 @@ import UserNotifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorCallAudioRoutes") {
       CallAudioRoutes.register(with: registrar)
     }
+    ForegroundPushPresenter.shared.install()
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorDarwinPlatform") else {
       return
     }
@@ -75,6 +76,16 @@ import UserNotifications
         UNUserNotificationCenter.current().setBadgeCount(count) { _ in
           result(nil)
         }
+      case "setForegroundRule":
+        let arguments = call.arguments as? [String: Any]
+        let presenter = ForegroundPushPresenter.shared
+        presenter.rule = ForegroundRule(
+          notifies: arguments?["notifies"] as? Bool ?? true,
+          openRoomId: arguments?["openRoomId"] as? String,
+          accountId: arguments?["accountId"] as? String
+        )
+        presenter.install()
+        result(nil)
       case "removeDeliveredNotifications":
         let arguments = call.arguments as? [String: Any]
         guard let roomId = arguments?["roomId"] as? String else {

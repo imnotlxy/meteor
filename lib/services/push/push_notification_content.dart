@@ -24,6 +24,7 @@ class PushNotificationContent {
     this.isMention = false,
     this.isNoisy = true,
     this.awaitingKey = false,
+    this.timestamp,
     this.ringing,
     this.error,
   });
@@ -46,6 +47,9 @@ class PushNotificationContent {
   /// The event shows as encrypted for lack of its key, which waiting for may
   /// still change.
   final bool awaitingKey;
+
+  /// When the event was sent; `null` for an invite or what could not be read.
+  final DateTime? timestamp;
 
   /// The call the event rings the account into while it still rings.
   final IncomingCall? ringing;
@@ -70,6 +74,10 @@ class PushNotificationContent {
       preview: preview == null ? null : MessagePreview.fromJson(preview),
       isMention: json.boolean('isMention'),
       awaitingKey: json.boolean('awaitingKey'),
+      timestamp: switch (json.integerOrNull('timestampMillis')) {
+        final millis? => DateTime.fromMillisecondsSinceEpoch(millis),
+        null => null,
+      },
       isNoisy: json.boolean('isNoisy'),
       ringing: ringing == null ? null : IncomingCall.fromJson(ringing),
       error: json.stringOrNull('error'),
@@ -88,6 +96,16 @@ class PushNotificationContent {
       error: error,
     );
   }
+
+  /// Whether what shows of the push says nothing of what the message says.
+  bool get isUnreadable =>
+      status != PushNotificationStatus.event ||
+      awaitingKey ||
+      switch (preview?.type) {
+        MessagePreviewType.encrypted ||
+        MessagePreviewType.unableToDecrypt => true,
+        _ => false,
+      };
 
   /// Whether the user should see anything at all for this push.
   bool get shouldDisplay =>

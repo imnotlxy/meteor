@@ -24,8 +24,10 @@ class _Notifications implements NotificationService {
   Future<void> setLocalizations(AppLocalizations l10n) async {}
 
   @override
-  Future<void> showMessage(RoomNotification notification) async =>
-      log.add('show ${notification.line.text}');
+  Future<void> showMessage(
+    RoomNotification notification, {
+    bool inPlaceOfWithdrawn = false,
+  }) async => log.add('show ${notification.line.text}');
 
   @override
   Future<void> replaceMessage(RoomNotification notification) async =>

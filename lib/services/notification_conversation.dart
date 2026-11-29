@@ -9,13 +9,15 @@ class NotificationLine {
     required this.text,
     required this.body,
     required this.timestamp,
+    this.eventId,
   });
 
   /// What the user tried to send themselves, in the words of [text].
   NotificationLine.own(this.text, {required this.timestamp})
     : senderId = null,
       senderName = null,
-      body = text;
+      body = text,
+      eventId = null;
 
   /// `null` for the user's own line.
   final String? senderId;
@@ -28,10 +30,24 @@ class NotificationLine {
   final String body;
   final DateTime timestamp;
 
+  /// The event of the message, which a line read back from what the system
+  /// shows lacks.
+  final String? eventId;
+
   bool get isOwn => senderId == null;
 
-  bool isSameMessageAs(NotificationLine other) =>
-      senderId == other.senderId && timestamp == other.timestamp;
+  /// By the event where both lines know it. The system only keeps the sender
+  /// and the moment, which is the moment the event was sent for every way
+  /// that tells of messages, so that those still match. Two messages a bridge
+  /// or bot sends in the same millisecond are then one line once read back,
+  /// which an event id the system would keep could only tell apart.
+  bool isSameMessageAs(NotificationLine other) {
+    final (mine, theirs) = (eventId, other.eventId);
+    if (mine != null && theirs != null) {
+      return mine == theirs;
+    }
+    return senderId == other.senderId && timestamp == other.timestamp;
+  }
 }
 
 /// What a room's notification shows once [incoming] arrived after [shown]:
@@ -78,6 +94,7 @@ class RoomNotification {
     this.eventId,
     this.avatarUrl,
     this.senderAvatarUrl,
+    this.isUnreadable = false,
   });
 
   /// `null` for the account that is running.
@@ -90,4 +107,8 @@ class RoomNotification {
   final String? eventId;
   final String? avatarUrl;
   final String? senderAvatarUrl;
+
+  /// Says only that the message is encrypted, which nothing that told of it
+  /// already may be replaced with.
+  final bool isUnreadable;
 }

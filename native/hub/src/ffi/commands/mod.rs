@@ -27,7 +27,9 @@ mod share;
 mod support;
 mod timeline;
 
-pub(super) use push::{decline_call, fetch_notification, notification_action, watch_ring};
+pub(super) use push::{
+    decline_call, fetch_notification, mark_told, notification_action, watch_ring,
+};
 
 use super::runtime::CommandOutput;
 use futures_util::future::BoxFuture;

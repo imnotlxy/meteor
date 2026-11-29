@@ -4,7 +4,7 @@ use super::layout::{
     self, AccountDir, AccountLockError, DATA_DIR, DOOMED_DATA_DIR, DOOMED_NATIVE_DIR, NATIVE_DIR,
     REPLACED_STORES_DIR,
 };
-use crate::notify::{AVATAR_CACHE_DIR, INBOX_DIR, WANTED_KEYS_DIR};
+use crate::notify::{AVATAR_CACHE_DIR, COUNTED_DIR, INBOX_DIR, TOLD_DIR, WANTED_KEYS_DIR};
 use std::{io, path::Path};
 
 /// Removes `account` with everything stored of it if `wanted` says so of the
@@ -43,6 +43,8 @@ fn discard_account(account: &AccountDir) -> io::Result<()> {
     remove_stores(account.path());
     remove_dir_if_present(&account.path().join(INBOX_DIR));
     remove_dir_if_present(&account.path().join(WANTED_KEYS_DIR));
+    remove_dir_if_present(&account.path().join(TOLD_DIR));
+    remove_dir_if_present(&account.path().join(COUNTED_DIR));
     remove_chat_backgrounds(account);
     remove_shared_caches_without_accounts(account);
     layout::remove_if_empty(account);
@@ -202,7 +204,7 @@ mod tests {
         Holder, new_identity_kept,
         test_server::{ALICE, TestDevice, TestServer},
     };
-    use crate::notify::{AVATAR_CACHE_DIR, INBOX_DIR, WANTED_KEYS_DIR};
+    use crate::notify::{AVATAR_CACHE_DIR, COUNTED_DIR, INBOX_DIR, TOLD_DIR, WANTED_KEYS_DIR};
     use crate::testing::{OtherProcess, scratch_dir};
     use std::path::{Path, PathBuf};
 
@@ -288,6 +290,22 @@ mod tests {
         let prepared = std::fs::create_dir_all(&wanted)
             .and_then(|()| std::fs::write(wanted.join("00.json"), "{}"));
         assert!(prepared.is_ok(), "{prepared:?}");
+
+        assert!(remove_account(&gone).is_ok());
+
+        assert!(!gone.path().exists());
+    }
+
+    #[test]
+    fn a_removed_account_leaves_none_of_the_events_its_notifications_told_of() {
+        let app = scratch_dir("remove-told");
+        let gone = account(&app, "gone");
+        for marks in [TOLD_DIR, COUNTED_DIR] {
+            let marks = gone.path().join(marks);
+            let prepared =
+                std::fs::create_dir_all(&marks).and_then(|()| std::fs::write(marks.join("00"), ""));
+            assert!(prepared.is_ok(), "{prepared:?}");
+        }
 
         assert!(remove_account(&gone).is_ok());
 

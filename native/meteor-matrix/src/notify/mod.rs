@@ -29,17 +29,20 @@ mod resolve;
 mod standalone;
 #[cfg(test)]
 mod tests;
+mod told;
 mod wanted_keys;
 
 pub(crate) use avatar::{AVATAR_CACHE_DIR, cached_avatar};
 pub(crate) use inbox::INBOX_DIR;
 pub(crate) use standalone::crypto_store_of;
+pub(crate) use told::{COUNTED_DIR, TOLD_DIR};
 pub(crate) use wanted_keys::WANTED_KEYS_DIR;
 
 pub use crate::rtc::Silence;
 pub use actions::ActionOutcome;
 pub use gateway_push::parse_gateway_push;
 pub use inbox::keep_taking_in_actions;
+pub use told::{Mark, mark_told};
 pub use wanted_keys::keep_asking_for_wanted_keys;
 
 use crate::accounts::{
@@ -189,7 +192,7 @@ pub async fn fetch(
             let resolved =
                 resolve_standalone(&dir, hold, &scope.app_dir, &pushed, &resolving).await;
             if !resolving.waits_for_key {
-                count_as_unread(&dir, &resolved).await;
+                count_as_unread(&dir, &pushed, &resolved).await;
             }
             resolved
         }
@@ -278,13 +281,28 @@ async fn resolve_standalone(
 
 /// The account's card has to do until it runs again, which puts it right: on
 /// a phone that is how the account switcher hears of what came in meanwhile.
-async fn count_as_unread(dir: &AccountDir, resolved: &Result<PushNotificationData, String>) {
+/// An event pushed again counts once.
+async fn count_as_unread(
+    dir: &AccountDir,
+    pushed: &Pushed,
+    resolved: &Result<PushNotificationData, String>,
+) {
     let Ok(data) = resolved else { return };
     if data.status != PushNotificationStatus::Event {
         return;
     }
-    let (dir, is_mention) = (dir.clone(), data.is_mention);
+    let (dir, is_mention, pushed) = (dir.clone(), data.is_mention, pushed.clone());
     let counted = tokio::task::spawn_blocking(move || {
+        let _hold = dir.app_dir().map(layout::hold_layout).transpose()?;
+        if !dir.has_session() {
+            return Ok(());
+        }
+        // One that can't be marked counts, as before there were marks.
+        match told::mark_counted(&dir, &pushed.room_id, &pushed.event_id) {
+            Ok(Mark::Again) => return Ok(()),
+            Ok(Mark::First) => {}
+            Err(error) => eprintln!("meteor: marking a counted push failed: {error}"),
+        }
         dir.update_card(|card| {
             card.unread.unread_count = card.unread.unread_count.saturating_add(1);
             if is_mention {

@@ -9,6 +9,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/call/call_alerts.dart' as call_alerts;
+import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
@@ -16,7 +17,15 @@ import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/notification_text.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/unread_badge.dart';
+
+/// Tells the platform how pushes show while the app is in front.
+typedef ForegroundRuleTeller = Future<void> Function({
+  required bool notifies,
+  required String? openRoomId,
+  required String? accountId,
+});
 
 /// Tracks room summary updates and shows local notifications for new messages.
 ///
@@ -31,7 +40,14 @@ class NotificationCoordinator {
     NotificationService? notificationService,
     AppIconBadge? appIconBadge,
     bool Function(IncomingCallKind kind)? callAlertsTellOf,
+    ForegroundRuleTeller? tellForegroundRule,
+    String? Function()? runningAccountId,
   }) : _notifications = notificationService ?? NotificationService.instance,
+       _tellForegroundRule =
+           tellForegroundRule ?? DarwinPlatform.setForegroundRule,
+       _runningAccountId =
+           runningAccountId ??
+           (() => MeteorNative.foregroundAccountIdIfRunning),
        _appIconBadge = appIconBadge ?? AppIconBadge.forPlatform(),
        _callAlertsTellOf = callAlertsTellOf ?? call_alerts.callAlertsTellOf;
 
@@ -40,6 +56,8 @@ class NotificationCoordinator {
   final NotificationService _notifications;
   final AppIconBadge _appIconBadge;
   final bool Function(IncomingCallKind kind) _callAlertsTellOf;
+  final ForegroundRuleTeller _tellForegroundRule;
+  final String? Function() _runningAccountId;
   late final UnreadBadge _unreadBadge = UnreadBadge(
     icon: _appIconBadge,
     localizations: () => _l10n,
@@ -88,6 +106,8 @@ class NotificationCoordinator {
     _applyNotificationLanguage();
     _callsEnabled = _settings.callsEnabled;
     _settings.addListener(_handOverRingsOnCallsSwitch);
+    _settings.addListener(_applyForegroundRule);
+    _applyForegroundRule();
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
     _syncSubscription = HubEvents.syncState.listen(_handleSyncStatus);
@@ -99,6 +119,7 @@ class NotificationCoordinator {
     _started = false;
     _settings.removeListener(_applyNotificationLanguage);
     _settings.removeListener(_handOverRingsOnCallsSwitch);
+    _settings.removeListener(_applyForegroundRule);
     _isAuthenticated = false;
     _session++;
     _baselineReady = false;
@@ -134,6 +155,7 @@ class NotificationCoordinator {
     }
     _isAuthenticated = authenticated;
     _roomsAreFresh = false;
+    _applyForegroundRule();
     if (!authenticated) {
       _session++;
       _baselineReady = false;
@@ -160,6 +182,21 @@ class NotificationCoordinator {
   }
 
   AppLocalizations get _l10n => appLocalizationsFor(_settings.language);
+
+  /// Pushes the system shows while the app is in front follow the rules of
+  /// [_tellOf], or a push the notification service extension marked would
+  /// alert nobody, as the app then takes it as told of.
+  void _applyForegroundRule() {
+    unawaited(
+      _tellForegroundRule(
+        notifies:
+            _settings.notificationsEnabled &&
+            _settings.notifyWhenAppInForeground,
+        openRoomId: _activeRoomId,
+        accountId: _runningAccountId(),
+      ),
+    );
+  }
 
   void _applyNotificationLanguage() {
     unawaited(_notifications.setLocalizations(_l10n));
@@ -196,6 +233,7 @@ class NotificationCoordinator {
 
   void setActiveRoom(String? roomId) {
     _activeRoomId = roomId;
+    _applyForegroundRule();
 
     if (roomId != null) {
       // The snapshot intentionally keeps the pre-open unread count: the server
@@ -456,11 +494,14 @@ class NotificationCoordinator {
     );
   }
 
+  /// [inPlaceOfWithdrawn] for a message the call alerts no longer tell of,
+  /// which a notification may have told of before they took over.
   void _tellOf(
     RoomSummary room,
     RoomMessageBrief lastMessage,
     _RoomNotificationSnapshot snapshot, {
     required bool isMention,
+    bool inPlaceOfWithdrawn = false,
   }) {
     if (!_settings.notificationsEnabled) {
       return;
@@ -485,6 +526,7 @@ class NotificationCoordinator {
     unawaited(
       _notifications.showMessage(
         _notificationOf(room, lastMessage, isMention: isMention),
+        inPlaceOfWithdrawn: inPlaceOfWithdrawn,
       ),
     );
   }
@@ -530,7 +572,13 @@ class NotificationCoordinator {
     } else if (!snapshot.notificationShown &&
         room.unreadCount > 0 &&
         !(room.id == _activeRoomId && _isAppInForeground)) {
-      _tellOf(room, lastMessage, snapshot, isMention: lastMessage.isMention);
+      _tellOf(
+        room,
+        lastMessage,
+        snapshot,
+        isMention: lastMessage.isMention,
+        inPlaceOfWithdrawn: true,
+      );
     }
   }
 
@@ -557,12 +605,14 @@ class NotificationCoordinator {
       eventId: lastMessage.eventId,
       avatarUrl: room.avatarUrl,
       senderAvatarUrl: lastMessage.senderAvatarUrl,
+      isUnreadable: _isUndecrypted(lastMessage),
       line: NotificationLine(
         senderId: lastMessage.senderId,
         senderName: lastMessage.senderName,
         text: wordedFor(isDirect: true),
         body: wordedFor(isDirect: room.isDirect),
         timestamp: lastMessage.timestamp,
+        eventId: lastMessage.eventId,
       ),
     );
   }

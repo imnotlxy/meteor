@@ -17,9 +17,17 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
+import 'package:meteor/services/notification_marks.dart';
 import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/windows_call_notifications.dart';
+
+/// Whether nothing told of the event of the notification for the account
+/// yet, which from then on is the caller.
+typedef _FirstToTell = FutureOr<bool> Function(
+  RoomNotification notification,
+  String? accountId,
+);
 
 typedef _DeliveredPushRemover = Future<void> Function(
   String roomId, {
@@ -52,7 +60,9 @@ class NotificationService {
     bool? isMacOS,
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
     _DeliveredPushRemover? removeDeliveredPushes,
+    _FirstToTell? isFirstToTell,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _isFirstToTell = isFirstToTell ?? _markToldInHub,
        _removeDeliveredPushes =
            removeDeliveredPushes ?? DarwinPlatform.removeDeliveredNotifications,
        _avatars = avatars ?? NotificationAvatarLoader.instance,
@@ -85,6 +95,8 @@ class NotificationService {
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
     Future<void> Function(String roomId, {required String? accountId})?
     removeDeliveredPushes,
+    FutureOr<bool> Function(RoomNotification notification, String? accountId)?
+    isFirstToTell,
   }) : this._(
          plugin: plugin,
          avatars: avatars,
@@ -97,6 +109,7 @@ class NotificationService {
          isMacOS: isMacOS,
          windowsCalls: windowsCalls,
          removeDeliveredPushes: removeDeliveredPushes,
+         isFirstToTell: isFirstToTell ?? (_, _) => true,
        );
 
   static final NotificationService instance = NotificationService._(
@@ -157,6 +170,7 @@ class NotificationService {
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
   final String? Function() _runningAccountId;
   final _ActionRunner _runAction;
+  final _FirstToTell _isFirstToTell;
   late final StreamController<NotificationTarget> _tappedTargets =
       StreamController<NotificationTarget>.broadcast(
         onListen: _deliverUnclaimedTap,
@@ -454,12 +468,27 @@ class NotificationService {
     return true;
   }
 
-  Future<void> showMessage(RoomNotification notification) async {
+  /// Tells of the message of [notification], unless something told of it
+  /// before: this isolate or another one, such as the one pushes come on,
+  /// a notification service extension, or the same push delivered again. A
+  /// message that reads better now than when it was told of is then shown as
+  /// [replaceMessage] does.
+  ///
+  /// [inPlaceOfWithdrawn] tells of a message again that [withdrawMessage]
+  /// took back, which still marks it for the ways that come after.
+  Future<void> showMessage(
+    RoomNotification notification, {
+    bool inPlaceOfWithdrawn = false,
+  }) async {
     final id = notificationIdFor(
       notification.accountId ?? _runningAccountId(),
       notification.roomId,
     );
-    final showing = _show(notification);
+    final showing = _show(
+      notification,
+      before: _showsUnderWay[id],
+      inPlaceOfWithdrawn: inPlaceOfWithdrawn,
+    );
     _showsUnderWay[id] = showing;
     try {
       await showing;
@@ -470,7 +499,44 @@ class NotificationService {
     }
   }
 
-  Future<void> _show(RoomNotification notification) async {
+  /// Marks the message as told of, right before the system is asked to show
+  /// it: iOS may suspend the app at any time, and a mark of a message the
+  /// system never got keeps the notification service extension from telling
+  /// of it. One that can't be marked is told of.
+  Future<bool> _isFirst(
+    RoomNotification notification,
+    String? accountId,
+  ) async {
+    if (notification.eventId == null) {
+      return true;
+    }
+    try {
+      return await _isFirstToTell(notification, accountId);
+    } on Object catch (error) {
+      debugPrint('NotificationService: marking a message failed: $error');
+      return true;
+    }
+  }
+
+  /// Shows the message as [replaceMessage] does, as something else told of it
+  /// already. [before] is the show of the room that was on its way, which may
+  /// be the one that did.
+  Future<void> _showAgain(
+    RoomNotification notification,
+    Future<void>? before,
+  ) async {
+    if (notification.isUnreadable) {
+      return;
+    }
+    await before?.catchError((Object _) {});
+    await _replace(notification);
+  }
+
+  Future<void> _show(
+    RoomNotification notification, {
+    required Future<void>? before,
+    required bool inPlaceOfWithdrawn,
+  }) async {
     final roomId = notification.roomId;
     final target = NotificationTarget(
       accountId: notification.accountId ?? _runningAccountId(),
@@ -485,6 +551,9 @@ class NotificationService {
     bool superseded() =>
         _roomGenerations[id] != roomGeneration ||
         _cancelAllGeneration != cancelAllGeneration;
+
+    Future<bool> toldNow() async =>
+        await _isFirst(notification, target.accountId) || inPlaceOfWithdrawn;
 
     // Right away: the next message may overtake this one, and then shows it.
     final conversation = _keepsConversations
@@ -504,6 +573,11 @@ class NotificationService {
             roomId: roomId,
             avatarUrl: notification.avatarUrl,
           );
+      if (!await toldNow()) {
+        conversation!.removeLine(notification.line);
+        await _showAgain(notification, before);
+        return;
+      }
       if (!superseded()) {
         conversation!.image = image;
         await _showOnLinux(linux, conversation);
@@ -527,6 +601,13 @@ class NotificationService {
         conversation.senderIcons[notification.line.senderId!] =
             senderAvatar.pngBytes;
       }
+      // Before it may turn out superseded: the show that superseded it shows
+      // its line too.
+      if (!await toldNow()) {
+        conversation.removeLine(notification.line);
+        await _showAgain(notification, before);
+        return;
+      }
       await _serializePluginCall(() async {
         if (superseded()) {
           return;
@@ -538,6 +619,10 @@ class NotificationService {
 
     final (details, avatarFile) = await _plainDetails(notification, avatar);
     try {
+      if (!await toldNow()) {
+        await _showAgain(notification, before);
+        return;
+      }
       await _serializePluginCall(() async {
         if (superseded()) {
           return;
@@ -615,6 +700,17 @@ class NotificationService {
   /// away. Messages shown since stay as they are, and tapping still leads to
   /// the latest of them.
   Future<void> replaceMessage(RoomNotification notification) async {
+    final id = notificationIdFor(
+      notification.accountId ?? _runningAccountId(),
+      notification.roomId,
+    );
+    // The key may overtake the notification it opens, which has yet to show
+    // and would then look taken away.
+    await _showsUnderWay[id]?.catchError((Object _) {});
+    await _replace(notification);
+  }
+
+  Future<void> _replace(RoomNotification notification) async {
     await init();
     final target = NotificationTarget(
       accountId: notification.accountId ?? _runningAccountId(),
@@ -623,9 +719,6 @@ class NotificationService {
       timestamp: notification.line.timestamp,
     );
     final id = notificationIdFor(target.accountId, notification.roomId);
-    // The key may overtake the notification it opens, which has yet to show
-    // and would then look taken away.
-    await _showsUnderWay[id]?.catchError((Object _) {});
 
     final linux = _linux;
     if (linux != null) {
@@ -645,10 +738,26 @@ class NotificationService {
     if (_isAndroid) {
       await _serializePluginCall(() async {
         final shown = await _activeStyle(id);
-        final isShown = (shown?.messages ?? const <Message>[]).any(
-          (message) => notification.line.isSameMessageAs(_lineOf(message)),
-        );
-        if (!isShown) {
+        final lines = [
+          for (final message in shown?.messages ?? const <Message>[])
+            _lineOf(message),
+        ];
+        var same = lines.where(notification.line.isSameMessageAs).firstOrNull;
+        NotificationLine? without;
+        // A push that could not read its message told of it without its
+        // sender or moment, but the notification still leads to its event.
+        if (same == null &&
+            lines.isNotEmpty &&
+            notification.eventId != null &&
+            (await _shownTarget(
+                  id,
+                  ifUnknown: NotificationTarget(roomId: notification.roomId),
+                ))?.eventId ==
+                notification.eventId) {
+          same = without = lines.last;
+        }
+        if (same == null ||
+            (without == null && same.text == notification.line.text)) {
           return;
         }
         // A push may have shown it without this process knowing, in which
@@ -663,6 +772,7 @@ class NotificationService {
           conversation..addLine(notification.line),
           largeIcon: avatar?.pngBytes,
           silently: true,
+          without: without,
         );
       });
       return;
@@ -1153,6 +1263,20 @@ class NotificationService {
   /// handled, unlike the list of accounts, which refreshes after a switch.
   static String? _accountRunningNow() =>
       MeteorNative.foregroundAccountIdIfRunning;
+
+  static Future<bool> _markToldInHub(
+    RoomNotification notification,
+    String? accountId,
+  ) async {
+    final told = await markTold(
+      dataDir: await AppDataDirectory.resolve(),
+      accountId: accountId,
+      roomId: notification.roomId,
+      eventId: notification.eventId!,
+    );
+    // Told of as before there were marks.
+    return told ?? true;
+  }
 
   static Future<NotificationActionOutcome> _runActionInHub(
     NotificationTarget target,

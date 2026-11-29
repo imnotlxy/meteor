@@ -315,6 +315,117 @@ void main() {
     expect(plugin.shownBodies, ['newer']);
   });
 
+  group('marks of what was told of', () {
+    late Completer<bool> marked;
+    late NotificationService marking;
+
+    setUp(() async {
+      marked = Completer();
+      marking = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(downloadedUrl: 'mxc://localhost/none'),
+        isFirstToTell: (_, _) => marked.future,
+      );
+      await marking.init();
+    });
+
+    RoomNotification message() =>
+        roomNotification(roomId: '!a:localhost', body: 'hi', eventId: r'$a');
+
+    test('a message that cannot be marked shows', () async {
+      final failing = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(downloadedUrl: 'mxc://localhost/none'),
+        isFirstToTell: (_, _) => Future.error(StateError('no isolate')),
+      );
+      await failing.init();
+
+      await failing.showMessage(message());
+
+      expect(plugin.shownBodies, ['hi']);
+    });
+
+    test('a message is marked only once its avatar is ready', () async {
+      final asked = <String?>[];
+      final known = _KnownAvatars(downloadedUrl: 'mxc://localhost/none')
+        ..downloadGate = Completer();
+      final waiting = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: known,
+        isFirstToTell: (notification, _) {
+          asked.add(notification.eventId);
+          return true;
+        },
+      );
+      await waiting.init();
+
+      final showing = waiting.showMessage(message());
+      await pumpEventQueue();
+      expect(asked, isEmpty);
+
+      known.downloadGate!.complete();
+      await showing;
+
+      expect(asked, [r'$a']);
+      expect(plugin.shownBodies, ['hi']);
+    });
+
+    test('a message told of elsewhere shows nothing', () async {
+      final showing = marking.showMessage(message());
+      marked.complete(false);
+      await showing;
+
+      expect(plugin.shownBodies, isEmpty);
+    });
+
+    test('a message told of again in place of what was withdrawn shows, '
+        'though told of before', () async {
+      final showing = marking.showMessage(message(), inPlaceOfWithdrawn: true);
+      marked.complete(false);
+      await showing;
+
+      expect(plugin.shownBodies, ['hi']);
+    });
+
+    test('a room cancelled while its message is being marked stays '
+        'hidden', () async {
+      final showing = marking.showMessage(message());
+      await marking.cancelRoom('!a:localhost');
+      marked.complete(true);
+      await showing;
+
+      expect(plugin.shownBodies, isEmpty);
+    });
+
+    test('the latest message shows, whichever mark comes first', () async {
+      final answers = [Completer<bool>(), Completer<bool>()];
+      final inOrder = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: _KnownAvatars(downloadedUrl: 'mxc://localhost/none'),
+        isFirstToTell: (notification, _) =>
+            answers[notification.eventId == r'$one' ? 0 : 1].future,
+      );
+      await inOrder.init();
+      final shows = [
+        for (final (body, eventId) in [('one', r'$one'), ('two', r'$two')])
+          inOrder.showMessage(
+            roomNotification(
+              roomId: '!a:localhost',
+              body: body,
+              eventId: eventId,
+            ),
+          ),
+      ];
+
+      answers[1].complete(true);
+      await pumpEventQueue();
+      answers[0].complete(true);
+      await Future.wait(shows);
+
+      expect(plugin.shownBodies, ['two']);
+    });
+  });
+
   test('cancelling one room leaves other rooms alone', () async {
     final shown = show('!b:localhost', 'other room');
     await pumpEventQueue();

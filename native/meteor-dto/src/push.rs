@@ -21,6 +21,9 @@ pub struct PushNotificationData {
     pub is_direct: bool,
     pub sender_id: Option<String>,
     pub sender_name: Option<String>,
+    /// When the sender sent the event, which tells it apart in a
+    /// notification as the room list's latest message does.
+    pub timestamp_millis: Option<i64>,
     pub preview: Option<MessagePreviewData>,
     pub is_mention: bool,
     pub is_noisy: bool,
@@ -65,6 +68,7 @@ impl PushNotificationData {
             is_direct: false,
             sender_id: None,
             sender_name: None,
+            timestamp_millis: None,
             preview: None,
             is_mention: false,
             is_noisy: false,
@@ -208,6 +212,7 @@ mod tests {
             room_avatar_path: Some("/data/meteor/push_avatars/room.png".to_owned()),
             sender_id: Some("@alice:localhost".to_owned()),
             sender_name: Some("Alice".to_owned()),
+            timestamp_millis: Some(1_700_000_000_000),
             awaiting_key: matches!(preview, MessagePreviewData::Encrypted),
             preview: Some(preview),
             is_mention: true,

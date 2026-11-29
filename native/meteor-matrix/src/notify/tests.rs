@@ -5,7 +5,8 @@ mod waiting;
 mod wanted_keys;
 
 use super::{
-    ActionOutcome, NotificationScope, Resolving, Silence, fetch, perform_action, watch_ring,
+    ActionOutcome, Mark, NotificationScope, Resolving, Silence, fetch, mark_told, perform_action,
+    watch_ring,
 };
 use crate::accounts::{Account, layout::AccountDir};
 use crate::crypto::{
@@ -131,9 +132,64 @@ async fn a_process_of_its_own_resolves_the_push_with_one_sync() {
     assert_eq!(data.room_name.as_deref(), Some("The room"));
     assert_eq!(data.sender_id.as_deref(), Some(BOB));
     assert_eq!(data.sender_name.as_deref(), Some("Bob"));
+    assert_eq!(data.timestamp_millis, Some(10));
     assert!(!data.is_mention);
     assert!(!gone.account.path().join(VIEW_DATABASE).exists());
     assert_eq!(gone.account.card().unread.unread_count, 1);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_same_push_again_counts_once_and_is_told_of_once() {
+    let gone = signed_in_and_gone("notify-again").await;
+    for _ in 0..2 {
+        let room = room_with(vec![message(EVENT, BOB, "hello")]);
+        gone.server
+            .state()
+            .push_room_responses
+            .push_back(push_response(room));
+    }
+
+    let first = gone.fetch().await;
+    let again = gone.fetch().await;
+
+    assert_status(&first, PushNotificationStatus::Event);
+    assert_status(&again, PushNotificationStatus::Event);
+    assert_eq!(gone.account.card().unread.unread_count, 1);
+    let told = [
+        mark_told(&gone.scope(), ROOM, EVENT).ok(),
+        mark_told(&gone.scope(), ROOM, EVENT).ok(),
+    ];
+    assert_eq!(told, [Some(Some(Mark::First)), Some(Some(Mark::Again))]);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_push_that_cannot_be_marked_counts_still() {
+    let gone = signed_in_and_gone("notify-count-unmarked").await;
+    let blocked = std::fs::write(gone.account.path().join(super::COUNTED_DIR), "");
+    assert!(blocked.is_ok(), "{blocked:?}");
+    let room = room_with(vec![message(EVENT, BOB, "hello")]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let data = gone.fetch().await;
+
+    assert_status(&data, PushNotificationStatus::Event);
+    assert_eq!(gone.account.card().unread.unread_count, 1);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_account_that_signed_out_marks_nothing() {
+    let gone = signed_in_and_gone("notify-told-signed-out").await;
+    let scope = NotificationScope {
+        app_dir: gone.dir.to_path_buf(),
+        account_id: Some("@someone:else".to_owned()),
+    };
+
+    let told = mark_told(&scope, ROOM, EVENT);
+
+    assert!(matches!(told, Ok(None)), "{told:?}");
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

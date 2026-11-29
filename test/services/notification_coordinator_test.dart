@@ -95,7 +95,10 @@ class _FakeNotificationService implements NotificationService {
   }
 
   @override
-  Future<void> showMessage(RoomNotification notification) async {
+  Future<void> showMessage(
+    RoomNotification notification, {
+    bool inPlaceOfWithdrawn = false,
+  }) async {
     shown.add(
       _ShownMessage(
         body: notification.line.body,
@@ -1340,6 +1343,35 @@ void main() {
     await service.cancelAll();
 
     expect(server.received, hasLength(1));
+  });
+
+  test('pushes shown while the app is in front follow its rules', () async {
+    final told = <(bool, String?, String?)>[];
+    final telling = NotificationCoordinator(
+      settings: settings,
+      taps: NotificationTapRouter(),
+      notificationService: _FakeNotificationService(),
+      appIconBadge: _FakeAppIconBadge(),
+      runningAccountId: () => 'a',
+      tellForegroundRule: ({
+        required notifies,
+        required openRoomId,
+        required accountId,
+      }) async => told.add((notifies, openRoomId, accountId)),
+    );
+    await telling.start();
+    addTearDown(telling.stop);
+
+    telling.setActiveRoom('!open:localhost');
+    await settings.setNotifyWhenAppInForeground(false);
+    telling.setActiveRoom(null);
+
+    expect(told, [
+      (true, null, 'a'),
+      (true, '!open:localhost', 'a'),
+      (false, '!open:localhost', 'a'),
+      (false, null, 'a'),
+    ]);
   });
 
   test('a stop while starting leaves nothing subscribed', () async {

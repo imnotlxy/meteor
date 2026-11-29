@@ -114,6 +114,15 @@ void main() {
     ]);
   });
 
+  test('a notification of a message says when it was sent', () {
+    final sent = golden
+        .map(PushNotificationContent.fromJson)
+        .where((content) => content.senderName == 'Alice')
+        .map((content) => content.timestamp?.millisecondsSinceEpoch)
+        .toSet();
+    expect(sent, {1700000000000});
+  });
+
   test('a notification tells of the call it rings the account into', () {
     final ringing = golden
         .map(PushNotificationContent.fromJson)

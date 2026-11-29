@@ -187,6 +187,9 @@ enum MeteorHub {
   private typealias StringFree = @convention(c) (UnsafeMutablePointer<CChar>) -> Void
   private typealias WorkNew = @convention(c) () -> OpaquePointer?
   private typealias WorkCall = @convention(c) (OpaquePointer?) -> Void
+  private typealias MarkTold = @convention(c) (
+    UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>, UnsafePointer<CChar>
+  ) -> Int32
 
   private struct EntryPoints {
     let fetch: FetchNotification
@@ -194,6 +197,7 @@ enum MeteorHub {
     let workNew: WorkNew
     let workCancel: WorkCall
     let workFree: WorkCall
+    let markTold: MarkTold
   }
 
   private static let appGroupIdentifier = "group.cc.lxy.meteor"
@@ -220,7 +224,8 @@ enum MeteorHub {
       let free = symbol("meteor_string_free", in: library),
       let workNew = symbol("meteor_work_new", in: library),
       let workCancel = symbol("meteor_work_cancel", in: library),
-      let workFree = symbol("meteor_work_free", in: library)
+      let workFree = symbol("meteor_work_free", in: library),
+      let markTold = symbol("meteor_mark_told", in: library)
     else {
       return nil
     }
@@ -229,7 +234,8 @@ enum MeteorHub {
       free: unsafeBitCast(free, to: StringFree.self),
       workNew: unsafeBitCast(workNew, to: WorkNew.self),
       workCancel: unsafeBitCast(workCancel, to: WorkCall.self),
-      workFree: unsafeBitCast(workFree, to: WorkCall.self)
+      workFree: unsafeBitCast(workFree, to: WorkCall.self),
+      markTold: unsafeBitCast(markTold, to: MarkTold.self)
     )
   }()
 
@@ -294,6 +300,28 @@ enum MeteorHub {
     defer { hub.free(raw) }
     let json = Data(String(cString: raw).utf8)
     return try? JSONDecoder().decode(ResolvedNotification.self, from: json)
+  }
+
+  /// Marks the event as told of, once for the app, this extension and any
+  /// push of it again: `true` for the first to mark it, `false` after that,
+  /// `nil` if it could not be marked.
+  static func markTold(
+    dataDirectory: String,
+    accountId: String?,
+    roomId: String,
+    eventId: String
+  ) -> Bool? {
+    guard let hub = entryPoints else {
+      return nil
+    }
+    let marked = withOptionalCString(accountId) {
+      hub.markTold(dataDirectory, $0, roomId, eventId)
+    }
+    switch marked {
+    case 1: return true
+    case 0: return false
+    default: return nil
+    }
   }
 
   private static func withOptionalCString<Result>(

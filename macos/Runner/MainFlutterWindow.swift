@@ -104,6 +104,7 @@ class MainFlutterWindow: NSWindow {
   private func configureDarwinPlatformChannel(
     flutterViewController: FlutterViewController
   ) {
+    ForegroundPushPresenter.shared.install()
     let channel = FlutterMethodChannel(
       name: "cc.lxy.meteor/darwin_platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger
@@ -145,6 +146,16 @@ class MainFlutterWindow: NSWindow {
       case "setBadgeCount":
         let count = (call.arguments as? [String: Any])?["count"] as? Int ?? 0
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        result(nil)
+      case "setForegroundRule":
+        let arguments = call.arguments as? [String: Any]
+        let presenter = ForegroundPushPresenter.shared
+        presenter.rule = ForegroundRule(
+          notifies: arguments?["notifies"] as? Bool ?? true,
+          openRoomId: arguments?["openRoomId"] as? String,
+          accountId: arguments?["accountId"] as? String
+        )
+        presenter.install()
         result(nil)
       case "removeDeliveredNotifications":
         let arguments = call.arguments as? [String: Any]

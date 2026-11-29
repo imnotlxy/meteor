@@ -522,6 +522,42 @@ pub unsafe extern "C" fn meteor_fetch_notification(
         .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// What `meteor_mark_told` returns when no mark could be made, as for an
+/// account that signed out.
+const TOLD_UNKNOWN: i32 = -1;
+
+/// Marks the event of a room as told of by a notification of the account,
+/// once for all processes and isolates: 1 for the first to mark it, which is
+/// to tell of it, 0 for any after it. [`TOLD_UNKNOWN`] if no mark could be
+/// made, which leaves the telling to the caller. Blocks on the file system,
+/// and needs no runtime.
+///
+/// # Safety
+/// All arguments must be null or NUL-terminated strings valid for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_mark_told(
+    data_dir: *const c_char,
+    account_id: *const c_char,
+    room_id: *const c_char,
+    event_id: *const c_char,
+) -> i32 {
+    let arguments = unsafe {
+        (
+            optional_c_str(data_dir),
+            optional_c_str(room_id),
+            optional_c_str(event_id),
+        )
+    };
+    let (Some(data_dir), Some(room_id), Some(event_id)) = arguments else {
+        return TOLD_UNKNOWN;
+    };
+    let account_id = unsafe { optional_c_str(account_id) };
+    match commands::mark_told(data_dir, account_id, room_id, event_id) {
+        Some(first) => i32::from(first),
+        None => TOLD_UNKNOWN,
+    }
+}
+
 /// Something a platform can end, for it to hand to `meteor_fetch_notification`
 /// and `meteor_notification_action`. Released with `meteor_work_free`.
 #[unsafe(no_mangle)]

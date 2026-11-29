@@ -39,6 +39,58 @@ void main() {
     ]);
   });
 
+  test('lines of different events at the same moment both stay', () {
+    NotificationLine of(String eventId) => NotificationLine(
+      senderId: '@a:localhost',
+      senderName: 'A',
+      text: eventId,
+      body: eventId,
+      timestamp: DateTime.fromMillisecondsSinceEpoch(1),
+      eventId: eventId,
+    );
+
+    final lines = mergeConversation([of(r'$a')], [of(r'$b')]);
+
+    expect(_texts(lines), [r'$a', r'$b']);
+  });
+
+  test('a line of the same event takes the place of the one shown', () {
+    final shown = NotificationLine(
+      senderId: '@a:localhost',
+      senderName: 'A',
+      text: 'encrypted',
+      body: 'encrypted',
+      timestamp: DateTime.fromMillisecondsSinceEpoch(1),
+      eventId: r'$a',
+    );
+    final read = NotificationLine(
+      senderId: '@a:localhost',
+      senderName: 'A',
+      text: 'hello',
+      body: 'hello',
+      timestamp: DateTime.fromMillisecondsSinceEpoch(1),
+      eventId: r'$a',
+    );
+
+    expect(_texts(mergeConversation([shown], [read])), ['hello']);
+  });
+
+  test('a line read back from the system, which keeps no event, is the '
+      'same message as one of its sender and moment', () {
+    final read = NotificationLine(
+      senderId: '@a:localhost',
+      senderName: 'A',
+      text: 'hello',
+      body: 'hello',
+      timestamp: DateTime.fromMillisecondsSinceEpoch(1),
+      eventId: r'$a',
+    );
+
+    expect(_texts(mergeConversation([_line('encrypted', 1)], [read])), [
+      'hello',
+    ]);
+  });
+
   test('lines of the same moment by different senders both stay', () {
     final lines = mergeConversation(
       [_line('a', 1)],

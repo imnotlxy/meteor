@@ -43,6 +43,55 @@ do {
   )
 }
 
+do {
+  let delivered = [
+    DeliveredPush(identifier: "push", threadIdentifier: "!r", userInfo: ["event_id": "$e", "meteor_account": "a"]),
+    DeliveredPush(
+      identifier: "app", threadIdentifier: "!r",
+      userInfo: ["payload": #"{"roomId":"!r","accountId":"a","eventId":"$e"}"#]),
+    DeliveredPush(identifier: "other-event", threadIdentifier: "!r", userInfo: ["event_id": "$o"]),
+    DeliveredPush(
+      identifier: "other-account", threadIdentifier: "!r", userInfo: ["event_id": "$e", "meteor_account": "b"]),
+    DeliveredPush(identifier: "unnamed", threadIdentifier: "!r", userInfo: ["event_id": "$e"]),
+  ]
+  check(
+    "an event's notifications are the pushes of it and the app's own",
+    EventNotifications.identifiers(in: delivered, eventId: "$e", accountId: "a") == ["push", "app", "unnamed"]
+  )
+}
+
+do {
+  let push: [AnyHashable: Any] = ["room_id": "!r", "event_id": "$e", "meteor_account": "a"]
+  let rule = ForegroundRule(notifies: true, openRoomId: "!open", accountId: "a")
+  check(
+    "a push of another room alerts in front",
+    ForegroundPushes.presentation(of: push, isQuiet: false, rule: rule) == .alert
+  )
+  check(
+    "a push of the open room does not",
+    ForegroundPushes.presentation(
+      of: push, isQuiet: false, rule: ForegroundRule(notifies: true, openRoomId: "!r", accountId: "a")) == .not
+  )
+  check(
+    "nor any while the user turned that off",
+    ForegroundPushes.presentation(
+      of: push, isQuiet: false, rule: ForegroundRule(notifies: false, openRoomId: nil, accountId: "a")) == .not
+  )
+  check(
+    "a push of another account alerts whatever the running one shows",
+    ForegroundPushes.presentation(
+      of: push, isQuiet: false, rule: ForegroundRule(notifies: false, openRoomId: "!r", accountId: "b")) == .alert
+  )
+  check(
+    "a quiet push goes into the list only",
+    ForegroundPushes.presentation(of: push, isQuiet: true, rule: rule) == .quietly
+  )
+  check(
+    "the app's own notifications are left to the app",
+    ForegroundPushes.presentation(of: ["payload": "{}"], isQuiet: false, rule: rule) == nil
+  )
+}
+
 if failures > 0 {
   print("\(failures) check(s) failed")
   exit(1)

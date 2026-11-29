@@ -8,7 +8,7 @@ use crate::ffi::runtime::CommandOutput;
 use meteor_dto::AccountId;
 use meteor_matrix::{
     accounts::{Account, layout::AccountDir},
-    notify::{self, ActionOutcome, NotificationScope, Resolving, Silence},
+    notify::{self, ActionOutcome, Mark, NotificationScope, Resolving, Silence},
 };
 use serde::Deserialize;
 use std::{future::Future, path::PathBuf, sync::Arc};
@@ -98,6 +98,23 @@ pub(in crate::ffi) fn fetch_notification(
         notify::fetch(scope, &room_id, &event_id, resolving, &running_account).await
     })?;
     serde_json::to_string(&data).ok()
+}
+
+/// Marks the event as told of by a notification: `Some(true)` if nothing had
+/// before, `None` if that can't be told.
+pub(in crate::ffi) fn mark_told(
+    data_dir: &str,
+    account_id: Option<&str>,
+    room_id: &str,
+    event_id: &str,
+) -> Option<bool> {
+    match notify::mark_told(&scope(data_dir, account_id), room_id, event_id) {
+        Ok(mark) => mark.map(|mark| mark == Mark::First),
+        Err(error) => {
+            eprintln!("meteor: marking an event as told of failed: {error}");
+            None
+        }
+    }
 }
 
 /// Runs a button of a message notification.

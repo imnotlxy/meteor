@@ -26,6 +26,7 @@ mod testing;
 mod tests;
 
 use bus::Call;
+use meteor_dto::GatewayPushData;
 use meteor_matrix::notify::{self, NotificationScope, Resolving};
 use notifications::Outlet;
 use registration::Registration;
@@ -155,7 +156,26 @@ async fn show_push(connection: &Connection, data_dir: &Path, outlet: Outlet, con
     let Some(shown) = present::shown(&push, &data, &settings, &wording) else {
         return;
     };
+    if told_before(data_dir, &push) {
+        return;
+    }
     if let Err(error) = notifications::show(connection, outlet, &shown).await {
         eprintln!("meteor-unifiedpush: the notification was not shown: {error}");
+    }
+}
+
+/// A distributor or homeserver may deliver the same push again. One that
+/// can't be marked is shown, as before marks there were.
+fn told_before(data_dir: &Path, push: &GatewayPushData) -> bool {
+    let scope = NotificationScope {
+        app_dir: data_dir.to_owned(),
+        account_id: push.account_id.clone(),
+    };
+    match notify::mark_told(&scope, &push.room_id, &push.event_id) {
+        Ok(mark) => mark == Some(notify::Mark::Again),
+        Err(error) => {
+            eprintln!("meteor-unifiedpush: marking the push as told of failed: {error}");
+            false
+        }
     }
 }

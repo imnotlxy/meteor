@@ -55,6 +55,30 @@ abstract final class DarwinPlatform {
     }
   }
 
+  /// Tells the app's delegate of notifications how a push shows while the
+  /// app is in front, by the rules the app's own notifications go by: none
+  /// unless [notifies], none of [openRoomId], and only for [accountId].
+  static Future<void> setForegroundRule({
+    required bool notifies,
+    required String? openRoomId,
+    required String? accountId,
+  }) async {
+    if (!isSupported) {
+      return;
+    }
+    try {
+      await _channel.invokeMethod<void>('setForegroundRule', {
+        'notifies': notifies,
+        'openRoomId': ?openRoomId,
+        'accountId': ?accountId,
+      });
+    } on PlatformException {
+      // The system's own way of showing pushes stays.
+    } on MissingPluginException {
+      // Same as above.
+    }
+  }
+
   /// Removes delivered remote (push) notifications for [roomId] of
   /// [accountId]. Pushes are presented by the system rather than
   /// `flutter_local_notifications`, so they are matched by the
