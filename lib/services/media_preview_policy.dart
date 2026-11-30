@@ -43,6 +43,13 @@ class MediaPreviewPolicy extends ChangeNotifier {
       ..add(HubEvents.roomSummary.listen((room) => takeRooms([room])));
   }
 
+  void stop() {
+    for (final subscription in _subscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _subscriptions.clear();
+  }
+
   /// Loads what sync last stored once a session is running; later changes
   /// arrive as events.
   Future<void> reload() async {

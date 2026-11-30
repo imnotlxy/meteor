@@ -31,6 +31,11 @@ class TypingStore {
     unawaited(reload());
   }
 
+  void stop() {
+    unawaited(_changes?.cancel());
+    _changes = null;
+  }
+
   ValueListenable<List<TypingUser>> watch(String roomId) =>
       _rooms.putIfAbsent(roomId, () => ValueNotifier(const []));
 

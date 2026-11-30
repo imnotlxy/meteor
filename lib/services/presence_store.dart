@@ -30,6 +30,11 @@ class PresenceStore {
     _changes ??= HubEvents.presenceChanged.listen(apply);
   }
 
+  void stop() {
+    unawaited(_changes?.cancel());
+    _changes = null;
+  }
+
   /// Registers with the store once listened to; until then it only holds
   /// what is known when it was made.
   ValueListenable<UserPresence> watch(String userId) =>

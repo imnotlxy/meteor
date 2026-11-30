@@ -14,14 +14,16 @@ class AccountInfoStore {
   static final AccountInfoStore instance = AccountInfoStore._();
 
   AccountProfile? _profile;
+  AccountSession? _profileSession;
 
-  AccountProfile? get profile => _profile;
+  AccountProfile? get profile =>
+      (_profileSession?.isCurrent ?? false) ? _profile : null;
 
   /// Returns the in-memory profile, or else the one Rust persisted from the
   /// last fetch, so pages can show it right after an app restart.
   Future<AccountProfile?> loadCached() async {
-    if (_profile != null) {
-      return _profile;
+    if (profile case final profile?) {
+      return profile;
     }
     final session = AccountSession.current;
     final AccountProfile? cached;
@@ -58,12 +60,14 @@ class AccountInfoStore {
 
   void clear() {
     _profile = null;
+    _profileSession = null;
   }
 
   AccountProfile? _store(AccountSession session, AccountProfile? profile) {
     if (!session.isCurrent) {
       return null;
     }
+    _profileSession = session;
     return _profile = profile;
   }
 }

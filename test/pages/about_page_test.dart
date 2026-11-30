@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
@@ -33,6 +34,9 @@ void main() {
 
   setUp(() => _mockVersion('1.2.3', '4'));
   tearDown(LicenseRegistry.reset);
+  // The bundle keeps the loaded policy as a future of this test's fake clock,
+  // which a later test awaiting it would wait on forever.
+  tearDown(() => rootBundle.evict(privacyPolicyAsset));
 
   Future<void> pumpAbout(WidgetTester tester) async {
     tester.view.physicalSize = const Size(600, 1200);

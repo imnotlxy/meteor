@@ -20,6 +20,7 @@ Future<void> _openRoom(
   List<ChatMessage> messages = const [],
 }) async {
   MeteorNative.instanceForTesting = FakeNative(responses: chatRoomResponses);
+  addTearDown(() => MeteorNative.instanceForTesting = null);
   tester.view.physicalSize = screen;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);

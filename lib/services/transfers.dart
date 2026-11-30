@@ -50,11 +50,18 @@ class TransferStore extends ChangeNotifier {
     unawaited(reload());
   }
 
-  @override
-  void dispose() {
+  void stop() {
     unawaited(_updates?.cancel());
     unawaited(_removals?.cancel());
     unawaited(_sessionStarts?.cancel());
+    _updates = null;
+    _removals = null;
+    _sessionStarts = null;
+  }
+
+  @override
+  void dispose() {
+    stop();
     super.dispose();
   }
 

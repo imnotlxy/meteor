@@ -118,7 +118,9 @@ void main() {
   setUp(() {
     platform = _FakeVideoPlatform();
     releasedAfterDisposing = [];
+    final platformVideo = VideoPlayerPlatform.instance;
     VideoPlayerPlatform.instance = platform;
+    addTearDown(() => VideoPlayerPlatform.instance = platformVideo);
     MeteorNative.instanceForTesting = FakeNative();
   });
 

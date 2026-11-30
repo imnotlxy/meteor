@@ -41,6 +41,10 @@ Future<void> _pump(WidgetTester tester, Widget home) async {
 }
 
 void main() {
+  // The bundle keeps the loaded policy as a future of this test's fake clock,
+  // which a later test awaiting it would wait on forever.
+  tearDown(() => rootBundle.evict(privacyPolicyAsset));
+
   testWidgets('shows every section of the bundled PRIVACY.md', (tester) async {
     final policy = File(privacyPolicyAsset).readAsStringSync();
     expect(

@@ -460,6 +460,12 @@ void main() {
         return null;
       },
     );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
     await openRoom(tester);
     final gesture = await tester.startGesture(
       tester.getCenter(messageText),

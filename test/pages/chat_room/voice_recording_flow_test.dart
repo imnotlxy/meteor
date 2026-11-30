@@ -316,6 +316,9 @@ Future<void> _settleComposer(WidgetTester tester) =>
 void main() {
   late FakeAudioPlatform audio;
 
+  final platformAudio = JustAudioPlatform.instance;
+  tearDownAll(() => JustAudioPlatform.instance = platformAudio);
+
   setUpAll(() {
     audio = FakeAudioPlatform();
     JustAudioPlatform.instance = audio;

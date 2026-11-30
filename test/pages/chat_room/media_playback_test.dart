@@ -141,6 +141,9 @@ void main() {
   showMediaPreviews();
   late FakeAudioPlatform audio;
 
+  final platformAudio = JustAudioPlatform.instance;
+  tearDownAll(() => JustAudioPlatform.instance = platformAudio);
+
   setUpAll(() {
     audio = FakeAudioPlatform();
     JustAudioPlatform.instance = audio;

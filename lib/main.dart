@@ -450,6 +450,13 @@ class _MainAppState extends State<MainApp> {
     _settings.removeListener(_handleSendReadReceiptsChanged);
     _settings.removeListener(_handleCallsEnabledChanged);
     bindVoicePlaybackSettings(null);
+    unawaited(AccountsStore.instance.stop());
+    PresenceStore.instance.stop();
+    TypingStore.instance.stop();
+    EmojiPreferences.instance.stop();
+    MediaPreviewPolicy.instance.stop();
+    TransferStore.instance.stop();
+    MediaByteCache.instance.stop();
     _settings.dispose();
     super.dispose();
   }

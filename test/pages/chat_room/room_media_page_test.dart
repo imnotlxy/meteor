@@ -331,6 +331,7 @@ void main() {
     // The file never arrives, so the player stays on the still frame.
     MeteorNative.instanceForTesting = FakeNative(failUnanswered: true)
       ..gates['message_media_file'] = Completer<void>();
+    addTearDown(() => MeteorNative.instanceForTesting = null);
     Future<RoomMediaHistoryPage> loadVideo({
       required String roomId,
       String? from,

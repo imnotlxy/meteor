@@ -43,10 +43,12 @@ class Avatar extends StatefulWidget {
   static set fetcher(AvatarFetcher fetcher) =>
       _AvatarState._avatarRepository.fetcher = fetcher;
 
-  /// Replaces the avatar download so widget tests can run without Rust.
+  /// Replaces the avatar download so widget tests can run without Rust;
+  /// `null` brings back the download from Rust.
   @visibleForTesting
-  static set fetcherForTesting(AvatarFetcher fetcher) =>
-      _AvatarState._avatarRepository.fetcher = fetcher;
+  static set fetcherForTesting(AvatarFetcher? fetcher) =>
+      _AvatarState._avatarRepository.fetcher =
+          fetcher ?? _AvatarRepository._fetchFromHub;
 }
 
 class _AvatarState extends State<Avatar> {

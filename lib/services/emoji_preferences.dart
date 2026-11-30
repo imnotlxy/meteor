@@ -41,6 +41,11 @@ class EmojiPreferences {
     );
   }
 
+  void stop() {
+    unawaited(_recentChanges?.cancel());
+    _recentChanges = null;
+  }
+
   /// Loads what sync last stored once a session is running; later changes
   /// arrive as events.
   Future<void> reload() async {

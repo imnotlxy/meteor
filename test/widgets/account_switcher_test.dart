@@ -61,6 +61,7 @@ void main() {
 
   tearDown(() {
     AccountsStore.instance.accountsForTesting = const [];
+    Avatar.fetcherForTesting = null;
     MeteorNative.instanceForTesting = null;
   });
 

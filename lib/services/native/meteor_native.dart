@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
+import 'package:meteor/services/account_session.dart';
 
 /// Low-level FFI bindings to the `hub` Rust crate (`native/hub/src/ffi`).
 ///
@@ -46,15 +47,21 @@ class MeteorNative {
     _instance ??= MeteorNative._();
   }
 
+  /// A stand-in is a Rust of its own, so the session that ran on the one it
+  /// replaces has ended.
   @visibleForTesting
   static set instanceForTesting(MeteorNative? instance) {
     _instance = instance;
+    AccountSession.end();
   }
 
   /// [foregroundAccountId] where this isolate runs the app, `null` where it
   /// does not, as in the push handler's.
   static String? get foregroundAccountIdIfRunning =>
       _instance?.foregroundAccountId;
+
+  /// [instance], or `null` before [initialize].
+  static MeteorNative? get instanceIfInitialized => _instance;
 
   static MeteorNative get instance {
     final instance = _instance;

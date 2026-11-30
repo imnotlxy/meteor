@@ -14,6 +14,9 @@ import 'package:meteor/widgets/message_image_preview.dart';
 import '../support/silent_native.dart';
 
 void main() {
+  final originalFetcher = MessageImageRepository.instance.fetcher;
+  tearDown(() => MessageImageRepository.instance.fetcher = originalFetcher);
+
   testWidgets('a smaller cached copy does not stop a larger request', (
     tester,
   ) async {

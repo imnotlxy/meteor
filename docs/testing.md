@@ -25,6 +25,14 @@ just stress 'test(reconnect)' 50
 
 A workspace build turns on the features any crate asks for in every crate, so a crate can build there and still fail on its own. After changing a manifest or what a crate uses of a dependency, run `just crates-check`, which checks each crate alone, with its tests, without default features and with all features.
 
+## Flutter tests
+
+`flutter test` runs each test file in a process of its own, but the files also pass when they run together in one: a file that imports several test files and calls each one's `main` inside `group('<path>', main)`. That is much cheaper than a process per file, so checks run them that way. A file therefore leaves the process as it found it:
+
+- It puts back what it replaced on a singleton or a platform: fetchers, `UrlLauncherPlatform.instance` and the like, mock method call handlers, and `MeteorNative.instanceForTesting`, which it sets to `null` again.
+- Nothing holds a future from one test to the next. A future schedules its callbacks in the zone it was made in, and those of a test's fake clock never run once the test ended, so whoever awaits it later waits forever. `rootBundle` keeps what it loaded as such a future, so a test that loads an asset under the fake clock evicts it afterwards.
+- Account-scoped state belongs to one `AccountSession`. Setting `MeteorNative.instanceForTesting` ends the session, since a stand-in is a Rust of its own; what the app keeps per stand-in rather than per session, like the sync indicator and the list of signed-in accounts, goes with the `MeteorNative` instance it came from.
+
 ## Package tests
 
 The app and the packages under `packages/` are one pub workspace: `flutter pub get` at the root resolves them together into the root `pubspec.lock`, so a package is analyzed and tested with the versions the app ships. Run a package's tests with `flutter test` in its directory. `packages/meteor_fcm` stays outside, as the committed tree does not depend on Firebase, and has its own `pubspec.lock`.

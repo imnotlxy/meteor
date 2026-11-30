@@ -125,7 +125,9 @@ void main() {
     );
     MeteorNative.instanceForTesting = native;
     browser = _Browser();
+    final platformBrowser = UrlLauncherPlatform.instance;
     UrlLauncherPlatform.instance = browser;
+    addTearDown(() => UrlLauncherPlatform.instance = platformBrowser);
     session = _SignInSession()
       ..install(
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,

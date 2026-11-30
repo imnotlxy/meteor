@@ -6,12 +6,20 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sync_indicator.dart';
 import 'package:meteor/theme/motion.dart';
 
 /// Shared by the single- and two-pane headers so switching layouts neither
-/// restarts the grace period nor loses the current status.
-final SyncIndicatorDebouncer _syncIndicator = () {
+/// restarts the grace period nor loses the current status. One per
+/// [MeteorNative], as it follows the events of that one: the app has only
+/// one, tests one each.
+final _syncIndicators = Expando<SyncIndicatorDebouncer>();
+
+SyncIndicatorDebouncer get _syncIndicator =>
+    _syncIndicators[MeteorNative.instance] ??= _followSync();
+
+SyncIndicatorDebouncer _followSync() {
   final debouncer = SyncIndicatorDebouncer();
   var receivedEvent = false;
   HubEvents.syncState.listen((status) {
@@ -30,7 +38,7 @@ final SyncIndicatorDebouncer _syncIndicator = () {
     ),
   );
   return debouncer;
-}();
+}
 
 /// Room list header title that doubles as a sync indicator, Telegram-style:
 /// "Chats" when sync is idle, otherwise a small neutral spinner with

@@ -348,7 +348,9 @@ void main() {
     for (final (name, configure) in [('on', null), ('off', turnOff)]) {
       testWidgets('$name: a link opens', (tester) async {
         final browser = _Browser();
+        final platformBrowser = UrlLauncherPlatform.instance;
         UrlLauncherPlatform.instance = browser;
+        addTearDown(() => UrlLauncherPlatform.instance = platformBrowser);
         await openRoom(
           tester,
           _message(body: 'https://example.org'),

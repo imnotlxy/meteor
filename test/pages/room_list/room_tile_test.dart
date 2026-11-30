@@ -19,6 +19,13 @@ import 'package:meteor/widgets/mxc_image.dart';
 import '../../support/fake_native.dart';
 
 void main() {
+  final originalImageFetcher = MessageImageRepository.instance.fetcher;
+  final originalMxcFetcher = MxcImageCache.instance.fetcher;
+  tearDown(() {
+    MessageImageRepository.instance.fetcher = originalImageFetcher;
+    MxcImageCache.instance.fetcher = originalMxcFetcher;
+  });
+
   Future<void> pumpTile(WidgetTester tester, RoomSummary room) {
     return tester.pumpWidget(
       MaterialApp(

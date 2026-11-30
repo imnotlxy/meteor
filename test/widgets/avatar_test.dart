@@ -15,6 +15,8 @@ final _png = base64Decode(
 );
 
 void main() {
+  tearDown(() => Avatar.fetcherForTesting = null);
+
   group('a picture coming in', () {
     late Completer<Uint8List?> fetched;
 

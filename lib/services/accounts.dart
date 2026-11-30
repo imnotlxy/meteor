@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/native/meteor_native.dart';
 
 /// Stores what was typed in the running account's composers, which only it
 /// can write. Call before anything replaces that account: its end discards
@@ -33,6 +34,29 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
 
   static final AccountsStore instance = AccountsStore._();
 
+  /// The Rust whose accounts these are. The app has only one; tests have one
+  /// each, and a listing of another is none of theirs.
+  MeteorNative? _listedBy;
+
+  @override
+  List<AccountSummary> get value =>
+      identical(_listedBy, MeteorNative.instanceIfInitialized)
+      ? super.value
+      : const [];
+
+  set _listing(List<AccountSummary> accounts) {
+    final listedBy = MeteorNative.instanceIfInitialized;
+    final newRust = !identical(_listedBy, listedBy);
+    _listedBy = listedBy;
+    // The same list from another Rust is still news to those who were shown
+    // none, though the notifier holds it already.
+    if (newRust && super.value == accounts) {
+      notifyListeners();
+    } else {
+      value = accounts;
+    }
+  }
+
   Future<List<AccountSummary>>? _refreshing;
   bool _refreshAgain = false;
   StreamSubscription<void>? _changes;
@@ -50,13 +74,14 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
     _unreadChanges ??= HubEvents.accountUnread.listen(_applyUnread);
   }
 
-  @visibleForTesting
   Future<void> stop() async {
-    await _changes?.cancel();
-    await _unreadChanges?.cancel();
+    final changes = _changes;
+    final unreadChanges = _unreadChanges;
     _changes = null;
     _unreadChanges = null;
     _toldUnread.clear();
+    await changes?.cancel();
+    await unreadChanges?.cancel();
   }
 
   void _applyUnread(AccountUnreadChange change) {
@@ -107,8 +132,12 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
     do {
       _refreshAgain = false;
       final askedAt = _unreadRevision;
+      final askedOf = MeteorNative.instanceIfInitialized;
       try {
-        value = _withUnreadToldSince(askedAt, await Hub.listAccounts());
+        final listed = await Hub.listAccounts();
+        if (identical(askedOf, MeteorNative.instanceIfInitialized)) {
+          _listing = _withUnreadToldSince(askedAt, listed);
+        }
       } on HubException catch (error) {
         debugPrint('AccountsStore: listing the accounts failed: $error');
       }
@@ -137,5 +166,5 @@ class AccountsStore extends ValueNotifier<List<AccountSummary>> {
   int get toldUnreadCount => _toldUnread.length;
 
   @visibleForTesting
-  set accountsForTesting(List<AccountSummary> accounts) => value = accounts;
+  set accountsForTesting(List<AccountSummary> accounts) => _listing = accounts;
 }

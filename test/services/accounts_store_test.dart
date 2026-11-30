@@ -169,4 +169,33 @@ void main() {
 
     expect(native.foregroundAccountId, 'a');
   });
+
+  test('started again while it stops, it follows the changes again', () async {
+    final stopping = store.stop();
+    store.start();
+    await stopping;
+
+    native.dispatch([1, 'accounts_changed', 'null', null]);
+    await pumpEventQueue();
+
+    expect(
+      native.commands.where((command) => command.name == 'list_accounts'),
+      hasLength(1),
+    );
+  });
+
+  test('the same accounts listed of another Rust are told of', () {
+    final listed = store.value;
+    var told = 0;
+    void count() => told++;
+    store.addListener(count);
+    addTearDown(() => store.removeListener(count));
+
+    MeteorNative.instanceForTesting = FakeNative();
+    expect(store.value, isEmpty);
+    store.accountsForTesting = listed;
+
+    expect(store.value, listed);
+    expect(told, 1);
+  });
 }

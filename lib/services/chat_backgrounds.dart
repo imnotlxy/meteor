@@ -41,7 +41,9 @@ class ChatBackgroundStore extends ChangeNotifier {
   String? _directory;
   ChatBackground _accountBackground = const PlainChatBackground();
   Map<String, ChatBackground> _roomBackgrounds = const {};
-  Future<void> _lastWrite = Future.value();
+  /// `null` once written, rather than a completed future: a future keeps the
+  /// zone it was made in, and awaiting it schedules there.
+  Future<void>? _lastWrite;
 
   /// Runs ahead of each write, to hold it back in tests.
   @visibleForTesting
@@ -215,15 +217,24 @@ class ChatBackgroundStore extends ChangeNotifier {
       },
     });
     // In order, as the last of several quick changes has to end up on disk.
-    final write = _lastWrite.then((_) async {
+    final previous = _lastWrite;
+    final write = () async {
+      await previous;
       await beforeWrite?.call();
       await writeFileAtomically(
         _settingsFile(directory),
         contents,
         createDirectory: false,
       );
-    });
-    _lastWrite = write.catchError((Object _) {});
+    }();
+    final last = _lastWrite = write.catchError((Object _) {});
+    unawaited(
+      last.whenComplete(() {
+        if (identical(_lastWrite, last)) {
+          _lastWrite = null;
+        }
+      }),
+    );
     try {
       await write;
     } on FileSystemException catch (error) {

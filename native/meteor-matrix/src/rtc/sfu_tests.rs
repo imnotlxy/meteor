@@ -802,12 +802,16 @@ async fn a_well_known_of_the_server_name_out_of_reach_is_no_absence_of_a_transpo
             None
         }
     });
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    let server_url = Url::parse(&format!("http://{closed}/name"))?;
+    // Bound without listening, so that connecting is refused and no server another test starts takes the
+    // port until this test ends.
+    let closed = tokio::net::TcpSocket::new_v4()?;
+    closed.bind("127.0.0.1:0".parse()?)?;
+    let server_url = Url::parse(&format!("http://{}/name", closed.local_addr()?))?;
     let livekit = LiveKit::with_server_url(fixture.device.net.clone(), Some(server_url));
 
     let found = livekit.discover().await;
     assert!(matches!(found, Err(NetError::Transport(_))), "{found:?}");
+    drop(closed);
     Ok(())
 }
 

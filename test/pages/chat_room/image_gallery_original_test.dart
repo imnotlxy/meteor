@@ -21,6 +21,8 @@ void main() {
   const roomId = '!gallery-original:test';
   const imageSource = 'mxc://test/0';
   final repository = MessageImageRepository.instance;
+  final originalFetcher = repository.fetcher;
+  tearDown(() => repository.fetcher = originalFetcher);
   final key = repository.buildKey(roomId, imageSource);
   final thumbnail = Uint8List.fromList([1, 2, 3]);
   // A 1x1 PNG, since the image editor decodes what it is given.

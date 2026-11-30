@@ -16,6 +16,8 @@ void main() {
   const roomId = '!r:localhost';
   const source = '{"url":"mxc://localhost/image"}';
   final repository = MessageImageRepository.instance;
+  final originalFetcher = repository.fetcher;
+  tearDown(() => repository.fetcher = originalFetcher);
   final key = repository.buildKey(roomId, source);
   late List<_FetchCall> calls;
 
