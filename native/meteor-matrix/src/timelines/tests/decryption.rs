@@ -2001,28 +2001,73 @@ mod shields {
         );
     }
 
-    /// Has Alice fetch the keys of `user`, and returns once she took them in.
+    /// Has Alice fetch the keys of `user`, and returns once she holds what
+    /// the server has. She may have taken them in before this asks, from a
+    /// query of her own that the server answered late, and then hears of no
+    /// change, so what she holds is what is waited for.
     pub(super) async fn learn_keys_of(chat: &Chat, user: &str) {
-        let machine = chat.session.crypto.machine();
-        let mut changes = machine.store().identities_stream_raw().boxed();
-        drop(machine);
         chat.app.server.state().announce_device_change(user);
         chat.app.sync_rooms(json!({})).await;
-        while let Some((identities, devices)) = changes.next().await {
-            let identities = identities
-                .new
-                .iter()
-                .chain(&identities.changed)
-                .chain(&identities.unchanged);
-            let devices = devices.new.iter().chain(&devices.changed);
-            if identities
-                .map(|identity| identity.user_id())
-                .any(|id| id == user)
-                || devices.map(|device| device.user_id()).any(|id| id == user)
-            {
-                return;
+        loop {
+            let machine = chat.session.crypto.machine();
+            let mut changes = machine.store().identities_stream_raw().boxed();
+            drop(machine);
+            loop {
+                if holds_keys_of(chat, user).await {
+                    return;
+                }
+                // A machine that was replaced ends its stream.
+                if changes.next().await.is_none() {
+                    break;
+                }
             }
         }
+    }
+
+    /// Whether Alice holds the cross-signing keys of `user` and the device
+    /// keys, with every signature, that the server answers a query with.
+    async fn holds_keys_of(chat: &Chat, user: &str) -> bool {
+        let on_server = {
+            let state = chat.app.server.state();
+            let answer = state.query_keys(&json!({ "device_keys": { user: [] } }));
+            must(serde_json::from_slice::<Value>(&answer.body))
+        };
+        let machine = chat.session.crypto.machine();
+        let user_id = owned_user(user);
+        let identity = must(machine.get_identity(&user_id, None).await);
+        let (master, self_signing) = match &identity {
+            None => (Value::Null, Value::Null),
+            Some(UserIdentity::Own(identity)) => (
+                must(serde_json::to_value(identity.master_key().as_ref())),
+                must(serde_json::to_value(identity.self_signing_key().as_ref())),
+            ),
+            Some(UserIdentity::Other(identity)) => (
+                must(serde_json::to_value(identity.master_key().as_ref())),
+                must(serde_json::to_value(identity.self_signing_key().as_ref())),
+            ),
+        };
+        let devices = must(machine.get_user_devices(&user_id, None).await);
+        let held: serde_json::Map<String, Value> = devices
+            .devices()
+            .map(|device| {
+                let keys = must(serde_json::to_value(device.as_device_keys()));
+                (device.device_id().to_string(), keys["signatures"].clone())
+            })
+            .collect();
+        let served: serde_json::Map<String, Value> = on_server["device_keys"][user]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(id, keys)| (id.clone(), keys["signatures"].clone()))
+            .collect();
+        let same = |held: &Value, served: &Value| {
+            ["keys", "signatures"]
+                .iter()
+                .all(|field| held[field] == served[field])
+        };
+        same(&master, &on_server["master_keys"][user])
+            && same(&self_signing, &on_server["self_signing_keys"][user])
+            && held == served
     }
 
     async fn identity_of(chat: &Chat, user: &str) -> UserIdentity {
