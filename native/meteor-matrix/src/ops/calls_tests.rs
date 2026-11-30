@@ -1818,7 +1818,9 @@ fn answering_lookups(app: &App, mut answer: impl FnMut() -> Route + Send + 'stat
     });
 }
 
-/// Returns once no membership is being looked up.
+/// Returns once no membership is being looked up. A lookup not started yet
+/// is not waited for, so callers first see it start: its request arrive, or
+/// the ring it is started for.
 async fn until_looked_up(account: &Account) {
     let session = match session_of(account) {
         Ok(session) => session,
@@ -1900,6 +1902,7 @@ async fn a_ring_sent_after_its_caller_joined_anew_rings_for_that_join() {
     answering_lookups(&app, move || Route::ok(joined.clone()));
     app.sync_rooms(json!({ ROOM: { "timeline": [bobs_notification("$ring", "ring")] } }))
         .await;
+    assert_eq!(ringing(&app, true).await[0]["eventId"], "$ring");
 
     until_looked_up(&account).await;
     let ringing = ringing_now(&account).await;
