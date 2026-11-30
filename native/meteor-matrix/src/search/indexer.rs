@@ -96,6 +96,10 @@ pub(super) struct AccountSearchIndex {
     /// Rooms that the index now reaches further back in, for the search page,
     /// whose note on that would otherwise wait for the backfill's next page.
     pub(super) coverage_changed: parking_lot::Mutex<BTreeSet<OwnedRoomId>>,
+    /// Rooms whose history a read of the store found complete or no longer
+    /// complete, which the backfill hears nothing of if it is not at them: a
+    /// room complete already is none of its work.
+    pub(super) completeness_changed: parking_lot::Mutex<BTreeSet<OwnedRoomId>>,
     pub(super) coverage_wake: Notify,
     /// Counts how often the backfill stopped to wait, as what it does not do
     /// leaves nothing else to wait for.
@@ -237,6 +241,7 @@ impl AccountSearchIndex {
             searched: parking_lot::Mutex::default(),
             searched_anew: parking_lot::Mutex::default(),
             coverage_changed: parking_lot::Mutex::default(),
+            completeness_changed: parking_lot::Mutex::default(),
             coverage_wake: Notify::new(),
             #[cfg(test)]
             backfill_rests: watch::channel(0).0,
@@ -398,9 +403,17 @@ impl AccountSearchIndex {
         let reached_the_start = read_it_all && newest.is_some();
         progress.newest_read = newest;
         progress.interrupted_read = None;
+        let was_complete = progress.history_complete;
         progress.history_complete =
             progress.history_walks.is_empty() && (progress.history_complete || reached_the_start);
+        let completeness_changed = progress.history_complete != was_complete;
         let has_walks = !progress.history_walks.is_empty();
+        // Before the save: coverage is told from what is held here, which a
+        // failed save leaves changed, and no later read would see a change.
+        if completeness_changed {
+            self.completeness_changed.lock().insert(room_id.to_owned());
+            self.coverage_wake.notify_one();
+        }
         self.save_progress(&state).await?;
         if has_walks {
             self.backfill_wake.notify_one();

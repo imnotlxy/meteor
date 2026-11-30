@@ -1014,3 +1014,35 @@ async fn an_account_switch_takes_nothing_along_and_loses_nothing() {
     assert_eq!(back.requests_with("from=t1").len(), 1);
     assert_eq!(back.requests_with("from=t2").len(), 2);
 }
+
+/// A room that turns encrypted only once its whole history is here, paged
+/// back to its start in the clear, has nothing left to fetch.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn history_paged_to_its_start_before_the_room_turned_encrypted_is_complete() {
+    let chat = signed_in("index-late-encryption").await;
+    answer_history(&chat, vec![vec![text("$p0", "older page", 30)]]);
+    let members = vec![
+        member(ALICE, "join", None),
+        member(BOB, "join", Some("Bob")),
+    ];
+    let mut joined = new_room(members, false);
+    joined["timeline"] = json!([text("$latest", "latest message", 1_000)]);
+    joined["prev_batch"] = json!("t1");
+    joined["limited"] = json!(true);
+    chat.app.sync_rooms(json!({ ROOM: joined })).await;
+    let target = chat.open().await;
+    let at_start = must(chat.session.timelines.load_previous(&target, 20).await);
+    assert!(at_start);
+
+    let encryption = state_event(
+        "m.room.encryption",
+        "",
+        json!({ "algorithm": "m.megolm.v1.aes-sha2" }),
+    );
+    chat.deliver(json!({ "required_state": [encryption], "timeline": [encryption] }))
+        .await;
+
+    until_history_complete(&chat).await;
+    assert_eq!(found(&chat, "older").await, ["older page"]);
+    assert!(chat.requests_with("limit=100").is_empty());
+}
