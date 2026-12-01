@@ -21,9 +21,10 @@ extension AppLocalizationsContext on BuildContext {
   AppLocalizations get l10n => AppLocalizations.of(this);
 }
 
-/// Locales the app can display. Bare `zh` is left out on purpose: gen-l10n
-/// only generates it as the base of `zh_Hans` and it holds no translations,
-/// so Chinese system locales resolve to `zh_Hans` instead.
+/// Locales the app can display. The translation is in `app_zh.arb`, as
+/// gen-l10n wants a base-language file for `zh_Hans`, which inherits all of
+/// it. Bare `zh` is left out on purpose, so that every Chinese system locale
+/// resolves to `zh_Hans` and text is shaped with Simplified Chinese glyphs.
 const appSupportedLocales = <Locale>[
   Locale('en'),
   Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),

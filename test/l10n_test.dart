@@ -10,21 +10,71 @@ const _simplifiedChinese = Locale.fromSubtags(
 );
 
 void main() {
-  test('Chinese system locales resolve to the zh_Hans translation', () {
+  test('every Chinese system locale resolves to the zh_Hans translation', () {
     for (final locale in const [
       Locale('zh'),
       Locale('zh', 'CN'),
       Locale('zh', 'SG'),
+      Locale('zh', 'TW'),
+      Locale('zh', 'HK'),
+      Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+      Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hans',
+        countryCode: 'CN',
+      ),
+      Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+      Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hant',
+        countryCode: 'TW',
+      ),
+      Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hant',
+        countryCode: 'HK',
+      ),
     ]) {
-      expect(
-        resolveAppLocale(AppLanguage.system, [locale]),
-        _simplifiedChinese,
-      );
+      final resolved = resolveAppLocale(AppLanguage.system, [locale]);
+      expect(resolved, _simplifiedChinese, reason: '$locale');
+      final strings = lookupAppLocalizations(resolved);
+      expect(strings.localeName, 'zh_Hans', reason: '$locale');
+      expect(strings.cancel, '取消', reason: '$locale');
     }
     expect(
       resolveAppLocale(AppLanguage.system, const [Locale('ja')]),
       _english,
     );
+  });
+
+  test('a later system locale counts when the earlier ones have no '
+      'translation', () {
+    expect(
+      resolveAppLocale(AppLanguage.system, const [
+        Locale('ja'),
+        Locale('zh', 'TW'),
+      ]),
+      _simplifiedChinese,
+    );
+    expect(
+      resolveAppLocale(AppLanguage.system, const [
+        Locale('ja'),
+        Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+        Locale('en'),
+      ]),
+      _simplifiedChinese,
+    );
+    expect(
+      resolveAppLocale(AppLanguage.system, const [
+        Locale('en', 'GB'),
+        Locale('zh', 'CN'),
+      ]),
+      _english,
+    );
+  });
+
+  test('the app offers English and zh_Hans, and never bare zh', () {
+    expect(appSupportedLocales, const [_english, _simplifiedChinese]);
   });
 
   test('an explicit language ignores the system locales', () {
@@ -38,9 +88,9 @@ void main() {
     );
   });
 
-  test('bare zh does not carry the Simplified Chinese translation', () {
+  test('zh_Hans takes the translation from its base language', () {
     expect(lookupAppLocalizations(_simplifiedChinese).cancel, '取消');
-    expect(lookupAppLocalizations(const Locale('zh')).cancel, 'Cancel');
+    expect(lookupAppLocalizations(const Locale('zh')).cancel, '取消');
   });
 
   testWidgets('Material widgets are localized in Simplified Chinese', (

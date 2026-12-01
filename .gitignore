@@ -33,6 +33,10 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Written by gen-l10n from lib/l10n/*.arb, which `flutter pub get` and every
+# `flutter build` and `flutter run` do (`generate: true` in pubspec.yaml)
+/lib/l10n/app_localizations*.dart
+
 # Local Xcode signing settings (Team ID)
 /ios/Flutter/Local.xcconfig
 /macos/Runner/Configs/Local.xcconfig

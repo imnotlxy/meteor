@@ -61,6 +61,12 @@ PKG_CONFIG_PATH = 'C:\Users\me\AppData\Local\meteor-build\gstreamer\gstreamer-1.
 
 To move to another GStreamer release, change the version and both checksums.
 
+## Localizations
+
+The messages are in `lib/l10n/*.arb`. The Dart they are read through, `lib/l10n/app_localizations*.dart`, is generated and not committed. `flutter pub get`, `flutter run` and every `flutter build` write it, without the network. `flutter analyze` and `flutter test` do not, not even when they get the packages themselves, so run `flutter pub get` once in a new checkout, and `flutter gen-l10n` after changing a message. `just l10n` generates and also fails when a message lacks a translation.
+
+The Chinese translation is in `app_zh.arb`: gen-l10n wants a file for the base language of every locale with a script, and `app_zh_Hans.arb`, the locale the app resolves to, inherits all of it.
+
 ## Build numbers
 
 Builds for the stores are numbered by the commits up to `HEAD`: `just build apk`, `appbundle`, `ios`, `ipa` and `macos`, and `just fcm-build`, which enables Firebase first, pass the count `tool/build_number.sh` prints as `--build-number`, which becomes Android's `versionCode` and Apple's `CFBundleVersion`. Other targets, and builds run with `flutter build` directly, keep the number in `pubspec.yaml`.

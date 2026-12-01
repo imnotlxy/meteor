@@ -9,7 +9,7 @@ use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatu
 use serde_json::{Map, Value};
 
 const ENGLISH: &str = include_str!("../../../lib/l10n/app_en.arb");
-const SIMPLIFIED_CHINESE: &str = include_str!("../../../lib/l10n/app_zh_Hans.arb");
+const SIMPLIFIED_CHINESE: &str = include_str!("../../../lib/l10n/app_zh.arb");
 
 /// The app's translation in the language its settings name, or else that of
 /// the system, falling back to English as the app does.

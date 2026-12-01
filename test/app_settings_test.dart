@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
+import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
@@ -341,6 +342,17 @@ void main() {
       restored.language.locale,
       const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
     );
+  });
+
+  test('a language saved before the translation moved to app_zh.arb still '
+      'selects Simplified Chinese', () async {
+    await settingsFile().writeAsString(jsonEncode({'language': 'zh_Hans'}));
+
+    final settings = AppSettingsController(dataDir: dataDir.path);
+    await settings.load();
+
+    expect(settings.language, AppLanguage.simplifiedChinese);
+    expect(lookupAppLocalizations(settings.language.locale!).cancel, '取消');
   });
 
   test('unknown language falls back to the system language', () async {
