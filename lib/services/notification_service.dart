@@ -11,14 +11,13 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/darwin_platform.dart';
-import 'package:meteor/services/linux_notifications.dart';
+import 'package:meteor/services/linux_desktop_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_marks.dart';
-import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/windows_call_notifications.dart';
 
@@ -35,7 +34,7 @@ typedef _DeliveredPushRemover = Future<void> Function(
 });
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
-/// [LinuxNotifications], for Meteor.
+/// [LinuxDesktopNotifications], for Meteor.
 ///
 /// Handles platform initialization, permission prompts, and room-scoped
 /// notification show/cancel. Higher-level filtering belongs in
@@ -45,8 +44,9 @@ typedef _DeliveredPushRemover = Future<void> Function(
 /// join the ones it shows, and it offers to reply and to mark the room as
 /// read. What an Android notification shows is read back from the system,
 /// which also covers notifications of an earlier process or of the background
-/// isolate, and ones the user swiped away, which start over. Elsewhere the
-/// latest message replaces the one before.
+/// isolate, and ones the user swiped away, which start over. On Linux Rust
+/// keeps the conversation and shows it. Elsewhere the latest message replaces
+/// the one before.
 class NotificationService {
   NotificationService._({
     FlutterLocalNotificationsPlugin? plugin,
@@ -62,7 +62,9 @@ class NotificationService {
     _DeliveredPushRemover? removeDeliveredPushes,
     Future<void> Function(String eventId)? removeDeliveredEventPushes,
     _FirstToTell? isFirstToTell,
+    Future<String> Function()? dataDir,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _dataDir = dataDir ?? AppDataDirectory.resolve,
        _removeDeliveredEventPushes =
            removeDeliveredEventPushes ??
            DarwinPlatform.removeDeliveredEventNotifications,
@@ -85,7 +87,7 @@ class NotificationService {
   NotificationService.forTesting({
     required FlutterLocalNotificationsPlugin plugin,
     required NotificationAvatarLoader avatars,
-    LinuxNotifications? linux,
+    LinuxDesktopNotifications? linux,
     Future<void> Function()? raiseWindow,
     bool? isAndroid,
     Future<MessagingStyleInformation?> Function(int id)? activeStyle,
@@ -102,6 +104,7 @@ class NotificationService {
     Future<void> Function(String eventId)? removeDeliveredEventPushes,
     FutureOr<bool> Function(RoomNotification notification, String? accountId)?
     isFirstToTell,
+    Future<String> Function()? dataDir,
   }) : this._(
          plugin: plugin,
          avatars: avatars,
@@ -116,14 +119,11 @@ class NotificationService {
          removeDeliveredPushes: removeDeliveredPushes,
          removeDeliveredEventPushes: removeDeliveredEventPushes ?? (_) async {},
          isFirstToTell: isFirstToTell ?? (_, _) => true,
+         dataDir: dataDir,
        );
 
   static final NotificationService instance = NotificationService._(
-    linux: !kIsWeb && Platform.isLinux
-        ? LinuxNotifications(
-            callRecord: FileNotificationRecord('call_notifications.json'),
-          )
-        : null,
+    linux: !kIsWeb && Platform.isLinux ? LinuxDesktopNotifications() : null,
     windowsCalls: !kIsWeb && Platform.isWindows
         ? (toasts) => WindowsCallNotifications(
             toasts: toasts,
@@ -152,13 +152,17 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin;
   final NotificationAvatarLoader _avatars;
+  final Future<String> Function() _dataDir;
 
   /// Set on Linux, where it stands in for [_plugin].
-  final LinuxNotifications? _linux;
+  final LinuxDesktopNotifications? _linux;
 
-  /// The notification server messages go to on Linux, which ringing calls
-  /// share.
-  LinuxNotifications? get linuxNotifications => _linux;
+  /// The notifications of Linux, which ringing calls share.
+  LinuxDesktopNotifications? get linuxNotifications => _linux;
+
+  /// Whether Rust shows what it tells of itself, as it does on Linux, so
+  /// that the app only tells it what the app alone knows.
+  bool get presentsInRust => _linux != null;
 
   /// The notifications of ringing calls on macOS, which go through the
   /// plugin as the messages' do.
@@ -203,8 +207,8 @@ class NotificationService {
   final Map<int, String?> _shownEvents = {};
 
   /// Plugin shows and cancels run one at a time, so a cancel cannot overtake
-  /// the show before it. [LinuxNotifications] orders its own calls, without
-  /// making cancels wait for a server that may never answer.
+  /// the show before it. On Linux Rust orders them, without making cancels
+  /// wait for a server that may never answer.
   Future<void> _pluginCalls = Future.value();
 
   bool _initialized = false;
@@ -216,7 +220,7 @@ class NotificationService {
 
   Stream<NotificationTarget> get onNotificationTapped => _tappedTargets.stream;
 
-  bool get _keepsConversations => _linux != null || _isAndroid;
+  bool get _keepsConversations => _isAndroid;
 
   /// What is known about replies is kept in the [IsolateNameServer], the one
   /// thing the isolates of a process share: the button of an Android
@@ -319,18 +323,7 @@ class NotificationService {
       final linux = _linux;
       if (linux != null) {
         // A bus that never answers must not hold up the launch.
-        unawaited(
-          linux.start(
-            LinuxNotificationHandlers(
-              onOpened: (roomId) => _open(_linuxTarget(roomId)),
-              onMarkedRead: (roomId) =>
-                  unawaited(performAction(_linuxTarget(roomId))),
-              onReplied: (roomId, text) =>
-                  unawaited(performAction(_linuxTarget(roomId), reply: text)),
-              onDismissed: _forgetLinuxConversation,
-            ),
-          ),
-        );
+        unawaited(_startLinux(linux));
       } else {
         await _initializePlugin();
       }
@@ -345,6 +338,18 @@ class NotificationService {
         _initCompleter = null;
       }
     }
+  }
+
+  Future<void> _startLinux(LinuxDesktopNotifications linux) async {
+    await linux.start(
+      await _dataDir(),
+      LinuxNotificationHandlers(
+        onOpened: _open,
+        onMarkedRead: (target) => unawaited(performAction(target)),
+        onReplied: (target, text) =>
+            unawaited(performAction(target, reply: text)),
+      ),
+    );
   }
 
   Future<void> _initializePlugin() async {
@@ -571,26 +576,13 @@ class NotificationService {
 
     final linux = _linux;
     if (linux != null) {
-      final image =
-          await _avatars.prepareLoaded(
-            roomId: roomId,
-            avatarUrl: notification.senderAvatarUrl,
-            path: notification.senderAvatarPath,
-          ) ??
-          await _avatars.prepare(
-            roomId: roomId,
-            avatarUrl: notification.avatarUrl,
-            path: notification.avatarPath,
-          );
-      if (!await toldNow()) {
-        conversation!.removeLine(notification.line);
-        await _showAgain(notification, before);
-        return;
-      }
-      if (!superseded()) {
-        conversation!.image = image;
-        await _showOnLinux(linux, conversation);
-      }
+      // Rust fetches the picture, marks the message as told of and shows it
+      // only if nothing took the room's notification away meanwhile.
+      await linux.show(
+        notification,
+        labels: linuxLabels,
+        inPlaceOfWithdrawn: inPlaceOfWithdrawn,
+      );
       return;
     }
 
@@ -733,12 +725,7 @@ class NotificationService {
 
     final linux = _linux;
     if (linux != null) {
-      final conversation = _conversations[id];
-      if (conversation != null &&
-          linux.shows(notification.roomId) &&
-          conversation.replaceLine(notification.line)) {
-        await _showOnLinux(linux, conversation, silently: true);
-      }
+      await linux.replace(notification, labels: linuxLabels);
       return;
     }
 
@@ -834,18 +821,12 @@ class NotificationService {
 
     final linux = _linux;
     if (linux != null) {
-      final conversation = _conversations[id];
-      if (conversation == null ||
-          !linux.shows(roomId) ||
-          !conversation.removeLine(line)) {
-        return;
-      }
-      if (conversation.lines.isEmpty) {
-        _dropShown(id);
-        await linux.close(roomId);
-      } else {
-        await _showOnLinux(linux, conversation, silently: true);
-      }
+      await linux.withdraw(
+        roomId,
+        line,
+        eventId: notification.eventId,
+        labels: linuxLabels,
+      );
       return;
     }
 
@@ -930,22 +911,12 @@ class NotificationService {
     }
   }
 
-  Future<void> _showOnLinux(
-    LinuxNotifications linux,
-    _Conversation conversation, {
-    bool silently = false,
-  }) => linux.show(
-    roomId: conversation.target.roomId,
-    title: conversation.roomName,
-    body: conversation.lines.map((line) => line.body).join('\n'),
-    labels: LinuxNotificationLabels(
-      open: _l10n.notificationOpenAction,
-      markRead: _l10n.notificationMarkReadAction,
-      reply: _l10n.notificationReplyAction,
-      replyPlaceholder: _l10n.notificationReplyHint,
-    ),
-    image: conversation.image,
-    silently: silently,
+  /// The words on a room's notification on Linux, in the app's language.
+  LinuxNotificationLabels get linuxLabels => LinuxNotificationLabels(
+    open: _l10n.notificationOpenAction,
+    markRead: _l10n.notificationMarkReadAction,
+    reply: _l10n.notificationReplyAction,
+    replyPlaceholder: _l10n.notificationReplyHint,
   );
 
   /// Adds what [conversation] has not shown yet to what the system shows.
@@ -1106,10 +1077,7 @@ class NotificationService {
     final line = NotificationLine.own(text, timestamp: DateTime.now());
     final linux = _linux;
     if (linux != null) {
-      final conversation = _conversations[id];
-      if (conversation != null) {
-        await _showOnLinux(linux, conversation.addLine(line));
-      }
+      await linux.addOwnLine(target, text, labels: linuxLabels);
       return;
     }
     await _serializePluginCall(() async {
@@ -1128,21 +1096,6 @@ class NotificationService {
     });
   }
 
-  NotificationTarget _linuxTarget(String roomId) {
-    for (final conversation in _conversations.values) {
-      if (conversation.target.roomId == roomId) {
-        return conversation.target;
-      }
-    }
-    return NotificationTarget(roomId: roomId);
-  }
-
-  void _forgetLinuxConversation(String roomId) {
-    _conversations.removeWhere(
-      (_, conversation) => conversation.target.roomId == roomId,
-    );
-  }
-
   Future<void> _cancelTarget(NotificationTarget target) => _cancelIds(
     target.roomId,
     target.accountId,
@@ -1155,6 +1108,15 @@ class NotificationService {
     notificationIdFor(_runningAccountId(), roomId),
     notificationIdFor(null, roomId),
   };
+
+  /// Rust tells of a new message of [roomId] of the running account, which
+  /// it shows itself: a reply sent from the room's notification no longer
+  /// keeps it up through a read, as showing a message does elsewhere.
+  void toldOfAnew(String roomId) {
+    for (final id in _idsOfRunningAccount(roomId)) {
+      IsolateNameServer.removePortNameMapping(_repliedMark(id));
+    }
+  }
 
   /// Takes the notification of [roomId] of the running account away, unless
   /// the reply it carries is still on its way.
@@ -1395,10 +1357,8 @@ class _Conversation {
   NotificationTarget target = const NotificationTarget(roomId: '');
   String roomName = 'Meteor';
   bool isDirect = false;
-  PreparedNotificationAvatar? image;
 
-  /// The conversation so far on Linux, which keeps it here. On Android, the
-  /// lines the system does not show yet.
+  /// The lines the system does not show yet.
   List<NotificationLine> lines = [];
   final Map<String, Uint8List> senderIcons = {};
 
@@ -1415,15 +1375,6 @@ class _Conversation {
   _Conversation addLine(NotificationLine line) {
     lines = mergeConversation(lines, [line]);
     return this;
-  }
-
-  /// Whether a line of the same message was there to take the place of.
-  bool replaceLine(NotificationLine line) {
-    if (!lines.any(line.isSameMessageAs)) {
-      return false;
-    }
-    addLine(line);
-    return true;
   }
 
   /// Whether a line of the same message was there to take out.

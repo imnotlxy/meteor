@@ -12,6 +12,7 @@
 
 mod account;
 mod calls;
+mod desktop;
 mod encryption;
 mod media;
 mod messages;
@@ -49,9 +50,11 @@ pub(super) struct Call<'a> {
     pub(super) issued: Issued,
     /// How the caller follows the command's requests.
     pub(super) retries: RetryWatch,
-    /// The place of a change of the notification defaults among the
-    /// account's others, taken as it was issued.
-    pub(super) push_rule_turn: Option<Turn>,
+    /// The command's place among those whose effects must land in the order
+    /// they were issued, taken as it was issued: a change of the
+    /// notification defaults among the account's others, or what Dart asks
+    /// of the desktop among everything that changes what it shows.
+    pub(super) issue_turn: Option<Turn>,
 }
 
 /// A row of the table: a command, what holds for it and how it runs.
@@ -67,6 +70,9 @@ pub(super) struct Spec {
     /// Its writes must land in the order the user issued them, which the
     /// order their futures first run in need not be.
     pub(super) writes_push_rules: bool,
+    /// It changes what the Linux desktop shows, which takes effect in the
+    /// order everything that does was issued (`ffi::desktop`).
+    pub(super) in_desktop_order: bool,
     /// It reads the byte payload, which any other command refuses.
     pub(super) takes_payload: bool,
     /// Reads the arguments and starts the handler.
@@ -85,15 +91,25 @@ fn spec(name: &str) -> Option<&'static Spec> {
     COMMANDS.iter().find(|spec| spec.name == name)
 }
 
-/// Takes the command's turn among the account's writes of its push rules
-/// while it is being issued.
-pub(super) fn push_rule_turn(name: &str, issued: &Issued) -> Option<Turn> {
-    if !spec(name)?.writes_push_rules {
+/// Takes the command's turn among those it has to keep the order of while
+/// it is being issued: the account's writes of its push rules, or what
+/// changes what the desktop shows.
+pub(super) fn issue_turn(name: &str, issued: &Issued) -> Option<Turn> {
+    let spec = spec(name)?;
+    if spec.in_desktop_order {
+        return Some(desktop::issue_turn());
+    }
+    if !spec.writes_push_rules {
         return None;
     }
     let account = issued.account().ok()?;
     Some(meteor_matrix::ops::notification_defaults_turn(account))
 }
+
+/// A place after everything asked of the desktop so far, for what Rust
+/// changes of it on its own.
+#[cfg(target_os = "linux")]
+pub(in crate::ffi) use desktop::issue_turn as desktop_issue_turn;
 
 pub(super) fn ends_with_its_isolate(command: &str) -> bool {
     spec(command).is_some_and(|spec| spec.ends_with_its_page)
@@ -116,7 +132,7 @@ impl Call<'_> {
     /// The turn taken when the command was issued, or one taken now for a
     /// command that came another way.
     fn push_rule_turn(&mut self) -> Result<Turn, HubError> {
-        match self.push_rule_turn.take() {
+        match self.issue_turn.take() {
             Some(turn) => Ok(turn),
             None => Ok(meteor_matrix::ops::notification_defaults_turn(
                 self.account()?,
@@ -136,8 +152,8 @@ fn session_of(account: &Account) -> HubResult<Arc<Session>> {
 /// takes or answers nothing. The attributes before a command say what else
 /// holds for it:
 ///
-/// - `#[releases]`, `#[ends_with_its_page]`, `#[writes_push_rules]` and
-///   `#[payload]` set the fields of its [`Spec`].
+/// - `#[releases]`, `#[ends_with_its_page]`, `#[writes_push_rules]`,
+///   `#[in_desktop_order]` and `#[payload]` set the fields of its [`Spec`].
 /// - Its doc comment and `#[dart(...)]`, `#[app]`, `#[share]` and
 ///   `#[headless]` are for what Dart calls it through, which
 ///   `native/meteor-dart-gen` writes from this list.
@@ -157,6 +173,7 @@ macro_rules! commands {
                 releases: commands!(@has releases $([$($meta)*])*),
                 ends_with_its_page: commands!(@has ends_with_its_page $([$($meta)*])*),
                 writes_push_rules: commands!(@has writes_push_rules $([$($meta)*])*),
+                in_desktop_order: commands!(@has in_desktop_order $([$($meta)*])*),
                 takes_payload: commands!(@has payload $([$($meta)*])*),
                 run: $name,
                 #[cfg(test)]
@@ -206,6 +223,7 @@ macro_rules! commands {
     (@has releases [releases] $($rest:tt)*) => { true };
     (@has ends_with_its_page [ends_with_its_page] $($rest:tt)*) => { true };
     (@has writes_push_rules [writes_push_rules] $($rest:tt)*) => { true };
+    (@has in_desktop_order [in_desktop_order] $($rest:tt)*) => { true };
     (@has payload [payload] $($rest:tt)*) => { true };
     (@has $flag:ident [$($other:tt)*] $($rest:tt)*) => { commands!(@has $flag $($rest)*) };
 }

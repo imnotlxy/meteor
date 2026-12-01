@@ -4,6 +4,7 @@
 
 mod account;
 mod calls;
+mod desktop;
 mod encryption;
 mod media;
 mod messages;
@@ -17,6 +18,7 @@ mod timeline;
 
 pub use account::*;
 pub use calls::*;
+pub use desktop::*;
 pub use encryption::*;
 pub use media::*;
 pub use messages::*;

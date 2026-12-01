@@ -10,15 +10,18 @@ workspace = true
 name = "meteor-unifiedpush"
 path = "src/main.rs"
 
-[dependencies]
+# The helper is for Linux, the one system with a session bus it serves on;
+# elsewhere it is an entry point with nothing behind it.
+[target.'cfg(target_os = "linux")'.dependencies]
+meteor-dbus = { path = "../meteor-dbus" }
 meteor-dto = { path = "../meteor-dto" }
 meteor-matrix = { path = "../meteor-matrix" }
-serde = { workspace = true }
-serde_json = { workspace = true }
 tokio = { version = "1.54.1", features = ["rt", "macros", "sync"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
-futures-util = "0.3.34"
 zbus = { version = "=6.3.0", default-features = false, features = ["tokio"] }
 
-[dev-dependencies]
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+meteor-dbus = { path = "../meteor-dbus", features = ["testing"] }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
+futures-util = "0.3.34"
+serde_json = { workspace = true }

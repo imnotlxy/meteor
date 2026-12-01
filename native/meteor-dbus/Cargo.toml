@@ -1,0 +1,28 @@
+[package]
+name = "meteor-dbus"
+version = "0.1.0"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[features]
+# The session bus of a test's own and the peers on it: a notification server,
+# a notification portal and a UnifiedPush distributor that do as a test says.
+testing = ["dep:meteor-net"]
+
+# Only Linux has the session bus this crate talks on. Everywhere else it is
+# empty, and neither zbus nor anything of it is built.
+[target.'cfg(target_os = "linux")'.dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+futures-util = "0.3.34"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+zbus = { version = "=6.3.0", default-features = false, features = ["tokio"] }
+meteor-net = { path = "../meteor-net", features = ["testing"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+meteor-net = { path = "../meteor-net", features = ["testing"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "test-util"] }

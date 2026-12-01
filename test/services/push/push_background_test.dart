@@ -6,6 +6,7 @@ import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/services/notification_conversation.dart';
+import 'package:meteor/services/linux_desktop_notifications.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/push/push_background.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
@@ -14,6 +15,12 @@ import 'package:meteor/services/push/push_provider.dart';
 /// Writes down what a push asked of the notifications, in order.
 class _Notifications implements NotificationService {
   _Notifications(this.log);
+
+  @override
+  bool get presentsInRust => false;
+
+  @override
+  LinuxDesktopNotifications? get linuxNotifications => null;
 
   final List<String> log;
 
@@ -46,6 +53,12 @@ class _Notifications implements NotificationService {
 /// Keeps what a push showed.
 class _Recording implements NotificationService {
   _Recording(this.shown);
+
+  @override
+  bool get presentsInRust => false;
+
+  @override
+  LinuxDesktopNotifications? get linuxNotifications => null;
 
   final List<RoomNotification> shown;
 

@@ -1,8 +1,13 @@
-//! Taking the calls the bus held for the helper while it started it.
+//! Taking the calls the bus held for the helper while it started it, and the
+//! name changing hands between the helper and the app.
 
-use super::{Call, SERVICE, take_calls};
-use crate::testing::TestBus;
+use super::take_calls;
+use crate::{
+    testing::{FakeDistributor, TestBus},
+    unifiedpush::{Call, Connector, Event, Registration, SERVICE},
+};
 use futures_util::StreamExt;
+use meteor_net::testing::ScratchDir;
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use zbus::{
@@ -12,6 +17,21 @@ use zbus::{
 };
 
 const TOKEN: &str = "the-apps-token";
+
+/// A data directory with a registration of the app under [`TOKEN`].
+fn registered(name: &str) -> ScratchDir {
+    let dir = meteor_net::testing::scratch_dir(name);
+    let registration = Registration {
+        distributor: Some("org.unifiedpush.Distributor.test".to_owned()),
+        token: Some(TOKEN.to_owned()),
+        endpoint: Some("https://up.example/up/0".to_owned()),
+        ended: false,
+    };
+    if let Err(error) = registration.save(&dir) {
+        panic!("no registration: {error}");
+    }
+    dir
+}
 
 fn call(method: &str, args: HashMap<&str, Variant<'_>>) -> Message {
     let built = Message::method_call("/org/unifiedpush/Connector", method)
@@ -69,7 +89,7 @@ async fn answers(incoming: &mut MessageStream, serials: &[NonZeroU32]) -> Vec<bo
 
 #[tokio::test]
 async fn takes_every_call_held_for_it_in_order_and_answers_each() {
-    let bus = TestBus::start("takes_every_call");
+    let bus = TestBus::holding_activation_of("takes_every_call", SERVICE);
     let distributor = bus.connect().await;
     let mut incoming = MessageStream::from(&distributor);
     let helper = bus.connect().await;
@@ -106,7 +126,8 @@ async fn takes_every_call_held_for_it_in_order_and_answers_each() {
     )
     .await;
 
-    let taken = match take_calls(&helper, |token| token == TOKEN).await {
+    let dir = registered("takes_every_call_data");
+    let taken = match take_calls(&helper, SERVICE, &dir).await {
         Ok(Some(calls)) => calls,
         other => panic!("took {other:?}"),
     };
@@ -135,7 +156,7 @@ async fn takes_every_call_held_for_it_in_order_and_answers_each() {
 
 #[tokio::test]
 async fn turns_down_arguments_of_the_wrong_type() {
-    let bus = TestBus::start("wrong_types");
+    let bus = TestBus::holding_activation_of("wrong_types", SERVICE);
     let distributor = bus.connect().await;
     let mut incoming = MessageStream::from(&distributor);
     let helper = bus.connect().await;
@@ -165,7 +186,8 @@ async fn turns_down_arguments_of_the_wrong_type() {
     )
     .await;
 
-    let taken = take_calls(&helper, |token| token == TOKEN).await;
+    let dir = registered("wrong_types_data");
+    let taken = take_calls(&helper, SERVICE, &dir).await;
 
     assert!(
         matches!(taken, Ok(Some(ref calls)) if calls.is_empty()),
@@ -192,8 +214,9 @@ async fn leaves_the_name_to_the_app_holding_it() {
         "{held:?}"
     );
     let helper = bus.connect().await;
+    let dir = registered("app_holds_name_data");
 
-    let taken = take_calls(&helper, |_| true).await;
+    let taken = take_calls(&helper, SERVICE, &dir).await;
 
     assert!(matches!(taken, Ok(None)), "{taken:?}");
 }
@@ -202,7 +225,8 @@ async fn leaves_the_name_to_the_app_holding_it() {
 async fn gives_the_name_back_once_done() {
     let bus = TestBus::start("gives_name_back");
     let helper = bus.connect().await;
-    let taken = take_calls(&helper, |_| true).await;
+    let dir = registered("gives_name_back_data");
+    let taken = take_calls(&helper, SERVICE, &dir).await;
     assert!(matches!(taken, Ok(Some(_))), "{taken:?}");
 
     let app = bus.connect().await;
@@ -214,4 +238,86 @@ async fn gives_the_name_back_once_done() {
         matches!(held, Ok(RequestNameReply::PrimaryOwner)),
         "{held:?}"
     );
+}
+
+#[tokio::test]
+async fn a_push_held_for_the_helper_and_one_after_the_app_took_the_name_each_reach_one_of_them() {
+    let bus = TestBus::holding_activation_of("hand_over", SERVICE);
+    let distributor = FakeDistributor::start(&bus, "org.unifiedpush.Distributor.test").await;
+    // The app registered when it last ran.
+    let (earlier, mut told) = Connector::new(bus.bus(), SERVICE, bus.dir());
+    assert!(
+        earlier
+            .register("org.unifiedpush.Distributor.test")
+            .await
+            .is_ok()
+    );
+    assert!(matches!(told.recv().await, Some(Event::NewEndpoint(_))));
+    earlier.close().await;
+    let Some(token) = distributor.token() else {
+        panic!("nothing registered");
+    };
+
+    // A push while the app does not run is held until the helper is up.
+    let sender = bus.connect().await;
+    let mut answered = MessageStream::from(&sender);
+    let message = |content: &[u8]| {
+        call(
+            "Message",
+            HashMap::from([
+                ("token", Variant::from(token.as_str())),
+                ("message", Variant::from(content)),
+            ]),
+        )
+    };
+    let held = queue(&sender, &[message(b"while away")]).await;
+    let helper = bus.connect().await;
+    let taken = take_calls(&helper, SERVICE, bus.dir()).await;
+    assert_eq!(answers(&mut answered, &held).await, [true]);
+
+    // The app starts and takes the name; the next push is its own.
+    let (app, mut told) = Connector::new(bus.bus(), SERVICE, bus.dir());
+    assert!(app.distributors().await.is_ok());
+    let later = queue(&sender, &[message(b"while running")]).await;
+    assert_eq!(answers(&mut answered, &later).await, [true]);
+
+    assert!(
+        matches!(taken, Ok(Some(ref calls)) if *calls == [Call::Message {
+            token: token.clone(),
+            content: b"while away".to_vec(),
+        }]),
+        "{taken:?}"
+    );
+    assert_eq!(
+        told.recv().await,
+        Some(Event::Message(b"while running".to_vec()))
+    );
+    assert!(told.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_helper_started_while_the_app_holds_the_name_takes_nothing_of_the_apps() {
+    let bus = TestBus::start("helper_after_app");
+    let distributor = FakeDistributor::start(&bus, "org.unifiedpush.Distributor.test").await;
+    let (app, mut told) = Connector::new(bus.bus(), SERVICE, bus.dir());
+    assert!(
+        app.register("org.unifiedpush.Distributor.test")
+            .await
+            .is_ok()
+    );
+    assert!(matches!(told.recv().await, Some(Event::NewEndpoint(_))));
+
+    let helper = bus.connect().await;
+    let taken = take_calls(&helper, SERVICE, bus.dir()).await;
+    assert!(matches!(taken, Ok(None)), "{taken:?}");
+
+    let pushed = distributor
+        .send(
+            "Message",
+            HashMap::from([("message", Variant::from(&b"{}"[..]))]),
+            None,
+        )
+        .await;
+    assert!(pushed.is_ok(), "{pushed:?}");
+    assert_eq!(told.recv().await, Some(Event::Message(b"{}".to_vec())));
 }

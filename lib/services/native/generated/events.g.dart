@@ -234,4 +234,25 @@ base mixin AppEventsOfRust on HubEventSource {
     HubEventNames.shareProgress,
     (payload) => ShareProgress.fromJson(payload as JsonMap),
   );
+
+  /// What the user did with a room's notification on the Linux
+  /// desktop, with what it leads to by then.
+  Stream<DesktopNotificationEvent> get desktopNotifications => _on(
+    HubEventNames.desktopNotification,
+    (payload) => DesktopNotificationEvent.fromJson(payload as JsonMap),
+  );
+
+  /// A press on the notification of a ringing call on the Linux
+  /// desktop.
+  Stream<DesktopCallPressed> get desktopCallPresses => _on(
+    HubEventNames.desktopCallPressed,
+    (payload) => DesktopCallPressed.fromJson(payload as JsonMap),
+  );
+
+  /// What a UnifiedPush distributor told the app on Linux, or what
+  /// became of a registration.
+  Stream<UnifiedPushNewsEvent> get unifiedPush => _on(
+    HubEventNames.unifiedPush,
+    (payload) => UnifiedPushNewsEvent.fromJson(payload as JsonMap),
+  );
 }

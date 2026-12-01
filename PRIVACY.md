@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: November 30, 2026
+Last updated: December 1, 2026
 
 Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android, iOS, macOS, Windows and Linux. Meteor is developed by LIU Xinyu and DING Yicui ("we", "us").
 
@@ -44,7 +44,7 @@ With push notifications on:
 
 Our push gateway uses this information only to deliver notifications. It keeps logs of the pushes it handles, which contain this information, to run the service and fix problems with it, and deletes them once they are no longer needed for that. Google's handling of FCM data is described in the [Firebase privacy information](https://firebase.google.com/support/privacy). Meteor uses no Firebase product other than Cloud Messaging, and turns off Firebase's analytics collection.
 
-Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On iOS, Meteor tells the system who sent a message, so that it can show the sender's picture with the notification; this stays on your device.
+Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On Linux, Meteor hands each notification to the desktop's notification service with its title, its text and the picture of the room or sender, also when its helper shows a pushed message while Meteor is not running; the picture is one Meteor keeps on the device already. On iOS, Meteor tells the system who sent a message, so that it can show the sender's picture with the notification; this stays on your device.
 
 To show a room's picture with a notification, Meteor fetches a small copy of it from your homeserver when it shows the notification, whether a push or the running app brought the message, and keeps it on your device for the next one. With notifications turned off in Settings it fetches none. See [On your device](#on-your-device) for how long these pictures are kept.
 

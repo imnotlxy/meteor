@@ -64,3 +64,12 @@ On Linux the UnifiedPush helper `meteor-unifiedpush` shows pushes while Meteor d
 - If not, the session bus starts Meteor for it from the Flatpak's exported `cc.lxy.meteor.service` (`meteor --gapplication-service`): GApplication then runs without opening a window until the action shows it, and Dart opens the room like a launch's tap, once the session is restored.
 
 Outside the Flatpak the helper uses `org.freedesktop.Notifications`, whose clicks only reach a process that still runs, so they open nothing.
+
+## Notifications on Linux
+
+The app and the UnifiedPush helper speak to the desktop with the same Rust code, `native/meteor-dbus`, and Dart has no D-Bus code for notifications or UnifiedPush: it uses the `desktop_*` and `unified_push_*` hub commands and the `desktop_notification`, `desktop_call_pressed` and `unified_push` events (`LinuxDesktopNotifications`, `LinuxUnifiedPushConnector`).
+
+- Messages go to `org.freedesktop.Notifications`, one per room, a conversation of its latest six lines, with buttons to open the room and mark it read and, where the server declares `inline-reply`, a field to reply. Ringing calls go there too, with buttons to answer and decline, unless the app runs in a Flatpak, where they go through the notification portal, which can show them as calls.
+- What the servers and portals do differently is handled in `meteor-dbus`, each with its test against a fake server or portal that declares what the test says: see the comments of `server.rs` and `portal.rs`. Without a session bus, a server or a portal nothing fails; a bus or server that comes later is used from then on.
+- What Dart asks of the desktop and what sync tells of takes effect in the order it was issued, though each runs as a task of its own: it takes a turn when it is issued and its first step, the one that changes what the next one goes by, waits for that turn; the server gets notifications and closes in the order of those steps. The model is described at the top of `hub/src/ffi/desktop/mod.rs`, and `interleaved_tests.rs` there holds it to random orders. Dart issues nothing before `desktop_notifications_start` has returned, and Rust keeps what sync tells of until it is started and Dart has said what it knows.
+- The connection, the names it owns and the notifications that are up belong to the Rust runtime, which outlives a hot restart of the Dart side: starting again keeps them, and only takes back the notifications of calls the interface before left up.

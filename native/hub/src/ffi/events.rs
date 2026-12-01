@@ -8,7 +8,10 @@ use super::runtime::post_event;
 use super::runtime::room_for_events;
 #[cfg(feature = "headless")]
 use futures_util::future::BoxFuture;
-use meteor_dto::{AccountId, CommandTroubleData, HubError, ShareProgressData};
+use meteor_dto::{
+    AccountId, CommandTroubleData, DesktopCallPressData, DesktopNotificationEventData, HubError,
+    ShareProgressData, UnifiedPushEventData,
+};
 use meteor_matrix::accounts::{AccountEvent, AppEvent, EventSink};
 
 /// The [`EventSink`] of the app.
@@ -16,6 +19,10 @@ pub(super) struct DartEvents;
 
 impl EventSink for DartEvents {
     fn emit(&self, account: &AccountId, event: AccountEvent) {
+        #[cfg(target_os = "linux")]
+        if let AccountEvent::Notification(news) = &event {
+            super::desktop::tell_of(account, news);
+        }
         post(event.name(), event.to_json(), Some(account));
     }
 
@@ -37,6 +44,17 @@ meteor_matrix::events! {
         CommandTrouble(CommandTroubleData) = "command_trouble",
         /// How far the share the extension is sending has got.
         ShareProgress(ShareProgressData) = "share_progress",
+        /// What the user did with a room's notification on the Linux
+        /// desktop, with what it leads to by then.
+        #[dart(name = "desktopNotifications")]
+        DesktopNotification(DesktopNotificationEventData) = "desktop_notification",
+        /// A press on the notification of a ringing call on the Linux
+        /// desktop.
+        #[dart(name = "desktopCallPresses")]
+        DesktopCallPressed(DesktopCallPressData) = "desktop_call_pressed",
+        /// What a UnifiedPush distributor told the app on Linux, or what
+        /// became of a registration.
+        UnifiedPush(UnifiedPushEventData) = "unified_push",
     }
 }
 
@@ -56,6 +74,24 @@ pub(super) fn emit_command_trouble(request_id: u64, error: HubError) {
 /// How far the share the extension is sending has got.
 pub(super) fn emit_share_progress(progress: ShareProgressData) {
     emit_of_the_shell(ShellEvent::ShareProgress(progress));
+}
+
+/// What the user did with a room's notification on the Linux desktop.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn emit_desktop_notification(event: DesktopNotificationEventData) {
+    emit_of_the_shell(ShellEvent::DesktopNotification(event));
+}
+
+/// A press on the notification of a ringing call on the Linux desktop.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn emit_desktop_call_pressed(pressed: DesktopCallPressData) {
+    emit_of_the_shell(ShellEvent::DesktopCallPressed(pressed));
+}
+
+/// What a UnifiedPush distributor said on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn emit_unified_push(event: UnifiedPushEventData) {
+    emit_of_the_shell(ShellEvent::UnifiedPush(event));
 }
 
 fn post(name: &str, json: serde_json::Result<String>, account: Option<&AccountId>) {

@@ -3,6 +3,10 @@
 use super::commands;
 use super::support::Bytes;
 use meteor_dto::{
+    ChangeDesktopMessageArgs, DataDirArgs, DesktopCallArgs, DesktopOwnLineArgs,
+    DesktopPresenceArgs, DesktopShownData, ShowDesktopCallArgs, ShowDesktopMessageArgs,
+    UnifiedPushDistributorsData, UnifiedPushReachData, UnifiedPushRegisterArgs,
+    UnifiedPushRegistrationData, WithdrawDesktopMessageArgs,
     AcceptFlowArgs, AcceptedMessage, AccountArgs, AccountAvatarArgs, AccountInfoData,
     AccountManagementData, AccountsData, AddImageToUserPackArgs, AddMessageImageToUserPackArgs,
     AddRoomAliasArgs, AddRoomsToSpaceArgs, AddRoomsToSpaceData, AddedRoomAliasData,
@@ -873,6 +877,68 @@ commands! {
         /// [joinCall].
         #[dart(positional(room_id, event_id))]
         decline_call(RoomEventArgs);
+    }
+    desktop {
+        /// Connects to the session bus ahead of the first notification,
+        /// without waiting for it. After a hot restart, takes back the
+        /// notifications of calls the interface before left up. Nothing else
+        /// of the desktop is to be asked before this returns.
+        desktop_notifications_start(DataDirArgs);
+        /// What only the app knows of whether a notification Rust tells of
+        /// may show: whether it shows any, whether it is in front and which
+        /// room it has open, whether the user wants notifications then, which
+        /// kinds of calls its own alerts tell of, and the words on the buttons.
+        #[in_desktop_order]
+        desktop_set_presence(DesktopPresenceArgs);
+        /// Shows a message in its room's notification: [message] as given, or
+        /// with [standingButForCalls] the event as it stands by then, unless
+        /// its call rings with one of those kinds.
+        #[in_desktop_order]
+        desktop_show_message(ShowDesktopMessageArgs) -> DesktopShownData;
+        /// Has the line of [message], shown before, say what it says now,
+        /// without alerting anyone.
+        #[in_desktop_order]
+        desktop_replace_message(ChangeDesktopMessageArgs);
+        /// Takes [line] out of its room's notification.
+        #[in_desktop_order]
+        desktop_withdraw_message(WithdrawDesktopMessageArgs);
+        /// Adds what the user wrote from the notification of [conversation]
+        /// to it, or that it was not sent. One that is gone by now, of another
+        /// account or begun since stays as it is.
+        #[in_desktop_order]
+        desktop_add_own_line(DesktopOwnLineArgs);
+        /// Takes the room's notification away.
+        #[in_desktop_order]
+        #[dart(positional(room_id))]
+        desktop_close_room(RoomArgs);
+        /// Takes every room's notification away, for when the account changes.
+        #[in_desktop_order]
+        desktop_close_all();
+        /// Shows the notification of a ringing call; whether the desktop took
+        /// it.
+        #[in_desktop_order]
+        desktop_show_call(ShowDesktopCallArgs) -> bool;
+        /// Takes the notification of the call back.
+        #[in_desktop_order]
+        #[dart(positional(call_id))]
+        desktop_close_call(DesktopCallArgs);
+        /// The UnifiedPush distributors on the session bus, and those it can
+        /// start.
+        #[dart(positional(data_dir))]
+        unified_push_distributors(DataDirArgs) -> UnifiedPushDistributorsData;
+        /// The UnifiedPush registration as it is kept on the device.
+        #[dart(positional(data_dir))]
+        unified_push_registration(DataDirArgs) -> UnifiedPushRegistrationData;
+        /// Chooses [distributor] and asks it for an endpoint, which comes
+        /// through [HubEvents.unifiedPush].
+        #[dart(positional(data_dir, distributor))]
+        unified_push_register(UnifiedPushRegisterArgs) -> UnifiedPushReachData;
+        /// Ends the registration and keeps the choice of distributor.
+        #[dart(positional(data_dir))]
+        unified_push_unregister(DataDirArgs) -> UnifiedPushReachData;
+        /// Lets go of the app's UnifiedPush name on the bus, which the next
+        /// UnifiedPush command takes again.
+        unified_push_close();
     }
     share {
         #[share]

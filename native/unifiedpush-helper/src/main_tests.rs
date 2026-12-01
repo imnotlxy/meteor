@@ -1,13 +1,13 @@
 //! A batch of a distributor's calls, from the bus to the desktop.
 
 use super::run_on;
-use crate::{
-    bus::SERVICE,
-    notifications::{OPEN_ACTION, Outlet},
-    registration::Registration,
-    testing::TestBus,
-};
+use crate::notifications::Outlet;
 use futures_util::StreamExt;
+use meteor_dbus::{
+    portal::OPEN_MESSAGE_ACTION as OPEN_ACTION,
+    testing::TestBus,
+    unifiedpush::{Registration, SERVICE},
+};
 use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::json;
 use std::{
@@ -115,7 +115,19 @@ fn message(token: &str, content: Vec<u8>) -> Message {
 
 /// Has the bus hold `calls` for the helper, then runs the helper.
 async fn run(bus: &TestBus, dir: &ScratchDir, outlet: Outlet, calls: Vec<Message>) {
+    run_answered(bus, dir, outlet, calls).await;
+}
+
+/// Like [`run`], and says of each call whether it got a return rather than
+/// an error.
+async fn run_answered(
+    bus: &TestBus,
+    dir: &ScratchDir,
+    outlet: Outlet,
+    calls: Vec<Message>,
+) -> Vec<bool> {
     let distributor = bus.connect().await;
+    let mut incoming = MessageStream::from(&distributor);
     for call in &calls {
         if let Err(error) = distributor.send(call).await {
             panic!("not sent: {error}");
@@ -137,6 +149,22 @@ async fn run(bus: &TestBus, dir: &ScratchDir, outlet: Outlet, calls: Vec<Message
     if let Err(error) = run_on(&helper, dir, outlet).await {
         panic!("the helper failed: {error}");
     }
+    let serials: Vec<_> = calls
+        .iter()
+        .map(|call| call.primary_header().serial_num())
+        .collect();
+    let mut answered = HashMap::new();
+    while answered.len() < serials.len() {
+        let Some(Ok(message)) = incoming.next().await else {
+            panic!("the distributor's connection ended");
+        };
+        if let Some(serial) = message.header().reply_serial()
+            && serials.contains(&serial)
+        {
+            answered.insert(serial, message.message_type() == Type::MethodReturn);
+        }
+    }
+    serials.iter().map(|serial| answered[serial]).collect()
 }
 
 fn summary_and_body(message: &Message) -> (String, String) {
@@ -158,7 +186,7 @@ fn summary_and_body(message: &Message) -> (String, String) {
 
 #[tokio::test]
 async fn keeps_a_new_endpoint_for_the_app() {
-    let bus = TestBus::start("keeps_endpoint");
+    let bus = TestBus::holding_activation_of("keeps_endpoint", SERVICE);
     let dir = data_dir("keeps_endpoint_data", "unifiedpush");
     let endpoint = call(
         "NewEndpoint",
@@ -176,8 +204,33 @@ async fn keeps_a_new_endpoint_for_the_app() {
 }
 
 #[tokio::test]
+async fn answers_a_new_endpoint_only_once_it_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let bus = TestBus::holding_activation_of("endpoint_not_kept", SERVICE);
+    let dir = data_dir("endpoint_not_kept_data", "unifiedpush");
+    let set = |mode| fs::set_permissions(&*dir, fs::Permissions::from_mode(mode));
+    assert!(set(0o555).is_ok());
+    let endpoint = call(
+        "NewEndpoint",
+        HashMap::from([
+            ("token", Variant::from(TOKEN)),
+            ("endpoint", Variant::from("https://up.example/up/2")),
+        ]),
+    );
+
+    let answers = run_answered(&bus, &dir, Outlet::Server, vec![endpoint]).await;
+
+    assert!(set(0o755).is_ok());
+    assert_eq!(answers, [false]);
+    assert_eq!(
+        Registration::load(&dir).endpoint.as_deref(),
+        Some("https://up.example/up/1")
+    );
+}
+
+#[tokio::test]
 async fn keeps_an_ended_registration_and_shows_no_push_after_it() {
-    let bus = TestBus::start("keeps_ending");
+    let bus = TestBus::holding_activation_of("keeps_ending", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     let dir = data_dir("keeps_ending_data", "unifiedpush");
     let ended = call(
@@ -208,7 +261,7 @@ async fn keeps_an_ended_registration_and_shows_no_push_after_it() {
 
 #[tokio::test]
 async fn a_push_that_cannot_be_resolved_shows_that_a_message_came() {
-    let bus = TestBus::start("unresolved");
+    let bus = TestBus::holding_activation_of("unresolved", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     // No account is signed in here, so the push resolves to a failure.
     let dir = data_dir("unresolved_data", "unifiedpush");
@@ -225,7 +278,7 @@ async fn a_push_that_cannot_be_resolved_shows_that_a_message_came() {
 
 #[tokio::test]
 async fn a_push_shows_in_the_language_of_the_apps_settings() {
-    let bus = TestBus::start("chinese");
+    let bus = TestBus::holding_activation_of("chinese", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     let settings = json!({"pushProviderId": "unifiedpush", "language": "zh_Hans"});
     let dir = data_dir_with("chinese_data", settings);
@@ -242,7 +295,7 @@ async fn a_push_shows_in_the_language_of_the_apps_settings() {
 
 #[tokio::test]
 async fn shows_nothing_while_notifications_are_off() {
-    let bus = TestBus::start("off");
+    let bus = TestBus::holding_activation_of("off", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     let settings = json!({"pushProviderId": "unifiedpush", "notificationsEnabled": false});
     let dir = data_dir_with("off_data", settings);
@@ -254,7 +307,7 @@ async fn shows_nothing_while_notifications_are_off() {
 
 #[tokio::test]
 async fn a_push_of_an_account_that_is_gone_shows_nothing() {
-    let bus = TestBus::start("account_gone");
+    let bus = TestBus::holding_activation_of("account_gone", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     let dir = data_dir("account_gone_data", "unifiedpush");
 
@@ -271,7 +324,7 @@ async fn a_push_of_an_account_that_is_gone_shows_nothing() {
 
 #[tokio::test]
 async fn shows_nothing_once_the_user_chose_another_push_service() {
-    let bus = TestBus::start("other_service");
+    let bus = TestBus::holding_activation_of("other_service", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     let dir = data_dir("other_service_data", "disabled");
 
@@ -282,7 +335,7 @@ async fn shows_nothing_once_the_user_chose_another_push_service() {
 
 #[tokio::test]
 async fn shows_nothing_for_a_token_that_is_not_the_apps() {
-    let bus = TestBus::start("not_the_apps");
+    let bus = TestBus::holding_activation_of("not_the_apps", SERVICE);
     let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
     let dir = data_dir("not_the_apps_data", "unifiedpush");
 
@@ -303,7 +356,7 @@ async fn shows_nothing_for_a_token_that_is_not_the_apps() {
 
 #[tokio::test]
 async fn through_the_portal_a_click_opens_the_room_in_the_app() {
-    let bus = TestBus::start("portal");
+    let bus = TestBus::holding_activation_of("portal", SERVICE);
     let portal = Desktop::serve(&bus, "org.freedesktop.portal.Desktop").await;
     let dir = data_dir("portal_data", "unifiedpush");
 

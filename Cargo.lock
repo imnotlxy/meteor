@@ -1747,6 +1747,7 @@ dependencies = [
  "jni",
  "libsqlite3-sys",
  "meteor-dart-gen",
+ "meteor-dbus",
  "meteor-dto",
  "meteor-matrix",
  "meteor-net",
@@ -2606,6 +2607,20 @@ dependencies = [
  "proc-macro2",
  "serde_json",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "meteor-dbus"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "image",
+ "meteor-net",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "zbus",
 ]
 
 [[package]]
@@ -5251,10 +5266,10 @@ name = "unifiedpush-helper"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "meteor-dbus",
  "meteor-dto",
  "meteor-matrix",
  "meteor-net",
- "serde",
  "serde_json",
  "tokio",
  "tokio-util",

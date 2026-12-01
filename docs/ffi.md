@@ -30,6 +30,7 @@ What a command says before its line in the table:
 | `#[releases]` | It lets go of something an account holds, so it is done once the account has ended. |
 | `#[ends_with_its_page]` | It retries for as long as the server fails; a hot restart ends it, and its Dart method takes a `CommandCancellation`. |
 | `#[writes_push_rules]` | It takes its turn among the account's writes of its push rules when it is issued. |
+| `#[in_desktop_order]` | It changes what the Linux desktop shows and takes its turn among everything that does when it is issued (`native/hub/src/ffi/desktop`). |
 | `#[payload]` | It reads the byte payload, which every other command refuses. `#[dart(payload = "bytes")]` names the parameter, `"bytes?"` for an optional one. |
 | `#[app]`, `#[share]` | It belongs to no account and goes to `Hub` alone, or to `ShareHub`. |
 | `#[headless]` | Only `meteor-headless` issues it; Dart gets no method. |

@@ -29,6 +29,9 @@ void main() {
   late FakeNative native;
 
   setUp(() {
+    // A scope a test before this one took without a stand-in would go on
+    // with this stand-in, under no account.
+    AccountScope.endForTesting();
     native = FakeNative(
       responses: {
         ...chatRoomResponses,
@@ -44,7 +47,10 @@ void main() {
     MeteorNative.instanceForTesting = native;
     native.emit('foreground_account', _account);
   });
-  tearDown(() => MeteorNative.instanceForTesting = null);
+  tearDown(() {
+    MeteorNative.instanceForTesting = null;
+    AccountScope.endForTesting();
+  });
 
   List<String?> accountsOf(String name) => [
     for (final command in native.commands)

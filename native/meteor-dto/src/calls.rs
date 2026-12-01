@@ -189,8 +189,7 @@ pub struct CallTokenData {
 }
 
 /// How an incoming call asks to be told of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IncomingCallKindData {
     /// Audibly, as in a direct chat.

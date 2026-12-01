@@ -17,6 +17,8 @@ mod accounts;
 #[cfg(target_os = "android")]
 mod android;
 mod commands;
+#[cfg(target_os = "linux")]
+mod desktop;
 mod events;
 #[cfg(feature = "headless")]
 pub mod headless;
@@ -174,7 +176,7 @@ fn issued_command(
         Some(account) => manager.issue(Some(account)),
         None => manager.issue_without_account(),
     };
-    let push_rule_turn = commands::push_rule_turn(&name, &issued);
+    let issue_turn = commands::issue_turn(&name, &issued);
     runtime::run_in_port_generation(port, async move {
         let call = commands::Call {
             name: &name,
@@ -183,7 +185,7 @@ fn issued_command(
             manager,
             issued,
             retries,
-            push_rule_turn,
+            issue_turn,
         };
         commands::dispatch(call).await
     })

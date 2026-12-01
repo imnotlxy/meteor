@@ -41,6 +41,11 @@ typedef ForegroundRuleTeller = Future<void> Function({
 /// call, and hands the rest to [NotificationService]. Room summaries are
 /// followed for the badge and to take the notifications of rooms away once
 /// they are read.
+///
+/// On Linux Rust shows what it tells of itself, from judging the event to
+/// asking the notification server ([NotificationService.presentsInRust]):
+/// this only tells it what the app alone knows ([_tellPresence]), and keeps
+/// track of what was told of for handing calls over.
 class NotificationCoordinator with WidgetsBindingObserver {
   NotificationCoordinator({
     required this._settings,
@@ -123,12 +128,14 @@ class NotificationCoordinator with WidgetsBindingObserver {
     _settings.addListener(_handOverRingsOnCallsSwitch);
     _settings.addListener(_applyForegroundRule);
     _applyForegroundRule();
+    _settings.addListener(_tellPresence);
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
     _syncSubscription = HubEvents.syncState.listen(_handleSyncStatus);
     _newsSubscription = HubEvents.notifications.listen(_handleNews);
     _notifications.watchBackgroundReplies();
     await _notifications.init();
+    _tellPresence();
   }
 
   Future<void> stop() async {
@@ -138,7 +145,9 @@ class NotificationCoordinator with WidgetsBindingObserver {
     _settings.removeListener(_applyNotificationLanguage);
     _settings.removeListener(_handOverRingsOnCallsSwitch);
     _settings.removeListener(_applyForegroundRule);
+    _settings.removeListener(_tellPresence);
     _isAuthenticated = false;
+    _tellPresence();
     _session++;
     _baselineReady = false;
     _roomsAreFresh = false;
@@ -177,6 +186,7 @@ class NotificationCoordinator with WidgetsBindingObserver {
     _isAuthenticated = authenticated;
     _roomsAreFresh = false;
     _applyForegroundRule();
+    _tellPresence();
     if (!authenticated) {
       _session++;
       _baselineReady = false;
@@ -211,11 +221,32 @@ class NotificationCoordinator with WidgetsBindingObserver {
     );
   }
 
+  /// What Rust shows of what it tells of on Linux goes by what only the app
+  /// knows: whether it is signed in, in front and showing a room, whether
+  /// the user wants notifications then, and which calls ring with alerts of
+  /// their own. The words on the buttons are the app's, too.
+  void _tellPresence() {
+    final linux = _notifications.linuxNotifications;
+    if (linux == null) return;
+    unawaited(
+      linux.setPresence(
+        shows: _started && _isAuthenticated,
+        inFront: _isAppInForeground,
+        openRoomId: _activeRoomId,
+        notifiesInFront: _settings.notifyWhenAppInForeground,
+        alertedCalls: IncomingCallKind.values.where(_alertsTellOf),
+        labels: _notifications.linuxLabels,
+      ),
+    );
+  }
+
   /// Rust words the notifications, in the language the interface shows.
   void _applyNotificationLanguage([List<Locale>? systemLocales]) {
     final locale = resolveAppLocale(_settings.language, systemLocales);
     unawaited(_tellLanguage(locale));
-    unawaited(_notifications.setLocalizations(_l10n));
+    unawaited(
+      _notifications.setLocalizations(_l10n).then((_) => _tellPresence()),
+    );
     _unreadBadge.refreshDescription();
   }
 
@@ -271,6 +302,7 @@ class NotificationCoordinator with WidgetsBindingObserver {
         state == AppLifecycleState.resumed &&
         _lifecycle != AppLifecycleState.resumed;
     _lifecycle = state;
+    _tellPresence();
     final openRoomId = _activeRoomId;
     if (cameBack && openRoomId != null) {
       unawaited(_notifications.cancelRoom(openRoomId));
@@ -297,6 +329,7 @@ class NotificationCoordinator with WidgetsBindingObserver {
   void setActiveRoom(String? roomId) {
     _activeRoomId = roomId;
     _applyForegroundRule();
+    _tellPresence();
 
     if (roomId != null) {
       _told[roomId]?.shown = false;
@@ -431,6 +464,10 @@ class NotificationCoordinator with WidgetsBindingObserver {
       return;
     }
     final content = news.notification;
+    if (_notifications.presentsInRust) {
+      _followRustsNews(news.action, content);
+      return;
+    }
     switch (news.action) {
       case NotificationAction.tell:
         final told = _told[content.roomId] = _Told(content);
@@ -450,6 +487,31 @@ class NotificationCoordinator with WidgetsBindingObserver {
         }
         _told.remove(content.roomId);
         _takeBack(told);
+    }
+  }
+
+  /// Keeps track of what Rust told of and showed itself, as only handing a
+  /// call over between its alerts and its notification still takes the app.
+  void _followRustsNews(
+    NotificationAction action,
+    PushNotificationContent content,
+  ) {
+    final roomId = content.roomId;
+    switch (action) {
+      case NotificationAction.tell:
+        _notifications.toldOfAnew(roomId);
+        _told[roomId] = _Told(content)
+          ..shown = _mayShow(content) && !_alertsTellOfCall(content);
+      case NotificationAction.replace:
+        final told = _told[roomId];
+        if (told == null || told.content.eventId != content.eventId) return;
+        told
+          ..content = content
+          ..shown = told.shown && !_alertsTellOfCall(content);
+      case NotificationAction.withdraw:
+        if (_told[roomId]?.content.eventId == content.eventId) {
+          _told.remove(roomId);
+        }
     }
   }
 
@@ -502,6 +564,22 @@ class NotificationCoordinator with WidgetsBindingObserver {
       return;
     }
     final roomId = told.content.roomId;
+    if (_notifications.linuxNotifications case final linux?) {
+      // One step: Rust asks how it stands and shows it unless that changed.
+      final shown = await linux.showStanding(
+        roomId: roomId,
+        eventId: told.content.eventId,
+        alertedCalls: IncomingCallKind.values.where(_alertsTellOf),
+        labels: _notifications.linuxLabels,
+        inPlaceOfWithdrawn: inPlaceOfWithdrawn,
+      );
+      if (identical(_told[roomId], told)) {
+        told
+          ..content = shown.standing ?? told.content
+          ..shown = shown.shown;
+      }
+      return;
+    }
     final PushNotificationContent standing;
     try {
       standing = await Hub.standingNotification(

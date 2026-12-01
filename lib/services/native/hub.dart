@@ -21,6 +21,7 @@ export 'package:meteor/models/generated/verification.g.dart'
 part 'generated/account.g.dart';
 part 'generated/app.g.dart';
 part 'generated/calls.g.dart';
+part 'generated/desktop.g.dart';
 part 'generated/encryption.g.dart';
 part 'generated/events.g.dart';
 part 'generated/media.g.dart';
@@ -182,7 +183,8 @@ abstract base class AccountCommands extends CommandRunner
         AccountCommandsOfRust,
         SearchCommandsOfRust,
         CallsCommandsOfRust,
-        PushCommandsOfRust {
+        PushCommandsOfRust,
+        DesktopCommandsOfRust {
   const AccountCommands();
 
   /// The room list as it is now, read without waiting; `null` while there

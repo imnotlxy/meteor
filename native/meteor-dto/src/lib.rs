@@ -15,6 +15,7 @@ mod calls;
 mod commands;
 #[cfg(test)]
 mod contract_tests;
+mod desktop;
 mod devices;
 mod discover;
 mod drafts;
@@ -47,6 +48,7 @@ pub use account::*;
 pub use auth::*;
 pub use calls::*;
 pub use commands::*;
+pub use desktop::*;
 pub use devices::*;
 pub use discover::*;
 pub use drafts::*;

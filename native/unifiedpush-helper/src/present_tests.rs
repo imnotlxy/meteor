@@ -1,6 +1,7 @@
 //! Which resolved pushes show, and where.
 
-use super::{Shown, Target, shown};
+use super::{Shown, shown};
+use meteor_dbus::portal::MessageTarget;
 use meteor_dto::{GatewayPushData, PushNotificationData, PushNotificationStatus};
 
 fn push(account: Option<&str>) -> GatewayPushData {
@@ -36,7 +37,8 @@ fn shows_an_event_in_its_rooms_place_with_what_opens_it() {
             id: "room:acc:!room:localhost".to_owned(),
             title: "Launch".to_owned(),
             body: "Ada: Lift-off".to_owned(),
-            target: Target {
+            picture: None,
+            target: MessageTarget {
                 account: "acc".to_owned(),
                 room: "!room:localhost".to_owned(),
                 event: "$event".to_owned(),
@@ -81,4 +83,14 @@ fn what_came_without_words_shows_nothing() {
         PushNotificationData::empty(PushNotificationStatus::Event, "!room:localhost", "$event");
 
     assert_eq!(shown(&push(None), &wordless), None);
+}
+
+#[test]
+fn shows_the_picture_of_the_room_the_push_came_with() {
+    let mut data = resolved(PushNotificationStatus::Event);
+    data.room_avatar_path = Some("/avatars/room.png".to_owned());
+
+    let picture = shown(&push(Some("acc")), &data).and_then(|shown| shown.picture);
+
+    assert_eq!(picture.as_deref(), Some("/avatars/room.png"));
 }

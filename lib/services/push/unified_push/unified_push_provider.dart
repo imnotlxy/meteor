@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/services/push/push_provider.dart';
+import 'package:meteor/services/push/unified_push/linux_unified_push_connector.dart';
 import 'package:meteor/services/push/unified_push/push_gateway_choice.dart';
 import 'package:meteor_unifiedpush/meteor_unifiedpush.dart';
 
@@ -372,14 +373,7 @@ UnifiedPushConnector? unifiedPushConnector(String dataDir) {
     return _connector ??= AndroidUnifiedPushConnector();
   }
   if (Platform.isLinux) {
-    return _connector ??= LinuxUnifiedPushConnector(
-      serviceName: linuxUnifiedPushServiceName,
-      stateFile: File('$dataDir${Platform.pathSeparator}unifiedpush.json'),
-    );
+    return _connector ??= LinuxUnifiedPushConnector(dataDir: dataDir);
   }
   return null;
 }
-
-/// The name distributors call the app by on the session bus. Flatpak lets an
-/// app own names under its id without asking.
-const linuxUnifiedPushServiceName = 'cc.lxy.meteor.UnifiedPush';

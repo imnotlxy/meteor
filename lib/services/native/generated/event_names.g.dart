@@ -46,4 +46,7 @@ abstract final class HubEventNames {
   static const mediaFileProgress = 'media_file_progress';
   static const commandTrouble = 'command_trouble';
   static const shareProgress = 'share_progress';
+  static const desktopNotification = 'desktop_notification';
+  static const desktopCallPressed = 'desktop_call_pressed';
+  static const unifiedPush = 'unified_push';
 }

@@ -14,9 +14,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/notification_record.dart';
 import 'package:meteor/services/notification_service.dart';
-import 'package:meteor/services/portal_call_notifications.dart';
 
 import 'call_center.dart';
 import 'call_notifications.dart';
@@ -160,12 +158,9 @@ class CallAlertOutlets {
       );
     }
     if (!Platform.isLinux) return null;
+    // Rust has them go through the portal in a Flatpak sandbox.
     return CallAlertOutlets(
-      notifications: Platform.environment.containsKey('FLATPAK_ID')
-          ? (PortalCallNotifications(
-              record: FileNotificationRecord('portal_call_notifications.json'),
-            )..start().ignore())
-          : NotificationService.instance.linuxNotifications,
+      notifications: NotificationService.instance.linuxNotifications,
       ringtone: AssetRingtone(),
       attention: const RunnerWindowAttention(),
     );

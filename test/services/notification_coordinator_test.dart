@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:dbus/dbus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -9,18 +8,17 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/services/app_icon_badge.dart';
-import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_coordinator.dart';
+import 'package:meteor/services/linux_desktop_notifications.dart';
+import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 
 import '../support/fake_native.dart';
-import '../support/fake_notification_server.dart';
-import '../support/room_notifications.dart';
 import '../support/builders.dart';
 
 class _FakeAppIconBadge implements AppIconBadge {
@@ -44,6 +42,12 @@ class _ShownMessage {
 
 class _FakeNotificationService implements NotificationService {
   _FakeNotificationService({this.launchRoomId, this.initGate});
+
+  @override
+  bool get presentsInRust => false;
+
+  @override
+  LinuxDesktopNotifications? get linuxNotifications => null;
 
   /// Reported from `init()`, the way launch details are on a cold start.
   final String? launchRoomId;
@@ -1353,64 +1357,197 @@ void main() {
     );
   });
 
-  test('stopping does not wait for a call lost with the session bus', () async {
-    final socketDir = await Directory.systemTemp.createTemp('meteor-dbus');
-    addTearDown(() => socketDir.delete(recursive: true));
-    final bus = DBusServer();
-    final address = await bus.listenAddress(DBusAddress.unix(dir: socketDir));
-    final server = await FakeNotificationServer.start(DBusClient(address));
-    final client = DBusClient(address);
-    final linux = LinuxNotifications(connect: () => client);
-    // In the app, the launch's connection is up long before any message.
-    await linux.start(LinuxNotificationHandlers(onOpened: (_) {}));
-    final service = NotificationService.forTesting(
-      plugin: _TapReportingPlugin(),
-      avatars: NotificationAvatarLoader.instance,
-      linux: linux,
-    );
-    final running = NotificationCoordinator(
-      settings: settings,
-      taps: NotificationTapRouter(),
-      notificationService: service,
-    );
-    await running.start();
-    running
-      ..setAuthenticated(true)
-      ..setLifecycle(AppLifecycleState.paused);
-    native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
-    await pumpEventQueue();
+  group('on Linux, where Rust shows what it tells of', () {
+    late NotificationCoordinator linux;
+    late Completer<void> closingAll;
 
-    server.replyGate = Completer();
-    final arrived = server.arrivals.first;
-    final news = _news(body: 'hi', text: 'hi');
-    standing[r'$new'] = news['notification']! as Map<String, Object?>;
-    native.emit('notification', news);
-    await arrived;
-
-    await bus.close();
-    await running.stop();
-
-    // The client only notices through the event loop, and a call made before
-    // that goes unanswered.
-    var closed = false;
-    while (!closed) {
-      unawaited(
-        client.getId().then<void>((_) {}, onError: (_) => closed = true),
+    setUp(() async {
+      // The coordinator of every other test would follow the same events.
+      await coordinator.stop();
+      await settings.setCallsEnabled(true);
+      native.responses['desktop_show_message'] = {'shown': true};
+      closingAll = Completer<void>();
+      final service = NotificationService.forTesting(
+        plugin: _TapReportingPlugin(),
+        avatars: NotificationAvatarLoader.instance,
+        linux: LinuxDesktopNotifications(),
+        dataDir: () async => dataDir.path,
+        runningAccountId: () => 'account',
+        runAction: (_, _) async => NotificationActionOutcome.done,
       );
+      addTearDown(
+        () => NotificationService.forgetRepliesForTesting(
+          NotificationService.notificationIdFor('account', '!room:localhost'),
+        ),
+      );
+      linux = NotificationCoordinator(
+        settings: settings,
+        taps: NotificationTapRouter(),
+        notificationService: service,
+        appIconBadge: _FakeAppIconBadge(),
+        // As on the desktops, where calls have alerts of every kind.
+        callAlertsTellOf: (_) => true,
+      );
+      await linux.start();
+      linux
+        ..setAuthenticated(true)
+        ..setLifecycle(AppLifecycleState.paused);
       await pumpEventQueue();
-    }
-    await service.showMessage(
-      roomNotification(
-        roomId: '!later:localhost',
-        roomName: 'Later',
-        body: 'hello',
-        isMention: false,
-      ),
-    );
-    await service.cancelRoom('!later:localhost');
-    await service.cancelAll();
+      native.commands.clear();
+    });
 
-    expect(server.received, hasLength(1));
+    tearDown(() async {
+      if (!closingAll.isCompleted) closingAll.complete();
+      await linux.stop();
+    });
+
+    Map<String, Object?> presence() =>
+        native.argsOf('desktop_set_presence').last;
+
+    test('tells Rust what only the app knows', () async {
+      linux
+        ..setLifecycle(AppLifecycleState.resumed)
+        ..setActiveRoom('!room:localhost');
+      await settings.setNotifyWhenAppInForeground(false);
+      await pumpEventQueue();
+
+      expect(presence(), {
+        'shows': true,
+        'inFront': true,
+        'openRoomId': '!room:localhost',
+        'notifiesInFront': false,
+        'alertedCalls': ['ring', 'notification'],
+        'labels': {
+          'open': 'Open',
+          'markRead': 'Mark as read',
+          'reply': 'Reply',
+          'replyPlaceholder': 'Write a reply',
+        },
+      });
+    });
+
+    test('tells Rust it shows nothing once signed out or stopped', () async {
+      linux.setAuthenticated(false);
+      expect(presence()['shows'], isFalse);
+
+      linux.setAuthenticated(true);
+      expect(presence()['shows'], isTrue);
+      await linux.stop();
+      expect(presence()['shows'], isFalse);
+    });
+
+    test('with calls off, no call rings with alerts of its own', () async {
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(presence()['alertedCalls'], isEmpty);
+    });
+
+    test('shows nothing of what Rust tells of itself', () async {
+      await told(_news());
+      await told(_news(action: 'replace', body: 'Ann: hi again'));
+      await told(_news(action: 'withdraw', status: 'redacted'));
+
+      expect(native.commandNames, isNot(contains('standing_notification')));
+      expect(native.commandNames, isNot(contains('desktop_show_message')));
+      expect(native.commandNames, isNot(contains('desktop_withdraw_message')));
+    });
+
+    test('turning calls off while it rings has Rust tell of it as a message '
+        'as it stands', () async {
+      await told(_news(ringing: 'ring'));
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(native.argsOf('desktop_show_message').single, {
+        'roomId': '!room:localhost',
+        'eventId': r'$new',
+        'standingButForCalls': <String>[],
+        'inPlaceOfWithdrawn': true,
+        'labels': presence()['labels'],
+      });
+      expect(native.commandNames, isNot(contains('standing_notification')));
+    });
+
+    test('turning calls on while it shows as a message takes its line '
+        'back', () async {
+      await settings.setCallsEnabled(false);
+      await told(_news(ringing: 'ring'));
+
+      await settings.setCallsEnabled(true);
+      await pumpEventQueue();
+
+      final withdrawn = native.argsOf('desktop_withdraw_message').single;
+      expect(withdrawn['roomId'], '!room:localhost');
+      expect((withdrawn['line']! as Map)['eventId'], r'$new');
+    });
+
+    test('a room read takes its notification away', () async {
+      native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
+      await receive(_room(unread: 1, mentions: 0, body: 'hello'));
+      await told(_news());
+      await receive(_room(unread: 0, mentions: 0, body: 'hello'));
+
+      expect(native.argsOf('desktop_close_room'), [
+        {'roomId': '!room:localhost'},
+      ]);
+    });
+
+    test('a sent reply keeps its notification up through the read it '
+        'caused only until Rust tells of the next message', () async {
+      native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
+      await receive(_room(unread: 1, mentions: 0, body: 'hello'));
+      await told(_news());
+      native.emit('desktop_notification', {
+        'deed': 'replied',
+        'target': {
+          'accountId': 'account',
+          'roomId': '!room:localhost',
+          'eventId': r'$new',
+          'timestampMillis': 5,
+        },
+        'text': 'On my way',
+        'conversation': 1,
+      });
+      await pumpEventQueue();
+      await receive(_room(unread: 0, mentions: 0, body: 'On my way'));
+      expect(native.argsOf('desktop_close_room'), isEmpty);
+
+      await receive(_room(unread: 1, mentions: 0, body: 'next'));
+      await told(_news(eventId: r'$next', body: 'Ann: next'));
+      // Read on another device.
+      await receive(_room(unread: 0, mentions: 0, body: 'next'));
+
+      expect(native.argsOf('desktop_close_room'), [
+        {'roomId': '!room:localhost'},
+      ]);
+      expect(native.argsOf('desktop_add_own_line').single, {
+        'accountId': 'account',
+        'roomId': '!room:localhost',
+        'conversation': 1,
+        'text': 'On my way',
+        'labels': {
+          'open': 'Open',
+          'markRead': 'Mark as read',
+          'reply': 'Reply',
+          'replyPlaceholder': 'Write a reply',
+        },
+      });
+    });
+
+    test(
+      'stopping does not wait for a call lost with the session bus',
+      () async {
+        // Rust takes notifications away without waiting for a server that may
+        // never answer; the app does not wait for Rust either.
+        native.gates['desktop_close_all'] = closingAll;
+
+        await linux.stop();
+
+        expect(native.commandNames, contains('desktop_close_all'));
+      },
+    );
   });
 
   test('pushes shown while the app is in front follow its rules', () async {

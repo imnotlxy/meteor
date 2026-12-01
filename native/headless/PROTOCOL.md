@@ -97,12 +97,14 @@ Event names and payloads are those of the `events!` lists in `native/meteor-matr
 
 | Scope | Events |
 |---|---|
-| App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `accounts_changed`, `media_file_progress`, `qr_login_progress` |
+| App (`accountId` null) | `foreground_account`, `session_restored`, `login_completed`, `browser_login_finishing`, `logged_out`, `account_switching`, `accounts_changed`, `media_file_progress`, `qr_login_progress`, `desktop_notification`, `desktop_call_pressed`, `unified_push` |
 | Account | `sync_state`, `search_index_coverage`, `room_list_changed`, `room_details_changed`, `image_packs_changed`, `space_list`, `space_room_list`, `presence_changed`, `ignored_users`, `notification_defaults`, `recent_emoji`, `media_preview_config`, `verification_status`, `timeline_changed`, `timeline_history_gap`, `typing_users`, `room_identity_warnings`, `user_identities_changed`, `knock_requests`, `call_session`, `incoming_calls`, `call_log_changed`, `call_media_key`, `own_membership_changed`, `pinned_messages`, `room_key_download`, `transfer_updated`, `transfer_removed`, `account_unread`, `notification` |
 
 The one event of this protocol alone is `ready`, see [Startup](#startup).
 
 `notification` carries what the client says to tell of an event sync brought, as `{ "action", "notification" }`: `action` is `tell` for an event nothing told of before, `replace` for one told of that reads differently now, and `withdraw` for one that is nothing to tell of after all. `notification` is all that shows of it, with `status`, `title`, `body` and the rest of `PushNotificationData` in `native/meteor-dto/src/push.rs`.
+
+`desktop_notification`, `desktop_call_pressed` and `unified_push` come only on Linux, and only to a client that asked for the desktop's notifications (`desktop_notifications_start`) or for UnifiedPush (`unified_push_*`): the session bus of the process is used for both, as in the app. Once a client said what it knows of its window with `desktop_set_presence`, Rust shows what `notification` tells of on the desktop itself. Their payloads are `DesktopNotificationEventData`, `DesktopCallPressData` and `UnifiedPushEventData` in `native/meteor-dto/src/desktop.rs`.
 
 ## Accounts
 

@@ -18,7 +18,7 @@ fn call<'a>(name: &'a str, args: &'a str, payload: Vec<u8>) -> Call<'a> {
         // An account nobody has let go of anything, unlike none at all.
         issued: manager().issue(Some(&AccountId::new("nobody"))),
         retries: RetryWatch::default(),
-        push_rule_turn: None,
+        issue_turn: None,
     }
 }
 

@@ -43,6 +43,13 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.4"
 
+# The session bus of a Linux desktop: notifications and UnifiedPush.
+[target.'cfg(target_os = "linux")'.dependencies]
+meteor-dbus = { path = "../meteor-dbus" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+meteor-dbus = { path = "../meteor-dbus", features = ["testing"] }
+
 [dev-dependencies]
 meteor-dart-gen = { path = "../meteor-dart-gen" }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
