@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/link_preview_card.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_header.dart';
+import 'package:meteor/pages/chat_room/chat_room_region.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/pages/chat_room/composer/composer_attachments.dart';
@@ -55,7 +56,6 @@ import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/back_scope.dart';
-import 'package:meteor_files/meteor_files.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
 /// visits, so none of it outlives the account it was loaded for.
@@ -375,41 +375,91 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void continueReplyMoveWithPagination() =>
       _messageKeys.continueReplyMoveWithPagination();
 
-  /// The parts of the page notify it where they used to set its state.
-  void _onPartChanged() => setState(() {});
+  /// Every part of the page. Each region looks at what it shows whenever
+  /// one of them changed, as they change each other.
+  late final Listenable _parts = Listenable.merge([
+    _voiceRecorder,
+    _attachments,
+    _composer,
+    _timeline,
+    _messageActions,
+    _status,
+    _members,
+  ]);
+
+  /// What the messages are built from besides the room's status.
+  late final Listenable _messageParts = Listenable.merge([
+    _timeline,
+    _members,
+    _messageActions,
+  ]);
+
+  /// What the compose bar is built from.
+  late final Listenable _composeParts = Listenable.merge([
+    _composer,
+    _attachments,
+    _voiceRecorder,
+  ]);
+
+  bool get _isSelecting => _messageActions.selection.isActive;
+
+  /// What of the parts the page itself hands on, to the thread beside the
+  /// room; all else is shown by a [ChatRoomRegion] of its own.
+  Object? get _handedOn =>
+      _sidePaneThreadRootEventId == null && _closingSidePaneThread == null
+      ? null
+      : (_roomName, _status.successor);
+  Object? _lastHandedOn;
+
+  void _onPartChanged() {
+    final handedOn = _handedOn;
+    if (handedOn != _lastHandedOn) {
+      setState(() => _lastHandedOn = handedOn);
+    }
+  }
+
+  Widget _region({
+    Object? Function()? shows,
+    Listenable? follows,
+    Widget? child,
+    required TransitionBuilder builder,
+  }) => ChatRoomRegion(
+    parts: _parts,
+    shows: shows,
+    follows: follows,
+    builder: builder,
+    child: child,
+  );
 
   @override
   void initState() {
     super.initState();
     _chatSounds = ChatSoundsScope.maybeOf(context);
-    _voiceRecorder =
-        VoiceRecorder(
-            this,
-            context: context,
-            roomId: widget.roomId,
-            threadRootEventId: widget.threadRootEventId,
-          )
-          ..addListener(_onPartChanged)
-          ..addListener(_onVoiceRecorderChanged);
+    _voiceRecorder = VoiceRecorder(
+      this,
+      context: context,
+      roomId: widget.roomId,
+      threadRootEventId: widget.threadRootEventId,
+    )..addListener(_onVoiceRecorderChanged);
     _attachments = ComposerAttachments(
       this,
       context: context,
       roomId: widget.roomId,
       threadRootEventId: widget.threadRootEventId,
-    )..addListener(_onPartChanged);
+    );
     _voicePlayback.attachQueue(_voiceQueue);
     _composer = ChatComposer(
       this,
       context: context,
       roomId: widget.roomId,
       threadRootEventId: widget.threadRootEventId,
-    )..addListener(_onPartChanged);
+    );
     _timeline = ChatTimeline(
       this,
       context: context,
       roomId: widget.roomId,
       threadRootEventId: widget.threadRootEventId,
-    )..addListener(_onPartChanged);
+    );
     _messageKeys = MessageKeys(
       context: context,
       composer: _composer,
@@ -422,20 +472,19 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       context: context,
       roomId: widget.roomId,
       threadRootEventId: widget.threadRootEventId,
-    )..addListener(_onPartChanged);
+    );
     _status = ChatRoomStatus(
-      context: context,
       roomId: widget.roomId,
       isThread: _isThread,
       opened: _openedRoom,
       onUnreadMentionsCount: _timeline.onSyncedUnreadMentionCount,
-    )..addListener(_onPartChanged);
+    );
     _members = ChatRoomMembers(
-      context: context,
       roomId: widget.roomId,
       isMentionListOpen: () => _composer.mentions.query != null,
       onLoaded: _composer.refreshMentionSuggestions,
-    )..addListener(_onPartChanged);
+    );
+    _parts.addListener(_onPartChanged);
     _requestDirectPartnerProfile();
     _timeline.start(
       initialJumpEventId: widget.initialJumpEventId,
@@ -482,6 +531,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
+    _parts.removeListener(_onPartChanged);
     _members.dispose();
     _timelineChanges.dispose();
     final isTimelineKeptOpen = _voicePlayback.detachQueue(_voiceQueue);
@@ -723,6 +773,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   Widget build(BuildContext context) {
+    _lastHandedOn = _handedOn;
     _handleTwoPaneTransition();
     final roomContent = KeyedSubtree(
       key: _roomContentKey,
@@ -870,118 +921,137 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     final colorScheme = Theme.of(context).colorScheme;
     final chatFontScale = settings.chatFontScale;
 
-    final isSelecting = _messageActions.selection.isActive;
-
-    return BackScope(
-      canPop: !isSelecting,
-      onBack: _messageActions.selection.clear,
-      child: LinkPreviewScope(
-        roomId: widget.roomId,
-        asksHomeserver: switch (_status.isEncrypted) {
-          final isEncrypted? => settings.linkPreviewsIn(encrypted: isEncrypted),
-          null => null,
-        },
-        inEncryptedRooms: settings.linkPreviewsIn(encrypted: true),
-        learnEncryption: _status.learnEncryption,
-        child: _buildScaffold(context, colorScheme, chatFontScale),
+    return _region(
+      shows: () => (_isSelecting, _status.isEncrypted, _attachments.canAdd),
+      child: _buildContentColumn(context, chatFontScale),
+      builder: (context, column) => BackScope(
+        canPop: !_isSelecting,
+        onBack: _messageActions.selection.clear,
+        child: LinkPreviewScope(
+          roomId: widget.roomId,
+          asksHomeserver: switch (_status.isEncrypted) {
+            final isEncrypted? => settings.linkPreviewsIn(
+              encrypted: isEncrypted,
+            ),
+            null => null,
+          },
+          inEncryptedRooms: settings.linkPreviewsIn(encrypted: true),
+          learnEncryption: _status.learnEncryption,
+          child: Scaffold(
+            resizeToAvoidBottomInset: true,
+            backgroundColor: colorScheme.surface,
+            body: AttachmentDropRegion(
+              enabled: _attachments.canAdd && !_isSelecting,
+              onDrop: _attachments.drop,
+              child: Material(color: colorScheme.surface, child: column),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildScaffold(
-    BuildContext context,
-    ColorScheme colorScheme,
-    double chatFontScale,
-  ) {
-    final isSelecting = _messageActions.selection.isActive;
-
-    return Scaffold(
-      resizeToAvoidBottomInset: true,
-      backgroundColor: colorScheme.surface,
-      body: AttachmentDropRegion(
-        enabled: _attachments.canAdd && !isSelecting,
-        onDrop: _attachments.drop,
-        child: Material(
-          color: colorScheme.surface,
-          child: Column(
-            children: [
-              _buildHeader(isSelecting, chatFontScale),
-              VoicePlaybackBar(
-                shownRoomId: widget.roomId,
-                shownThreadRootEventIds: {
-                  widget.threadRootEventId,
-                  if (widget.isBesideRoomTimeline) null,
-                  ?_sidePaneThreadRootEventId,
-                },
+  Widget _buildContentColumn(BuildContext context, double chatFontScale) {
+    return Column(
+      children: [
+        _region(
+          shows: () => (
+            _isSelecting,
+            _roomName,
+            _status.joinedMembersCount,
+            _status.allowsTakingPart,
+            _timeline.canJumpToDate,
+          ),
+          // The selection's header counts what is selected.
+          follows: _messageActions.selection,
+          builder: (context, _) => _buildHeader(_isSelecting, chatFontScale),
+        ),
+        VoicePlaybackBar(
+          shownRoomId: widget.roomId,
+          shownThreadRootEventIds: {
+            widget.threadRootEventId,
+            if (widget.isBesideRoomTimeline) null,
+            ?_sidePaneThreadRootEventId,
+          },
+        ),
+        _region(
+          shows: () => (_status.keyDownload, _status.isRetryingDecryption),
+          builder: (context, _) => MotionReveal(
+            child: switch (_status.keyDownload) {
+              final keyDownload? => KeyDownloadBanner(
+                result: keyDownload,
+                isRetrying: _status.isRetryingDecryption,
+                onRetry: _status.retryDecryption,
+                onOpenEncryptionSettings: _openEncryptionSettings,
+                onDismiss: _status.dismissKeyDownload,
               ),
-              MotionReveal(
-                child: switch (_status.keyDownload) {
-                  final keyDownload? => KeyDownloadBanner(
-                    result: keyDownload,
-                    isRetrying: _status.isRetryingDecryption,
-                    onRetry: _status.retryDecryption,
-                    onOpenEncryptionSettings: _openEncryptionSettings,
-                    onDismiss: _status.dismissKeyDownload,
-                  ),
-                  null => null,
-                },
-              ),
-              MotionReveal(
-                child: switch (_timeline.pinnedMessages) {
-                  final pinnedMessages?
-                      when !_timeline.pinnedBannerSelection.isEmpty =>
-                    PinnedMessagesBanner(
-                      roomId: widget.roomId,
-                      pinnedMessages: pinnedMessages,
-                      selection: _timeline.pinnedBannerSelection,
-                      onTap: _timeline.showNextPinnedMessage,
-                      onViewAll: () =>
-                          unawaited(_timeline.openPinnedMessages()),
-                    ),
-                  _ => null,
-                },
-              ),
-              if (!_isThread)
-                KnockRequestsBanner(
-                  key: ValueKey('knock-requests-${widget.roomId}'),
-                  roomId: widget.roomId,
-                ),
-              Expanded(
-                child: ChatBackgroundLayer(
-                  roomId: widget.roomId,
-                  child: _buildTimeline(context, chatFontScale),
-                ),
-              ),
-              // Identity changes concern the whole room, which only its main
-              // view follows.
-              if (!_isThread)
-                IdentityWarningBanner(
-                  key: ValueKey('identity-warnings-${widget.roomId}'),
-                  roomId: widget.roomId,
-                  isHidden: isSelecting,
-                ),
-              MotionReveal(
-                alignment: Alignment.bottomCenter,
-                child: isSelecting
-                    ? null
-                    : switch ((_status.successor, _status.lostMembership)) {
-                        (final successor?, _) => RoomReplacedBanner(
-                          key: ValueKey('room-replaced-${widget.roomId}'),
-                          roomId: widget.roomId,
-                          successor: successor,
-                        ),
-                        (null, final membership?) => RoomLeftBanner(
-                          key: ValueKey('room-left-${widget.roomId}'),
-                          membership: membership,
-                        ),
-                        (null, null) => null,
-                      },
-              ),
-              _buildComposeBar(context, isSelecting, chatFontScale),
-            ],
+              null => null,
+            },
           ),
         ),
-      ),
+        _region(
+          shows: () =>
+              (_timeline.pinnedMessages, _timeline.pinnedBannerSelection),
+          builder: (context, _) => MotionReveal(
+            child: switch (_timeline.pinnedMessages) {
+              final pinnedMessages?
+                  when !_timeline.pinnedBannerSelection.isEmpty =>
+                PinnedMessagesBanner(
+                  roomId: widget.roomId,
+                  pinnedMessages: pinnedMessages,
+                  selection: _timeline.pinnedBannerSelection,
+                  onTap: _timeline.showNextPinnedMessage,
+                  onViewAll: () => unawaited(_timeline.openPinnedMessages()),
+                ),
+              _ => null,
+            },
+          ),
+        ),
+        if (!_isThread)
+          KnockRequestsBanner(
+            key: ValueKey('knock-requests-${widget.roomId}'),
+            roomId: widget.roomId,
+          ),
+        Expanded(
+          child: ChatBackgroundLayer(
+            roomId: widget.roomId,
+            child: _buildTimeline(chatFontScale),
+          ),
+        ),
+        // Identity changes concern the whole room, which only its main
+        // view follows.
+        if (!_isThread)
+          _region(
+            shows: () => _isSelecting,
+            builder: (context, _) => IdentityWarningBanner(
+              key: ValueKey('identity-warnings-${widget.roomId}'),
+              roomId: widget.roomId,
+              isHidden: _isSelecting,
+            ),
+          ),
+        _region(
+          shows: () =>
+              (_isSelecting, _status.successor, _status.lostMembership),
+          builder: (context, _) => MotionReveal(
+            alignment: Alignment.bottomCenter,
+            child: _isSelecting
+                ? null
+                : switch ((_status.successor, _status.lostMembership)) {
+                    (final successor?, _) => RoomReplacedBanner(
+                      key: ValueKey('room-replaced-${widget.roomId}'),
+                      roomId: widget.roomId,
+                      successor: successor,
+                    ),
+                    (null, final membership?) => RoomLeftBanner(
+                      key: ValueKey('room-left-${widget.roomId}'),
+                      membership: membership,
+                    ),
+                    (null, null) => null,
+                  },
+          ),
+        ),
+        _buildComposeBar(chatFontScale),
+      ],
     );
   }
 
@@ -1030,168 +1100,175 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     );
   }
 
-  Widget _buildTimeline(BuildContext context, double chatFontScale) {
-    return LoadingTransition(
-      child: _timeline.hasOpenFailed && _timeline.messages.isEmpty
-          ? TimelineUnavailable(onRetry: _timeline.reopen)
-          : _timeline.isLoading
-          ? const DelayedProgressIndicator()
-          : Stack(
-              children: [
-                Visibility(
-                  visible: !_timeline.hidesMessagesUntilPlaced,
-                  maintainState: true,
-                  maintainAnimation: true,
-                  maintainSize: true,
-                  child: LoadingTransition(
-                    isLoading: _timeline.hidesMessagesUntilPlaced,
-                    child: NotificationListener<Notification>(
-                      onNotification: _timeline.handleListNotification,
-                      child: MemberProfilesScope(
-                        notifier: _members.profiles,
-                        child: MessageList(
-                          key: _timeline.messageListKey,
-                          unreadDividerMessageId:
-                              _timeline.unreadDividerMessageId,
-                          deletedRunHeaders: _timeline.deletedRunHeaders,
-                          revealedMessageIds: _timeline.revealedMessageIds,
-                          onToggleDeletedRun: _timeline.toggleDeletedRun,
-                          messages: _timeline.messages,
-                          replyTargets: _timeline.timelineMessages,
-                          extentRevision: _timeline.messageExtentRevision,
-                          messageRevision: _timeline.messageDataRevision,
-                          readReceiptsByMessageId: _members
-                              .readReceiptsByMessageId(
-                                _timeline.messages,
-                                messageRevision: _timeline.messageDataRevision,
-                                joinedMembersCount: _status.joinedMembersCount,
-                              ),
-                          typingUsers: _status.typingUsers,
-                          scrollController: _timeline.scrollController,
-                          history: (
-                            isLoading:
-                                _timeline.pagination.isLoadingPreviousMessages,
-                            hasMore:
-                                _timeline.pagination.hasMorePreviousMessages,
-                            hasFailed: _timeline
-                                .pagination
-                                .hasPreviousMessagesLoadFailed,
-                            onRetry: _timeline.pagination.retryPreviousMessages,
-                            onOpenPredecessor: switch (_status.predecessor) {
-                              final predecessor? when !_isThread =>
-                                () => _openPredecessor(predecessor),
-                              _ => null,
-                            },
-                          ),
-                          rowInputs: (
-                            roomId: widget.roomId,
-                            threadRootEventId: widget.threadRootEventId,
-                            focusedEventId:
-                                _timeline.focusedTimeline?.focusedEventId,
-                            chatFontScale: chatFontScale,
-                            timelineGeneration: _timeline.generation,
-                            interactionRevision:
-                                _messageActions.interactionRevision,
-                            selection: _messageActions.selection,
-                            dissolveCaptures: _timeline.dissolveCaptures,
-                            actions: _messageActions.rowActions,
-                          ),
-                          dissolvingMessages: _timeline.dissolvingMessages,
-                          enteringMessageId: _timeline.enteringMessageId,
-                        ),
+  /// The messages, or what stands in for them while there are none to
+  /// show, under the buttons that jump through them.
+  Widget _buildTimeline(double chatFontScale) {
+    return _region(
+      shows: () => (
+        _timeline.hasOpenFailed && _timeline.messages.isEmpty,
+        _timeline.isLoading,
+        _timeline.hidesMessagesUntilPlaced,
+      ),
+      builder: (context, _) => LoadingTransition(
+        child: _timeline.hasOpenFailed && _timeline.messages.isEmpty
+            ? TimelineUnavailable(onRetry: _timeline.reopen)
+            : _timeline.isLoading
+            ? const DelayedProgressIndicator()
+            : Stack(
+                children: [
+                  Visibility(
+                    visible: !_timeline.hidesMessagesUntilPlaced,
+                    maintainState: true,
+                    maintainAnimation: true,
+                    maintainSize: true,
+                    child: LoadingTransition(
+                      isLoading: _timeline.hidesMessagesUntilPlaced,
+                      child: NotificationListener<Notification>(
+                        onNotification: _timeline.handleListNotification,
+                        child: _buildMessageList(chatFontScale),
                       ),
                     ),
                   ),
-                ),
-                if (_timeline.hidesMessagesUntilPlaced)
-                  const DelayedProgressIndicator(),
-                PositionedDirectional(
-                  end: jumpButtonGap,
-                  bottom: jumpButtonGap,
-                  child: JumpToBottomButton(
-                    isShown: _timeline.showJumpToBottomButton,
-                    newMessageCount: _timeline.newMessageCount,
-                    heroTag:
-                        'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
-                    tooltip: _timeline.isFocused
-                        ? context.l10n.chatRoomJumpToLatest
-                        : context.l10n.chatRoomScrollToBottom,
-                    onPressed: _timeline.jumpToBottom,
-                  ),
-                ),
-                PositionedDirectional(
-                  end: jumpButtonGap,
-                  bottom: jumpButtonGap + jumpButtonStep,
-                  child: JumpBackButton(
-                    isShown: _timeline.hasReturnPoints,
-                    heroTag:
-                        'jump-back-${widget.roomId}-${widget.threadRootEventId}',
-                    onPressed: _timeline.returnToPreviousPoint,
-                  ),
-                ),
-                UnreadMentionsButton(
-                  count: _timeline.pendingMentionEventIds.length,
-                  buttonsBelow:
-                      (_timeline.showJumpToBottomButton ? 1 : 0) +
-                      (_timeline.hasReturnPoints ? 1 : 0),
-                  heroTag: 'unread-mentions-${widget.roomId}',
-                  onPressed: _timeline.jumpToNextUnreadMention,
-                ),
-              ],
-            ),
+                  if (_timeline.hidesMessagesUntilPlaced)
+                    const DelayedProgressIndicator(),
+                  ..._buildJumpButtons(),
+                ],
+              ),
+      ),
     );
   }
 
-  Widget _buildComposeBar(
-    BuildContext context,
-    bool isSelecting,
-    double chatFontScale,
-  ) {
+  Widget _buildMessageList(double chatFontScale) {
+    return _region(
+      follows: _messageParts,
+      shows: () => (
+        _status.typingUsers,
+        _status.joinedMembersCount,
+        _status.predecessor,
+      ),
+      builder: (context, _) => MemberProfilesScope(
+        notifier: _members.profiles,
+        child: MessageList(
+          key: _timeline.messageListKey,
+          unreadDividerMessageId: _timeline.unreadDividerMessageId,
+          deletedRunHeaders: _timeline.deletedRunHeaders,
+          revealedMessageIds: _timeline.revealedMessageIds,
+          onToggleDeletedRun: _timeline.toggleDeletedRun,
+          messages: _timeline.messages,
+          replyTargets: _timeline.timelineMessages,
+          extentRevision: _timeline.messageExtentRevision,
+          messageRevision: _timeline.messageDataRevision,
+          readReceiptsByMessageId: _members.readReceiptsByMessageId(
+            _timeline.messages,
+            messageRevision: _timeline.messageDataRevision,
+            joinedMembersCount: _status.joinedMembersCount,
+          ),
+          typingUsers: _status.typingUsers,
+          scrollController: _timeline.scrollController,
+          history: (
+            isLoading: _timeline.pagination.isLoadingPreviousMessages,
+            hasMore: _timeline.pagination.hasMorePreviousMessages,
+            hasFailed: _timeline.pagination.hasPreviousMessagesLoadFailed,
+            onRetry: _timeline.pagination.retryPreviousMessages,
+            onOpenPredecessor: switch (_status.predecessor) {
+              final predecessor? when !_isThread => () => _openPredecessor(
+                predecessor,
+              ),
+              _ => null,
+            },
+          ),
+          rowInputs: (
+            roomId: widget.roomId,
+            threadRootEventId: widget.threadRootEventId,
+            focusedEventId: _timeline.focusedTimeline?.focusedEventId,
+            chatFontScale: chatFontScale,
+            timelineGeneration: _timeline.generation,
+            interactionRevision: _messageActions.interactionRevision,
+            selection: _messageActions.selection,
+            dissolveCaptures: _timeline.dissolveCaptures,
+            actions: _messageActions.rowActions,
+          ),
+          dissolvingMessages: _timeline.dissolvingMessages,
+          enteringMessageId: _timeline.enteringMessageId,
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildJumpButtons() => [
+    _region(
+      shows: () => (
+        _timeline.showJumpToBottomButton,
+        _timeline.newMessageCount,
+        _timeline.isFocused,
+      ),
+      builder: (context, _) => PositionedDirectional(
+        end: jumpButtonGap,
+        bottom: jumpButtonGap,
+        child: JumpToBottomButton(
+          isShown: _timeline.showJumpToBottomButton,
+          newMessageCount: _timeline.newMessageCount,
+          heroTag:
+              'jump-to-bottom-${widget.roomId}-${widget.threadRootEventId}',
+          tooltip: _timeline.isFocused
+              ? context.l10n.chatRoomJumpToLatest
+              : context.l10n.chatRoomScrollToBottom,
+          onPressed: _timeline.jumpToBottom,
+        ),
+      ),
+    ),
+    _region(
+      shows: () => _timeline.hasReturnPoints,
+      builder: (context, _) => PositionedDirectional(
+        end: jumpButtonGap,
+        bottom: jumpButtonGap + jumpButtonStep,
+        child: JumpBackButton(
+          isShown: _timeline.hasReturnPoints,
+          heroTag: 'jump-back-${widget.roomId}-${widget.threadRootEventId}',
+          onPressed: _timeline.returnToPreviousPoint,
+        ),
+      ),
+    ),
+    _region(
+      shows: () => (
+        _timeline.pendingMentionEventIds.length,
+        _timeline.showJumpToBottomButton,
+        _timeline.hasReturnPoints,
+      ),
+      builder: (context, _) => UnreadMentionsButton(
+        count: _timeline.pendingMentionEventIds.length,
+        buttonsBelow:
+            (_timeline.showJumpToBottomButton ? 1 : 0) +
+            (_timeline.hasReturnPoints ? 1 : 0),
+        heroTag: 'unread-mentions-${widget.roomId}',
+        onPressed: _timeline.jumpToNextUnreadMention,
+      ),
+    ),
+  ];
+
+  Widget _buildComposeBar(double chatFontScale) {
     // Kept mounted while hidden so a half-written draft, reply or voice
     // recording survives a round trip through selection mode. It closes in
     // step with the header turning into the selection's.
-    return MotionCollapse(
-      isShown: !isSelecting && !_status.isClosedToSending,
-      duration: Motion.of(context).short4,
-      child: ComposeBar(
-        textController: _composer.textController,
-        focusNode: _composer.inputFocusNode,
-        undoController: _composer.undoController,
-        isPreparingAttachments: _attachments.isPreparing,
-        attachmentFailure: _attachments.failure,
-        onDismissAttachmentFailure: _attachments.dismissFailure,
-        sendFailure: _composer.sendFailure,
-        voice: _voiceRecorder.composer,
-        replyingToMessage: _composer.replyingToMessage,
-        editingMessage: _composer.editingMessage,
-        hintText: _isThread
-            ? context.l10n.composeThreadReplyHint
-            : context.l10n.composeMessageHint,
-        chatFontScale: chatFontScale,
-        onSend: _composer.submit,
-        onPickMedia: _attachments.pickMedia,
-        onCaptureMedia: _attachments.captureMedia,
-        onTakePhoto: _attachments.takePhoto,
-        onRecordVideo: _attachments.recordVideo,
-        onPickFile: _attachments.pickAndSendFile,
-        onPasteAttachments: AttachmentTransfer.instance.supportsClipboard
-            ? _attachments.paste
-            : null,
-        onInsertContent: _attachments.insertKeyboardContent,
-        onCreatePoll: _messageActions.createPoll,
-        onOpenImagePacks: _composer.openImagePackPicker,
-        onCancelReply: _composer.cancelReply,
-        onCancelEdit: _composer.cancelEdit,
-        onResumePendingEdit: _composer.isShowingPendingEdit
-            ? _composer.resumePendingEdit
-            : null,
-        mentions: _composer.mentions,
-        onSelectMention: _composer.selectMention,
-        emoji: _composer.emoji,
-        onSelectEmoji: _composer.selectEmoji,
-        commands: _composer.commands,
-        onSelectCommand: _composer.selectCommand,
-        onFormatAction: _composer.applyFormat,
+    return _region(
+      shows: () => (_isSelecting, _status.isClosedToSending),
+      builder: (context, composeBar) => MotionCollapse(
+        isShown: !_isSelecting && !_status.isClosedToSending,
+        duration: Motion.of(context).short4,
+        child: composeBar!,
+      ),
+      child: _region(
+        follows: _composeParts,
+        builder: (context, _) => ComposeBar(
+          composer: _composer,
+          attachments: _attachments,
+          voiceRecorder: _voiceRecorder,
+          onCreatePoll: _messageActions.createPoll,
+          hintText: _isThread
+              ? context.l10n.composeThreadReplyHint
+              : context.l10n.composeMessageHint,
+          chatFontScale: chatFontScale,
+        ),
       ),
     );
   }

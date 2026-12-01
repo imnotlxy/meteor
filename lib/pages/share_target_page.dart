@@ -7,6 +7,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/shared_content.dart';
+import 'package:meteor/pages/room_list/room_order.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -238,34 +239,11 @@ List<RoomSummary> shareTargetRooms(
   String query = '',
 }) {
   final needle = query.trim().toLowerCase();
-  bool matches(RoomSummary room) =>
-      needle.isEmpty ||
-      room.name.toLowerCase().contains(needle) ||
-      room.aliases.any((alias) => alias.toLowerCase().contains(needle)) ||
-      (room.directUserId?.toLowerCase().contains(needle) ?? false);
-  return rooms
-      .where(
-        (room) =>
-            !room.isInvited &&
-            !room.isSpace &&
-            room.canSendMessages &&
-            room.successor == null &&
-            !room.isOutdatedVersion &&
-            matches(room),
-      )
-      .toList()
-    ..sort(_byRecentActivity);
-}
-
-int _byRecentActivity(RoomSummary left, RoomSummary right) {
-  final leftTime = left.latestMessage?.timestamp;
-  final rightTime = right.latestMessage?.timestamp;
-  if (leftTime != null && rightTime != null && leftTime != rightTime) {
-    return rightTime.compareTo(leftTime);
-  }
-  if (leftTime != null && rightTime == null) return -1;
-  if (leftTime == null && rightTime != null) return 1;
-  return left.name.toLowerCase().compareTo(right.name.toLowerCase());
+  return sendTargetRooms(
+    rooms,
+    writableOnly: true,
+    matches: (room) => roomMatchesQuery(room, needle, byAddress: true),
+  );
 }
 
 /// What is about to be shared: the text, or how many files and which.

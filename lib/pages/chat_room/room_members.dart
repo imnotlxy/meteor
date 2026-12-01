@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_member.dart';
@@ -13,7 +13,6 @@ import 'package:meteor/services/room_member_profiles.dart';
 /// room's state, and the read receipts named from them.
 class ChatRoomMembers extends ChangeNotifier {
   ChatRoomMembers({
-    required this.context,
     required this.roomId,
     required this._isMentionListOpen,
     required this._onLoaded,
@@ -23,8 +22,8 @@ class ChatRoomMembers extends ChangeNotifier {
     );
   }
 
-  final BuildContext context;
   final String roomId;
+  bool _isDisposed = false;
   final bool Function() _isMentionListOpen;
   final VoidCallback _onLoaded;
 
@@ -59,6 +58,7 @@ class ChatRoomMembers extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     profiles.release();
     unawaited(_roomStateSubscription.cancel());
     super.dispose();
@@ -106,7 +106,7 @@ class ChatRoomMembers extends ChangeNotifier {
     } finally {
       _roomMembersLoad = null;
     }
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     final members = roomMembers.members;

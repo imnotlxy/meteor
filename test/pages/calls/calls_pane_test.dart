@@ -7,6 +7,7 @@ import 'package:meteor/pages/calls/calls_pane.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/fixed_rooms.dart';
 import '../../support/app_harness.dart';
 
 const _lounge = '!lounge:localhost';
@@ -135,7 +136,7 @@ void main() {
       tester,
       Scaffold(
         body: CallsPane(
-          roomOf: (roomId) => _rooms[roomId],
+          rooms: FixedRooms(_rooms),
           isTwoPane: false,
           startsFromHeader: true,
           onOpenCall: opened.add,

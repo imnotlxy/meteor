@@ -37,6 +37,9 @@ class OptimisticRoomField<T extends Object> {
 
   bool isPending(String roomId) => _pendingRoomIds.contains(roomId);
 
+  /// Whether no room shows a value other than the server's.
+  bool get isEmpty => _overrides.isEmpty;
+
   void begin(String roomId, T value) {
     _pendingRoomIds.add(roomId);
     _overrides[roomId] = value;

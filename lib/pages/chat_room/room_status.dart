@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
@@ -21,17 +21,18 @@ typedef OpenedRoom = ({
 /// download got.
 class ChatRoomStatus extends ChangeNotifier {
   ChatRoomStatus({
-    required this.context,
     required this.roomId,
     required this.isThread,
     required this._opened,
     required this._onUnreadMentionsCount,
-  }) {
+  }) : _listedAtOpen = Hub.roomList()
+           ?.where((room) => room.id == roomId)
+           .firstOrNull {
     _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
       _onRoomKeyDownload,
     );
     _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
-      if (context.mounted && !isThread && typing.roomId == roomId) {
+      if (!_isDisposed && !isThread && typing.roomId == roomId) {
         _hasTypingUsersUpdate = true;
         _typingUsers = typing.displayNames;
         notifyListeners();
@@ -43,9 +44,9 @@ class ChatRoomStatus extends ChangeNotifier {
     unawaited(_loadTypingUsers());
   }
 
-  final BuildContext context;
   final String roomId;
   final bool isThread;
+  bool _isDisposed = false;
   final ValueChanged<int> _onUnreadMentionsCount;
   OpenedRoom _opened;
 
@@ -60,6 +61,12 @@ class ChatRoomStatus extends ChangeNotifier {
 
   /// The room's latest summary from sync, once one arrived.
   RoomSummary? _syncedRoom;
+
+  /// The room as the room list had it when the page opened, which stands in
+  /// until sync tells of the room. Read once rather than whenever it is
+  /// asked for: the list is ahead of the events that tell of it, so what it
+  /// says now is no measure of whether an event changed anything.
+  final RoomSummary? _listedAtOpen;
 
   List<String> _typingUsers = const [];
   bool _hasTypingUsersUpdate = false;
@@ -94,14 +101,14 @@ class ChatRoomStatus extends ChangeNotifier {
   /// How the room notifies, as sync last told, else as the room list has it
   /// from before the page opened.
   RoomNotificationMode get notificationMode =>
-      (_syncedRoom ?? _listedRoom)?.notificationMode ??
+      (_syncedRoom ?? _listedAtOpen)?.notificationMode ??
       RoomNotificationMode.allMessages;
 
   /// Whether the room is encrypted, as sync last told, else as the room list
   /// has it from before the page opened, else as the homeserver answered;
   /// null while none of them knows, as right after joining.
   bool? get isEncrypted {
-    final room = _syncedRoom ?? _listedRoom;
+    final room = _syncedRoom ?? _listedAtOpen;
     if (room != null && room.isEncryptionKnown) {
       return room.isEncrypted;
     }
@@ -128,9 +135,6 @@ class ChatRoomStatus extends ChangeNotifier {
     unawaited(_loadEncryption());
   }
 
-  RoomSummary? get _listedRoom =>
-      Hub.roomList()?.where((room) => room.id == roomId).firstOrNull;
-
   List<String> get typingUsers => _typingUsers;
   RoomKeyDownload? get keyDownload => _keyDownload;
   bool get isRetryingDecryption => _isRetryingDecryption;
@@ -146,6 +150,7 @@ class ChatRoomStatus extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _keyDownloadSubscription.cancel();
     _typingUsersSubscription.cancel();
     unawaited(_roomUpdatesSubscription.cancel());
@@ -155,7 +160,7 @@ class ChatRoomStatus extends ChangeNotifier {
 
   void _listenToRoomUpdates() {
     _roomUpdatesSubscription = HubEvents.roomUpdates(roomId).listen((room) {
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       _onUnreadMentionsCount(room.unreadMentionsCount);
@@ -182,7 +187,7 @@ class ChatRoomStatus extends ChangeNotifier {
   }
 
   void _onOwnMembershipChanged() {
-    if (context.mounted) {
+    if (!_isDisposed) {
       notifyListeners();
     }
   }
@@ -195,7 +200,7 @@ class ChatRoomStatus extends ChangeNotifier {
     }
     try {
       final typing = await Hub.typingUsers(roomId);
-      if (context.mounted && !_hasTypingUsersUpdate) {
+      if (!_isDisposed && !_hasTypingUsersUpdate) {
         _typingUsers = typing.displayNames;
         notifyListeners();
       }
@@ -208,7 +213,7 @@ class ChatRoomStatus extends ChangeNotifier {
     final question = _encryptionQuestion;
     try {
       final isEncrypted = await Hub.roomEncryption(roomId);
-      if (context.mounted && question == _encryptionQuestion) {
+      if (!_isDisposed && question == _encryptionQuestion) {
         _isEncryptedByServer = isEncrypted;
         notifyListeners();
       }
@@ -218,7 +223,7 @@ class ChatRoomStatus extends ChangeNotifier {
   }
 
   void _onRoomKeyDownload(RoomKeyDownload result) {
-    if (!context.mounted || result.roomId != roomId) {
+    if (_isDisposed || result.roomId != roomId) {
       return;
     }
     _keyDownload = result.isComplete ? null : result;
@@ -235,7 +240,7 @@ class ChatRoomStatus extends ChangeNotifier {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     _isRetryingDecryption = false;

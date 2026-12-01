@@ -7,6 +7,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/forward_result.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/room_list/room_order.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -107,9 +108,7 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
 
   List<RoomSummary> get _visibleRooms => _query.isEmpty
       ? _rooms
-      : _rooms
-            .where((room) => room.name.toLowerCase().contains(_query))
-            .toList();
+      : _rooms.where((room) => roomMatchesQuery(room, _query)).toList();
 
   void _toggleRoom(RoomSummary room) {
     if (_isForwarding) return;
@@ -264,24 +263,8 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
 }
 
 /// Joined chats a message can be forwarded into, most relevant first.
-List<RoomSummary> forwardTargetRooms(List<RoomSummary> rooms) {
-  return rooms.where((room) => !room.isInvited && !room.isSpace).toList()
-    ..sort(_compareRooms);
-}
-
-int _compareRooms(RoomSummary left, RoomSummary right) {
-  if (left.isPinned != right.isPinned) {
-    return left.isPinned ? -1 : 1;
-  }
-  final leftTime = left.latestMessage?.timestamp;
-  final rightTime = right.latestMessage?.timestamp;
-  if (leftTime != null && rightTime != null) {
-    return rightTime.compareTo(leftTime);
-  }
-  if (leftTime != null) return -1;
-  if (rightTime != null) return 1;
-  return left.name.toLowerCase().compareTo(right.name.toLowerCase());
-}
+List<RoomSummary> forwardTargetRooms(List<RoomSummary> rooms) =>
+    sendTargetRooms(rooms, pinnedFirst: true);
 
 /// Snackbar text for a forward result, naming the chats that failed.
 String describeForwardResult(

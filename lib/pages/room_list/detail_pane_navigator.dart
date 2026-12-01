@@ -8,7 +8,7 @@ import 'package:meteor/widgets/veil_transition.dart';
 /// details or settings, open inside the pane, and the list stays in view.
 ///
 /// [child] is what the pane shows under those pages, the selected room or a
-/// placeholder. [onHistoryChanged] tells, whenever pages open or close in the
+/// placeholder; it is built again only when given another widget. [onHistoryChanged] tells, whenever pages open or close in the
 /// pane, whether the pane wants to handle back: to close a page, or because
 /// the shown page asks for it.
 ///
@@ -122,7 +122,8 @@ class _PagesObserver extends NavigatorObserver {
 }
 
 /// Routes build their page once, so the root page reads its content from
-/// here and is rebuilt whenever it changes.
+/// here and is rebuilt whenever it changes. The pane's owner hands in the
+/// same widget for as long as the content is to stay as it is.
 class _DetailPaneRootContent extends InheritedWidget {
   const _DetailPaneRootContent({required this.content, required super.child});
 
@@ -130,7 +131,7 @@ class _DetailPaneRootContent extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_DetailPaneRootContent oldWidget) =>
-      content != oldWidget.content;
+      !identical(content, oldWidget.content);
 }
 
 class _DetailPaneRoot extends StatelessWidget {

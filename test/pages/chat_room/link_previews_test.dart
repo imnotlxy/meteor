@@ -139,25 +139,30 @@ void main() {
     }
   }
 
-  Widget chatRoom(AppSettingsController settings) => testApp(
-    settings: settings,
-    home: ChatRoomPage(
-      roomId: _roomId,
-      roomName: 'Room',
-      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-          timeline,
-    ),
-  );
+  Widget chatRoom(AppSettingsController settings, {int? joinedMembersCount}) =>
+      testApp(
+        settings: settings,
+        home: ChatRoomPage(
+          roomId: _roomId,
+          roomName: 'Room',
+          joinedMembersCount: joinedMembersCount,
+          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+              timeline,
+        ),
+      );
 
   /// Opens the room with [messages]. Without [listed], the room list does
   /// not have the room, and the room's encryption is asked of Rust, which
   /// answers [isEncrypted], or with [encryption] where given.
+  /// [asListed] opens it the way the room list does, with what [listed]
+  /// says of it, so that sync telling the same again changes nothing.
   Future<AppSettingsController> openRoom(
     WidgetTester tester,
     List<ChatMessage> messages, {
     bool isEncrypted = false,
     bool previewsInUnencryptedRooms = true,
     Map<String, Object?>? listed,
+    bool asListed = false,
     FakeAnswer? encryption,
   }) async {
     native = FakeNative(
@@ -177,7 +182,14 @@ void main() {
         () => settings.setLinkPreviewsIn(false, encrypted: false),
       );
     }
-    await tester.pumpWidget(chatRoom(settings));
+    await tester.pumpWidget(
+      chatRoom(
+        settings,
+        joinedMembersCount: asListed
+            ? listed!['joinedMembersCount']! as int
+            : null,
+      ),
+    );
     await settle(tester);
     return settings;
   }
@@ -696,6 +708,41 @@ void main() {
       await settle(tester);
 
       expect(asked, [_page]);
+    });
+
+    testWidgets('a room that turns encrypted with the first thing sync '
+        'tells of it loses the preview asked for it', (tester) async {
+      await openRoom(
+        tester,
+        [_message('a', body: _page)],
+        listed: _summary(isEncrypted: false),
+        asListed: true,
+      );
+      await answer(tester, _page, _rocket);
+      expect(find.byType(LinkPreviewCard), findsOneWidget);
+
+      native.emitRoom(_summary(isEncrypted: true));
+      await settle(tester);
+
+      expect(find.byType(LinkPreviewCard), findsNothing);
+    });
+
+    testWidgets('a room whose encryption sync no longer knows, as the first '
+        'thing it tells of it, loses the preview asked for it', (tester) async {
+      await openRoom(
+        tester,
+        [_message('a', body: _page)],
+        listed: _summary(isEncrypted: false),
+        asListed: true,
+        encryption: (args) => Completer<bool>().future,
+      );
+      await answer(tester, _page, _rocket);
+      expect(find.byType(LinkPreviewCard), findsOneWidget);
+
+      native.emitRoom(_summary(isEncrypted: false, isEncryptionKnown: false));
+      await settle(tester);
+
+      expect(find.byType(LinkPreviewCard), findsNothing);
     });
 
     testWidgets('a room rejoined after it was known as unencrypted asks '

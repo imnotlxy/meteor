@@ -13,6 +13,7 @@ import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/message_search_filters.dart';
 import 'package:meteor/pages/chat_room/message_search_result_tile.dart';
+import 'package:meteor/pages/room_list/rooms_by_id.dart';
 import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/room_member_profiles.dart';
@@ -38,9 +39,9 @@ typedef GlobalMessageSearchLoader = Future<GlobalMessageSearchPage> Function({
 class GlobalSearchPage extends StatefulWidget {
   final String initialQuery;
 
-  /// Names the room of a result. Null for a room the room list does not
-  /// have, whose results are then shown under its ID.
-  final SearchResultRoom? Function(String roomId) roomOf;
+  /// The rooms the results are named after, which each result follows. A
+  /// room the room list does not have shows under its ID.
+  final RoomsById rooms;
 
   /// Replaceable so widget tests can run without Rust.
   final GlobalMessageSearchLoader searchMessages;
@@ -52,7 +53,7 @@ class GlobalSearchPage extends StatefulWidget {
   GlobalSearchPage({
     super.key,
     this.initialQuery = '',
-    required this.roomOf,
+    required this.rooms,
     GlobalMessageSearchLoader? searchMessages,
     Future<void> Function()? cancelSearch,
     this.senders,
@@ -549,20 +550,26 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
         final result = results[index];
         final isHighlighted = index == _highlightedIndex;
-        return MessageSearchResultTile(
+        return RoomOf(
           key: isHighlighted ? _highlightReveal.itemKey : null,
-          isHighlighted: isHighlighted,
+          rooms: widget.rooms,
           roomId: result.roomId,
-          room:
-              widget.roomOf(result.roomId) ??
-              (name: result.roomId, avatarUrl: null, isSpace: false),
-          message: result.message,
-          query: query,
-          chatFontScale: chatFontScale,
-          onTap: () => _openResult(result),
-          onShowOnlySender: _showsOnlySender(result.message.senderId)
-              ? null
-              : () => _showOnlySender(result.message),
+          builder: (context, room) => MessageSearchResultTile(
+            isHighlighted: isHighlighted,
+            roomId: result.roomId,
+            room: (
+              name: room?.name ?? result.roomId,
+              avatarUrl: room?.avatarUrl,
+              isSpace: room?.isSpace ?? false,
+            ),
+            message: result.message,
+            query: query,
+            chatFontScale: chatFontScale,
+            onTap: () => _openResult(result),
+            onShowOnlySender: _showsOnlySender(result.message.senderId)
+                ? null
+                : () => _showOnlySender(result.message),
+          ),
         );
       },
     );

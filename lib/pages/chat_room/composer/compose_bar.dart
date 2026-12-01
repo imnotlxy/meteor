@@ -35,6 +35,10 @@ import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
+import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
+import 'package:meteor/pages/chat_room/composer/composer_attachments.dart';
+import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
+import 'package:meteor_files/meteor_files.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
 import 'package:meteor/widgets/motion_presence.dart';
@@ -43,79 +47,64 @@ import 'package:meteor/widgets/motion_switcher.dart';
 
 part 'compose_voice_recording.dart';
 
+/// Built from the parts of the page that hold what it shows: what is being
+/// written, the attachments being prepared and the voice recording. Whoever
+/// builds it builds it again when one of them changed.
 class ComposeBar extends StatelessWidget {
-  final FormattingTextEditingController textController;
-  final FocusNode focusNode;
-  final UndoHistoryController undoController;
-  final bool isPreparingAttachments;
-  final AttachmentFailure? attachmentFailure;
-  final VoidCallback onDismissAttachmentFailure;
-  final String? sendFailure;
-  final VoiceComposer voice;
-  final ChatMessage? replyingToMessage;
-  final ChatMessage? editingMessage;
+  final ChatComposer composer;
+  final ComposerAttachments attachments;
+  final VoiceRecorder voiceRecorder;
+  final Future<void> Function() onCreatePoll;
   final String hintText;
   final double chatFontScale;
-  final ComposerCompletion<Object, MentionSuggestion> mentions;
-  final ValueChanged<MentionSuggestion> onSelectMention;
-  final ComposerCompletion<Object, EmojiSuggestion> emoji;
-  final ValueChanged<EmojiSuggestion> onSelectEmoji;
-  final ComposerCompletion<Object, SlashCommand> commands;
-  final ValueChanged<SlashCommand> onSelectCommand;
-  final ValueChanged<FormatAction> onFormatAction;
-  final VoidCallback onSend;
-  final Future<void> Function() onPickMedia;
-  final Future<void> Function() onCaptureMedia;
-  final Future<void> Function() onTakePhoto;
-  final Future<void> Function() onRecordVideo;
-  final Future<void> Function() onPickFile;
-  final Future<bool> Function()? onPasteAttachments;
-
-  /// Takes images a keyboard inserts, e.g. from its clipboard.
-  final ValueChanged<KeyboardInsertedContent>? onInsertContent;
-  final Future<void> Function() onCreatePoll;
-  final VoidCallback onOpenImagePacks;
-  final VoidCallback onCancelReply;
-  final VoidCallback onCancelEdit;
-
-  /// Set while an edit whose send failed waits in the edit slot.
-  final VoidCallback? onResumePendingEdit;
 
   const ComposeBar({
     super.key,
-    required this.textController,
-    required this.focusNode,
-    required this.undoController,
-    required this.isPreparingAttachments,
-    required this.attachmentFailure,
-    required this.onDismissAttachmentFailure,
-    required this.sendFailure,
-    required this.voice,
-    required this.replyingToMessage,
-    required this.editingMessage,
+    required this.composer,
+    required this.attachments,
+    required this.voiceRecorder,
+    required this.onCreatePoll,
     required this.hintText,
     required this.chatFontScale,
-    required this.mentions,
-    required this.onSelectMention,
-    required this.emoji,
-    required this.onSelectEmoji,
-    required this.commands,
-    required this.onSelectCommand,
-    required this.onFormatAction,
-    required this.onSend,
-    required this.onPickMedia,
-    required this.onCaptureMedia,
-    required this.onTakePhoto,
-    required this.onRecordVideo,
-    required this.onPickFile,
-    required this.onPasteAttachments,
-    required this.onInsertContent,
-    required this.onCreatePoll,
-    required this.onOpenImagePacks,
-    required this.onCancelReply,
-    required this.onCancelEdit,
-    this.onResumePendingEdit,
   });
+
+  FormattingTextEditingController get textController => composer.textController;
+  FocusNode get focusNode => composer.inputFocusNode;
+  UndoHistoryController get undoController => composer.undoController;
+  bool get isPreparingAttachments => attachments.isPreparing;
+  AttachmentFailure? get attachmentFailure => attachments.failure;
+  VoidCallback get onDismissAttachmentFailure => attachments.dismissFailure;
+  String? get sendFailure => composer.sendFailure;
+  VoiceComposer get voice => voiceRecorder.composer;
+  ChatMessage? get replyingToMessage => composer.replyingToMessage;
+  ChatMessage? get editingMessage => composer.editingMessage;
+  ComposerCompletion<Object, MentionSuggestion> get mentions =>
+      composer.mentions;
+  ValueChanged<MentionSuggestion> get onSelectMention => composer.selectMention;
+  ComposerCompletion<Object, EmojiSuggestion> get emoji => composer.emoji;
+  ValueChanged<EmojiSuggestion> get onSelectEmoji => composer.selectEmoji;
+  ComposerCompletion<Object, SlashCommand> get commands => composer.commands;
+  ValueChanged<SlashCommand> get onSelectCommand => composer.selectCommand;
+  ValueChanged<FormatAction> get onFormatAction => composer.applyFormat;
+  VoidCallback get onSend => composer.submit;
+  Future<void> Function() get onPickMedia => attachments.pickMedia;
+  Future<void> Function() get onCaptureMedia => attachments.captureMedia;
+  Future<void> Function() get onTakePhoto => attachments.takePhoto;
+  Future<void> Function() get onRecordVideo => attachments.recordVideo;
+  Future<void> Function() get onPickFile => attachments.pickAndSendFile;
+  Future<bool> Function()? get onPasteAttachments =>
+      AttachmentTransfer.instance.supportsClipboard ? attachments.paste : null;
+
+  /// Takes images a keyboard inserts, e.g. from its clipboard.
+  ValueChanged<KeyboardInsertedContent>? get onInsertContent =>
+      attachments.insertKeyboardContent;
+  VoidCallback get onOpenImagePacks => composer.openImagePackPicker;
+  VoidCallback get onCancelReply => composer.cancelReply;
+  VoidCallback get onCancelEdit => composer.cancelEdit;
+
+  /// Set while an edit whose send failed waits in the edit slot.
+  VoidCallback? get onResumePendingEdit =>
+      composer.isShowingPendingEdit ? composer.resumePendingEdit : null;
 
   /// The suggestions for what is typed at the cursor, if there are any.
   Widget? _suggestionList() {

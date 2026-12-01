@@ -16,6 +16,7 @@ import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/call/call_widgets.dart';
 import 'package:meteor/pages/chat_room/message_time.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
+import 'package:meteor/pages/room_list/rooms_by_id.dart';
 import 'package:meteor/pages/spaces/spaces_pane_header.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -100,7 +101,10 @@ class CallsPane extends StatefulWidget {
   static const pageSize = 50;
 
   final CallLogSource source;
-  final RoomSummary? Function(String roomId) roomOf;
+
+  /// The rooms the calls were in, which each call's row follows for its
+  /// room's name, picture and kind.
+  final RoomsById rooms;
   final bool isTwoPane;
 
   /// Calls are started from a button beside the search, as beside a
@@ -119,7 +123,7 @@ class CallsPane extends StatefulWidget {
   const CallsPane({
     super.key,
     this.source = const HubCallLogSource(),
-    required this.roomOf,
+    required this.rooms,
     required this.isTwoPane,
     required this.startsFromHeader,
     required this.onOpenCall,
@@ -459,33 +463,42 @@ class _CallsPaneState extends State<CallsPane> {
       if (shownOngoing.isNotEmpty) ...[
         _SectionLabel(l10n.callsOngoing),
         for (final session in shownOngoing)
-          _OngoingCallRow(
+          RoomOf(
             key: ValueKey(('ongoing', session.roomId)),
-            session: session,
-            room: widget.roomOf(session.roomId),
-            profileOf: (userId) => _profileOf(session.roomId, userId),
-            onTap: () => widget.onOpenRoom(session.roomId),
-            onJoin: _isOwnCall(session)
-                ? _returnToCall
-                : () => unawaited(widget.call(context, session.roomId, false)),
+            rooms: widget.rooms,
+            roomId: session.roomId,
+            builder: (context, room) => _OngoingCallRow(
+              session: session,
+              room: room,
+              profileOf: (userId) => _profileOf(session.roomId, userId),
+              onTap: () => widget.onOpenRoom(session.roomId),
+              onJoin: _isOwnCall(session)
+                  ? _returnToCall
+                  : () =>
+                        unawaited(widget.call(context, session.roomId, false)),
+            ),
           ),
       ],
       for (final day in groupCallLog(entries)) ...[
         _SectionLabel(formatDaySeparatorLabel(day.day, now, l10n)),
         for (final group in day.groups)
-          _CallLogRow(
+          RoomOf(
             key: ValueKey((group.newest.roomId, group.newest.eventId)),
-            group: group,
-            room: widget.roomOf(group.newest.roomId),
-            onTap: () => widget.onOpenCall(group.newest),
-            onCallBack: () => unawaited(
-              widget.call(
-                context,
-                group.newest.roomId,
-                group.newest.call.isVideo,
+            rooms: widget.rooms,
+            roomId: group.newest.roomId,
+            builder: (context, room) => _CallLogRow(
+              group: group,
+              room: room,
+              onTap: () => widget.onOpenCall(group.newest),
+              onCallBack: () => unawaited(
+                widget.call(
+                  context,
+                  group.newest.roomId,
+                  group.newest.call.isVideo,
+                ),
               ),
+              onMenu: (position) => unawaited(_showMenu(group, position)),
             ),
-            onMenu: (position) => unawaited(_showMenu(group, position)),
           ),
       ],
       if (_hasMore)
@@ -613,7 +626,6 @@ class _OngoingCallRow extends StatelessWidget {
   final VoidCallback onJoin;
 
   const _OngoingCallRow({
-    super.key,
     required this.session,
     required this.room,
     required this.profileOf,
@@ -715,7 +727,6 @@ class _CallLogRow extends StatelessWidget {
   final ValueChanged<Offset> onMenu;
 
   const _CallLogRow({
-    super.key,
     required this.group,
     required this.room,
     required this.onTap,

@@ -7,7 +7,6 @@ import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/interrupted_room_folder_save.dart';
-import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/call/call_mini_bar.dart';
@@ -35,7 +34,6 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/pages/room_list/detail_pane_navigator.dart';
-import 'package:meteor/pages/room_list/favourite_order.dart';
 import 'package:meteor/pages/room_list/optimistic_room_field.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
 import 'package:meteor/pages/global_search_page.dart';
@@ -43,12 +41,13 @@ import 'package:meteor/models/room_media.dart';
 import 'package:meteor/pages/room_list/room_folders.dart';
 import 'package:meteor/pages/room_list/room_folders_dialog.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
+import 'package:meteor/pages/room_list/open_room_coordinator.dart';
+import 'package:meteor/pages/room_list/room_list_model.dart';
 import 'package:meteor/pages/room_list/room_navigation.dart';
 import 'package:meteor/pages/room_list/room_row_motion.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
-import 'package:meteor/pages/room_list/selected_room_key.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
@@ -96,30 +95,21 @@ class RoomListPage extends StatefulWidget {
 
 class _RoomListPageState extends State<RoomListPage>
     with SingleTickerProviderStateMixin
-    implements MatrixLinkHandler {
+    implements MatrixLinkHandler, OpenRoomHost {
   static const int _leftPaneFlex = 32;
   static const int _rightPaneFlex = 68;
   static const ScrollPhysics _roomListScrollPhysics = BouncingScrollPhysics(
     parent: AlwaysScrollableScrollPhysics(),
   );
-  static const int _maxRecentRoomCount = 20;
   static const Duration _searchDebounce = Duration(milliseconds: 250);
 
   final GlobalKey<SpacesPaneState> _spacesPaneKey = GlobalKey();
   final GlobalKey<AddMenuButtonState> _newChatButtonKey = GlobalKey();
   late final ScrollController _roomListScrollController;
-  late final StreamSubscription _roomListSubscription;
-  late final StreamSubscription _roomSummaryUpdateSubscription;
-  late final StreamSubscription<OwnMembershipChange> _ownMembershipSubscription;
   late final StreamSubscription<int> _callLogSubscription;
 
   /// The missed calls the user has not seen, which badge the calls.
   int _unseenMissedCalls = 0;
-  List<RoomSummary> _serverRooms = [];
-  List<RoomSummary> _rooms = [];
-  List<RoomSummary> _filteredRooms = [];
-  List<RoomSummary>? _sortedRoomsSource;
-  List<RoomSummary> _sortedRooms = const [];
   final Set<String> _pendingInviteRoomIds = <String>{};
 
   /// Listenable so the single-pane room route, built once by its route,
@@ -128,76 +118,17 @@ class _RoomListPageState extends State<RoomListPage>
     const {},
   );
   final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
-  final PageCommands _tagWrites = PageCommands();
-
-  /// One field for pinning and low priority, as a room has at most one of
-  /// them: the menu's two entries are two ways of toggling it.
-  late final OptimisticRoomField<RoomPriority> _priority = OptimisticRoomField(
-    read: (room) => room.priority,
-    apply: (room, priority) => room.copyWith(
-      isPinned: priority == RoomPriority.favourite,
-      isLowPriority: priority == RoomPriority.lowPriority,
-    ),
-    toggled: (priority) => priority == RoomPriority.favourite
-        ? RoomPriority.normal
-        : RoomPriority.favourite,
-    write: (roomId, priority) => _tagWrites.run(
-      (cancellation) =>
-          Hub.setRoomPriority(roomId, priority, cancellation: cancellation),
-    ),
-    failureMessage: (l10n, priority) => priority == RoomPriority.lowPriority
-        ? l10n.roomListLowPriorityFailed
-        : l10n.roomListPinFailed,
-  );
-  final OptimisticRoomField<bool> _direct = OptimisticRoomField(
-    read: (room) => room.isDirect,
-    apply: (room, isDirect) => room.copyWith(isDirect: isDirect),
-    toggled: (isDirect) => !isDirect,
-    write: Hub.setRoomDirect,
-    failureMessage: (l10n, _) => l10n.roomListDirectFlagFailed,
-  );
-
-  /// Muting from the list only quiets a room to mentions; silencing it fully
-  /// is a deliberate choice left to the room details page.
-  final OptimisticRoomField<RoomNotificationMode> _notificationMode =
-      OptimisticRoomField(
-        read: (room) => room.notificationMode,
-        apply: (room, mode) => room.copyWith(notificationMode: mode),
-        toggled: (mode) => mode == RoomNotificationMode.allMessages
-            ? RoomNotificationMode.mentionsOnly
-            : RoomNotificationMode.allMessages,
-        write: Hub.setRoomNotificationMode,
-        failureMessage: (l10n, _) => l10n.roomNotificationModeSaveFailed,
-      );
-
-  /// Only flips the room's own mark; its unread counts and read receipts stay
-  /// as they are.
-  final OptimisticRoomField<bool> _markedUnread = OptimisticRoomField(
-    read: (room) => room.isMarkedUnread,
-    apply: (room, isMarkedUnread) =>
-        room.copyWith(isMarkedUnread: isMarkedUnread),
-    toggled: (isMarkedUnread) => !isMarkedUnread,
-    write: Hub.setRoomMarkedUnread,
-    failureMessage: (l10n, _) => l10n.roomListMarkUnreadFailed,
-    isSyncedOnAnswer: true,
-  );
-  late final List<OptimisticRoomField<Object>> _optimisticFields = [
-    _priority,
-    _direct,
-    _notificationMode,
-    _markedUnread,
-  ];
-  late final FavouriteOrderWrites _favouriteOrders = FavouriteOrderWrites(
-    write: (orders) => _tagWrites.run(
-      (cancellation) =>
-          Hub.setRoomFavouriteOrders(orders, cancellation: cancellation),
-    ),
-    onWritten: _handleFavouriteOrdersWritten,
+  late final RoomListModel _model = RoomListModel(
+    commands: Hub,
+    events: HubEvents,
   );
 
   /// The rows as they were when a favourite was lifted, shown until it is
   /// dropped so that sync cannot move the rows its indices refer to.
   List<RoomSummary>? _roomsWhileDragging;
+
+  /// Where each of [_roomsWhileDragging] is, made once as the drag starts.
+  Map<String, int>? _indexWhileDragging;
   int? _dragStartIndex;
   int _favouriteDrag = 0;
   int _favouriteDragShown = 0;
@@ -206,55 +137,21 @@ class _RoomListPageState extends State<RoomListPage>
   /// What changed while the app could not be seen is simply there when it
   /// shows again.
   late final AppLifecycleListener _rowMotionLifecycle;
-  final RoomFolderEdits _folderEdits = RoomFolderEdits();
-  final SelectedRoomKey _responsiveChatRoomKey = SelectedRoomKey();
   final Map<String, FocusNode> _roomTileFocusNodes = <String, FocusNode>{};
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounceTimer;
-  String _searchQuery = '';
-  Set<RoomListFilter> _filters = const {};
-
-  /// The custom folder chosen to narrow the list along with [_filters].
-  String? _folder;
   final _folderEditor = OneAtATime();
-  List<RoomSummary>? _foldersSource;
-  List<RoomFolder> _folders = const [];
-  List<RoomSummary>? _filterCountsSource;
-  String? _filterCountsQuery;
-  Map<RoomListFilter, int> _filterCounts = const {};
-  List<RoomSummary>? _waitingChatsSource;
-  int _waitingChats = 0;
-  final List<String> _recentRoomIds = [];
-  String? _selectedRoomId;
-
-  /// The open room's last summary once the user is no longer in it, so its
-  /// page stays open and says why instead of vanishing with the room.
-  RoomSummary? _selectedRoomNoLongerJoined;
-  String? _focusComposerOnOpenRoomId;
   bool _isSharePickerOpen = false;
 
   IncomingShares get _shares => widget.shares ?? IncomingShares.instance;
-  RoomSummary? _roomToOpenAfterRouteClose;
 
-  /// A room just created or joined, to open once the room list has it unless
-  /// the user picked another room in the meantime.
-  ({String roomId, String? selectedWhenAsked})? _roomToOpenOnceListed;
-  String? _activeRoomRouteId;
-  GlobalKey? _activeRoomRouteKey;
-  Route<void>? _activeRoomRoute;
-
-  /// The event a room opened from a link shows first, until its page is
-  /// built.
-  ({String roomId, String eventId})? _linkedEvent;
-  String? _roomRoutePopKeepsSelectionId;
-  bool? _isTwoPane;
-
-  /// Whether a single pane shows the detail pane in place of the list, as it
-  /// does after collapsing from two panes with a room or a page open there.
-  bool _showDetailPaneInSinglePane = false;
-  final GlobalKey<NavigatorState> _detailNavigatorKey = GlobalKey();
-  bool _detailPaneHandlesBack = false;
-  bool _isLoading = true;
+  late final OpenRoomCoordinator _nav = OpenRoomCoordinator(
+    host: this,
+    rooms: _model,
+    ownMembershipChanges: HubEvents.ownMembershipChanged,
+    setActiveRoom: (roomId) => _notificationCoordinator?.setActiveRoom(roomId),
+    pendingTarget: widget.pendingNotificationTarget,
+  );
   _RoomListSection _shownSection = _RoomListSection.chats;
 
   /// Brings in the section switched to as Material's top level destinations
@@ -277,27 +174,19 @@ class _RoomListPageState extends State<RoomListPage>
   void initState() {
     super.initState();
     _roomListScrollController = ScrollController();
-    widget.pendingNotificationTarget?.addListener(_handlePendingOpenRoom);
     _searchController.addListener(_onSearchTextChanged);
-    _roomListSubscription = HubEvents.roomList.listen(_applyServerRooms);
     _rowMotionLifecycle = AppLifecycleListener(onShow: _showRowsInPlace);
-    _roomSummaryUpdateSubscription = HubEvents.roomSummary.listen((room) {
-      if (!mounted) {
-        return;
-      }
-      _applyRoomSummaryUpdate(room);
-    });
-    _ownMembershipSubscription = HubEvents.ownMembershipChanged.listen(
-      _onOwnMembershipChanged,
-    );
+    _model
+      ..onWholeListTaken = _onWholeListTaken
+      ..onRoomChanged = _nav.roomChanged
+      ..onFavouriteOrdersFailed = _onFavouriteOrdersFailed;
+    _nav.addListener(_onNavigationChanged);
     _callLogSubscription = HubEvents.callLogChanged.listen(
       _onUnseenMissedCalls,
     );
     unawaited(_loadUnseenMissedCalls());
-    final rooms = Hub.roomList();
-    if (rooms != null) {
-      _takeServerRooms(rooms);
-      _handlePendingOpenRoomAfterFrame();
+    if (_model.start()) {
+      _nav.handlePendingTargetAfterFrame();
     }
     // Links and shares waiting for a session open once the page can
     // navigate.
@@ -310,56 +199,36 @@ class _RoomListPageState extends State<RoomListPage>
     });
   }
 
-  /// Takes the room list as it is now, which the room list events may not
-  /// have told of yet.
-  void _refreshRoomList() {
-    final rooms = Hub.roomList();
-    if (rooms != null) {
-      _applyServerRooms(rooms);
+  void _onWholeListTaken() {
+    _roomTiles.removeWhere((roomId, _) => _model.find(roomId) == null);
+    _nav.wholeListTaken();
+  }
+
+  /// Which room is open, and where, shapes the whole page.
+  void _onNavigationChanged() {
+    if (mounted) {
+      setState(() {});
     }
   }
 
-  void _applyServerRooms(List<RoomSummary> serverRooms) {
-    if (!mounted) {
-      return;
-    }
+  @override
+  NavigatorState get navigator => Navigator.of(context);
 
-    setState(() => _takeServerRooms(serverRooms));
-    _openRoomOnceListed();
-    _handlePendingOpenRoomAfterFrame();
-  }
+  @override
+  ModalRoute<Object?>? get route => ModalRoute.of(context);
 
-  void _takeServerRooms(List<RoomSummary> serverRooms) {
-    _isLoading = false;
-    _serverRooms = serverRooms;
-    _removeSyncedOverrides(serverRooms);
-    _reapplyRoomOverrides();
-    if (_selectedRoomId != null &&
-        _selectedRoomNoLongerJoined?.id != _selectedRoomId &&
-        !_rooms.any((room) => room.id == _selectedRoomId)) {
-      _selectedRoomId = null;
-      _showDetailPaneInSinglePane = false;
-      _notificationCoordinator?.setActiveRoom(null);
-    }
-  }
+  @override
+  bool? get isRouteCurrent => ModalRoute.isCurrentOf(context);
 
-  void _handlePendingOpenRoomAfterFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _handlePendingOpenRoom();
-      }
-    });
-  }
+  @override
+  bool get isWideEnoughForTwoPanes =>
+      MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
 
-  /// A room left in this app closes its page; one left elsewhere keeps it.
-  void _onOwnMembershipChanged(OwnMembershipChange change) {
-    if (change.roomId != _selectedRoomId ||
-        change.membership == SpaceRoomMembership.joined ||
-        _pendingLeaveRoomIds.value.contains(change.roomId)) {
-      return;
-    }
-    _selectedRoomNoLongerJoined = _selectedRoom;
-  }
+  @override
+  bool get hasHardwareKeyboard => isDesktopPlatform(Theme.of(context).platform);
+
+  @override
+  bool isLeaving(String roomId) => _pendingLeaveRoomIds.value.contains(roomId);
 
   @override
   void didChangeDependencies() {
@@ -375,8 +244,8 @@ class _RoomListPageState extends State<RoomListPage>
       _callPlacement = callPlacement?..attach(_callScreenNavigator);
     }
     _notificationCoordinator = NotificationCoordinatorScope.of(context);
-    _notificationCoordinator?.setActiveRoom(_selectedRoomId);
-    _followBreakpoint(MediaQuery.widthOf(context) >= kTwoPaneBreakpoint);
+    _notificationCoordinator?.setActiveRoom(_nav.selectedRoomId);
+    _nav.followBreakpoint(isTwoPane: isWideEnoughForTwoPanes);
     if (Motion.of(context).isReduced) {
       _sectionFade.value = 1;
     }
@@ -399,86 +268,9 @@ class _RoomListPageState extends State<RoomListPage>
     }
   }
 
-  /// Collapsing to a single pane keeps the selected room on screen instead
-  /// of dropping back to the list.
-  void _followBreakpoint(bool isTwoPane) {
-    final wasTwoPane = _isTwoPane;
-    if (wasTwoPane == isTwoPane) {
-      return;
-    }
-    _isTwoPane = isTwoPane;
-    _showDetailPaneInSinglePane =
-        !isTwoPane &&
-        wasTwoPane == true &&
-        (_selectedRoomId != null || _detailPaneHasPages);
-  }
-
-  NavigatorState? get _detailNavigator => _detailNavigatorKey.currentState;
-
   CallScreenPlacement? _callPlacement;
 
-  /// The call screen opens in the detail pane while it is next to the list.
-  NavigatorState? _callScreenNavigator() =>
-      _isTwoPane == true && ModalRoute.isCurrentOf(context) != false
-      ? _detailNavigator
-      : null;
-
-  bool get _detailPaneHasPages => _detailNavigator?.canPop() ?? false;
-
-  void _onDetailPaneHistoryChanged(bool handlesBack) {
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _detailPaneHandlesBack = handlesBack;
-      // The pane stood in for the list only to keep its pages open.
-      if (_isTwoPane == false &&
-          _selectedRoom == null &&
-          !_detailPaneHasPages) {
-        _showDetailPaneInSinglePane = false;
-      }
-    });
-  }
-
-  /// The navigator for a page opened from the list: the detail pane's, while
-  /// it is next to the list, so that the list stays in view.
-  NavigatorState _pageNavigator() {
-    if (_isTwoPane == true && ModalRoute.isCurrentOf(context) != false) {
-      final detailNavigator = _detailNavigator;
-      if (detailNavigator != null) {
-        return detailNavigator;
-      }
-    }
-    return Navigator.of(context);
-  }
-
-  /// Closes the pages open in the detail pane one at a time through
-  /// `maybePop`, like [_switchToRoom] does with those over a room; false if
-  /// one refused to close.
-  Future<bool> _closeDetailPanePages() async {
-    while (mounted) {
-      final navigator = _detailNavigator;
-      if (navigator == null || !navigator.canPop()) {
-        return true;
-      }
-      late final Route<dynamic> topRoute;
-      navigator.popUntil((route) {
-        topRoute = route;
-        return true;
-      });
-      await navigator.maybePop();
-      if (topRoute.isActive) {
-        return false;
-      }
-    }
-    return false;
-  }
-
-  /// Closes the pages open in the detail pane outright, as [_popToRoomList]
-  /// does with those over the room list.
-  void _popDetailPanePages() {
-    _detailNavigator?.popUntil((route) => route.isFirst);
-  }
+  NavigatorState? _callScreenNavigator() => _nav.callScreenNavigator();
 
   @override
   void dispose() {
@@ -486,15 +278,11 @@ class _RoomListPageState extends State<RoomListPage>
     _sectionFade.dispose();
     _rowMotionLifecycle.dispose();
     _callPlacement?.detach(_callScreenNavigator);
-    _tagWrites.cancelAll();
+    _model.dispose();
     MatrixLinkRouter.instance.detach(this);
     _shares.pending.removeListener(_handlePendingShare);
-    widget.pendingNotificationTarget?.removeListener(_handlePendingOpenRoom);
-    _notificationCoordinator?.setActiveRoom(null);
-    _roomSummaryUpdateSubscription.cancel();
-    _ownMembershipSubscription.cancel();
+    _nav.dispose();
     _callLogSubscription.cancel();
-    _roomListSubscription.cancel();
     _roomListScrollController.dispose();
     _searchDebounceTimer?.cancel();
     _searchController.dispose();
@@ -502,28 +290,11 @@ class _RoomListPageState extends State<RoomListPage>
     super.dispose();
   }
 
-  RoomSummary? get _selectedRoom {
-    if (_selectedRoomId == null) {
-      return null;
-    }
-
-    for (final room in _rooms) {
-      if (room.id == _selectedRoomId) {
-        return room;
-      }
-    }
-    if (_selectedRoomNoLongerJoined case final room?
-        when room.id == _selectedRoomId) {
-      return room;
-    }
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     return _ShortcutScope(
       actions: _shortcutActions,
-      child: _isTwoPane! ? _buildTwoPaneLayout() : _buildSinglePaneLayout(),
+      child: _nav.isTwoPane! ? _buildTwoPaneLayout() : _buildSinglePaneLayout(),
     );
   }
 
@@ -557,13 +328,13 @@ class _RoomListPageState extends State<RoomListPage>
       // the room's composer.
       FocusComposerIntent: AppShortcutAction<FocusComposerIntent>(
         onInvoke: () {
-          if (_detailPaneHasPages) {
-            unawaited(_detailNavigator?.maybePop());
+          if (_nav.detailPaneHasPages) {
+            unawaited(_nav.detailNavigator?.maybePop());
             return;
           }
           chatRoom()?.focusComposer();
         },
-        enabledWhen: () => _detailPaneHasPages || chatRoom() != null,
+        enabledWhen: () => _nav.detailPaneHasPages || chatRoom() != null,
       ),
       ReplyToAdjacentMessageIntent:
           AppShortcutAction<ReplyToAdjacentMessageIntent>.withIntent(
@@ -579,29 +350,19 @@ class _RoomListPageState extends State<RoomListPage>
 
   void _switchToAdjacentRoom(SwitchRoomIntent intent) {
     final room = adjacentRoom(
-      shown: _sortedRoomsOf(_filteredRooms),
-      order: [
-        for (final room in _sortRooms(_rooms.where(_isListed).toList()))
-          room.id,
-      ],
-      currentRoomId: _selectedRoomId,
+      shown: _model.shown,
+      order: [for (final room in _model.listed) room.id],
+      currentRoomId: _nav.selectedRoomId,
       forward: intent.forward,
       unreadOnly: intent.unreadOnly,
     );
     if (room == null) {
       return;
     }
-    _focusComposerOnOpenRoomId = room.id;
-    unawaited(_switchToRoom(room));
+    unawaited(_nav.switchToRoom(room, focusComposer: true));
   }
 
-  ChatRoomShortcutTarget? _shownChatRoom() {
-    final roomId = _selectedRoomId;
-    if (roomId == null || _detailPaneHasPages) {
-      return null;
-    }
-    return _shortcutTargetOf(_responsiveChatRoomKey.keyOf(roomId));
-  }
+  ChatRoomShortcutTarget? _shownChatRoom() => _nav.shownChatRoomInPane;
 
   ChatRoomShortcutTarget? _shortcutTargetOf(GlobalKey? key) {
     return switch (key?.currentState) {
@@ -613,63 +374,14 @@ class _RoomListPageState extends State<RoomListPage>
   Future<void> _openRoomSwitcher() async {
     final room = await showRoomSwitcher(
       context,
-      rooms: _sortedRoomsOf(_rooms.where(_isListed).toList()),
-      recentRoomIds: _recentRoomIds,
-      currentRoomId: _selectedRoomId,
+      rooms: _model.listed,
+      recentRoomIds: _nav.recentRoomIds,
+      currentRoomId: _nav.selectedRoomId,
     );
     if (room == null || !mounted) {
       return;
     }
-    _focusComposerOnOpenRoomId = room.id;
-    unawaited(_switchToRoom(room));
-  }
-
-  /// Opens [room] in place of whatever room is showing. A single-pane room
-  /// route is closed first, so its close handler opens [room] once it is gone
-  /// instead of the new selection being stranded behind it.
-  ///
-  /// Pages above the room are closed one at a time through `maybePop`, so a
-  /// page guarding unsaved work (an image editor, a send in progress) can
-  /// refuse; the switch is then dropped rather than discarding that work.
-  Future<void> _switchToRoom(RoomSummary room) async {
-    if (_activeRoomRouteId != null) {
-      _roomToOpenAfterRouteClose = room;
-      final navigator = Navigator.of(context);
-      final roomListRoute = ModalRoute.of(context);
-      while (mounted &&
-          identical(_roomToOpenAfterRouteClose, room) &&
-          roomListRoute != null &&
-          !roomListRoute.isCurrent) {
-        late final Route<dynamic> topRoute;
-        navigator.popUntil((route) {
-          topRoute = route;
-          return true;
-        });
-        await navigator.maybePop();
-        if (topRoute.isActive) {
-          if (identical(_roomToOpenAfterRouteClose, room)) {
-            _roomToOpenAfterRouteClose = null;
-            _focusComposerOnOpenRoomId = null;
-          }
-          return;
-        }
-      }
-      return;
-    }
-    if (_detailPaneHasPages && !await _closeDetailPanePages()) {
-      if (_focusComposerOnOpenRoomId == room.id) {
-        _focusComposerOnOpenRoomId = null;
-      }
-      return;
-    }
-    if (!mounted) {
-      return;
-    }
-    _showDetailPaneInSinglePane = false;
-    _openRoom(
-      room,
-      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
-    );
+    unawaited(_nav.switchToRoom(room, focusComposer: true));
   }
 
   // ---------------------------------------------------------------------------
@@ -678,7 +390,7 @@ class _RoomListPageState extends State<RoomListPage>
   // ---------------------------------------------------------------------------
 
   Widget _buildSinglePaneLayout() {
-    if (_showDetailPaneInSinglePane && _activeRoomRouteId == null) {
+    if (_nav.showsDetailPaneInPlaceOfList) {
       return _buildSinglePaneDetail();
     }
 
@@ -692,10 +404,10 @@ class _RoomListPageState extends State<RoomListPage>
     return BackScope(
       canPop: false,
       onBack: () {
-        if (_detailPaneHandlesBack) {
-          unawaited(_detailNavigator?.maybePop());
+        if (_nav.detailPaneHandlesBack) {
+          unawaited(_nav.detailNavigator?.maybePop());
         } else {
-          _closeSinglePaneInlineRoom();
+          _nav.closeRoomInPlace();
         }
       },
       child: Column(
@@ -726,7 +438,17 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
-  Widget _buildNavigationRail({required Color backgroundColor}) {
+  /// Rebuilds [build]'s part of the page whenever the rooms change, which
+  /// the page itself does not rebuild for.
+  Widget _followingRooms(Widget Function() build) =>
+      ListenableBuilder(listenable: _model, builder: (context, _) => build());
+
+  Widget _buildNavigationRail({required Color backgroundColor}) =>
+      _followingRooms(
+        () => _buildNavigationRailNow(backgroundColor: backgroundColor),
+      );
+
+  Widget _buildNavigationRailNow({required Color backgroundColor}) {
     final l10n = context.l10n;
 
     return NavigationRail(
@@ -737,17 +459,17 @@ class _RoomListPageState extends State<RoomListPage>
       groupAlignment: -1,
       destinations: [
         NavigationRailDestination(
-          icon: _ChatsIcon(waitingCount: _waitingChatsCount),
+          icon: _ChatsIcon(waitingCount: _model.waitingChatsCount),
           selectedIcon: _ChatsIcon(
-            waitingCount: _waitingChatsCount,
+            waitingCount: _model.waitingChatsCount,
             isSelected: true,
           ),
           label: Text(l10n.roomListChats),
         ),
         NavigationRailDestination(
-          icon: _SpacesIcon(inviteCount: _spaceInvites.length),
+          icon: _SpacesIcon(inviteCount: _model.spaceInvites.length),
           selectedIcon: _SpacesIcon(
-            inviteCount: _spaceInvites.length,
+            inviteCount: _model.spaceInvites.length,
             isSelected: true,
           ),
           label: Text(l10n.roomListSpaces),
@@ -824,40 +546,42 @@ class _RoomListPageState extends State<RoomListPage>
             ),
       bottomNavigationBar: hasRail
           ? const CallMiniBarSlot(bottomSafeArea: true)
-          : _withCallMiniBar(
-              NavigationBar(
-                selectedIndex: _sections.indexOf(_section),
-                onDestinationSelected: (index) =>
-                    _selectSection(_sections[index]),
-                destinations: [
-                  NavigationDestination(
-                    icon: _ChatsIcon(waitingCount: _waitingChatsCount),
-                    selectedIcon: _ChatsIcon(
-                      waitingCount: _waitingChatsCount,
-                      isSelected: true,
-                    ),
-                    label: l10n.roomListChats,
-                  ),
-                  NavigationDestination(
-                    icon: _SpacesIcon(inviteCount: _spaceInvites.length),
-                    selectedIcon: _SpacesIcon(
-                      inviteCount: _spaceInvites.length,
-                      isSelected: true,
-                    ),
-                    label: l10n.roomListSpaces,
-                  ),
-                  if (_offersCalls)
-                    NavigationDestination(
-                      icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
-                      selectedIcon: _CallsIcon(
-                        unseenMissed: _unseenMissedCalls,
-                        isSelected: true,
-                      ),
-                      label: l10n.roomListCalls,
-                    ),
-                ],
-              ),
+          : _withCallMiniBar(_followingRooms(_buildNavigationBar)),
+    );
+  }
+
+  Widget _buildNavigationBar() {
+    final l10n = context.l10n;
+    return NavigationBar(
+      selectedIndex: _sections.indexOf(_section),
+      onDestinationSelected: (index) => _selectSection(_sections[index]),
+      destinations: [
+        NavigationDestination(
+          icon: _ChatsIcon(waitingCount: _model.waitingChatsCount),
+          selectedIcon: _ChatsIcon(
+            waitingCount: _model.waitingChatsCount,
+            isSelected: true,
+          ),
+          label: l10n.roomListChats,
+        ),
+        NavigationDestination(
+          icon: _SpacesIcon(inviteCount: _model.spaceInvites.length),
+          selectedIcon: _SpacesIcon(
+            inviteCount: _model.spaceInvites.length,
+            isSelected: true,
+          ),
+          label: l10n.roomListSpaces,
+        ),
+        if (_offersCalls)
+          NavigationDestination(
+            icon: _CallsIcon(unseenMissed: _unseenMissedCalls),
+            selectedIcon: _CallsIcon(
+              unseenMissed: _unseenMissedCalls,
+              isSelected: true,
             ),
+            label: l10n.roomListCalls,
+          ),
+      ],
     );
   }
 
@@ -888,13 +612,19 @@ class _RoomListPageState extends State<RoomListPage>
               controller: _searchController,
               action: hasRail ? _buildNewChatButton() : null,
             ),
-            _buildFilterBar(),
-            Expanded(child: _buildRoomListBody(isTwoPane: false)),
+            _followingRooms(_buildFilterBar),
+            Expanded(
+              child: _followingRooms(
+                () => _buildRoomListBody(isTwoPane: false),
+              ),
+            ),
           ],
         ),
         SafeArea(
           bottom: false,
-          child: _buildSpacesPane(isTwoPane: false, hasRail: hasRail),
+          child: _followingRooms(
+            () => _buildSpacesPane(isTwoPane: false, hasRail: hasRail),
+          ),
         ),
         SafeArea(
           bottom: false,
@@ -944,8 +674,8 @@ class _RoomListPageState extends State<RoomListPage>
   Widget _buildSpacesPane({required bool isTwoPane, required bool hasRail}) {
     return SpacesPane(
       key: _spacesPaneKey,
-      spaceInvites: _spaceInvites,
-      selectedRoomId: isTwoPane ? _selectedRoomId : null,
+      spaceInvites: _model.spaceInvites,
+      selectedRoomId: isTwoPane ? _nav.selectedRoomId : null,
       isActive: _section == _RoomListSection.spaces,
       isTwoPane: isTwoPane,
       addsFromHeader: hasRail,
@@ -958,16 +688,16 @@ class _RoomListPageState extends State<RoomListPage>
     // The call log loads once the calls are first shown, not with the app.
     if (!_callsShown || !_offersCalls) return const SizedBox.shrink();
     return CallsPane(
-      roomOf: _findRoom,
+      rooms: _model,
       isTwoPane: isTwoPane,
       startsFromHeader: hasRail,
-      onOpenCall: (entry) => _showLinkedRoom(
-        _findRoom(entry.roomId) ??
+      onOpenCall: (entry) => _nav.showLinkedRoom(
+        _model.find(entry.roomId) ??
             RoomSummary(id: entry.roomId, name: entry.roomId),
         eventId: entry.eventId,
       ),
-      onOpenRoom: (roomId) => _showLinkedRoom(
-        _findRoom(roomId) ?? RoomSummary(id: roomId, name: roomId),
+      onOpenRoom: (roomId) => _nav.showLinkedRoom(
+        _model.find(roomId) ?? RoomSummary(id: roomId, name: roomId),
       ),
       onStartCall: () => unawaited(_startCall()),
       onOpenSettings: _openSettings,
@@ -975,13 +705,15 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Future<void> _startCall() async {
-    final target = await _pageNavigator().push<CallTarget>(
-      MaterialPageRoute(builder: (context) => StartCallPage(rooms: _rooms)),
+    final target = await _nav.pageNavigator().push<CallTarget>(
+      MaterialPageRoute(
+        builder: (context) => StartCallPage(rooms: _model.rooms),
+      ),
     );
     if (!mounted || target == null) {
       return;
     }
-    _refreshRoomList();
+    _model.refresh();
     await enterCall(context, target.roomId, video: target.video);
   }
 
@@ -1070,21 +802,33 @@ class _RoomListPageState extends State<RoomListPage>
                                   onOpenSettings: _openSettings,
                                 ),
                               ),
-                              if (_selectedRoom == null)
-                                const VoicePlaybackBar(inset: true),
+                              _followingRooms(
+                                () => _nav.selectedRoom == null
+                                    ? const VoicePlaybackBar(inset: true)
+                                    : const SizedBox.shrink(),
+                              ),
                               RoomSearchBar(
                                 controller: _searchController,
                                 action: _buildNewChatButton(),
                               ),
-                              FocusTraversalGroup(child: _buildFilterBar()),
+                              FocusTraversalGroup(
+                                child: _followingRooms(_buildFilterBar),
+                              ),
                               Expanded(
                                 child: FocusTraversalGroup(
-                                  child: _buildRoomListBody(isTwoPane: true),
+                                  child: _followingRooms(
+                                    () => _buildRoomListBody(isTwoPane: true),
+                                  ),
                                 ),
                               ),
                             ],
                           ),
-                          _buildSpacesPane(isTwoPane: true, hasRail: true),
+                          _followingRooms(
+                            () => _buildSpacesPane(
+                              isTwoPane: true,
+                              hasRail: true,
+                            ),
+                          ),
                           _buildCallsPane(isTwoPane: true, hasRail: true),
                         ],
                       ),
@@ -1110,8 +854,8 @@ class _RoomListPageState extends State<RoomListPage>
                     borderRadius: BorderRadius.all(Radius.circular(24)),
                   ),
                   child: BackScope(
-                    canPop: !_detailPaneHandlesBack,
-                    onBack: () => unawaited(_detailNavigator?.maybePop()),
+                    canPop: !_nav.detailPaneHandlesBack,
+                    onBack: () => unawaited(_nav.detailNavigator?.maybePop()),
                     child: _buildDetailPaneNavigator(),
                   ),
                 ),
@@ -1123,55 +867,78 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
-  Widget _buildDetailPaneNavigator() {
-    return DetailPaneNavigator(
-      navigatorKey: _detailNavigatorKey,
-      onHistoryChanged: _onDetailPaneHistoryChanged,
-      hasFocusableContent: _selectedRoom != null,
-      child: _buildDetailPaneRoot(),
-    );
-  }
+  Widget _buildDetailPaneNavigator() =>
+      _followingRooms(_buildDetailPaneNavigatorNow);
+
+  /// The detail pane as last built, kept while it shows the same: the list
+  /// changing beside it, or the page around it, then builds nothing of the
+  /// open room again.
+  ({Object shows, Widget pane})? _detailPane;
 
   /// The selected room, under whatever pages are open in the detail pane.
-  Widget _buildDetailPaneRoot() {
-    final selectedRoom = _selectedRoom;
-    return DetailPaneContent(
-      contentId: selectedRoom?.id,
-      child: _buildDetailPaneContent(selectedRoom, isTwoPane: _isTwoPane!),
+  Widget _buildDetailPaneNavigatorNow() {
+    final selectedRoom = _nav.selectedRoom;
+    final isTwoPane = _nav.isTwoPane!;
+    // Asked for on every build, as both are given up after the frame that
+    // asked, whether or not it made a page for them.
+    final linkedEventId = selectedRoom == null
+        ? null
+        : _nav.takeLinkedEvent(selectedRoom.id);
+    final focusComposerOnOpen =
+        selectedRoom != null && _nav.takeFocusComposerOnOpen(selectedRoom.id);
+    final isLeaveRoomPending =
+        selectedRoom != null &&
+        _pendingLeaveRoomIds.value.contains(selectedRoom.id);
+    final shows = (
+      isTwoPane,
+      selectedRoom?.id,
+      selectedRoom?.name,
+      selectedRoom?.directUserId,
+      selectedRoom?.directPartner?.userId,
+      selectedRoom?.directPartner?.isPresent,
+      selectedRoom?.joinedMembersCount,
+      selectedRoom?.successor,
+      selectedRoom?.predecessor,
+      selectedRoom?.unreadMentionsCount,
+      isLeaveRoomPending,
+      widget.timelineFactory,
+      _shares,
     );
-  }
-
-  Widget _buildDetailPaneContent(
-    RoomSummary? selectedRoom, {
-    required bool isTwoPane,
-  }) {
-    if (selectedRoom == null) {
-      // A single pane shows the pane only while pages are open in it, and
-      // goes back to the list once they are closed.
-      return isTwoPane
-          ? const _ChatPlaceholder()
-          : ColoredBox(color: Theme.of(context).colorScheme.surface);
+    final built = _detailPane;
+    if (built != null && built.shows == shows) {
+      return built.pane;
     }
-
-    return ChatRoomPage(
-      key: _responsiveChatRoomKey.keyFor(selectedRoom.id),
-      roomId: selectedRoom.id,
-      roomName: selectedRoom.name,
-      initialJumpEventId: _linkedEventIn(selectedRoom.id),
-      directUserId: selectedRoom.directUserId,
-      directPartner: selectedRoom.directPartner,
-      joinedMembersCount: selectedRoom.joinedMembersCount,
-      successor: selectedRoom.successor,
-      predecessor: selectedRoom.predecessor,
-      unreadMentionsCount: selectedRoom.unreadMentionsCount,
-      timelineFactory: widget.timelineFactory,
-      shares: _shares,
-      focusComposerOnOpen: _takeFocusComposerOnOpen(selectedRoom.id),
-      onBack: isTwoPane ? null : _closeSinglePaneInlineRoom,
-      onLeaveRoom: ({bool confirmed = false}) =>
-          _leaveRoom(selectedRoom, confirmed: confirmed),
-      isLeaveRoomPending: _pendingLeaveRoomIds.value.contains(selectedRoom.id),
+    final pane = DetailPaneNavigator(
+      navigatorKey: _nav.detailNavigatorKey,
+      onHistoryChanged: _nav.onDetailPaneHistoryChanged,
+      hasFocusableContent: selectedRoom != null,
+      child: DetailPaneContent(
+        contentId: selectedRoom?.id,
+        child: selectedRoom == null
+            ? _EmptyDetailPane(isTwoPane: isTwoPane)
+            : ChatRoomPage(
+                key: _nav.detailPageKeyFor(selectedRoom.id),
+                roomId: selectedRoom.id,
+                roomName: selectedRoom.name,
+                initialJumpEventId: linkedEventId,
+                directUserId: selectedRoom.directUserId,
+                directPartner: selectedRoom.directPartner,
+                joinedMembersCount: selectedRoom.joinedMembersCount,
+                successor: selectedRoom.successor,
+                predecessor: selectedRoom.predecessor,
+                unreadMentionsCount: selectedRoom.unreadMentionsCount,
+                timelineFactory: widget.timelineFactory,
+                shares: _shares,
+                focusComposerOnOpen: focusComposerOnOpen,
+                onBack: isTwoPane ? null : _nav.closeRoomInPlace,
+                onLeaveRoom: ({bool confirmed = false}) =>
+                    _leaveRoom(selectedRoom, confirmed: confirmed),
+                isLeaveRoomPending: isLeaveRoomPending,
+              ),
+      ),
     );
+    _detailPane = (shows: shows, pane: pane);
+    return pane;
   }
 
   // ---------------------------------------------------------------------------
@@ -1180,12 +947,12 @@ class _RoomListPageState extends State<RoomListPage>
 
   Widget _buildFilterBar() {
     return RoomListFilterBar(
-      selected: _filters,
-      counts: _filterCountsOf(_rooms, _searchQuery),
-      onToggled: _onFilterToggled,
-      folders: _roomFolders,
-      selectedFolder: _shownFolder,
-      onFolderSelected: _onFolderSelected,
+      selected: _model.filters,
+      counts: _model.filterCounts,
+      onToggled: _model.toggleFilter,
+      folders: _model.folders,
+      selectedFolder: _model.shownFolder,
+      onFolderSelected: _model.selectFolder,
       onEditFolder: (name) => unawaited(_openFolderEditor(name)),
       onDeleteFolder: (name) => unawaited(_deleteFolder(name)),
       onNewFolder: () => unawaited(_openFolderEditor(null)),
@@ -1200,14 +967,14 @@ class _RoomListPageState extends State<RoomListPage>
     final content = LoadingTransition(
       child: _buildRoomListContent(isTwoPane: isTwoPane),
     );
-    final query = _searchQuery.trim();
+    final query = _model.query.trim();
     return Column(
       children: [
         // Grows in with the first letter typed rather than pushing the
         // rooms down at once; later letters only change its text.
         MotionReveal(
           pace: RevealPace.strip,
-          child: query.isEmpty || _isLoading
+          child: query.isEmpty || _model.isLoading
               ? null
               : _SearchMessagesEntry(
                   query: query,
@@ -1237,46 +1004,35 @@ class _RoomListPageState extends State<RoomListPage>
     if (!mounted || found == null) {
       return;
     }
-    _showLinkedRoom(
-      _findRoom(found.roomId) ??
+    _nav.showLinkedRoom(
+      _model.find(found.roomId) ??
           RoomSummary(id: found.roomId, name: found.roomId),
       eventId: found.message.id,
     );
   }
 
   Future<GlobalMessageSearchResult?> _pushGlobalSearch(String query) {
-    return _pageNavigator().push<GlobalMessageSearchResult>(
+    return _nav.pageNavigator().push<GlobalMessageSearchResult>(
       MaterialPageRoute(
-        builder: (context) => GlobalSearchPage(
-          initialQuery: query,
-          roomOf: (roomId) {
-            final room = _findRoom(roomId);
-            return room == null
-                ? null
-                : (
-                    name: room.name,
-                    avatarUrl: room.avatarUrl,
-                    isSpace: room.isSpace,
-                  );
-          },
-        ),
+        builder: (context) =>
+            GlobalSearchPage(initialQuery: query, rooms: _model),
       ),
     );
   }
 
   Widget _buildRoomListContent({required bool isTwoPane}) {
-    if (_isLoading) {
+    if (_model.isLoading) {
       return const DelayedProgressIndicator();
     }
 
-    final hasRooms = _rooms.any(_isListed);
-    if (hasRooms && _filteredRooms.isNotEmpty) {
+    final hasRooms = _model.hasListedRooms;
+    if (hasRooms && _model.shown.isNotEmpty) {
       return _buildRoomList(isTwoPane: isTwoPane);
     }
 
     _rowMotion.follow(
       const [],
-      query: _searchQuery,
+      query: _model.query,
       motion: Motion.of(context),
     );
     if (_rowMotion.leavingAlone.isNotEmpty) {
@@ -1290,9 +1046,9 @@ class _RoomListPageState extends State<RoomListPage>
       );
     }
     return _NoSearchResultsState(
-      query: _searchQuery,
-      filters: _filters,
-      folder: _shownFolder,
+      query: _model.query,
+      filters: _model.filters,
+      folder: _model.shownFolder,
     );
   }
 
@@ -1331,15 +1087,17 @@ class _RoomListPageState extends State<RoomListPage>
   ];
 
   Widget _buildRoomList({required bool isTwoPane}) {
-    final sortedRooms = _roomsWhileDragging ?? _sortedRoomsOf(_filteredRooms);
-    final indexByRoomId = {
-      for (final (index, room) in sortedRooms.indexed) room.id: index,
-    };
+    final roomsWhileDragging = _roomsWhileDragging;
+    final sortedRooms = roomsWhileDragging ?? _model.shown;
+    final indexWhileDragging = _indexWhileDragging;
+    int? indexOf(String roomId) => indexWhileDragging == null
+        ? _model.shownIndexOf(roomId)
+        : indexWhileDragging[roomId];
     final platform = Theme.of(context).platform;
     final ground = _roomListGround(isTwoPane: isTwoPane);
     _rowMotion.follow(
       sortedRooms,
-      query: _searchQuery,
+      query: _model.query,
       motion: Motion.of(context),
     );
 
@@ -1389,9 +1147,7 @@ class _RoomListPageState extends State<RoomListPage>
           // Each row has one of its own, under what moves it.
           addRepaintBoundaries: false,
           findChildIndexCallback: (key) {
-            final index = key is ValueKey<String>
-                ? indexByRoomId[key.value]
-                : null;
+            final index = key is ValueKey<String> ? indexOf(key.value) : null;
             return index != null && index >= start && index < end
                 ? index - start
                 : null;
@@ -1409,7 +1165,7 @@ class _RoomListPageState extends State<RoomListPage>
       ),
     );
 
-    final favourites = _reorderableFavouritesRange(sortedRooms);
+    final favourites = _model.reorderableFavouritesRange(sortedRooms);
     if (favourites == null) {
       return CustomScrollView(
         controller: _roomListScrollController,
@@ -1473,28 +1229,52 @@ class _RoomListPageState extends State<RoomListPage>
     }
   }
 
+  /// The tile each room was last shown by, built again only once the room
+  /// or how it is shown changed: the list builds every row in view whenever
+  /// one of them changes.
+  final Map<String, ({Object shows, Widget tile})> _roomTiles = {};
+
   Widget _buildSelectableRoomTile(
     RoomSummary room, {
     required bool isTwoPane,
     int? reorderIndex,
   }) {
-    final isOpen = isTwoPane && room.id == _selectedRoomId;
-    return _SelectableRoomTile(
+    final isOpen = isTwoPane && room.id == _nav.selectedRoomId;
+    final pending = RoomTilePending(
+      invite: _pendingInviteRoomIds.contains(room.id),
+      leave: _pendingLeaveRoomIds.value.contains(room.id),
+      priority: _model.priority.isPending(room.id),
+      direct: _model.direct.isPending(room.id),
+      mute: _model.notificationMode.isPending(room.id),
+      markUnread: _model.markedUnread.isPending(room.id),
+    );
+    final shows = (
+      room,
+      isTwoPane,
+      isOpen,
+      reorderIndex,
+      pending.invite,
+      pending.leave,
+      pending.priority,
+      pending.direct,
+      pending.mute,
+      pending.markUnread,
+    );
+    final built = _roomTiles[room.id];
+    if (built != null && built.shows == shows) {
+      return built.tile;
+    }
+    final tile = _SelectableRoomTile(
       isSelected: isOpen,
       child: RoomTile(
         room: room,
         actions: _roomTileActions(room, isTwoPane: isTwoPane, isOpen: isOpen),
-        pending: RoomTilePending(
-          invite: _pendingInviteRoomIds.contains(room.id),
-          leave: _pendingLeaveRoomIds.value.contains(room.id),
-          priority: _priority.isPending(room.id),
-          direct: _direct.isPending(room.id),
-          mute: _notificationMode.isPending(room.id),
-          markUnread: _markedUnread.isPending(room.id),
-        ),
+        pending: pending,
         reorderIndex: reorderIndex,
       ),
     );
+    _roomTiles[room.id] = (shows: shows, tile: tile);
+    return tile;
   }
 
   RoomTileActions _roomTileActions(
@@ -1505,7 +1285,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (room.isInvited) {
       return RoomTileActions(
         onTap: () => unawaited(_previewInvite(room)),
-        onPinToggle: () => _toggle(_priority, room.id),
+        onPinToggle: () => _toggle(_model.priority, room.id),
         onAcceptInvite: () => _acceptInvite(room.id),
         onRejectInvite: () => _rejectInvite(room.id),
         onDeclineAndBlockInvite: () => _declineAndBlockInvite(room),
@@ -1513,20 +1293,22 @@ class _RoomListPageState extends State<RoomListPage>
     }
     return RoomTileActions(
       onTap: isTwoPane
-          ? () => unawaited(_switchToRoom(room))
-          : () => _openRoom(room, isTwoPane: false),
-      onPinToggle: () => _toggle(_priority, room.id),
+          ? () => unawaited(_nav.switchToRoom(room))
+          : () => _nav.open(room, isTwoPane: false),
+      onPinToggle: () => _toggle(_model.priority, room.id),
       onLowPriorityToggle: () => _toggle(
-        _priority,
+        _model.priority,
         room.id,
         toggled: (priority) => priority == RoomPriority.lowPriority
             ? RoomPriority.normal
             : RoomPriority.lowPriority,
       ),
       onEditFolders: () => unawaited(_editRoomFolders(room.id)),
-      onDirectToggle: () => _toggle(_direct, room.id),
-      onMuteToggle: () => _toggle(_notificationMode, room.id),
-      onMarkUnreadToggle: isOpen ? null : () => _toggle(_markedUnread, room.id),
+      onDirectToggle: () => _toggle(_model.direct, room.id),
+      onMuteToggle: () => _toggle(_model.notificationMode, room.id),
+      onMarkUnreadToggle: isOpen
+          ? null
+          : () => _toggle(_model.markedUnread, room.id),
       onLeaveRoom: () => _leaveRoom(room),
     );
   }
@@ -1541,7 +1323,7 @@ class _RoomListPageState extends State<RoomListPage>
       if (!mounted) {
         return;
       }
-      final rooms = _roomsWhileDragging ?? _sortedRoomsOf(_filteredRooms);
+      final rooms = _roomsWhileDragging ?? _model.shown;
       if (rooms.isEmpty) {
         return;
       }
@@ -1661,57 +1443,22 @@ class _RoomListPageState extends State<RoomListPage>
     return confirmed == true;
   }
 
-  void _openRoom(RoomSummary room, {required bool isTwoPane}) {
-    // Whatever was still waiting for its room must not pull the user away
-    // from the one chosen now.
-    widget.pendingNotificationTarget?.value = null;
-    _recentRoomIds
-      ..remove(room.id)
-      ..insert(0, room.id);
-    if (_recentRoomIds.length > _maxRecentRoomCount) {
-      _recentRoomIds.removeLast();
-    }
-    final wasMarkedUnread = (_findRoom(room.id) ?? room).isMarkedUnread;
-    // Beside the list the keyboard goes on to the room it opened. Where
-    // typing brings up a keyboard on the screen, that would cover the room
-    // each time one is only looked into.
-    if (isTwoPane && isDesktopPlatform(Theme.of(context).platform)) {
-      _focusComposerOnOpenRoomId = room.id;
-    }
-    setState(() {
-      _selectedRoomId = room.id;
-      _selectedRoomNoLongerJoined = null;
-      _markedUnread.dropOverride(room.id);
-      _setRooms(_markRoomAsReadLocally(_rooms, room.id));
-    });
-    _notificationCoordinator?.setActiveRoom(room.id);
-    if (wasMarkedUnread) {
-      unawaited(_clearMarkedUnreadOnOpen(room.id));
-    }
-
-    if (isTwoPane) {
-      return;
-    }
-
-    _pushRoomRoute(room);
-  }
-
   /// Opens a room picked from a space. It may have been joined so recently
   /// that the room list has not caught up yet, or that its name has not been
   /// synced, so the hierarchy's name stands in.
   Future<void> _openSpaceRoom(SpaceRoom spaceRoom) async {
     final roomId = spaceRoom.roomId;
-    var room = _findRoom(roomId);
+    var room = _model.find(roomId);
     if (room == null) {
-      _refreshRoomList();
-      room = _findRoom(roomId);
+      _model.refresh();
+      room = _model.find(roomId);
     }
     if (room == null || room.name == roomId) {
       room = (room ?? RoomSummary(id: roomId, name: roomId)).copyWith(
         name: spaceRoom.name,
       );
     }
-    await _switchToRoom(room);
+    await _nav.switchToRoom(room);
   }
 
   // ---------------------------------------------------------------------------
@@ -1739,10 +1486,10 @@ class _RoomListPageState extends State<RoomListPage>
     if (!mounted || room == null || content == null) {
       return;
     }
-    if (content.text?.trim().isNotEmpty ?? false) {
-      _focusComposerOnOpenRoomId = room.id;
-    }
-    _showLinkedRoom(room);
+    _nav.showLinkedRoom(
+      room,
+      focusComposer: content.text?.trim().isNotEmpty ?? false,
+    );
     await _shares.deliver(content, accountId: Hub.accountId, roomId: room.id);
     _handlePendingShare();
   }
@@ -1757,7 +1504,7 @@ class _RoomListPageState extends State<RoomListPage>
   @override
   void openUserLink(MatrixUserLink link) {
     unawaited(
-      _pageNavigator().push(
+      _nav.pageNavigator().push(
         MaterialPageRoute<void>(
           builder: (context) =>
               UserProfilePage(userId: link.userId, displayName: link.userId),
@@ -1767,12 +1514,12 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Future<void> _openRoomLink(MatrixRoomLink link) async {
-    var known = _joinedRoomFor(link.roomIdOrAlias);
+    var known = _model.joinedRoomFor(link.roomIdOrAlias);
     if (known == null) {
       // The room may have been joined just now, e.g. a room's upgraded
       // successor, before the room list caught up.
-      _refreshRoomList();
-      known = _joinedRoomFor(link.roomIdOrAlias);
+      _model.refresh();
+      known = _model.joinedRoomFor(link.roomIdOrAlias);
     }
     if (known != null) {
       known.isSpace
@@ -1785,11 +1532,11 @@ class _RoomListPageState extends State<RoomListPage>
                 membership: SpaceRoomMembership.joined,
               ),
             )
-          : _showLinkedRoom(known, eventId: link.eventId);
+          : _nav.showLinkedRoom(known, eventId: link.eventId);
       return;
     }
 
-    _popToRoomList();
+    _nav.popToRoomList();
     final joined = await showRoomLinkSheet(context, link);
     if (!mounted || joined == null) {
       return;
@@ -1798,26 +1545,15 @@ class _RoomListPageState extends State<RoomListPage>
       _showLinkedSpace(_joinedSpaceFrom(joined));
       return;
     }
-    var room = _findRoom(joined.roomId);
+    var room = _model.find(joined.roomId);
     if (room == null) {
-      _refreshRoomList();
-      room = _findRoom(joined.roomId);
+      _model.refresh();
+      room = _model.find(joined.roomId);
     }
-    _showLinkedRoom(
+    _nav.showLinkedRoom(
       room ?? RoomSummary(id: joined.roomId, name: joined.name),
       eventId: link.eventId,
     );
-  }
-
-  /// A joined room or space by its ID or one of its aliases.
-  RoomSummary? _joinedRoomFor(String roomIdOrAlias) {
-    for (final room in _serverRooms) {
-      if (!room.isInvited &&
-          (room.id == roomIdOrAlias || room.aliases.contains(roomIdOrAlias))) {
-        return room;
-      }
-    }
-    return null;
   }
 
   SpaceRoom _joinedSpaceFrom(DiscoverRoomEntry space) => SpaceRoom(
@@ -1829,18 +1565,8 @@ class _RoomListPageState extends State<RoomListPage>
     membership: SpaceRoomMembership.joined,
   );
 
-  /// Closes whatever was opened on top of this page, including a chat route,
-  /// so the link's destination shows right away.
-  void _popToRoomList() {
-    final ownRoute = ModalRoute.of(context);
-    if (ownRoute != null) {
-      Navigator.of(context).popUntil((route) => route == ownRoute);
-    }
-    _popDetailPanePages();
-  }
-
   void _showLinkedSpace(SpaceRoom space) {
-    _popToRoomList();
+    _nav.popToRoomList();
     setState(() => _section = _RoomListSection.spaces);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -1849,99 +1575,10 @@ class _RoomListPageState extends State<RoomListPage>
     });
   }
 
-  /// Shows [room], scrolled to [eventId] if given. A room that is open
-  /// already keeps its page, which jumps to the event.
-  void _showLinkedRoom(RoomSummary room, {String? eventId}) {
-    final navigator = Navigator.of(context);
-    final shownPage = _shownChatRoomPage(room.id);
-    if (shownPage != null) {
-      final pageRoute = _activeRoomRouteId == room.id
-          ? _activeRoomRoute
-          : ModalRoute.of(context);
-      navigator.popUntil((route) => route == pageRoute);
-      _popDetailPanePages();
-      if (eventId != null) {
-        shownPage.showEvent(eventId);
-      }
-      return;
-    }
-
-    _linkedEvent = eventId == null ? null : (roomId: room.id, eventId: eventId);
-    if (_activeRoomRouteId != null) {
-      // The room opens once the current chat route has closed.
-      _roomToOpenAfterRouteClose = room;
-      _popToRoomList();
-      return;
-    }
-    _popToRoomList();
-    _showDetailPaneInSinglePane = false;
-    _openRoom(
-      room,
-      isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
-    );
-  }
-
-  ChatRoomLinkTarget? _shownChatRoomPage(String roomId) {
-    if (_selectedRoomId != roomId) {
-      return null;
-    }
-    final key = _activeRoomRouteId == roomId
-        ? _activeRoomRouteKey
-        : _responsiveChatRoomKey.keyOf(roomId);
-    return switch (key?.currentState) {
-      final ChatRoomLinkTarget page => page,
-      _ => null,
-    };
-  }
-
-  /// The event to show first when the page for [roomId] is built now.
-  /// Pages read it once, when they are created, so it is dropped after this
-  /// frame.
-  String? _linkedEventIn(String roomId) {
-    final linkedEvent = _linkedEvent;
-    if (linkedEvent == null || linkedEvent.roomId != roomId) {
-      return null;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (identical(_linkedEvent, linkedEvent)) {
-        _linkedEvent = null;
-      }
-    });
-    return linkedEvent.eventId;
-  }
-
-  /// Whether the page for [roomId] created now should focus its composer.
-  /// Only a page opened beside the list on a desktop or by the room switcher
-  /// does, so like [_linkedEventIn] the request is dropped after this frame;
-  /// rooms opened later over the list leave the focus where it is.
-  bool _takeFocusComposerOnOpen(String roomId) {
-    if (_focusComposerOnOpenRoomId != roomId) {
-      return false;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_focusComposerOnOpenRoomId == roomId) {
-        _focusComposerOnOpenRoomId = null;
-      }
-    });
-    return true;
-  }
-
-  void _closeSinglePaneInlineRoom() {
-    final closedRoomId = _selectedRoomId;
-    setState(() {
-      _selectedRoomId = null;
-      _showDetailPaneInSinglePane = false;
-      _refilterRooms();
-    });
-    _notificationCoordinator?.setActiveRoom(null);
-    if (closedRoomId != null) {
-      _focusRoomTileOnceListed(closedRoomId);
-    }
-  }
-
   /// The list takes the place of the room that held the focus, and the
   /// keyboard goes on from that room's tile rather than from the top.
-  void _focusRoomTileOnceListed(String roomId) {
+  @override
+  void focusRoomTile(String roomId) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _roomTileFocusNodes[roomId]?.traversalDescendants.firstOrNull
@@ -1950,84 +1587,20 @@ class _RoomListPageState extends State<RoomListPage>
     });
   }
 
-  void _handlePendingOpenRoom() {
-    final target = widget.pendingNotificationTarget?.value;
-    if (target == null || !mounted) {
-      return;
-    }
-    final roomId = target.roomId;
-
-    // A push can arrive before sync tells about the room. Until then it is
-    // unknown whether this is a chat or an invite, so the request stays, and
-    // the next update of the list answers it.
-    final room =
-        _findRoom(roomId) ??
-        _serverRooms.where((room) => room.id == roomId).firstOrNull;
-    if (room == null) {
-      return;
-    }
-
-    widget.pendingNotificationTarget?.value = null;
-
-    if (room.isInvited) {
-      // An invite has no chat to show and nothing could be sent from it: it
-      // is accepted or declined in the list.
-      _popToRoomList();
-      return;
-    }
-
-    final isTwoPane = MediaQuery.widthOf(context) >= kTwoPaneBreakpoint;
-    final eventId = target.eventId;
-    _linkedEvent = eventId == null ? null : (roomId: roomId, eventId: eventId);
-    if (_selectedRoomId == roomId) {
-      _notificationCoordinator?.setActiveRoom(roomId);
-      if (_activeRoomRouteId == null &&
-          (isTwoPane || _showDetailPaneInSinglePane)) {
-        unawaited(_revealRoomInDetailPane(roomId, eventId));
-      } else if (_activeRoomRouteId == null) {
-        _pushRoomRoute(room);
-      } else if (eventId != null) {
-        _linkedEvent = null;
-        _shownChatRoomPage(roomId)?.showEvent(eventId);
-      }
-      return;
-    }
-
-    unawaited(_switchToRoom(room));
-  }
-
-  /// Brings the chat in the detail pane back into view, closing the pages
-  /// open over it the way [_switchToRoom] does, so one guarding unsaved work
-  /// can refuse.
-  Future<void> _revealRoomInDetailPane(String roomId, String? eventId) async {
-    _linkedEvent = null;
-    if (_detailPaneHasPages && !await _closeDetailPanePages()) {
-      return;
-    }
-    if (!mounted || eventId == null) {
-      return;
-    }
-    _shownChatRoomPage(roomId)?.showEvent(eventId);
-  }
-
-  void _pushRoomRoute(RoomSummary room) {
-    if (_activeRoomRouteId != null) {
-      return;
-    }
-
-    _activeRoomRouteId = room.id;
-    // A fresh key per push: while switching rooms the closing route is still
-    // animating out when the next one is pushed.
-    final chatRoomKey = _activeRoomRouteKey = GlobalKey();
-    final initialJumpEventId = _linkedEventIn(room.id);
-    final focusComposerOnOpen = _takeFocusComposerOnOpen(room.id);
-    final route = _activeRoomRoute = MaterialPageRoute<void>(
+  @override
+  Route<void> buildRoomRoute(
+    RoomSummary room, {
+    required GlobalKey pageKey,
+    required String? initialJumpEventId,
+    required bool focusComposerOnOpen,
+  }) {
+    return MaterialPageRoute<void>(
       builder: (routeContext) => _ShortcutScope(
-        actions: _chatShortcutActions(() => _shortcutTargetOf(chatRoomKey)),
+        actions: _chatShortcutActions(() => _shortcutTargetOf(pageKey)),
         child: ValueListenableBuilder(
           valueListenable: _pendingLeaveRoomIds,
           builder: (context, pendingLeaveRoomIds, _) => ChatRoomPage(
-            key: chatRoomKey,
+            key: pageKey,
             roomId: room.id,
             roomName: room.name,
             initialJumpEventId: initialJumpEventId,
@@ -2042,7 +1615,7 @@ class _RoomListPageState extends State<RoomListPage>
             focusComposerOnOpen: focusComposerOnOpen,
             onBack: () => Navigator.of(routeContext).pop(),
             onEnterTwoPane: () =>
-                _moveRoomRouteToTwoPane(room.id, routeContext),
+                _nav.moveRoomRouteToTwoPane(room.id, routeContext),
             onLeaveRoom: ({bool confirmed = false}) => _leaveRoom(
               room,
               confirmed: confirmed,
@@ -2053,249 +1626,21 @@ class _RoomListPageState extends State<RoomListPage>
         ),
       ),
     );
-    unawaited(
-      Navigator.of(context)
-          .push(route)
-          .then((_) => _handleRoomRouteClosed(room.id)),
-    );
-  }
-
-  void _moveRoomRouteToTwoPane(String roomId, BuildContext routeContext) {
-    _roomRoutePopKeepsSelectionId = roomId;
-    Navigator.of(routeContext).pop();
-  }
-
-  void _handleRoomRouteClosed(String roomId) {
-    if (_activeRoomRouteId == roomId) {
-      _activeRoomRouteId = null;
-      _activeRoomRouteKey = null;
-      _activeRoomRoute = null;
-    }
-
-    final roomToOpen = _roomToOpenAfterRouteClose;
-    if (roomToOpen != null) {
-      _roomToOpenAfterRouteClose = null;
-      if (mounted) {
-        _openRoom(
-          roomToOpen,
-          isTwoPane: MediaQuery.widthOf(context) >= kTwoPaneBreakpoint,
-        );
-      }
-      return;
-    }
-
-    final shouldKeepSelection = _roomRoutePopKeepsSelectionId == roomId;
-    if (shouldKeepSelection) {
-      _roomRoutePopKeepsSelectionId = null;
-    }
-
-    if (!mounted || shouldKeepSelection || _selectedRoomId != roomId) {
-      return;
-    }
-
-    setState(() {
-      _selectedRoomId = null;
-      _showDetailPaneInSinglePane = false;
-      _refilterRooms();
-    });
-    _notificationCoordinator?.setActiveRoom(null);
   }
 
   void _onSearchTextChanged() {
     _searchDebounceTimer?.cancel();
-    if (_searchController.text == _searchQuery) {
+    if (_searchController.text == _model.query) {
       return;
     }
-    _searchDebounceTimer = Timer(_searchDebounce, () {
-      final query = _searchController.text;
-      setState(() {
-        _searchQuery = query;
-        _refilterRooms();
-      });
-    });
-  }
-
-  void _onFilterToggled(RoomListFilter filter) {
-    setState(() {
-      _filters = RoomListFilter.toggle(_filters, filter);
-      if (!_filters.every((filter) => filter.combinesWithFolders)) {
-        _folder = null;
-      }
-      _refilterRooms();
-    });
-  }
-
-  void _onFolderSelected(String? folder) {
-    setState(() {
-      _folder = folder;
-      if (folder != null) {
-        _filters = {..._filters.where((filter) => filter.combinesWithFolders)};
-      }
-      _refilterRooms();
-    });
-  }
-
-  /// The open room follows the filter like any other: once reading it drops
-  /// it out, it leaves the list while its chat stays open.
-  void _refilterRooms() {
-    final normalizedQuery = _searchQuery.trim().toLowerCase();
-    final folder = _shownFolder;
-    _filteredRooms = _rooms
-        .where(
-          (room) =>
-              _isListed(room) &&
-              _matchesSearch(room, normalizedQuery) &&
-              RoomListFilter.matchAll(_filters, room) &&
-              (folder == null || room.folders.contains(folder)),
-        )
-        .toList();
-  }
-
-  void _setRooms(List<RoomSummary> rooms) {
-    _rooms = rooms;
-    _refilterRooms();
-  }
-
-  void _reapplyRoomOverrides() => _setRooms(_applyRoomOverrides(_serverRooms));
-
-  /// The custom folders of the listed rooms, collected again only when the
-  /// rooms change.
-  List<RoomFolder> get _roomFolders {
-    if (!identical(_rooms, _foldersSource)) {
-      _foldersSource = _rooms;
-      _folders = roomFoldersOf(_rooms.where(_isListed));
-    }
-    return _folders;
-  }
-
-  /// The chosen folder while it exists; once its last room leaves it, here
-  /// or on another device, every room shows again.
-  String? get _shownFolder {
-    final folder = _folder;
-    if (folder == null) {
-      return null;
-    }
-    return _roomFolders.any((candidate) => candidate.name == folder)
-        ? folder
-        : null;
-  }
-
-  /// A room the user followed to its upgraded successor is listed as that
-  /// successor; it stays known, so that the successor's link to its history
-  /// opens it.
-  static bool _isListed(RoomSummary room) => !room.isOutdatedVersion;
-
-  static bool _matchesSearch(RoomSummary room, String normalizedQuery) =>
-      normalizedQuery.isEmpty ||
-      room.name.toLowerCase().contains(normalizedQuery);
-
-  /// Like [_sortedRoomsOf], recounted only when the rooms or the query change
-  /// rather than on every rebuild.
-  Map<RoomListFilter, int> _filterCountsOf(
-    List<RoomSummary> rooms,
-    String query,
-  ) {
-    if (!identical(rooms, _filterCountsSource) || query != _filterCountsQuery) {
-      _filterCountsSource = rooms;
-      _filterCountsQuery = query;
-      final normalizedQuery = query.trim().toLowerCase();
-      _filterCounts = RoomListFilter.countsOf(
-        rooms.where(
-          (room) => _isListed(room) && _matchesSearch(room, normalizedQuery),
-        ),
-      );
-    }
-    return _filterCounts;
-  }
-
-  /// The chats that wait for the user, badged on the Chats destination so
-  /// they show while the Spaces destination is open; recounted only when the
-  /// rooms change.
-  int get _waitingChatsCount {
-    if (!identical(_rooms, _waitingChatsSource)) {
-      _waitingChatsSource = _rooms;
-      _waitingChats = _rooms
-          .where((room) => _isListed(room) && (room.isInvited || room.isUnread))
-          .length;
-    }
-    return _waitingChats;
-  }
-
-  void _applyRoomSummaryUpdate(RoomSummary updatedRoom) {
-    final nextServerRooms = List<RoomSummary>.of(_serverRooms);
-    final index = nextServerRooms.indexWhere(
-      (room) => room.id == updatedRoom.id,
+    _searchDebounceTimer = Timer(
+      _searchDebounce,
+      () => _model.query = _searchController.text,
     );
-    if (index >= 0) {
-      nextServerRooms[index] = updatedRoom;
-    } else {
-      nextServerRooms.add(updatedRoom);
-    }
-
-    setState(() {
-      _isLoading = false;
-      _serverRooms = nextServerRooms;
-      _removeSyncedOverrides(_serverRooms);
-      _reapplyRoomOverrides();
-    });
-    if (widget.pendingNotificationTarget?.value?.roomId == updatedRoom.id) {
-      _handlePendingOpenRoomAfterFrame();
-    }
-  }
-
-  /// Spaces are reached through the Spaces destination, so they never show up
-  /// among the chats.
-  List<RoomSummary> _applyRoomOverrides(List<RoomSummary> rooms) {
-    final chats = rooms.where((room) => !room.isSpace).toList(growable: false);
-    return _markRoomAsReadLocally(
-      _markedUnread.applyTo(
-        _notificationMode.applyTo(
-          _direct.applyTo(
-            _folderEdits.apply(
-              _favouriteOrders.apply(_priority.applyTo(chats)),
-            ),
-          ),
-        ),
-      ),
-      _selectedRoomId,
-    );
-  }
-
-  List<RoomSummary> get _spaceInvites => _serverRooms
-      .where((room) => room.isSpace && room.isInvited)
-      .toList(growable: false);
-
-  void _removeSyncedOverrides(List<RoomSummary> serverRooms) {
-    _favouriteOrders.removeSynced(serverRooms);
-    _folderEdits.removeSynced(serverRooms);
-    for (final field in _optimisticFields) {
-      field.removeSynced(serverRooms);
-    }
-  }
-
-  List<RoomSummary> _markRoomAsReadLocally(
-    List<RoomSummary> rooms,
-    String? roomId,
-  ) {
-    if (roomId == null) {
-      return rooms;
-    }
-
-    return rooms
-        .map(
-          (room) => room.id == roomId
-              ? room.copyWith(
-                  unreadCount: 0,
-                  unreadMentionsCount: 0,
-                  isMarkedUnread: false,
-                )
-              : room,
-        )
-        .toList(growable: false);
   }
 
   void _openSettings() {
-    _pageNavigator().push(
+    _nav.pageNavigator().push(
       MaterialPageRoute(builder: (context) => const SettingsPage()),
     );
   }
@@ -2330,7 +1675,7 @@ class _RoomListPageState extends State<RoomListPage>
   Future<void> _startNewChat(_NewChatAction action) async {
     switch (action) {
       case _NewChatAction.discover:
-        final opened = await _pageNavigator().push<Object>(
+        final opened = await _nav.pageNavigator().push<Object>(
           MaterialPageRoute(builder: (context) => DiscoverPage()),
         );
         if (!mounted) {
@@ -2341,7 +1686,7 @@ class _RoomListPageState extends State<RoomListPage>
             setState(() => _section = _RoomListSection.spaces);
             _spacesPaneKey.currentState?.showSpace(space);
           case final String roomId:
-            _openJoinedRoom(roomId);
+            _nav.openOnceListed(roomId);
         }
       case _NewChatAction.newDirectChat:
         await _openRoomCreationPage(builder: (context) => NewDirectChatPage());
@@ -2351,50 +1696,14 @@ class _RoomListPageState extends State<RoomListPage>
   }
 
   Future<void> _openRoomCreationPage({required WidgetBuilder builder}) async {
-    final roomId = await _pageNavigator().push<String>(
+    final roomId = await _nav.pageNavigator().push<String>(
       MaterialPageRoute(builder: builder),
     );
 
     if (!mounted || roomId == null) {
       return;
     }
-    _openJoinedRoom(roomId);
-  }
-
-  /// Opens a room the user has just created or joined as soon as the room
-  /// list has it, which may be only with a later update of the list.
-  void _openJoinedRoom(String roomId) {
-    _roomToOpenOnceListed = (
-      roomId: roomId,
-      selectedWhenAsked: _selectedRoomId,
-    );
-    _refreshRoomList();
-  }
-
-  void _openRoomOnceListed() {
-    final pending = _roomToOpenOnceListed;
-    if (pending == null) {
-      return;
-    }
-    if (_selectedRoomId != pending.selectedWhenAsked) {
-      _roomToOpenOnceListed = null;
-      return;
-    }
-    final room = _findRoom(pending.roomId);
-    if (room == null) {
-      return;
-    }
-    _roomToOpenOnceListed = null;
-    unawaited(_switchToRoom(room));
-  }
-
-  RoomSummary? _findRoom(String roomId) {
-    for (final room in _rooms) {
-      if (room.id == roomId) {
-        return room;
-      }
-    }
-    return null;
+    _nav.openOnceListed(roomId);
   }
 
   void _handleLeaveRoomResponse(String roomId, {required HubException? error}) {
@@ -2403,33 +1712,16 @@ class _RoomListPageState extends State<RoomListPage>
     }
 
     final success = error == null;
-    final wasSelectedRoom = _selectedRoomId == roomId;
     final roomRouteToPop = _leaveRoomRoutesToPop.remove(roomId);
     setState(() {
       _pendingLeaveRoomIds.value = {..._pendingLeaveRoomIds.value}
         ..remove(roomId);
-      if (success) {
-        for (final field in _optimisticFields) {
-          field.forget(roomId);
-        }
-        _folderEdits.forget(roomId);
-        if (wasSelectedRoom) {
-          _selectedRoomId = null;
-          _showDetailPaneInSinglePane = false;
-        }
-        _serverRooms = _serverRooms
-            .where((room) => room.id != roomId)
-            .toList(growable: false);
-        _setRooms(
-          _rooms.where((room) => room.id != roomId).toList(growable: false),
-        );
-      }
     });
 
     if (success) {
-      if (wasSelectedRoom) {
-        _notificationCoordinator?.setActiveRoom(null);
-      }
+      _nav.roomLeft(roomId);
+      _model.remove(roomId);
+      _roomTiles.remove(roomId);
       // Whatever was opened on top of the room stays; the room page is
       // only closed while it is the one showing. It no longer guards
       // anything worth keeping, so it is popped outright.
@@ -2472,67 +1764,13 @@ class _RoomListPageState extends State<RoomListPage>
     );
   }
 
-  /// Rebuilds happen on every hover, selection and sync tick, but the room
-  /// lists are only ever replaced, never mutated in place, so each new list
-  /// needs sorting just once.
-  List<RoomSummary> _sortedRoomsOf(List<RoomSummary> rooms) {
-    if (!identical(rooms, _sortedRoomsSource)) {
-      _sortedRoomsSource = rooms;
-      _sortedRooms = _sortRooms(rooms);
-    }
-    return _sortedRooms;
-  }
-
-  List<RoomSummary> _sortRooms(List<RoomSummary> rooms) {
-    final invited = rooms.where((room) => room.isInvited).toList();
-    List<RoomSummary> joinedWith(RoomPriority priority) => rooms
-        .where((room) => !room.isInvited && room.priority == priority)
-        .toList();
-    final pinned = joinedWith(RoomPriority.favourite);
-    final normal = joinedWith(RoomPriority.normal);
-    final lowPriority = joinedWith(RoomPriority.lowPriority);
-
-    int compareByLastMessage(RoomSummary a, RoomSummary b) {
-      final aTime = a.latestMessage?.timestamp ?? DateTime(1970);
-      final bTime = b.latestMessage?.timestamp ?? DateTime(1970);
-      return bTime.compareTo(aTime);
-    }
-
-    invited.sort(compareByLastMessage);
-    pinned.sort((a, b) => compareFavourites(a, b, compareByLastMessage));
-    normal.sort(compareByLastMessage);
-    lowPriority.sort(compareByLastMessage);
-
-    return [...invited, ...pinned, ...normal, ...lowPriority];
-  }
-
-  static bool _isFavouriteRow(RoomSummary room) =>
-      !room.isInvited && room.isPinned;
-
-  /// Where the favourites are among [rows] when they can be reordered: only
-  /// while every room is listed, as their order is among all of them, and
-  /// only once there are two to put in order. They follow the invites.
-  ({int start, int end})? _reorderableFavouritesRange(List<RoomSummary> rows) {
-    if (_filters.isNotEmpty ||
-        _shownFolder != null ||
-        _searchQuery.trim().isNotEmpty) {
-      return null;
-    }
-    final start = rows.indexWhere(_isFavouriteRow);
-    if (start < 0) {
-      return null;
-    }
-    var end = start;
-    while (end < rows.length && _isFavouriteRow(rows[end])) {
-      end++;
-    }
-    return end - start > 1 ? (start: start, end: end) : null;
-  }
-
   void _startFavouriteDrag(List<RoomSummary> rows, int index) {
     final drag = ++_favouriteDrag;
     setState(() {
       _roomsWhileDragging = rows;
+      _indexWhileDragging = {
+        for (final (index, room) in rows.indexed) room.id: index,
+      };
       _dragStartIndex = index;
     });
     // The lifted row shows up in the next frame unless the drag ended before.
@@ -2560,6 +1798,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   void _endFavouriteDrag() {
     _roomsWhileDragging = null;
+    _indexWhileDragging = null;
     _dragStartIndex = null;
   }
 
@@ -2568,7 +1807,7 @@ class _RoomListPageState extends State<RoomListPage>
     // The list has moved the rows out of the dragged one's way already.
     _rowMotion.jumpNext();
     setState(_endFavouriteDrag);
-    _moveFavourite(favourites, from, to);
+    _model.moveFavourite(favourites, from, to);
   }
 
   /// Moves a favourite one place up ([offset] -1) or down (1) from the
@@ -2577,62 +1816,30 @@ class _RoomListPageState extends State<RoomListPage>
     if (_roomsWhileDragging != null) {
       return;
     }
-    final favourites = _sortedRoomsOf(_filteredRooms)
-        .where(_isFavouriteRow)
-        .toList();
+    final favourites = _model.shownFavourites;
     final from = favourites.indexWhere((room) => room.id == roomId);
     final to = from + offset;
     if (from < 0 || to < 0 || to >= favourites.length) {
       return;
     }
-    _moveFavourite(favourites, from, to);
+    _model.moveFavourite(favourites, from, to);
   }
 
-  void _moveFavourite(List<RoomSummary> favourites, int from, int to) {
-    if (from == to) {
-      return;
-    }
-    final orders = favouriteOrderWrites(favourites, from, to);
-    if (orders.isEmpty) {
-      return;
-    }
-    setState(() {
-      _favouriteOrders.move(orders, _serverRooms);
-      _reapplyRoomOverrides();
-    });
-  }
-
-  void _handleFavouriteOrdersWritten(HubException? error) {
-    if (!mounted) {
-      return;
-    }
-    setState(() {
-      _favouriteOrders.removeSynced(_serverRooms);
-      _reapplyRoomOverrides();
-    });
-    if (error != null && error.code != HubErrorCode.sessionEnded) {
+  void _onFavouriteOrdersFailed(HubException error) {
+    if (mounted && error.code != HubErrorCode.sessionEnded) {
       showHubErrorSnackBar(context, context.l10n.roomListReorderFailed, error);
     }
   }
 
-  /// The chats that can go in a folder, in the order the list shows them.
-  List<RoomSummary> get _folderCandidates => _sortRooms(
-    _rooms.where((room) => _isListed(room) && !room.isInvited).toList(),
-  );
-
-  List<String> get _folderNames => [
-    for (final folder in _roomFolders) folder.name,
-  ];
-
   Future<void> _editRoomFolders(String roomId) async {
-    final room = _findRoom(roomId);
+    final room = _model.find(roomId);
     if (room == null) {
       return;
     }
     final folders = await showRoomFoldersDialog(
       context,
       room: room,
-      folders: _folderNames,
+      folders: _model.folderNames,
     );
     if (!mounted || folders == null) {
       return;
@@ -2646,17 +1853,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (change.added.isEmpty && change.removed.isEmpty) {
       return;
     }
-    final error = await _writeFolders(
-      {roomId: change},
-      () => _tagWrites.run(
-        (cancellation) => Hub.setRoomFolders(
-          roomId,
-          added: change.added.toList(),
-          removed: change.removed.toList(),
-          cancellation: cancellation,
-        ),
-      ),
-    );
+    final error = await _model.setRoomFolders(roomId, change);
     if (mounted && error != null && error.code != HubErrorCode.sessionEnded) {
       showHubErrorSnackBar(
         context,
@@ -2680,11 +1877,11 @@ class _RoomListPageState extends State<RoomListPage>
     await showRoomFolderEditor(
       context,
       folderName: folderName,
-      rooms: _folderCandidates,
-      folderNames: _folderNames,
+      rooms: _model.folderCandidates,
+      folderNames: _model.folderNames,
       interrupted: interrupted,
       onSave: (save, cancellation) =>
-          _saveFolder(folderName, save, cancellation),
+          _model.saveFolder(folderName, save, cancellation),
       onDelete: () {
         if (folderName != null) {
           unawaited(_deleteFolder(folderName, confirmed: true));
@@ -2703,43 +1900,6 @@ class _RoomListPageState extends State<RoomListPage>
     }
   }
 
-  /// The folder saved is shown, so the user sees what it now holds; a failed
-  /// save goes back to what was shown and leaves telling why to the editor.
-  Future<HubException?> _saveFolder(
-    String? previousName,
-    RoomFolderSave save,
-    CommandCancellation cancellation,
-  ) async {
-    final previousFolder = _folder;
-    final previousFilters = _filters;
-    _folder = save.name;
-    _filters = const {};
-    final error = await _writeFolders(
-      roomFolderChanges(
-        _rooms,
-        previousName: previousName,
-        name: save.name,
-        addedRoomIds: save.addedRoomIds,
-        removedRoomIds: save.removedRoomIds,
-      ),
-      () => Hub.saveRoomFolder(
-        previousName: previousName,
-        name: save.name,
-        addedRoomIds: save.addedRoomIds.toList(),
-        removedRoomIds: save.removedRoomIds.toList(),
-        cancellation: cancellation,
-      ),
-    );
-    if (mounted && error != null) {
-      setState(() {
-        _folder = previousFolder;
-        _filters = previousFilters;
-        _refilterRooms();
-      });
-    }
-    return error;
-  }
-
   Future<void> _deleteFolder(String name, {bool confirmed = false}) async {
     if (!confirmed && !await confirmDeleteRoomFolder(context, name)) {
       return;
@@ -2747,16 +1907,7 @@ class _RoomListPageState extends State<RoomListPage>
     if (!mounted) {
       return;
     }
-    if (_folder == name) {
-      _folder = null;
-    }
-    final error = await _writeFolders(
-      roomFolderChanges(_rooms, previousName: name),
-      () => _tagWrites.run(
-        (cancellation) =>
-            Hub.deleteRoomFolder(name, cancellation: cancellation),
-      ),
-    );
+    final error = await _model.deleteFolder(name);
     if (mounted && error != null) {
       showHubErrorSnackBar(
         context,
@@ -2764,33 +1915,6 @@ class _RoomListPageState extends State<RoomListPage>
         error,
       );
     }
-  }
-
-  /// Shows [changes] until [write] has stored them and sync brought them
-  /// back, or until it failed, resolving to why.
-  Future<HubException?> _writeFolders(
-    Map<String, RoomFolderChange> changes,
-    Future<void> Function() write,
-  ) async {
-    late final int edit;
-    setState(() {
-      edit = _folderEdits.begin(changes);
-      _reapplyRoomOverrides();
-    });
-    HubException? error;
-    try {
-      await write();
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (mounted) {
-      setState(() {
-        _folderEdits.finish(edit, failed: error != null);
-        _removeSyncedOverrides(_serverRooms);
-        _reapplyRoomOverrides();
-      });
-    }
-    return error;
   }
 
   /// The reverted room already shows a failure, so the snackbar only appears
@@ -2802,59 +1926,17 @@ class _RoomListPageState extends State<RoomListPage>
     String roomId, {
     T Function(T value)? toggled,
   }) async {
-    if (field.isPending(roomId)) {
+    final failure = await _model.toggle(field, roomId, toggled: toggled);
+    if (failure == null ||
+        !mounted ||
+        failure.error.code == HubErrorCode.sessionEnded) {
       return;
     }
-
-    final room = _findRoom(roomId);
-    if (room == null) {
-      return;
-    }
-
-    final value = (toggled ?? field.toggled)(field.read(room));
-    setState(() {
-      field.begin(roomId, value);
-      _reapplyRoomOverrides();
-    });
-    HubException? error;
-    try {
-      await field.write(roomId, value);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted) {
-      return;
-    }
-
-    setState(() {
-      if (error != null || field.isSyncedOnAnswer) {
-        field.forget(roomId);
-      } else {
-        field.awaitSync(roomId);
-        _removeSyncedOverrides(_serverRooms);
-      }
-      _reapplyRoomOverrides();
-    });
-
-    if (error != null && error.code != HubErrorCode.sessionEnded) {
-      showHubErrorSnackBar(
-        context,
-        field.failureMessage(context.l10n, value),
-        error,
-      );
-    }
-  }
-
-  /// Opening the room clears its mark on the server directly: the chat sends
-  /// no read receipt, which clears it too, while its timeline is empty. A
-  /// failure is not shown: the room keeps its mark and shows it again once
-  /// it is closed.
-  Future<void> _clearMarkedUnreadOnOpen(String roomId) async {
-    try {
-      await Hub.setRoomMarkedUnread(roomId, false);
-    } on HubException {
-      return;
-    }
+    showHubErrorSnackBar(
+      context,
+      field.failureMessage(context.l10n, failure.value),
+      failure.error,
+    );
   }
 }
 
@@ -3225,6 +2307,19 @@ class _RoomListHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The detail pane without a room. A single pane shows the pane only while
+/// pages are open in it, and goes back to the list once they are closed.
+class _EmptyDetailPane extends StatelessWidget {
+  const _EmptyDetailPane({required this.isTwoPane});
+
+  final bool isTwoPane;
+
+  @override
+  Widget build(BuildContext context) => isTwoPane
+      ? const _ChatPlaceholder()
+      : ColoredBox(color: Theme.of(context).colorScheme.surface);
 }
 
 class _ChatPlaceholder extends StatelessWidget {

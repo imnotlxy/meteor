@@ -8,6 +8,7 @@ import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/pages/global_search_page.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -16,6 +17,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 
 import '../support/fake_native.dart';
+import '../support/fixed_rooms.dart';
 import '../support/silent_native.dart';
 import '../support/test_settings.dart';
 import '../support/app_harness.dart';
@@ -143,6 +145,9 @@ class _Search {
   int cancellations = 0;
   GlobalMessageSearchResult? opened;
   bool closed = false;
+
+  /// The rooms the page names its results after.
+  late final FixedRooms rooms;
 }
 
 /// Opens the page from a button, so that what it pops can be told, and
@@ -168,6 +173,10 @@ Future<_Search> _open(
     await tester.runAsync(() => settings.setUseServerMessageSearch(false));
   }
   final search = _Search(native);
+  final rooms = search.rooms = FixedRooms(const {
+    '!tea:test': RoomSummary(id: '!tea:test', name: 'Tea room'),
+  });
+  addTearDown(rooms.dispose);
   await pumpApp(
     tester,
     Builder(
@@ -179,9 +188,7 @@ Future<_Search> _open(
                 MaterialPageRoute(
                   builder: (context) => GlobalSearchPage(
                     initialQuery: initialQuery,
-                    roomOf: (roomId) => roomId == '!tea:test'
-                        ? (name: 'Tea room', avatarUrl: null, isSpace: false)
-                        : null,
+                    rooms: rooms,
                     senders: senders ?? _senders,
                     cancelSearch: cancel ?? () async => search.cancellations++,
                     searchMessages:
@@ -255,6 +262,23 @@ void main() {
     expect(marked.style?.backgroundColor, isNotNull);
     expect(find.text(_indexScope), findsOneWidget);
     expect(find.text(_storedScope), findsNothing);
+  });
+
+  testWidgets('a result follows its room: renamed, it shows the new name, '
+      'and one that gets listed shows its name', (tester) async {
+    final search = await _open(tester, [
+      _page([_found(r'$one'), _found(r'$two', room: '!gone:test')]),
+    ]);
+
+    search.rooms.put(const RoomSummary(id: '!tea:test', name: 'Tea house'));
+    await tester.pump();
+    expect(find.text('Tea house'), findsOneWidget);
+    expect(find.text('Tea room'), findsNothing);
+
+    search.rooms.put(const RoomSummary(id: '!gone:test', name: 'Back again'));
+    await tester.pump();
+    expect(find.text('Back again'), findsOneWidget);
+    expect(find.text('!gone:test'), findsNothing);
   });
 
   testWidgets('tapping a result closes the page with it', (tester) async {
