@@ -13,3 +13,6 @@ meteor-sync = { path = "../meteor-sync" }
 ruma = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+meteor-fixtures = { path = "../meteor-fixtures" }

@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/pages/room_link_sheet.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
+
+import '../support/app_harness.dart';
 
 void main() {
   late Map<String, Completer<DiscoverRoomEntry?>> lookups;
@@ -27,17 +28,15 @@ void main() {
     joins = {};
   });
 
-  Future<BuildContext> pumpApp(WidgetTester tester) async {
+  Future<BuildContext> pumpContext(WidgetTester tester) async {
     late BuildContext appContext;
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Builder(
-          builder: (context) {
-            appContext = context;
-            return const Scaffold();
-          },
-        ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) {
+          appContext = context;
+          return const Scaffold();
+        },
       ),
     );
     return appContext;
@@ -81,7 +80,7 @@ void main() {
   testWidgets('a dismissed sheet whose lookup ends late leaves the next one', (
     tester,
   ) async {
-    final context = await pumpApp(tester);
+    final context = await pumpContext(tester);
     final first = showSheet(context, '#first:example.org');
     await finishAnimations(tester);
     await dismissAndShowNext(tester, context);
@@ -96,7 +95,7 @@ void main() {
   testWidgets('a dismissed sheet whose join ends late leaves the next one', (
     tester,
   ) async {
-    final context = await pumpApp(tester);
+    final context = await pumpContext(tester);
     final first = showSheet(context, '#first:example.org');
     await finishAnimations(tester);
     lookups['#first:example.org']!.complete(null);
@@ -138,7 +137,7 @@ void main() {
     testWidgets('the offer follows the membership sync reports', (
       tester,
     ) async {
-      final context = await pumpApp(tester);
+      final context = await pumpContext(tester);
       final opened = closedBy(
         showSheet(
           context,
@@ -172,7 +171,7 @@ void main() {
     testWidgets('a room the summary tells is joined opens without a tap', (
       tester,
     ) async {
-      final context = await pumpApp(tester);
+      final context = await pumpContext(tester);
       final opened = closedBy(
         showSheet(
           context,
@@ -207,7 +206,7 @@ void main() {
         SpaceRoomMembership reported,
         DiscoverRoomEntry found,
       ) async {
-        final context = await pumpApp(tester);
+        final context = await pumpContext(tester);
         final opened = closedBy(
           showSheet(
             context,
@@ -264,7 +263,7 @@ void main() {
     testWidgets('a room the summary tells an invite to offers to accept it', (
       tester,
     ) async {
-      final context = await pumpApp(tester);
+      final context = await pumpContext(tester);
       unawaited(
         showSheet(
           context,
@@ -287,7 +286,7 @@ void main() {
     });
 
     testWidgets('a join opens the room right away', (tester) async {
-      final context = await pumpApp(tester);
+      final context = await pumpContext(tester);
       final opened = closedBy(
         showSheet(
           context,

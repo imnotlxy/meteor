@@ -5,13 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
+
+import '../../support/app_harness.dart';
 
 typedef _Sent = ({String name, String? caption, bool isSpoiler});
 
@@ -214,39 +215,35 @@ void main() {
     if (sendMessageShortcut != null) {
       settings.setSendMessageShortcut(sendMessageShortcut).ignore();
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          theme: platform == null ? null : ThemeData(platform: platform),
-          navigatorKey: navigatorKey,
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => Column(
-                children: [
-                  TextField(controller: composer),
-                  TextButton(
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => Dialog(
-                        child: attachmentSendSheetForTesting(
-                          attachments: attachments,
-                          onSend: onSend ?? send,
-                          onEditImage: onEditImage,
-                          readVideoMetadata: readVideoMetadata,
-                          deleteStillFrame: _deleteFrameAtOnce,
-                        ),
-                      ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => Column(
+            children: [
+              TextField(controller: composer),
+              TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => Dialog(
+                    child: attachmentSendSheetForTesting(
+                      attachments: attachments,
+                      onSend: onSend ?? send,
+                      onEditImage: onEditImage,
+                      readVideoMetadata: readVideoMetadata,
+                      deleteStillFrame: _deleteFrameAtOnce,
                     ),
-                    child: const Text('open'),
                   ),
-                ],
+                ),
+                child: const Text('open'),
               ),
-            ),
+            ],
           ),
         ),
       ),
+      settings: settings,
+      theme: platform == null ? null : ThemeData(platform: platform),
+      navigatorKey: navigatorKey,
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();

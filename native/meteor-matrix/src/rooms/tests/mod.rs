@@ -24,14 +24,13 @@ mod unread;
 
 use super::{RoomListChange, RoomRules, RoomsModel};
 use crate::testing::scratch_dir;
+use meteor_fixtures::member_content;
 use meteor_store::{Store, StoreError};
 use meteor_sync::{
     SyncBatch,
     tape::{ReplayStep, Tape, TapeConnection, TapeEntry},
 };
-use ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedUserId, RoomId, owned_user_id, serde::Raw, uint,
-};
+use ruma::{MilliSecondsSinceUnixEpoch, OwnedUserId, owned_user_id, serde::Raw, uint};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
@@ -41,9 +40,9 @@ use std::{
 
 pub(super) type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-pub(super) const ME: &str = "@me:localhost";
-pub(super) const BOB: &str = "@bob:localhost";
-pub(super) const ROOM: &str = "!room:localhost";
+pub(super) use meteor_fixtures::BOB;
+pub(super) use meteor_fixtures::ME;
+pub(super) use meteor_fixtures::ROOM;
 
 /// Responses in these tests all come in at the same time, as what the time
 /// decides would otherwise differ from one run to the next.
@@ -55,12 +54,7 @@ pub(super) fn me() -> OwnedUserId {
     owned_user_id!("@me:localhost")
 }
 
-pub(super) fn room_id(room: &str) -> OwnedRoomId {
-    match RoomId::parse(room) {
-        Ok(room_id) => room_id,
-        Err(error) => panic!("{error:?}"),
-    }
-}
+pub(super) use meteor_fixtures::room_id;
 
 pub(super) fn rules() -> Arc<RoomRules> {
     Arc::new(RoomRules::new(true, |draft| {
@@ -330,22 +324,12 @@ impl Fixture {
 }
 
 pub(super) fn state_event(event_type: &str, state_key: &str, content: Value) -> Value {
-    json!({
-        "type": event_type,
-        "state_key": state_key,
-        "content": content,
-        "sender": BOB,
-        "event_id": format!("$state-{event_type}-{state_key}"),
-        "origin_server_ts": 1,
-    })
+    let id = format!("$state-{event_type}-{state_key}");
+    meteor_fixtures::state_event(event_type, state_key, &id, BOB, content)
 }
 
 pub(super) fn member(user: &str, membership: &str, name: Option<&str>) -> Value {
-    let mut content = json!({ "membership": membership });
-    if let Some(name) = name {
-        content["displayname"] = json!(name);
-    }
-    state_event("m.room.member", user, content)
+    state_event("m.room.member", user, member_content(membership, name))
 }
 
 /// A first answer for a room the user is in.
@@ -365,13 +349,7 @@ pub(super) fn update(timeline: Vec<Value>) -> Value {
 }
 
 pub(super) fn event(sender: &str, id: &str, event_type: &str, content: Value) -> Value {
-    json!({
-        "type": event_type,
-        "sender": sender,
-        "event_id": id,
-        "origin_server_ts": 100,
-        "content": content,
-    })
+    meteor_fixtures::event(event_type, id, sender, 100, content)
 }
 
 pub(super) fn text_by(sender: &str, id: &str, body: &str) -> Value {

@@ -1,16 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 Map<String, Object?> _room(
   String name, {
@@ -20,29 +16,17 @@ Map<String, Object?> _room(
   bool isInvited = false,
   int unread = 0,
   List<String> folders = const [],
-}) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': isInvited,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': isPinned,
-  'isLowPriority': isLowPriority,
-  'isDirect': isDirect,
-  'isSpace': false,
-  'activeMembersCount': isDirect ? 2 : 3,
-  'joinedMembersCount': isDirect ? 2 : 3,
-  'unreadCount': unread,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': folders,
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+}) => roomJson(
+  id: '!${name.toLowerCase()}:localhost',
+  name: name,
+  isInvited: isInvited,
+  isPinned: isPinned,
+  isLowPriority: isLowPriority,
+  isDirect: isDirect,
+  members: isDirect ? 2 : 3,
+  unreadCount: unread,
+  folders: folders,
+);
 
 /// The rooms all have the same last activity, so the list keeps them in this
 /// order within each section: only the priority moves them.
@@ -68,27 +52,10 @@ void main() {
       responses: {'space_list': <Object>[]},
     );
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(500, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: const RoomListPage(),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: const Size(500, 900),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

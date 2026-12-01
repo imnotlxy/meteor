@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/widgets/min_tap_target.dart';
 
 import '../../support/tap_target.dart';
+import '../../support/app_harness.dart';
 
 void main() {
   late int unsentTaps;
@@ -13,8 +13,7 @@ void main() {
   setUp(() => unsentTaps = 0);
 
   Widget buildSlot(ChatMessageSendState state) {
-    return MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
+    return testApp(
       home: Scaffold(
         body: Center(
           child: sendStatusSlotForTesting(

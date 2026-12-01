@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/overflow_scroll_row.dart';
 
+import '../support/app_harness.dart';
+
 const _viewportWidth = 300.0;
 const _itemWidth = 100.0;
 const _itemCount = 10;
@@ -18,7 +20,7 @@ Widget _harness({
   bool disableAnimations = false,
   TextDirection textDirection = TextDirection.ltr,
 }) {
-  return MaterialApp(
+  return testApp(
     home: Directionality(
       textDirection: textDirection,
       child: Builder(

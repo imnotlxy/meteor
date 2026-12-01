@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
@@ -16,6 +15,8 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!keys:localhost';
 
@@ -25,7 +26,7 @@ ChatMessage _message(
   bool isMe = false,
   bool canEdit = false,
   bool isSystem = false,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
   senderId: isMe ? '@me:localhost' : '@bob:localhost',
@@ -94,9 +95,7 @@ void main() {
     Future<bool> Function(int limit)? onLoadPrevious,
     bool settle = true,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(
       SystemChannels.accessibility,
       (message) async {
@@ -115,28 +114,22 @@ void main() {
             null,
           ),
     );
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     final timeline = FakeTimeline(
       messages: messages ?? _conversation(),
       onLoadPrevious: onLoadPrevious,
     );
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => AppShortcuts(child: child!),
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            focusComposerOnOpen: true,
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Room',
+        focusComposerOnOpen: true,
+        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+            timeline,
       ),
+      settings: settings,
+      builder: (context, child) => AppShortcuts(child: child!),
     );
     if (settle) {
       await tester.pumpAndSettle();

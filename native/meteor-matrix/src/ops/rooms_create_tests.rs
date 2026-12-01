@@ -10,8 +10,8 @@ use ruma::{RoomId, user_id};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const BOB: &str = "@bob:localhost";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::BOB;
+use meteor_fixtures::CAROL;
 const CREATED: &str = "!created1:localhost";
 
 fn new_group(name: &str) -> NewRoom {
@@ -30,13 +30,7 @@ fn new_group(name: &str) -> NewRoom {
 }
 
 fn message(id: &str, sender: &str) -> Value {
-    json!({
-        "type": "m.room.message",
-        "event_id": id,
-        "sender": sender,
-        "origin_server_ts": 5,
-        "content": { "msgtype": "m.text", "body": "hello" },
-    })
+    meteor_fixtures::text(id, sender, 5, "hello")
 }
 
 async fn signed_in(test: &str) -> (App, Arc<Account>) {

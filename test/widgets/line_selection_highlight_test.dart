@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/line_selection_highlight.dart';
 
+import '../support/app_harness.dart';
+
 /// Two of the test fonts at two sizes stand in for a Latin font and the CJK
 /// font it falls back to: runs whose glyphs differ in height on one line.
 const _base = TextStyle(fontFamily: 'FlutterTest', fontSize: 16, height: 1.3);
@@ -26,7 +28,7 @@ const _mixed = TextSpan(
 
 const _selectionColor = Color(0x47123456);
 
-Widget _app(Widget child) => MaterialApp(
+Widget _app(Widget child) => testApp(
   theme: ThemeData(
     textSelectionTheme: const TextSelectionThemeData(
       selectionColor: _selectionColor,

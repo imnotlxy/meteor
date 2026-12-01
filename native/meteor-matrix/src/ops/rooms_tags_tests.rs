@@ -10,7 +10,7 @@ use serde_json::json;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const OTHER: &str = "!other:localhost";
 
 fn tags(value: Value) -> Tags {

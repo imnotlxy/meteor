@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -12,25 +11,24 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!runs:localhost';
 
-ChatMessage _text(int index, {String? replyTo}) => ChatMessage(
+ChatMessage _text(int index, {String? replyTo}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
-  senderId: '@bob:localhost',
   senderName: 'Bob',
   body: 'message #$index.',
   replyToEventId: replyTo,
   timestamp: DateTime(2026, 11, 3, 12, index ~/ 60, index % 60),
 );
 
-ChatMessage _deleted(int index) => ChatMessage(
+ChatMessage _deleted(int index) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
-  senderId: '@bob:localhost',
   senderName: 'Bob',
-  body: '',
   content: const RedactedContent(
     ChatRedaction(redactedById: '@carol:localhost', redactedByName: 'Carol'),
   ),
@@ -64,9 +62,7 @@ void main() {
     bool animateDeletion = false,
     bool reduceMotion = false,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     // Created outside the fake async zone, whose microtasks would hold up
     // the writes.
     final settings = (await tester.runAsync(() async {
@@ -76,26 +72,13 @@ void main() {
       return settings;
     }))!;
     addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: reduceMotion),
-            child: child!,
-          ),
-          home: ChatRoomPage(
-            key: UniqueKey(),
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      pageKey: UniqueKey(),
+      roomId: _roomId,
+      timeline: timeline,
+      settings: settings,
+      disableAnimations: reduceMotion,
     );
     await tester.pumpAndSettle();
     return settings;
@@ -372,7 +355,7 @@ void main() {
     List<ChatMessage> timelineWith(Set<int> deleted) => [
       for (final message in _timelineOf(40, deleted))
         !message.isDeleted && (message.id == 'id32' || message.id == 'id33')
-            ? ChatMessage(
+            ? chatMessage(
                 id: message.id,
                 eventId: message.eventId,
                 senderId: message.senderId,

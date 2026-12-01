@@ -5,7 +5,7 @@ use meteor_net::testing::Route;
 use ruma::{owned_room_id, push::Ruleset, room_id};
 use serde_json::{Value, json};
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 
 fn rule(room: &str, kind: &str) -> String {
     format!("/pushrules/global/{kind}/{room}")

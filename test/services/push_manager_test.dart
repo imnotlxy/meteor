@@ -10,27 +10,25 @@ import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
 
+import '../support/fake_native.dart';
+
 /// Stands in for Rust, holding `delete_pusher` until [deletePusher] completes,
 /// like a homeserver whose pusher endpoint keeps failing and being retried.
-class _StuckPusherNative extends MeteorNative {
-  _StuckPusherNative() : super.forTesting();
+class _StuckPusherNative extends FakeNative {
+  _StuckPusherNative();
 
   final Completer<void> deletePusher = Completer<void>();
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'delete_pusher') {
       await deletePusher.future;
     }
-    return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
+    return FakeNative.ok;
   }
 }
 

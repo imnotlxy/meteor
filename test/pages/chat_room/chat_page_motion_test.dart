@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
@@ -22,6 +21,8 @@ import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!page-motion:localhost';
 
@@ -35,10 +36,9 @@ ChatMessage _message(
   ChatThreadSummary? threadSummary,
   int extraLines = 0,
   int headings = 0,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
-  senderId: '@bob:localhost',
   senderName: 'Bob',
   body: 'Message $index.${'\nmore' * extraLines}${'\nHeading' * headings}',
   formattedBody: headings == 0
@@ -59,25 +59,14 @@ List<ChatMessage> _messages(int count) => [
 Map<String, Object?> _pinnedJson(int index, {String? eventId}) => {
   'eventId': eventId ?? '\$pin$index',
   'isRedacted': false,
-  'message': {
-    'id': eventId ?? '\$pin$index',
-    'content': {'kind': 'text'},
-    'senderId': '@alice:localhost',
-    'senderName': 'Alice',
-    'body': 'Pin $index',
-    'timestampMillis': index,
-    'isMe': false,
-    'isHighlighted': false,
-    'canDelete': false,
-    'canEdit': false,
-    'canForward': false,
-    'isPinned': true,
-    'canPin': false,
-    'canReact': false,
-    'isEdited': false,
-    'reactions': <Object>[],
-    'readReceipts': <Object>[],
-  },
+  'message': chatMessageJson(
+    id: eventId ?? '\$pin$index',
+    senderId: '@alice:localhost',
+    senderName: 'Alice',
+    body: 'Pin $index',
+    timestampMillis: index,
+    isPinned: true,
+  ),
 };
 
 Finder _pinText(int index) => find.text('Alice: Pin $index');
@@ -182,34 +171,25 @@ void main() {
     bool settle = true,
     String? initialJumpEventId,
   }) async {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, size);
+    final settings = testSettings();
     isMotionReduced = ValueNotifier(reducedMotion);
     addTearDown(isMotionReduced.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ValueListenableBuilder(
-            valueListenable: isMotionReduced,
-            builder: (context, isReduced, _) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: isReduced),
-              child: ChatRoomPage(
-                roomId: _roomId,
-                roomName: 'Room',
-                initialJumpEventId: initialJumpEventId,
-                timelineFactory: timelineFactory,
-              ),
-            ),
+    await pumpApp(
+      tester,
+      ValueListenableBuilder(
+        valueListenable: isMotionReduced,
+        builder: (context, isReduced, _) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: isReduced),
+          child: ChatRoomPage(
+            roomId: _roomId,
+            roomName: 'Room',
+            initialJumpEventId: initialJumpEventId,
+            timelineFactory: timelineFactory,
           ),
         ),
       ),
+      settings: settings,
     );
     if (settle) {
       await tester.pumpAndSettle();
@@ -323,10 +303,9 @@ void main() {
     }
 
     /// A message that takes more lines the narrower the room is.
-    ChatMessage rewrapping(int index) => ChatMessage(
+    ChatMessage rewrapping(int index) => chatMessage(
       id: 'id$index',
       eventId: '\$event$index',
-      senderId: '@bob:localhost',
       senderName: 'Bob',
       body: 'Message $index.${' wrapping' * 30}',
       timestamp: DateTime(2026, 11, 13, 12, 0, index),

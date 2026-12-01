@@ -6,8 +6,8 @@ use meteor_dto::{
     MessageSearchFilterData,
 };
 
-const ALICE: &str = "@alice:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::ALICE;
+use meteor_fixtures::BOB;
 const DAY: i64 = 86_400_000;
 
 /// Message `index` was sent on day `index / 4`; its sender and kind cycle

@@ -20,7 +20,7 @@ use meteor_net::{SendOptions, testing::Route};
 use ruma::room_id;
 use serde_json::{Value, json};
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 const OLD_ROOM: &str = "!old:localhost";
 
 fn forbidden() -> Route {

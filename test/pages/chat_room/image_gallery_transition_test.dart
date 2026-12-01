@@ -20,6 +20,8 @@ import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../../support/media_previews.dart';
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -1438,11 +1440,10 @@ void main() {
   ) async {
     final thumbnails = GalleryThumbnails();
     const radius = BorderRadius.all(Radius.circular(16));
-    final message = ChatMessage(
+    final message = chatMessage(
       id: r'$image',
       senderId: '@other:localhost',
       senderName: 'Other',
-      body: '',
       content: const ImageContent(
         ChatImage(
           source: 'mxc://test/0',
@@ -1452,25 +1453,22 @@ void main() {
           height: 180,
         ),
       ),
-      timestamp: DateTime(2026),
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.topLeft,
-            child: GalleryThumbnailScope(
-              thumbnails: thumbnails,
-              child: ImageMessageContent(
-                roomId: _roomId,
-                message: message,
-                image: message.image!,
-                imageSize: const Size(240, 180),
-                imageBorderRadius: radius,
-                bodyStyle: const TextStyle(),
-                onOpenImage: (_) {},
-              ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: GalleryThumbnailScope(
+            thumbnails: thumbnails,
+            child: ImageMessageContent(
+              roomId: _roomId,
+              message: message,
+              image: message.image!,
+              imageSize: const Size(240, 180),
+              imageBorderRadius: radius,
+              bodyStyle: const TextStyle(),
+              onOpenImage: (_) {},
             ),
           ),
         ),

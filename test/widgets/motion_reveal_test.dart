@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
 import '../support/animation_controller_watch.dart';
+import '../support/app_harness.dart';
 
 const _bannerKey = Key('banner');
 
@@ -452,7 +453,7 @@ void main() {
     late int presses;
     late FocusNode below;
 
-    Widget page({required bool isShown}) => MaterialApp(
+    Widget page({required bool isShown}) => testApp(
       home: Column(
         children: [
           MotionReveal(

@@ -3,22 +3,18 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
-Widget _app(AppSettingsController settings) => AppSettingsScope(
-  controller: settings,
-  child: const MaterialApp(
-    locale: Locale('en'),
-    localizationsDelegates: appLocalizationsDelegates,
-    supportedLocales: appSupportedLocales,
-    home: LoginPage(),
-  ),
+Widget _app(AppSettingsController settings) => testApp(
+  settings: settings,
+  locale: const Locale('en'),
+  home: const LoginPage(),
 );
 
 const _waitingAccount = AccountSummary(
@@ -29,14 +25,10 @@ const _waitingAccount = AccountSummary(
   needsSignIn: true,
 );
 
-Widget _signInAgainApp(AppSettingsController settings) => AppSettingsScope(
-  controller: settings,
-  child: const MaterialApp(
-    locale: Locale('en'),
-    localizationsDelegates: appLocalizationsDelegates,
-    supportedLocales: appSupportedLocales,
-    home: LoginPage(signInAgainTo: _waitingAccount),
-  ),
+Widget _signInAgainApp(AppSettingsController settings) => testApp(
+  settings: settings,
+  locale: const Locale('en'),
+  home: const LoginPage(signInAgainTo: _waitingAccount),
 );
 
 Finder _field(String label) => find.widgetWithText(TextFormField, label);
@@ -76,8 +68,7 @@ void main() {
 
   testWidgets('Enter submits the server, which the next login page '
       'remembers', (tester) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_app(settings));
 
     await tester.tap(_field('Server Name or URL'));
@@ -113,8 +104,7 @@ void main() {
   testWidgets('signing in again keeps to the server of the account', (
     tester,
   ) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.runAsync(
       () => settings.setLastLoginServer('other.example.org'),
     );
@@ -135,8 +125,7 @@ void main() {
   testWidgets('signing in again tells the hub which account it has to be', (
     tester,
   ) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_signInAgainApp(settings));
     await tester.runAsync(() async {
       await tester.tap(find.text('Continue'));
@@ -163,15 +152,11 @@ void main() {
 
   testWidgets('a login that ends up in another account says which one to '
       'use, right on the form', (tester) async {
-    native.responses['login'] = const NativeCommandResult(
-      ok: false,
-      error: 'This login is not @me:example.org',
-      errorCode: 'wrongAccount',
-      json: null,
-      bytes: null,
+    native.responses['login'] = commandFailure(
+      'This login is not @me:example.org',
+      'wrongAccount',
     );
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_signInAgainApp(settings));
     await tester.runAsync(() async {
       await tester.tap(find.text('Continue'));
@@ -202,8 +187,7 @@ void main() {
   testWidgets('the password can be shown and Enter in it signs in', (
     tester,
   ) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_app(settings));
     await tester.enterText(_field('Server Name or URL'), 'example.org');
     await tester.runAsync(() async {
@@ -247,15 +231,11 @@ void main() {
   testWidgets('a server insisting on refresh tokens is explained in the form', (
     tester,
   ) async {
-    native.responses['login'] = const NativeCommandResult(
-      ok: false,
-      error: 'The homeserver issued a refresh token for a password login',
-      errorCode: 'refreshTokensRequired',
-      json: null,
-      bytes: null,
+    native.responses['login'] = commandFailure(
+      'The homeserver issued a refresh token for a password login',
+      'refreshTokensRequired',
     );
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_app(settings));
     await tester.enterText(_field('Server Name or URL'), 'example.org');
     await tester.runAsync(() async {
@@ -281,16 +261,12 @@ void main() {
 
   testWidgets('a server check that fails over several frames leaves the '
       'cursor where it was in the server field', (tester) async {
-    native.responses['probe_login_types'] = const NativeCommandResult(
-      ok: false,
-      error: 'no such server',
-      errorCode: 'serverNotFound',
-      json: null,
-      bytes: null,
+    native.responses['probe_login_types'] = commandFailure(
+      'no such server',
+      'serverNotFound',
     );
     final probing = native.gates['probe_login_types'] = Completer<void>();
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_app(settings));
     await tester.enterText(_field('Server Name or URL'), 'exmaple.org');
     final server = _editable(tester, 'Server Name or URL').controller;
@@ -323,15 +299,11 @@ void main() {
 
   testWidgets('a password login that fails over several frames leaves the '
       'cursor where it was in the password field', (tester) async {
-    native.responses['login'] = const NativeCommandResult(
-      ok: false,
-      error: 'wrong password',
-      errorCode: 'incorrectPassword',
-      json: null,
-      bytes: null,
+    native.responses['login'] = commandFailure(
+      'wrong password',
+      'incorrectPassword',
     );
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await tester.pumpWidget(_app(settings));
     await tester.enterText(_field('Server Name or URL'), 'example.org');
     await tester.runAsync(() async {

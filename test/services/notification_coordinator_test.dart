@@ -21,6 +21,7 @@ import 'package:meteor/services/notification_tap_router.dart';
 import '../support/fake_native.dart';
 import '../support/fake_notification_server.dart';
 import '../support/room_notifications.dart';
+import '../support/builders.dart';
 
 class _FakeAppIconBadge implements AppIconBadge {
   final List<int> counts = [];
@@ -187,20 +188,10 @@ Map<String, Object?> _room({
   String notificationMode = 'allMessages',
   bool isOutdatedVersion = false,
 }) {
-  return {
-    'id': id,
-    'name': 'Room',
-    'avatarUrl': null,
-    'isInvited': false,
-    'isEncrypted': false,
-    'isEncryptionKnown': true,
-    'isPinned': false,
-    'isLowPriority': false,
-    'isDirect': isDirect,
-    'isSpace': false,
-    'activeMembersCount': 3,
-    'joinedMembersCount': 3,
-    'lastMessage': body == null && preview == null
+  return roomJson(
+    id: id,
+    isDirect: isDirect,
+    lastMessage: body == null && preview == null
         ? null
         : {
             'eventId': eventId,
@@ -215,18 +206,11 @@ Map<String, Object?> _room({
             if (awaitsKey) 'awaitsKey': true,
             'ringing': ?ringing,
           },
-    'unreadCount': unread,
-    'unreadMentionsCount': mentions,
-    'isMarkedUnread': false,
-    'isOutdatedVersion': isOutdatedVersion,
-    'showsMediaPreviews': true,
-    'canSendMessages': true,
-    'directUserId': null,
-    'aliases': <String>[],
-    'folders': <String>[],
-    'heroNames': <String>[],
-    'notificationMode': notificationMode,
-  };
+    unreadCount: unread,
+    unreadMentionsCount: mentions,
+    isOutdatedVersion: isOutdatedVersion,
+    notificationMode: notificationMode,
+  );
 }
 
 const _syncIdle = {'state': 'idle'};

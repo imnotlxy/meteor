@@ -4,11 +4,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
+
+import '../support/app_harness.dart';
 
 /// About the widest advance of a 20 px emoji in the common color emoji fonts.
 const _colorEmojiGlyphWidth = 20 * 1.3;
@@ -23,19 +24,12 @@ void main() {
     addTearDown(() => dataDir.deleteSync(recursive: true));
     settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
-    tester.view.physicalSize = const Size(360, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: locale,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: generalSettingsPageForTesting(),
-        ),
-      ),
+    useViewSize(tester, const Size(360, 800));
+    await pumpApp(
+      tester,
+      generalSettingsPageForTesting(),
+      settings: settings,
+      locale: locale,
     );
     await tester.scrollUntilVisible(
       find.byType(SegmentedButton<EmojiSkinTone>),
@@ -207,19 +201,12 @@ void main() {
       addTearDown(() => dataDir.deleteSync(recursive: true));
       settings = AppSettingsController(dataDir: dataDir.path);
       addTearDown(settings.dispose);
-      tester.view.physicalSize = const Size(800, 3000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            theme: ThemeData(platform: platform),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: generalSettingsPageForTesting(),
-          ),
-        ),
+      useViewSize(tester, const Size(800, 3000));
+      await pumpApp(
+        tester,
+        generalSettingsPageForTesting(),
+        settings: settings,
+        theme: ThemeData(platform: platform),
       );
     }
 

@@ -33,8 +33,8 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const ALICE: &str = "@alice:localhost";
-pub(crate) const BOB: &str = "@bob:localhost";
+pub(crate) use meteor_fixtures::ALICE;
+pub(crate) use meteor_fixtures::BOB;
 const QUIET_SYNC_WAIT: Duration = Duration::from_millis(20);
 
 #[derive(Clone, Default)]

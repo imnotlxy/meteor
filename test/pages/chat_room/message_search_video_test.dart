@@ -3,8 +3,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
@@ -16,6 +14,8 @@ import 'package:meteor/widgets/video_thumbnail.dart';
 import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!search:test';
 const _stillSource = '{"url":"mxc://test/still"}';
@@ -26,7 +26,7 @@ ChatMessage _message(
   ChatMessageVideo? video,
   String? imageSource,
   bool isSpoiler = false,
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: id,
   senderId: '@alice:test',
@@ -96,38 +96,30 @@ void main() {
     WidgetTester tester,
     List<ChatMessage> results,
   ) async {
-    tester.view.physicalSize = const Size(800, 600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: RoomMessageSearchPage(
-            roomId: _roomId,
-            searchMessages:
-                ({
-                  required roomId,
-                  required query,
-                  required filter,
-                  anchorMessageId,
-                  required limit,
-                  required searchBackwardsLimit,
-                  bool useServerSearch = false,
-                  bool useLocalIndex = false,
-                  String? serverNextBatch,
-                }) async => MessageSearchPage(
-                  messages: anchorMessageId == null ? results : const [],
-                  reachedStart: true,
-                ),
-            cancelSearch: (roomId) async {},
-          ),
-        ),
+    useViewSize(tester, const Size(800, 600));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      RoomMessageSearchPage(
+        roomId: _roomId,
+        searchMessages:
+            ({
+              required roomId,
+              required query,
+              required filter,
+              anchorMessageId,
+              required limit,
+              required searchBackwardsLimit,
+              bool useServerSearch = false,
+              bool useLocalIndex = false,
+              String? serverNextBatch,
+            }) async => MessageSearchPage(
+              messages: anchorMessageId == null ? results : const [],
+              reachedStart: true,
+            ),
+        cancelSearch: (roomId) async {},
       ),
+      settings: settings,
     );
     await tester.enterText(find.byType(TextField), 'clip');
     await tester.pumpAndSettle(const Duration(milliseconds: 300));
@@ -244,34 +236,23 @@ void main() {
   });
 
   test('decodes the video of a message', () {
-    final message = ChatMessage.fromJson({
-      'id': 'id',
-      'content': {
-        'kind': 'video',
-        'file': {'source': '{"url":"mxc://test/clip"}', 'name': 'clip.mp4'},
-        'video': {
-          'thumbnailSource': _stillSource,
-          'blurhash': null,
-          'durationMillis': 83000,
-          'loops': false,
+    final message = ChatMessage.fromJson(
+      chatMessageJson(
+        id: 'id',
+        content: {
+          'kind': 'video',
+          'file': {'source': '{"url":"mxc://test/clip"}', 'name': 'clip.mp4'},
+          'video': {
+            'thumbnailSource': _stillSource,
+            'blurhash': null,
+            'durationMillis': 83000,
+            'loops': false,
+          },
         },
-      },
-      'senderId': '@alice:test',
-      'senderName': 'Alice',
-      'body': '',
-      'timestampMillis': 0,
-      'isMe': false,
-      'isHighlighted': false,
-      'canDelete': false,
-      'canEdit': false,
-      'canForward': false,
-      'isPinned': false,
-      'canPin': false,
-      'canReact': false,
-      'isEdited': false,
-      'reactions': <Object>[],
-      'readReceipts': <Object>[],
-    });
+        senderId: '@alice:test',
+        senderName: 'Alice',
+      ),
+    );
 
     final content = message.content as VideoContent;
     expect(content.file.name, 'clip.mp4');

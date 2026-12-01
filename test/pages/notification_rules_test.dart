@@ -1,13 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/notification_defaults.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 Map<String, Object?> _defaults({
   String direct = 'allMessages',
@@ -23,13 +22,7 @@ Map<String, Object?> _defaults({
   'calls': calls,
 };
 
-const _failure = NativeCommandResult(
-  ok: false,
-  error: 'push rules unavailable',
-  json: null,
-  bytes: null,
-  errorCode: 'network',
-);
+final _failure = commandFailure('push rules unavailable', 'network');
 
 /// Checks the account's notification rules on the notifications settings
 /// page against a fake native layer.
@@ -44,21 +37,13 @@ void main() {
   ) async {
     native = FakeNative(responses: responses);
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(500, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: notificationSettingsPageForTesting(),
-        ),
-      ),
+    useViewSize(tester, const Size(500, 1400));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      notificationSettingsPageForTesting(),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

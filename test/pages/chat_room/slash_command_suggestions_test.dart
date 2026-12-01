@@ -2,16 +2,13 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!commands:localhost';
 
@@ -36,51 +33,34 @@ Future<_FakeNative> _openRoom(
 }) async {
   final native = _FakeNative();
   MeteorNative.instanceForTesting = native;
-  tester.view.physicalSize = const Size(600, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
+  useViewSize(tester, const Size(600, 900));
+  final settings = testSettings();
   if (markdown) {
     await tester.runAsync(() => settings.setTreatMessagesAsMarkdown(true));
   }
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        theme: ThemeData(platform: TargetPlatform.linux),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: ChatRoomPage(
-          roomId: _roomId,
-          roomName: 'Room',
-          threadRootEventId: threadRootEventId,
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(
-                messages: [
-                  ChatMessage(
-                    id: 'id0',
-                    eventId: r'$event0',
-                    senderId: '@bob:localhost',
-                    senderName: 'bob',
-                    body: 'hello',
-                    timestamp: DateTime(2026, 11, 3),
-                  ),
-                  ChatMessage(
-                    id: 'id1',
-                    eventId: r'$mine',
-                    senderId: '@me:localhost',
-                    senderName: 'me',
-                    body: 'original',
-                    timestamp: DateTime(2026, 11, 3, 1),
-                    isMe: true,
-                    canEdit: true,
-                  ),
-                ],
-              ),
-        ),
+  await pumpChatRoom(
+    tester,
+    roomId: _roomId,
+    threadRootEventId: threadRootEventId,
+    messages: [
+      chatMessage(
+        eventId: r'$event0',
+        body: 'hello',
+        timestamp: DateTime(2026, 11, 3),
       ),
-    ),
+      chatMessage(
+        id: 'id1',
+        eventId: r'$mine',
+        senderId: '@me:localhost',
+        senderName: 'me',
+        body: 'original',
+        timestamp: DateTime(2026, 11, 3, 1),
+        isMe: true,
+        canEdit: true,
+      ),
+    ],
+    settings: settings,
+    theme: ThemeData(platform: TargetPlatform.linux),
   );
   await tester.pumpAndSettle();
   await tester.showKeyboard(_composer);

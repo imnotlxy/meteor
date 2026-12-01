@@ -5,46 +5,24 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 Map<String, Object?> _room(
   String name, {
   bool isPinned = true,
   double? order,
-}) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': isPinned,
-  'isLowPriority': false,
-  'favouriteOrder': ?order,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+}) => roomJson(
+  id: '!${name.toLowerCase()}:localhost',
+  name: name,
+  isPinned: isPinned,
+  favouriteOrder: order,
+);
 
 /// Listed against their tag order, which the room list has to restore.
 final _initialRooms = [
@@ -54,12 +32,7 @@ final _initialRooms = [
   _room('Alpha', order: 0.2),
 ];
 
-const _failure = NativeCommandResult(
-  ok: false,
-  error: 'tag refused',
-  json: null,
-  bytes: null,
-);
+final _failure = commandFailure('tag refused');
 
 /// Drags favourites in the real room list against a fake hub, checking the
 /// rows it shows and the tag orders it writes.
@@ -76,27 +49,10 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(500, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: const RoomListPage(),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: const Size(500, 800),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

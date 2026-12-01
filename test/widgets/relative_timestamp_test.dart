@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/relative_timestamp.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   group('formatRelativeTimestamp', () {
     // In the app the localizations delegates load the date symbols; these
@@ -50,15 +52,10 @@ void main() {
     final today = DateTime(now.year, now.month, now.day);
     CurrentDay.instance.value = today.subtract(const Duration(days: 3));
 
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: RelativeTimestamp(
-          timestamp: today.subtract(const Duration(hours: 12)),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      RelativeTimestamp(timestamp: today.subtract(const Duration(hours: 12))),
+      locale: const Locale('en'),
     );
     await tester.pump();
 

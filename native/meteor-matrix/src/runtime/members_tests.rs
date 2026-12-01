@@ -8,8 +8,7 @@ use crate::runtime::testing::{App, member, new_room};
 use matrix_sdk_crypto::EncryptionSettings;
 use meteor_net::SendOptions;
 use ruma::{
-    OwnedUserId, RoomId, UserId, events::room::member::MembershipState, owned_user_id, room_id,
-    serde::Raw,
+    OwnedUserId, UserId, events::room::member::MembershipState, owned_user_id, room_id, serde::Raw,
 };
 use serde_json::{Value, json};
 use std::{
@@ -17,12 +16,10 @@ use std::{
     sync::Arc,
 };
 
-const ROOM: &str = "!room:localhost";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
+use meteor_fixtures::ROOM;
 
-fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+use meteor_fixtures::room;
 
 /// An encrypted room of Alice and Bob, with a room key in use.
 async fn room_with_a_key(name: &str) -> (App, Arc<Session>) {
@@ -208,13 +205,7 @@ fn gone(membership: &str) -> Value {
 }
 
 fn message() -> Value {
-    json!({
-        "type": "m.room.message",
-        "sender": BOB,
-        "event_id": "$after-the-gap",
-        "origin_server_ts": 2,
-        "content": { "msgtype": "m.text", "body": "hello" },
-    })
+    meteor_fixtures::text("$after-the-gap", BOB, 2, "hello")
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

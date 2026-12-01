@@ -59,6 +59,7 @@ memchr = "2.8.3"
 meteor-dto = { path = "../meteor-dto", features = ["testing"] }
 meteor-crypto-store = { path = "../meteor-crypto-store", features = ["test-scope"] }
 meteor-faults = { path = "../meteor-faults", features = ["crash-points"] }
+meteor-fixtures = { path = "../meteor-fixtures" }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
 # Reads the QR codes verification shows, as a camera would.
 meteor-qr = { path = "../meteor-qr" }

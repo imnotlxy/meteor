@@ -7,7 +7,7 @@ use super::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 fn at(mut event: Value, ts: u64) -> Value {
     event["origin_server_ts"] = json!(ts);

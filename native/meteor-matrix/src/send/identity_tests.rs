@@ -23,7 +23,7 @@ use ruma::{OwnedTransactionId, RoomId, room_id};
 use serde_json::json;
 
 const KEY_DELIVERY: &str = "/sendToDevice/";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 const ENCRYPTED_EVENT: &str = "/send/m.room.encrypted";
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {

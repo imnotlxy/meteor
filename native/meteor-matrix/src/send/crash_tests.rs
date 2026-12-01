@@ -26,7 +26,7 @@ use matrix_sdk_crypto::{
 use meteor_faults::POINTS;
 use meteor_store::SendStage;
 use meteor_sync::ROOMS_CONNECTION;
-use ruma::{RoomId, room_id, serde::Raw};
+use ruma::serde::Raw;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -42,7 +42,7 @@ use tokio::sync::broadcast::error::RecvError;
 const DIR: &str = "METEOR_SEND_CRASH_DIR";
 const URL: &str = "METEOR_SEND_CRASH_URL";
 const STAGE: &str = "METEOR_SEND_CRASH_STAGE";
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const WORKING: &str = "!working:localhost";
 const RESUMED: &str = "!resumed:localhost";
 const ACCEPTED: &str = "accepted.log";
@@ -63,9 +63,7 @@ const READ: &str = "read";
 const READ_RESUMED: &str = "read resumed";
 const READ_PROGRESS: &str = "read progress";
 
-fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+use meteor_fixtures::room;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {

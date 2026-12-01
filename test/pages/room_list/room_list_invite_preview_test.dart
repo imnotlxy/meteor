@@ -1,8 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_coordinator.dart';
@@ -10,33 +7,16 @@ import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-const _invite = {
-  'id': '!club:remote.example',
-  'name': 'Book Club',
-  'isInvited': true,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-  'inviter': {'userId': '@bob:remote.example', 'displayName': 'Bob'},
-};
+final _invite = roomJson(
+  id: '!club:remote.example',
+  name: 'Book Club',
+  isInvited: true,
+  inviter: {'userId': '@bob:remote.example', 'displayName': 'Bob'},
+);
 
 /// Opening an invite in the room list previews it before it is answered.
 void main() {
@@ -60,31 +40,18 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpPage(WidgetTester tester) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     final coordinator = NotificationCoordinator(
       settings: settings,
       taps: NotificationTapRouter(),
     );
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: coordinator,
-            child: RoomListPage(
-              pendingNotificationTarget: ValueNotifier<NotificationTarget?>(
-                null,
-              ),
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  FakeTimeline(),
-            ),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      settings: settings,
+      locale: const Locale('en'),
+      coordinator: coordinator,
+      pendingNotificationTarget: ValueNotifier<NotificationTarget?>(null),
+      timelineFactory: emptyTimelines,
     );
     await tester.pumpAndSettle();
   }

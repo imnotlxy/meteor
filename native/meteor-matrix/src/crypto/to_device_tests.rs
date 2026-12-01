@@ -28,7 +28,7 @@ use std::{
     sync::Arc,
 };
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {

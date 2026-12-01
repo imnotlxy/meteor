@@ -1,12 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/app_lock_settings_page.dart';
 import 'package:meteor/pages/app_lock/current_pin_page.dart';
 import 'package:meteor/pages/app_lock/pin_setup_page.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 
 import '../../support/fake_app_lock.dart';
+import '../../support/app_harness.dart';
 
 void main() {
   late MemoryAppLockStore store;
@@ -32,10 +32,8 @@ void main() {
     await tester.pumpWidget(
       AppLockScope(
         controller: controller,
-        child: MaterialApp(
+        child: testApp(
           locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
           home: const AppLockSettingsPage(),
         ),
       ),

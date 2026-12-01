@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 
+import 'support/app_harness.dart';
+
 const _english = Locale('en');
 const _simplifiedChinese = Locale.fromSubtags(
   languageCode: 'zh',
@@ -98,19 +100,16 @@ void main() {
   ) async {
     late MaterialLocalizations material;
     late AppLocalizations app;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: AppLanguage.simplifiedChinese.locale,
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Builder(
-          builder: (context) {
-            material = MaterialLocalizations.of(context);
-            app = context.l10n;
-            return const SizedBox();
-          },
-        ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) {
+          material = MaterialLocalizations.of(context);
+          app = context.l10n;
+          return const SizedBox();
+        },
       ),
+      locale: AppLanguage.simplifiedChinese.locale,
     );
 
     expect(material.okButtonLabel, '确定');

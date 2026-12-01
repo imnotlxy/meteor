@@ -4,10 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/deleted_runs.dart';
 
-ChatMessage _text(int index, {DateTime? at}) => ChatMessage(
+import '../../support/builders.dart';
+
+ChatMessage _text(int index, {DateTime? at}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
-  senderId: '@bob:localhost',
   senderName: 'Bob',
   body: 'message $index',
   timestamp: at ?? DateTime(2026, 11, 3, 12, index),
@@ -19,12 +20,10 @@ ChatMessage _deleted(
   String? byName = 'Carol',
   bool byMe = false,
   DateTime? at,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
-  senderId: '@bob:localhost',
   senderName: 'Bob',
-  body: '',
   content: RedactedContent(
     ChatRedaction(
       redactedById: by,

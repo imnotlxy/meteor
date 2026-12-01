@@ -11,3 +11,6 @@ http = "1.5.0"
 ruma = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+meteor-fixtures = { path = "../meteor-fixtures" }

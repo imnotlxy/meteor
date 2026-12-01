@@ -1,42 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/widgets/fab_clearance.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomCount = 30;
 
-Map<String, Object?> _room(int index) => {
-  'id': '!room$index:localhost',
-  'name': 'Room $index',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(int index) =>
+    roomJson(id: '!room$index:localhost', name: 'Room $index');
 
 /// Checks that the "new chat" button never covers the last room once the
 /// room list is scrolled to its end.
@@ -57,25 +32,7 @@ void main() {
     tester.view.padding = FakeViewPadding(bottom: bottomInset);
     tester.view.viewPadding = FakeViewPadding(bottom: bottomInset);
     addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: const RoomListPage(),
-          ),
-        ),
-      ),
-    );
+    await pumpRoomList(tester, locale: const Locale('en'));
     await tester.pumpAndSettle();
   }
 

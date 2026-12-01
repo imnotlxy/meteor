@@ -3,7 +3,7 @@ use super::{
     test_server::{ALICE, BOB, TestDevice, TestServer, owned_user},
 };
 use matrix_sdk_crypto::EncryptionSettings;
-use ruma::{OwnedUserId, RoomId, room_id, serde::Raw};
+use ruma::{OwnedUserId, serde::Raw};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -53,9 +53,7 @@ async fn device_count(device: &TestDevice, user: &str) -> usize {
     }
 }
 
-fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+use meteor_fixtures::room;
 
 async fn encrypted_for(device: &TestDevice, names: &[&str]) {
     let Ok(content) = Raw::new(&json!({ "msgtype": "m.text", "body": "hi" })) else {

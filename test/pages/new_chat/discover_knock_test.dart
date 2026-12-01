@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/services/native/hub.dart';
+
+import '../../support/app_harness.dart';
 
 const _club = DiscoverRoomEntry(
   roomId: '!club:example.org',
@@ -49,25 +50,23 @@ void main() {
   }
 
   Future<void> pumpPage(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: DiscoverPage(
-          discoverRooms: ({
-            required String homeserver,
-            required String query,
-            required bool spacesOnly,
-            CommandCancellation? cancellation,
-          }) async => [_club],
-          lookupRoomAddress: (query) async => null,
-          knockRoom: knock,
-          ownKnocks: () => OwnKnocks(
-            changes: changes.stream,
-            retract: (roomId) async => retracted.add(roomId),
-          ),
-          previewRoom: (roomIdOrAlias, {via = const []}) async =>
-              const RoomPreview(),
+    await pumpApp(
+      tester,
+      DiscoverPage(
+        discoverRooms: ({
+          required String homeserver,
+          required String query,
+          required bool spacesOnly,
+          CommandCancellation? cancellation,
+        }) async => [_club],
+        lookupRoomAddress: (query) async => null,
+        knockRoom: knock,
+        ownKnocks: () => OwnKnocks(
+          changes: changes.stream,
+          retract: (roomId) async => retracted.add(roomId),
         ),
+        previewRoom: (roomIdOrAlias, {via = const []}) async =>
+            const RoomPreview(),
       ),
     );
     await tester.pumpAndSettle();

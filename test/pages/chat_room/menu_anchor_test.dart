@@ -1,15 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _keyboardHeight = 400.0;
 const _menuGap = 8.0;
@@ -21,25 +18,11 @@ Future<void> _openRoom(
 }) async {
   MeteorNative.instanceForTesting = FakeNative(responses: chatRoomResponses);
   addTearDown(() => MeteorNative.instanceForTesting = null);
-  tester.view.physicalSize = screen;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: ChatRoomPage(
-          roomId: '!attach-menu:localhost',
-          roomName: 'Room',
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(messages: messages),
-        ),
-      ),
-    ),
+  await pumpChatRoom(
+    tester,
+    viewSize: screen,
+    roomId: '!attach-menu:localhost',
+    messages: messages,
   );
   await tester.pumpAndSettle();
 }
@@ -166,11 +149,8 @@ void main() {
   );
 }
 
-final _helloMessage = ChatMessage(
-  id: 'id0',
+final _helloMessage = chatMessage(
   eventId: r'$event0',
-  senderId: '@bob:localhost',
-  senderName: 'bob',
   body: 'hello',
   timestamp: DateTime(2026, 11, 3),
 );

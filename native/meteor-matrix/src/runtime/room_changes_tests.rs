@@ -2,7 +2,7 @@ use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
 use serde_json::{Value, json};
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const OTHER: &str = "!other:localhost";
 
 async fn two_rooms(test: &str) -> App {
@@ -19,13 +19,7 @@ async fn two_rooms(test: &str) -> App {
 }
 
 fn message(id: &str) -> Value {
-    json!({
-        "type": "m.room.message",
-        "event_id": id,
-        "sender": "@bob:localhost",
-        "origin_server_ts": 5,
-        "content": { "msgtype": "m.text", "body": "hello" },
-    })
+    meteor_fixtures::text(id, "@bob:localhost", 5, "hello")
 }
 
 async fn until_told(app: &App, room: &str, times: usize) {

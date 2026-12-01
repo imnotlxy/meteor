@@ -8,7 +8,7 @@ use crate::timelines::TimelineTarget;
 use meteor_net::testing::Route;
 use serde_json::{Value, json};
 
-const MALLORY: &str = "@mallory:localhost";
+use meteor_fixtures::MALLORY;
 const LATER_ROOM: &str = "!later:localhost";
 
 fn poll_start() -> Value {

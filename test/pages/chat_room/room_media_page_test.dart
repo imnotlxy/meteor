@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -21,6 +20,7 @@ import 'package:meteor/services/native/hub.dart';
 import '../../support/fake_native.dart';
 import '../../support/silent_native.dart';
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -147,14 +147,10 @@ void main() {
     WidgetTester tester,
     RoomMediaHistoryLoader loadHistory,
   ) async {
-    tester.view.physicalSize = const Size(1280, 720);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: RoomMediaGridPage(roomId: _roomId, loadHistory: loadHistory),
-      ),
+    useViewSize(tester, const Size(1280, 720));
+    await pumpApp(
+      tester,
+      RoomMediaGridPage(roomId: _roomId, loadHistory: loadHistory),
     );
   }
 
@@ -309,14 +305,10 @@ void main() {
         ),
       ],
     );
-    tester.view.physicalSize = const Size(1280, 720);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: RoomMediaGridPage(roomId: _roomId, loadHistory: loadVideo),
-      ),
+    useViewSize(tester, const Size(1280, 720));
+    await pumpApp(
+      tester,
+      RoomMediaGridPage(roomId: _roomId, loadHistory: loadVideo),
     );
     await tester.pumpAndSettle();
 

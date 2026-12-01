@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
 
 const _invite = RoomSummary(
   id: '!spam:localhost',
@@ -29,18 +29,15 @@ void main() {
     RoomSummary room,
   ) async {
     late Future<DeclineInviteChoice?> choice;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => choice = showDeclineInviteDialog(context, room),
-            child: const Text('open'),
-          ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => choice = showDeclineInviteDialog(context, room),
+          child: const Text('open'),
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -97,27 +94,24 @@ void main() {
   });
 
   testWidgets('reports before it blocks', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => applyDeclineInviteChoice(
-                context,
-                roomId: _invite.id,
-                choice: const DeclineInviteChoice(
-                  blockUserId: '@spammer:localhost',
-                  reportReason: 'scam',
-                ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => applyDeclineInviteChoice(
+              context,
+              roomId: _invite.id,
+              choice: const DeclineInviteChoice(
+                blockUserId: '@spammer:localhost',
+                reportReason: 'scam',
               ),
-              child: const Text('apply'),
             ),
+            child: const Text('apply'),
           ),
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('apply'));
     await tester.pumpAndSettle();
@@ -135,31 +129,22 @@ void main() {
       'a report that failed as $code is ${shown ? 'told' : 'not '
                 'told, as the session ended'}',
       (tester) async {
-        native.responses['report_room'] = NativeCommandResult(
-          ok: false,
-          error: 'no',
-          json: null,
-          bytes: null,
-          errorCode: code,
-        );
-        await tester.pumpWidget(
-          MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-              body: Builder(
-                builder: (context) => TextButton(
-                  onPressed: () => applyDeclineInviteChoice(
-                    context,
-                    roomId: _invite.id,
-                    choice: const DeclineInviteChoice(reportReason: 'scam'),
-                  ),
-                  child: const Text('apply'),
+        native.responses['report_room'] = commandFailure('no', code);
+        await pumpApp(
+          tester,
+          Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => applyDeclineInviteChoice(
+                  context,
+                  roomId: _invite.id,
+                  choice: const DeclineInviteChoice(reportReason: 'scam'),
                 ),
+                child: const Text('apply'),
               ),
             ),
           ),
+          locale: const Locale('en'),
         );
         await tester.tap(find.text('apply'));
         await tester.pumpAndSettle();

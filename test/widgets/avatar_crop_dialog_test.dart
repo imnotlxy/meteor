@@ -3,9 +3,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/services/avatar_crop.dart';
 import 'package:meteor/widgets/avatar_crop_dialog.dart';
+
+import '../support/app_harness.dart';
 
 void _expectRegion(AvatarCropRegion? actual, AvatarCropRegion expected) {
   expect(actual, isNotNull);
@@ -92,23 +93,20 @@ void main() {
       ui.Image? shown,
     }) async {
       late Future<AvatarCropRegion?> result;
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          theme: ThemeData(platform: platform),
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => result = showAvatarCropDialog(
-                context,
-                image: shown ?? image,
-                isAnimated: isAnimated,
-              ),
-              child: const Text('open'),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => result = showAvatarCropDialog(
+              context,
+              image: shown ?? image,
+              isAnimated: isAnimated,
             ),
+            child: const Text('open'),
           ),
         ),
+        locale: const Locale('en'),
+        theme: ThemeData(platform: platform),
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();

@@ -3,6 +3,8 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 
+import '../../support/builders.dart';
+
 ChatMessage _message({
   String body = 'hello',
   String? eventId = r'$event',
@@ -14,13 +16,12 @@ ChatMessage _message({
   bool isPinned = false,
   MessageContent content = TextContent.text,
   ChatMessageSendState? sendState,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'id',
   eventId: eventId,
   senderId: '@l62_b:localhost',
   senderName: 'l62_b',
   body: body,
-  timestamp: DateTime(2026),
   isMe: isMe,
   canEdit: canEdit,
   canDelete: canDelete,

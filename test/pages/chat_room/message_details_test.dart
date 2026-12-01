@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -12,6 +11,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!details:localhost';
 
@@ -21,7 +22,7 @@ const _detailsHtml =
     '</details>';
 
 ChatMessage _message(String id, {String? body, String? formattedBody}) =>
-    ChatMessage(
+    chatMessage(
       id: id,
       eventId: '\$$id',
       senderId: '@erin:localhost',
@@ -58,35 +59,25 @@ void main() {
     List<ChatMessage> messages, {
     bool reducedMotion = false,
   }) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1200, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(messages: messages);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: reducedMotion),
-              child: ChatRoomPage(
-                roomId: _roomId,
-                roomName: 'Room',
-                timelineFactory: (
-                  roomId, {
-                  threadRootEventId,
-                  focusedEventId,
-                }) => timeline,
-              ),
-            ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducedMotion),
+          child: ChatRoomPage(
+            roomId: _roomId,
+            roomName: 'Room',
+            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+                timeline,
           ),
         ),
       ),
+      settings: settings,
     );
     await tester.pump(const Duration(seconds: 1));
   }

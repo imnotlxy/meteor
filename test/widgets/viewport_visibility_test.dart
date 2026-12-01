@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   testWidgets('items count as visible only while inside the viewport', (
     tester,
@@ -11,21 +13,20 @@ void main() {
     final controller = ScrollController();
     addTearDown(controller.dispose);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            height: 300,
-            child: ListView.builder(
-              controller: controller,
-              scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
-              itemCount: 10,
-              itemBuilder: (context, index) => ViewportVisibilityBuilder(
-                builder: (context, isVisible) {
-                  visibility[index] = isVisible;
-                  return SizedBox(height: 200, child: Text('$index'));
-                },
-              ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: SizedBox(
+          height: 300,
+          child: ListView.builder(
+            controller: controller,
+            scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
+            itemCount: 10,
+            itemBuilder: (context, index) => ViewportVisibilityBuilder(
+              builder: (context, isVisible) {
+                visibility[index] = isVisible;
+                return SizedBox(height: 200, child: Text('$index'));
+              },
             ),
           ),
         ),
@@ -52,28 +53,27 @@ void main() {
     var topHeight = 50.0;
     late StateSetter setOuter;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SizedBox(
-            height: 300,
-            child: StatefulBuilder(
-              builder: (context, setState) {
-                setOuter = setState;
-                return ListView(
-                  scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
-                  children: [
-                    SizedBox(height: topHeight),
-                    ViewportVisibilityBuilder(
-                      builder: (context, visible) {
-                        isVisible = visible;
-                        return const SizedBox(height: 100);
-                      },
-                    ),
-                  ],
-                );
-              },
-            ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: SizedBox(
+          height: 300,
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              setOuter = setState;
+              return ListView(
+                scrollCacheExtent: const ScrollCacheExtent.pixels(1000),
+                children: [
+                  SizedBox(height: topHeight),
+                  ViewportVisibilityBuilder(
+                    builder: (context, visible) {
+                      isVisible = visible;
+                      return const SizedBox(height: 100);
+                    },
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -89,16 +89,15 @@ void main() {
 
   testWidgets('a disabled ticker mode counts as hidden', (tester) async {
     var isVisible = true;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: TickerMode(
-          enabled: false,
-          child: ViewportVisibilityBuilder(
-            builder: (context, visible) {
-              isVisible = visible;
-              return const SizedBox(height: 100);
-            },
-          ),
+    await pumpApp(
+      tester,
+      TickerMode(
+        enabled: false,
+        child: ViewportVisibilityBuilder(
+          builder: (context, visible) {
+            isVisible = visible;
+            return const SizedBox(height: 100);
+          },
         ),
       ),
     );

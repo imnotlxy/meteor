@@ -6,23 +6,20 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 const _fetch = 'message_media_file';
 
-const _tooLarge = NativeCommandResult(
-  ok: false,
-  error: 'The file is larger than the media cache',
-  errorCode: 'tooLarge',
-  json: null,
-  bytes: null,
+final _tooLarge = commandFailure(
+  'The file is larger than the media cache',
+  'tooLarge',
 );
 
-ChatMessage _voice(String id, {int? size = 12000}) => ChatMessage(
+ChatMessage _voice(String id, {int? size = 12000}) => chatMessage(
   id: id,
   senderId: '@alice:localhost',
   senderName: 'Alice',
-  body: '',
   content: AudioContent(
     ChatAudio(
       source: 'mxc://localhost/$id',
@@ -33,7 +30,6 @@ ChatMessage _voice(String id, {int? size = 12000}) => ChatMessage(
     ),
     isVoiceMessage: true,
   ),
-  timestamp: DateTime(2026),
 );
 
 void main() {

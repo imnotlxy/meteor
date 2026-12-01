@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/services/highlight/code_highlighter.dart';
@@ -8,6 +7,8 @@ import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/theme/code_colors.dart';
 
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _code = 'let s = "中😀"; // 完\nlet n = 7;';
 const _html =
@@ -17,7 +18,7 @@ const _html =
 const _darkText = Color(0xFF101010);
 const _lightText = Color(0xFFF0F0F0);
 
-ChatMessage _message(String html) => ChatMessage(
+ChatMessage _message(String html) => chatMessage(
   id: 'message',
   senderId: '@alice:localhost',
   senderName: 'Alice',
@@ -34,22 +35,20 @@ void main() {
     Brightness brightness = Brightness.light,
     Color foreground = _darkText,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        theme: buildAppTheme(
-          colorScheme: buildAppColorScheme(
-            seedColor: const Color(0xFF1976D2),
-            brightness: brightness,
-            usePureBackground: false,
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: messageTextForTesting(
+          text: 'unused',
+          formattedText: html,
+          style: TextStyle(color: foreground),
         ),
-        home: Scaffold(
-          body: messageTextForTesting(
-            text: 'unused',
-            formattedText: html,
-            style: TextStyle(color: foreground),
-          ),
+      ),
+      theme: buildAppTheme(
+        colorScheme: buildAppColorScheme(
+          seedColor: const Color(0xFF1976D2),
+          brightness: brightness,
+          usePureBackground: false,
         ),
       ),
     );
@@ -223,8 +222,7 @@ void main() {
     expect(coloredPieces(tester, _darkText), isEmpty);
   });
 
-  Widget shown(String html) => MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+  Widget shown(String html) => testApp(
     theme: buildAppTheme(
       colorScheme: buildAppColorScheme(
         seedColor: const Color(0xFF1976D2),

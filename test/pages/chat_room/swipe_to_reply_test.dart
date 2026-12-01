@@ -5,14 +5,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _body = 'The quick brown fox jumps over the lazy dog';
 
@@ -38,7 +38,7 @@ final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 final _phone = TargetPlatformVariant.only(TargetPlatform.android);
 
 ChatMessage _message({String id = 'target', String body = _body}) =>
-    ChatMessage(
+    chatMessage(
       id: id,
       eventId: '\$$id',
       senderId: '@erin:localhost',
@@ -79,26 +79,15 @@ void main() {
     WidgetTester tester, {
     List<ChatMessage>? messages,
   }) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1200, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(messages: messages ?? [_message()]);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: '!swipe${openedRooms++}:localhost',
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: '!swipe${openedRooms++}:localhost',
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pump(const Duration(seconds: 1));
   }

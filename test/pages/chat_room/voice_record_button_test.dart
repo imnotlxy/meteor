@@ -2,8 +2,9 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
+
+import '../../support/app_harness.dart';
 
 void main() {
   group('Voice record button', () {
@@ -20,8 +21,7 @@ void main() {
             calls.add(discard ? 'discard' : 'finish'),
         onLock: () => calls.add('lock'),
       );
-      return MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
+      return testApp(
         home: Scaffold(
           body: Center(
             child: direction == null

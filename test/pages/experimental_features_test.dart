@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -9,6 +8,7 @@ import 'package:meteor/services/sign_out.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 void main() {
   late SignOutController signOut;
@@ -37,23 +37,16 @@ void main() {
     WidgetTester tester, {
     Locale locale = const Locale('en'),
   }) async {
-    tester.view.physicalSize = const Size(600, 4000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 4000));
+    final settings = testSettings();
     await tester.runAsync(settings.load);
     await tester.pumpWidget(
       SignOutScope(
         controller: signOut,
-        child: AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: locale,
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            home: const SettingsPage(),
-          ),
+        child: testApp(
+          settings: settings,
+          locale: locale,
+          home: const SettingsPage(),
         ),
       ),
     );

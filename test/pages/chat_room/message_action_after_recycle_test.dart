@@ -1,82 +1,43 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!recycle:localhost';
 
 /// Answers what the chat room page asks for when it opens, and holds the
 /// message report until the test lets it fail.
-class _ReportingNative extends MeteorNative {
-  _ReportingNative() : super.forTesting();
+class _ReportingNative extends FakeNative {
+  _ReportingNative() : super(responses: chatRoomResponses);
 
   final Completer<void> reportArrived = Completer();
   final Completer<void> failReport = Completer();
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'report_message') {
       reportArrived.complete();
       await failReport.future;
-      return const NativeCommandResult(
-        ok: false,
-        error: 'report rejected',
-        json: null,
-        bytes: null,
-      );
+      return commandFailure('report rejected');
     }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 
-final _reported = ChatMessage(
+final _reported = chatMessage(
   id: 'reported',
   eventId: r'$reported',
   senderId: '@erin:localhost',
@@ -101,26 +62,15 @@ void main() {
 
   testWidgets('a report failing after its message left the list still tells '
       'the user', (tester) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(messages: [_reported]);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: _roomId,
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pumpAndSettle();
 

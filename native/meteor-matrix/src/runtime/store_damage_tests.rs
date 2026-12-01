@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const CRYPTO_DATABASE: &str = "matrix-sdk-crypto.sqlite3";
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 
 fn damage(database: &Path) {
     for sidecar in ["-wal", "-shm"] {

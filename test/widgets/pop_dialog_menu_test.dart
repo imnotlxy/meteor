@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   Future<void> openMenu(
     WidgetTester tester,
@@ -9,23 +11,22 @@ void main() {
     TargetPlatform platform = TargetPlatform.android,
     ValueChanged<String?>? onResult,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(platform: platform),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async {
-              final result = await showPopDialogMenu<String>(
-                context: context,
-                position: const RelativeRect.fromLTRB(10, 10, 10, 10),
-                items: items,
-              );
-              onResult?.call(result);
-            },
-            child: const Text('open'),
-          ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () async {
+            final result = await showPopDialogMenu<String>(
+              context: context,
+              position: const RelativeRect.fromLTRB(10, 10, 10, 10),
+              items: items,
+            );
+            onResult?.call(result);
+          },
+          child: const Text('open'),
         ),
       ),
+      theme: ThemeData(platform: platform),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();

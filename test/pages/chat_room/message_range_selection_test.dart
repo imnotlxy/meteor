@@ -2,13 +2,14 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _systemIndex = 34;
 const _unsentIndex = 33;
@@ -17,10 +18,9 @@ const _unsentIndex = 33;
 /// unsent local echo.
 final _messages = [
   for (var i = 0; i < 40; i++)
-    ChatMessage(
+    chatMessage(
       id: 'm$i',
       eventId: i == _unsentIndex ? null : '\$m$i',
-      senderId: '@bob:localhost',
       senderName: 'Bob',
       body: 'Message $i',
       content: i == _systemIndex
@@ -55,19 +55,16 @@ void main() {
     TextDirection direction = TextDirection.ltr,
     List<ChatMessage>? messages,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Directionality(
-          textDirection: direction,
-          child: Scaffold(
-            body: messageListForTesting(
-              messages: messages ?? _messages,
-              scrollController: scrollController,
-              selection: selection,
-              onOpenThread: (_) {},
-            ),
+    await pumpApp(
+      tester,
+      Directionality(
+        textDirection: direction,
+        child: Scaffold(
+          body: messageListForTesting(
+            messages: messages ?? _messages,
+            scrollController: scrollController,
+            selection: selection,
+            onOpenThread: (_) {},
           ),
         ),
       ),
@@ -85,29 +82,26 @@ void main() {
     final threadScrollController = ScrollController();
     addTearDown(threadSelection.dispose);
     addTearDown(threadScrollController.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Scaffold(
-          body: layout(
-            KeyedSubtree(
-              key: const ValueKey('room'),
-              child: messageListForTesting(
-                messages: _messages,
-                scrollController: scrollController,
-                selection: selection,
-                onOpenThread: (_) {},
-              ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: layout(
+          KeyedSubtree(
+            key: const ValueKey('room'),
+            child: messageListForTesting(
+              messages: _messages,
+              scrollController: scrollController,
+              selection: selection,
+              onOpenThread: (_) {},
             ),
-            KeyedSubtree(
-              key: const ValueKey('thread'),
-              child: messageListForTesting(
-                messages: _messages,
-                scrollController: threadScrollController,
-                selection: threadSelection,
-                onOpenThread: (_) {},
-              ),
+          ),
+          KeyedSubtree(
+            key: const ValueKey('thread'),
+            child: messageListForTesting(
+              messages: _messages,
+              scrollController: threadScrollController,
+              selection: threadSelection,
+              onOpenThread: (_) {},
             ),
           ),
         ),

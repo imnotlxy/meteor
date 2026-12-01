@@ -1,12 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 Map<String, Object?> _probed(String homeserverUrl, {String? insecure}) => {
   'homeserverUrl': homeserverUrl,
@@ -41,16 +41,11 @@ void main() {
   });
 
   Future<void> probe(WidgetTester tester, String server) async {
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: const MaterialApp(
-          locale: Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: LoginPage(),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      const LoginPage(),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.enterText(_field('Server Name or URL'), server);
     await tester.tap(find.text('Continue'));

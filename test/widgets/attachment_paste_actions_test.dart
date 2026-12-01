@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/attachment_paste_actions.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   late TextEditingController controller;
   late int attachmentPastes;
@@ -34,16 +36,15 @@ void main() {
         null,
       ),
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: AttachmentPasteActions(
-            onPasteAttachments: () async {
-              attachmentPastes++;
-              return clipboardHasAttachment;
-            },
-            child: TextField(controller: controller, autofocus: true),
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: AttachmentPasteActions(
+          onPasteAttachments: () async {
+            attachmentPastes++;
+            return clipboardHasAttachment;
+          },
+          child: TextField(controller: controller, autofocus: true),
         ),
       ),
     );
@@ -83,13 +84,12 @@ void main() {
   });
 
   testWidgets('without a handler the field pastes as usual', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: AttachmentPasteActions(
-            onPasteAttachments: null,
-            child: TextField(controller: controller, autofocus: true),
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: AttachmentPasteActions(
+          onPasteAttachments: null,
+          child: TextField(controller: controller, autofocus: true),
         ),
       ),
     );
@@ -115,7 +115,7 @@ void main() {
   ) async {
     final focusNode = FocusNode();
     addTearDown(focusNode.dispose);
-    Widget field({required bool canPasteAttachments}) => MaterialApp(
+    Widget field({required bool canPasteAttachments}) => testApp(
       home: Scaffold(
         body: AttachmentPasteActions(
           onPasteAttachments: canPasteAttachments ? () async => false : null,

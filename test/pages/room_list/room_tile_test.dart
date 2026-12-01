@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/typing_users.dart';
@@ -17,6 +16,7 @@ import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/app_harness.dart';
 
 void main() {
   final originalImageFetcher = MessageImageRepository.instance.fetcher;
@@ -27,15 +27,12 @@ void main() {
   });
 
   Future<void> pumpTile(WidgetTester tester, RoomSummary room) {
-    return tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Scaffold(
-          body: RoomTile(
-            room: room,
-            actions: RoomTileActions(onPinToggle: () {}, onTap: () {}),
-          ),
+    return pumpApp(
+      tester,
+      Scaffold(
+        body: RoomTile(
+          room: room,
+          actions: RoomTileActions(onPinToggle: () {}, onTap: () {}),
         ),
       ),
     );
@@ -619,17 +616,14 @@ void main() {
     testWidgets('the ellipsis stays still without animations', (tester) async {
       typing([user('Alice')]);
       await tester.runAsync(
-        () => tester.pumpWidget(
-          MaterialApp(
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            home: MediaQuery(
-              data: const MediaQueryData(disableAnimations: true),
-              child: Scaffold(
-                body: RoomTile(
-                  room: room,
-                  actions: RoomTileActions(onPinToggle: () {}, onTap: () {}),
-                ),
+        () => pumpApp(
+          tester,
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: RoomTile(
+                room: room,
+                actions: RoomTileActions(onPinToggle: () {}, onTap: () {}),
               ),
             ),
           ),

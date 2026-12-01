@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_direct_chat_page.dart';
 import 'package:meteor/pages/new_chat/own_knocks.dart';
 import 'package:meteor/services/native/hub.dart';
+
+import '../../support/app_harness.dart';
 
 const _offline = HubException(
   'Failed to search the user directory: connection refused',
@@ -16,8 +17,7 @@ const _offline = HubException(
 
 const _bob = DirectChatUserEntry(displayName: 'Bob', mxid: '@bob:hs');
 
-Widget _app(Widget home) =>
-    MaterialApp(localizationsDelegates: appLocalizationsDelegates, home: home);
+Widget _app(Widget home) => testApp(home: home);
 
 Future<void> _search(WidgetTester tester, String query) async {
   await tester.enterText(find.byType(SearchBar), query);

@@ -14,6 +14,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!dissolve:localhost';
 const _dissolveDuration = Duration(milliseconds: 800);
@@ -28,7 +30,7 @@ ChatMessage _message(
   DateTime? timestamp,
 }) {
   final senderName = sender ?? id;
-  return ChatMessage(
+  return chatMessage(
     id: id,
     eventId: '\$$id',
     senderId: isMe ? '@me:localhost' : '@$senderName:localhost',
@@ -40,12 +42,11 @@ ChatMessage _message(
   );
 }
 
-ChatMessage _deleted(ChatMessage message) => ChatMessage(
+ChatMessage _deleted(ChatMessage message) => chatMessage(
   id: message.id,
   eventId: message.eventId,
   senderId: message.senderId,
   senderName: message.senderName,
-  body: '',
   isMe: message.isMe,
   content: const RedactedContent(
     ChatRedaction(
@@ -108,9 +109,7 @@ void main() {
     bool animate = true,
     bool unrasterizable = false,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     // Created outside the fake async zone, whose microtasks would hold up
     // the writes.
     final settings = (await tester.runAsync(() async {
@@ -123,31 +122,23 @@ void main() {
     final timeline = FakeTimeline(
       messages: messages ?? [_above, _target, _below],
     );
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => MediaQuery(
-              // Pictures this dense cannot be rasterized, which only shows
-              // once they are drawn.
-              data: MediaQuery.of(context)
-                  .copyWith(devicePixelRatio: unrasterizable ? 20000 : null),
-              child: ChatRoomPage(
-                roomId: _roomId,
-                roomName: 'Room',
-                timelineFactory: (
-                  roomId, {
-                  threadRootEventId,
-                  focusedEventId,
-                }) => timeline,
-              ),
-            ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => MediaQuery(
+          // Pictures this dense cannot be rasterized, which only shows
+          // once they are drawn.
+          data: MediaQuery.of(context)
+              .copyWith(devicePixelRatio: unrasterizable ? 20000 : null),
+          child: ChatRoomPage(
+            roomId: _roomId,
+            roomName: 'Room',
+            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+                timeline,
           ),
         ),
       ),
+      settings: settings,
     );
     await tester.pumpAndSettle();
     return timeline;

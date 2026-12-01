@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/devices_page.dart';
@@ -20,6 +18,7 @@ import 'package:meteor/widgets/mxc_image.dart';
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
 import '../support/message_documents.dart';
+import '../support/app_harness.dart';
 
 Map<String, Object?> _profile(String matrixId, String displayName) => {
   'matrixId': matrixId,
@@ -79,22 +78,12 @@ void main() {
   }
 
   Future<void> pumpPage(WidgetTester tester, Widget page) async {
-    tester.view.physicalSize = const Size(600, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 1600));
+    final settings = testSettings();
     await tester.pumpWidget(
       SignOutScope(
         controller: controller,
-        child: AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: page,
-          ),
-        ),
+        child: testApp(settings: settings, home: page),
       ),
     );
     await tester.pumpAndSettle();

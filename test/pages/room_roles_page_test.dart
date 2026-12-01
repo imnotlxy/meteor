@@ -1,25 +1,24 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_power_levels.dart';
 import 'package:meteor/pages/room_roles/room_roles_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
+
 const _roomId = '!room:localhost';
 const _me = '@me:localhost';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
   /// Every change command, as its arguments with its name as `command`.
-  final commands = <Map<String, Object?>>[];
+  final changes = <Map<String, Object?>>[];
 
   bool canChange = true;
   int ownLevel = 100;
@@ -32,21 +31,17 @@ class _FakeNative extends MeteorNative {
   };
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     final json = switch (name) {
       'room_power_level_settings' => _settings(),
       'room_members' => _members(),
       _ => null,
     };
-    if (json == null) commands.add({'command': name, ...args});
+    if (json == null) changes.add({'command': name, ...args});
     return NativeCommandResult(
       ok: true,
       error: null,
@@ -108,16 +103,11 @@ class _FakeNative extends MeteorNative {
 }
 
 Future<void> _show(WidgetTester tester) async {
-  tester.view.physicalSize = const Size(1000, 3000);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    const MaterialApp(
-      locale: Locale('en'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: RoomRolesPage(roomId: _roomId),
-    ),
+  useViewSize(tester, const Size(1000, 3000));
+  await pumpApp(
+    tester,
+    const RoomRolesPage(roomId: _roomId),
+    locale: const Locale('en'),
   );
   await tester.pumpAndSettle();
 }
@@ -203,12 +193,12 @@ void main() {
     expect(_option(tester, 'Custom (25)').selected, isTrue);
     await tester.tap(_menuItem('Custom (25)'));
     await tester.pumpAndSettle();
-    expect(native.commands, isEmpty);
+    expect(native.changes, isEmpty);
 
     await _openThreshold(tester, 'Remove people');
     await tester.tap(_menuItem('Moderator'));
     await tester.pumpAndSettle();
-    expect(native.commands, [
+    expect(native.changes, [
       {
         'command': 'set_room_power_level_threshold',
         'roomId': _roomId,
@@ -263,12 +253,12 @@ void main() {
     );
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(native.commands, isEmpty);
+    expect(native.changes, isEmpty);
 
     await removeOwnRole();
     await tester.tap(find.text('Remove my role'));
     await tester.pumpAndSettle();
-    expect(native.commands, [
+    expect(native.changes, [
       {
         'command': 'set_room_member_power_level',
         'roomId': _roomId,
@@ -300,7 +290,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(native.commands, isEmpty);
+    expect(native.changes, isEmpty);
   });
 
   testWidgets('removing the role of someone else applies at once', (
@@ -314,7 +304,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Remove your own role?'), findsNothing);
-    expect(native.commands.single, {
+    expect(native.changes.single, {
       'command': 'set_room_member_power_level',
       'roomId': _roomId,
       'userId': '@mo:localhost',

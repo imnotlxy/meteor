@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/services/native/hub.dart';
+
+import '../../support/app_harness.dart';
 
 /// Undisclosed and open, so the hub sends no counts, only whether anyone
 /// voted.
@@ -27,25 +28,22 @@ void main() {
 
   Future<void> openDialog(WidgetTester tester) async {
     result = null;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => result = await showCreatePollDialog(
-              context,
-              onSend: (_) async {
-                if (sendFailure case final failure?) {
-                  throw failure;
-                }
-              },
-            ),
-            child: const Text('open'),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () async => result = await showCreatePollDialog(
+            context,
+            onSend: (_) async {
+              if (sendFailure case final failure?) {
+                throw failure;
+              }
+            },
           ),
+          child: const Text('open'),
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -128,28 +126,25 @@ void main() {
 
     Future<void> openEditor(WidgetTester tester) async {
       result = null;
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async => result = await showEditPollDialog(
-                context,
-                poll: livePoll,
-                onSave: (draft) async {
-                  saved.add(draft);
-                  if (failure case final failure?) {
-                    throw failure;
-                  }
-                  return outcome;
-                },
-              ),
-              child: const Text('open'),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showEditPollDialog(
+              context,
+              poll: livePoll,
+              onSave: (draft) async {
+                saved.add(draft);
+                if (failure case final failure?) {
+                  throw failure;
+                }
+                return outcome;
+              },
             ),
+            child: const Text('open'),
           ),
         ),
+        locale: const Locale('en'),
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();

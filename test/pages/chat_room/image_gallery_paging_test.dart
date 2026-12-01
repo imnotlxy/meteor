@@ -5,13 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_media.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
 
 void main() {
   showMediaPreviews();
@@ -22,31 +22,27 @@ void main() {
       'page buttons, and an anchor the timeline does not show yet is no end', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1600, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1600, 1200));
     final repository = MessageImageRepository.instance;
     MediaByteCache.instance.seedForTesting(
       repository.buildKey(roomId, 'mxc://test/0'),
       Uint8List.fromList(const [0]),
     );
     final requests = <RoomMediaPageDirection>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: imageGalleryForTesting(
-          roomId: roomId,
-          imageCount: 1,
-          loadPage: ({required anchorMessageId, required direction}) async {
-            requests.add(direction);
-            throw HubException(
-              'failed',
-              code: direction == RoomMediaPageDirection.older
-                  ? HubErrorCode.notFound
-                  : HubErrorCode.network,
-            );
-          },
-        ),
+    await pumpApp(
+      tester,
+      imageGalleryForTesting(
+        roomId: roomId,
+        imageCount: 1,
+        loadPage: ({required anchorMessageId, required direction}) async {
+          requests.add(direction);
+          throw HubException(
+            'failed',
+            code: direction == RoomMediaPageDirection.older
+                ? HubErrorCode.notFound
+                : HubErrorCode.network,
+          );
+        },
       ),
     );
     await tester.pump();
@@ -82,30 +78,23 @@ void main() {
   testWidgets('the page buttons turn the page at once under reduced motion', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1600, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1600, 1200));
     for (var i = 0; i < 3; i++) {
       MediaByteCache.instance.seedForTesting(
         MessageImageRepository.instance.buildKey(roomId, 'mxc://test/$i'),
         Uint8List.fromList(const [0]),
       );
     }
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
-        ),
-        home: imageGalleryForTesting(
-          roomId: roomId,
-          imageCount: 3,
-          initialIndex: 1,
-          loadPage: ({required anchorMessageId, required direction}) =>
-              Completer<RoomMediaPage>().future,
-        ),
+    await pumpApp(
+      tester,
+      imageGalleryForTesting(
+        roomId: roomId,
+        imageCount: 3,
+        initialIndex: 1,
+        loadPage: ({required anchorMessageId, required direction}) =>
+            Completer<RoomMediaPage>().future,
       ),
+      disableAnimations: true,
     );
     await tester.pump();
 
@@ -142,9 +131,7 @@ void main() {
       required Future<RoomMediaPage> Function(RoomMediaPageDirection) answer,
     }) async {
       requests.clear();
-      tester.view.physicalSize = const Size(1600, 1200);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(1600, 1200));
       final repository = MessageImageRepository.instance;
       for (final id in [
         for (var i = 0; i < imageCount; i++) '$i',
@@ -155,18 +142,16 @@ void main() {
           Uint8List.fromList(const [0]),
         );
       }
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: imageGalleryForTesting(
-            roomId: roomId,
-            imageCount: imageCount,
-            initialIndex: initialIndex,
-            loadPage: ({required anchorMessageId, required direction}) {
-              requests.add((anchor: anchorMessageId, direction: direction));
-              return answer(direction);
-            },
-          ),
+      await pumpApp(
+        tester,
+        imageGalleryForTesting(
+          roomId: roomId,
+          imageCount: imageCount,
+          initialIndex: initialIndex,
+          loadPage: ({required anchorMessageId, required direction}) {
+            requests.add((anchor: anchorMessageId, direction: direction));
+            return answer(direction);
+          },
         ),
       );
       await tester.pump();

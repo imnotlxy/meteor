@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,26 +6,24 @@ import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 
+import '../support/fake_native.dart';
+
 /// Answers each `room_member_profiles` lookup with the next of [answers]:
 /// the user ids to find, and those whose lookup failed; or nothing for the
 /// whole lookup to fail.
-class _LookupNative extends MeteorNative {
-  _LookupNative() : super.forTesting();
+class _LookupNative extends FakeNative {
+  _LookupNative();
 
   final List<List<String>> lookups = [];
   final List<String> rooms = [];
   final List<Completer<(List<String>, List<String>)?>> answers = [];
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     expect(name, 'room_member_profiles');
     lookups.add((args['userIds']! as List).cast<String>());
     rooms.add(args['roomId']! as String);
@@ -34,27 +31,16 @@ class _LookupNative extends MeteorNative {
     answers.add(answer);
     final answered = await answer.future;
     if (answered == null) {
-      return const NativeCommandResult(
-        ok: false,
-        error: 'offline',
-        json: null,
-        bytes: null,
-        errorCode: 'network',
-      );
+      return commandFailure('offline', 'network');
     }
     final (found, failed) = answered;
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode({
-        'profiles': [
-          for (final userId in found)
-            {'userId': userId, 'displayName': 'N $userId', 'avatarUrl': null},
-        ],
-        'failedUserIds': failed,
-      }),
-      bytes: null,
-    );
+    return commandAnswer({
+      'profiles': [
+        for (final userId in found)
+          {'userId': userId, 'displayName': 'N $userId', 'avatarUrl': null},
+      ],
+      'failedUserIds': failed,
+    });
   }
 }
 

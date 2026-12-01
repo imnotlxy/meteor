@@ -19,7 +19,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 fn request(query: &str) -> MessageSearchRequest {
     MessageSearchRequest {

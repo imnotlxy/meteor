@@ -38,18 +38,12 @@ use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const EVENT: &str = "$pushed";
 const VIEW_DATABASE: &str = "push-room-view.sqlite3";
 
 fn message(id: &str, sender: &str, body: &str) -> Value {
-    json!({
-        "type": "m.room.message",
-        "sender": sender,
-        "event_id": id,
-        "origin_server_ts": 10,
-        "content": { "msgtype": "m.text", "body": body },
-    })
+    meteor_fixtures::text(id, sender, 10, body)
 }
 
 fn room_with(timeline: Vec<Value>) -> Value {

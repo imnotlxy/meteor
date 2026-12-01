@@ -7,11 +7,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
 import '../../support/media_previews.dart';
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
 
 typedef _Fetch = Future<Uint8List?> Function({required bool original});
 
@@ -68,12 +68,10 @@ void main() {
     WidgetTester tester, {
     List<NavigatorObserver> observers = const [],
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        navigatorObservers: observers,
-        home: imageGalleryForTesting(roomId: roomId, imageCount: 1),
-      ),
+    await pumpApp(
+      tester,
+      imageGalleryForTesting(roomId: roomId, imageCount: 1),
+      navigatorObservers: observers,
     );
     await tester.pump();
   }

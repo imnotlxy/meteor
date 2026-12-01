@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/step_transition.dart';
 
+import '../support/app_harness.dart';
+
 /// A step as tall as [height], with a button that counts its presses.
 class _Step extends StatefulWidget {
   const _Step(
@@ -160,7 +162,7 @@ void main() {
   testWidgets('the keyboard reaches neither the step that ends nor the next '
       'one before it shows', (tester) async {
     final pressed = <String>[];
-    Widget host(String step) => MaterialApp(
+    Widget host(String step) => testApp(
       home: Material(
         child: StepTransition(
           step: step,

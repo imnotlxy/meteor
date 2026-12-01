@@ -4,37 +4,17 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
+import '../support/builders.dart';
 
-Map<String, Object?> _room(String id, String notificationMode) => {
-  'id': id,
-  'name': 'Room',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': notificationMode,
-};
+Map<String, Object?> _room(String id, String notificationMode) =>
+    roomJson(id: id, notificationMode: notificationMode);
 
 void main() {
   late Directory dataDir;
@@ -59,21 +39,16 @@ void main() {
     required RoomNotificationModeSaver save,
   }) async {
     late BuildContext context;
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Builder(
-            builder: (builderContext) {
-              context = builderContext;
-              return const SizedBox.shrink();
-            },
-          ),
-        ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (builderContext) {
+          context = builderContext;
+          return const SizedBox.shrink();
+        },
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     final result = showRoomNotificationModeDialog(
       context,

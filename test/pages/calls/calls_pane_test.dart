@@ -1,13 +1,13 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_log.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/calls/calls_pane.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/app_harness.dart';
 
 const _lounge = '!lounge:localhost';
 const _bob = '!bob:localhost';
@@ -131,25 +131,22 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpPane(WidgetTester tester, {bool dark = false}) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
-        home: Scaffold(
-          body: CallsPane(
-            roomOf: (roomId) => _rooms[roomId],
-            isTwoPane: false,
-            startsFromHeader: true,
-            onOpenCall: opened.add,
-            onOpenRoom: openedRooms.add,
-            onStartCall: () => startCalls++,
-            onOpenSettings: () {},
-            call: (context, roomId, video) async => calls.add((roomId, video)),
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: CallsPane(
+          roomOf: (roomId) => _rooms[roomId],
+          isTwoPane: false,
+          startsFromHeader: true,
+          onOpenCall: opened.add,
+          onOpenRoom: openedRooms.add,
+          onStartCall: () => startCalls++,
+          onOpenSettings: () {},
+          call: (context, roomId, video) async => calls.add((roomId, video)),
         ),
       ),
+      locale: const Locale('en'),
+      theme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light),
     );
     await tester.pumpAndSettle();
   }

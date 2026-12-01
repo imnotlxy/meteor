@@ -3,15 +3,12 @@ use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
 use meteor_dto::ErrorCode;
 use meteor_net::testing::Route;
-use ruma::{
-    events::room::power_levels::RoomPowerLevelsEventContent, owned_user_id,
-    room_version_rules::AuthorizationRules,
-};
+use ruma::{owned_user_id, room_version_rules::AuthorizationRules};
 use serde_json::{Value, json};
 
-const ROOM: &str = "!room:localhost";
-const BOB: &str = "@bob:localhost";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::BOB;
+use meteor_fixtures::CAROL;
+use meteor_fixtures::ROOM;
 
 fn power_levels(overrides: Value) -> RoomPowerLevels {
     let mut content = json!({
@@ -20,11 +17,7 @@ fn power_levels(overrides: Value) -> RoomPowerLevels {
     if let (Some(content), Some(overrides)) = (content.as_object_mut(), overrides.as_object()) {
         content.extend(overrides.clone());
     }
-    let content = match serde_json::from_value::<RoomPowerLevelsEventContent>(content) {
-        Ok(content) => content,
-        Err(error) => panic!("invalid power levels: {error}"),
-    };
-    RoomPowerLevels::new(content.into(), &AuthorizationRules::V1, [])
+    meteor_fixtures::power_levels(content, &AuthorizationRules::V1, [])
 }
 
 fn accept_only() -> KnockActions {

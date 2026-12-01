@@ -1,44 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/call/call_scope.dart';
 import 'package:meteor/pages/calls/calls_pane.dart';
 import 'package:meteor/pages/calls/start_call_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
 import '../call/call_fakes.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name);
 
 /// Checks the calls destination beside the chats and the spaces, there only
 /// while calls are on, and the badge of the missed calls the user has not
@@ -69,48 +45,31 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester, {required double width}) async {
-    tester.view.physicalSize = Size(width, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, Size(width, 800));
+    final settings = testSettings();
     final calls = CallHarness();
     final placement = CallScreenPlacement();
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: ValueListenableBuilder(
-              valueListenable: callsOn,
-              builder: (context, offersCalls, child) => CallScope(
-                center: calls.center,
-                showCallScreen: () {},
-                placement: placement,
-                offersCalls: offersCalls,
-                child: child!,
-              ),
-              child: RoomListPage(
-                pendingNotificationTarget: ValueNotifier<NotificationTarget?>(
-                  null,
-                ),
-                timelineFactory: (
-                  roomId, {
-                  threadRootEventId,
-                  focusedEventId,
-                }) => FakeTimeline(),
-              ),
-            ),
+    await pumpApp(
+      tester,
+      withNotifications(
+        settings,
+        ValueListenableBuilder(
+          valueListenable: callsOn,
+          builder: (context, offersCalls, child) => CallScope(
+            center: calls.center,
+            showCallScreen: () {},
+            placement: placement,
+            offersCalls: offersCalls,
+            child: child!,
+          ),
+          child: RoomListPage(
+            pendingNotificationTarget: ValueNotifier<NotificationTarget?>(null),
+            timelineFactory: emptyTimelines,
           ),
         ),
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

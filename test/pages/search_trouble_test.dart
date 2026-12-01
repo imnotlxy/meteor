@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
@@ -13,11 +12,13 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
 
 /// Leaves every command unanswered, as a server in trouble would, and can
 /// say that one of them has failed and goes on.
-class _TroubledNative extends MeteorNative {
-  _TroubledNative() : super.forTesting();
+class _TroubledNative extends FakeNative {
+  _TroubledNative();
 
   final _events = StreamController<NativeEvent>.broadcast(sync: true);
   final _requestIds = <String, int>{};
@@ -51,12 +52,11 @@ class _TroubledNative extends MeteorNative {
   }
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) => Completer<NativeCommandResult>().future;
+  ) => Completer<NativeCommandResult>().future;
 
   @override
   void cancelCommand(int requestId) {}
@@ -65,13 +65,8 @@ class _TroubledNative extends MeteorNative {
   void retryCommand(int requestId) => retried.add(requestId);
 }
 
-Widget _app(Widget home, AppSettingsController settings) => AppSettingsScope(
-  controller: settings,
-  child: MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
-    home: home,
-  ),
-);
+Widget _app(Widget home, AppSettingsController settings) =>
+    testApp(settings: settings, home: home);
 
 void main() {
   late _TroubledNative native;

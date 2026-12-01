@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -9,8 +7,9 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!old:localhost';
 const _successorId = '!new:localhost';
@@ -28,31 +27,12 @@ class _RecordingLinkHandler implements MatrixLinkHandler {
 Map<String, Object?> _summary({
   Map<String, Object?>? successor,
   Map<String, Object?>? predecessor,
-}) => {
-  'id': _roomId,
-  'name': 'Old room',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-  'successor': ?successor,
-  'predecessor': ?predecessor,
-};
+}) => roomJson(
+  id: _roomId,
+  name: 'Old room',
+  successor: successor,
+  predecessor: predecessor,
+);
 
 void main() {
   late FakeNative native;
@@ -76,28 +56,19 @@ void main() {
     RoomSuccessor? successor,
     RoomPredecessor? predecessor,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Old room',
-            successor: successor,
-            predecessor: predecessor,
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(),
-          ),
-        ),
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Old room',
+        successor: successor,
+        predecessor: predecessor,
+        timelineFactory: emptyTimelines,
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }
@@ -150,12 +121,9 @@ void main() {
   testWidgets('a failed join is explained in the banner and can be retried', (
     tester,
   ) async {
-    native.responses['join_successor_room'] = NativeCommandResult(
-      ok: false,
-      error: 'Failed to join the new room: forbidden',
-      errorCode: 'forbidden',
-      json: null,
-      bytes: null,
+    native.responses['join_successor_room'] = commandFailure(
+      'Failed to join the new room: forbidden',
+      'forbidden',
     );
     await pumpPage(
       tester,

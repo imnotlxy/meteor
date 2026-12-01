@@ -6,8 +6,8 @@ use meteor_net::testing::Route;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(super) const BOB: &str = "@bob:localhost";
-pub(super) const CAROL: &str = "@carol:localhost";
+pub(super) use meteor_fixtures::BOB;
+pub(super) use meteor_fixtures::CAROL;
 
 pub(super) async fn signed_in(test: &str) -> (App, Arc<Account>) {
     let app = App::start(test).await;

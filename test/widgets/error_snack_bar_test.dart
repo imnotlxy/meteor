@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   late Directory dataDir;
   late AppSettingsController settings;
@@ -19,22 +21,19 @@ void main() {
     await dataDir.delete(recursive: true);
   });
 
-  Future<BuildContext> pumpApp(WidgetTester tester) async {
+  Future<BuildContext> pumpContext(WidgetTester tester) async {
     late BuildContext context;
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (builderContext) {
-                context = builderContext;
-                return const SizedBox.shrink();
-              },
-            ),
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (builderContext) {
+            context = builderContext;
+            return const SizedBox.shrink();
+          },
         ),
       ),
+      settings: settings,
     );
     return context;
   }
@@ -52,7 +51,7 @@ void main() {
   testWidgets('hides background and visible failures by default', (
     tester,
   ) async {
-    final context = await pumpApp(tester);
+    final context = await pumpContext(tester);
 
     showErrorSnackBar(
       context,
@@ -69,7 +68,7 @@ void main() {
   testWidgets('shows essential failures without details by default', (
     tester,
   ) async {
-    final context = await pumpApp(tester);
+    final context = await pumpContext(tester);
 
     showErrorSnackBar(
       context,
@@ -85,7 +84,7 @@ void main() {
 
   testWidgets('shows every failure with details when opted in', (tester) async {
     await showMoreErrorMessages(tester);
-    final context = await pumpApp(tester);
+    final context = await pumpContext(tester);
 
     showErrorSnackBar(
       context,
@@ -102,7 +101,7 @@ void main() {
     tester,
   ) async {
     await showMoreErrorMessages(tester);
-    final context = await pumpApp(tester);
+    final context = await pumpContext(tester);
 
     for (var attempt = 0; attempt < 3; attempt++) {
       showErrorSnackBar(

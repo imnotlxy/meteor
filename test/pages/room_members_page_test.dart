@@ -4,11 +4,13 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/member_moderation_dialogs.dart';
 import 'package:meteor/pages/room_members_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
 
 const _roomId = '!room:localhost';
 const _bobId = '@bob:localhost';
@@ -40,10 +42,8 @@ Map<String, Object?> _member(
   'verification': verification,
 };
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
   List<Map<String, Object?>> members = [
     _member(
@@ -92,19 +92,11 @@ class _FakeNative extends MeteorNative {
   };
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, Object? payload) {
-    _events.add(NativeEvent(name: name, payload: payload));
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (_moderationCommands.contains(name)) {
       moderationCommands.add({'command': name, ...args});
       if (moderationResults.isNotEmpty) return moderationResults.removeAt(0);
@@ -128,33 +120,20 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-const _succeeded = NativeCommandResult(
-  ok: true,
-  error: null,
-  json: null,
-  bytes: null,
+const _succeeded = FakeNative.ok;
+
+final _forbidden = commandFailure(
+  'Your power level does not allow you to remove @bob:localhost',
+  'forbidden',
 );
 
-const _forbidden = NativeCommandResult(
-  ok: false,
-  error: 'Your power level does not allow you to remove @bob:localhost',
-  errorCode: 'forbidden',
-  json: null,
-  bytes: null,
+final _sessionEnded = commandFailure(
+  'The session the command was issued in has ended',
+  'sessionEnded',
 );
 
-const _sessionEnded = NativeCommandResult(
-  ok: false,
-  error: 'The session the command was issued in has ended',
-  errorCode: 'sessionEnded',
-  json: null,
-  bytes: null,
-);
-
-Widget _app({TargetPlatform platform = TargetPlatform.android}) => MaterialApp(
+Widget _app({TargetPlatform platform = TargetPlatform.android}) => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
   theme: ThemeData(platform: platform),
   home: const RoomMembersPage(roomId: _roomId, roomName: 'Room'),
 );

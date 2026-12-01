@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 import '../support/animation_controller_watch.dart';
+import '../support/app_harness.dart';
 
 void main() {
   late StreamController<AttachmentDragEvent> drags;
@@ -25,28 +25,22 @@ void main() {
     bool enabled = true,
     bool reducedMotion = false,
   }) {
-    return tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(disableAnimations: reducedMotion),
-          child: child!,
-        ),
-        home: Row(
-          children: [
-            const SizedBox(width: 200),
-            Expanded(
-              child: AttachmentDropRegion(
-                enabled: enabled,
-                drags: drags.stream,
-                onDrop: dropped.add,
-                child: const SizedBox.expand(),
-              ),
+    return pumpApp(
+      tester,
+      Row(
+        children: [
+          const SizedBox(width: 200),
+          Expanded(
+            child: AttachmentDropRegion(
+              enabled: enabled,
+              drags: drags.stream,
+              onDrop: dropped.add,
+              child: const SizedBox.expand(),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+      disableAnimations: reducedMotion,
     );
   }
 
@@ -96,27 +90,25 @@ void main() {
     'a region hidden offstage leaves the drop to the pane shown over it',
     (tester) async {
       final hiddenDrops = <TransferredFiles>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Stack(
-            children: [
-              Offstage(
-                child: AttachmentDropRegion(
-                  enabled: true,
-                  drags: drags.stream,
-                  onDrop: hiddenDrops.add,
-                  child: const SizedBox.expand(),
-                ),
-              ),
-              AttachmentDropRegion(
+      await pumpApp(
+        tester,
+        Stack(
+          children: [
+            Offstage(
+              child: AttachmentDropRegion(
                 enabled: true,
                 drags: drags.stream,
-                onDrop: dropped.add,
+                onDrop: hiddenDrops.add,
                 child: const SizedBox.expand(),
               ),
-            ],
-          ),
+            ),
+            AttachmentDropRegion(
+              enabled: true,
+              drags: drags.stream,
+              onDrop: dropped.add,
+              child: const SizedBox.expand(),
+            ),
+          ],
         ),
       );
 
@@ -135,20 +127,18 @@ void main() {
   );
 
   testWidgets('overlapping regions take one drop only once', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Stack(
-          children: [
-            for (var i = 0; i < 2; i++)
-              AttachmentDropRegion(
-                enabled: true,
-                drags: drags.stream,
-                onDrop: dropped.add,
-                child: const SizedBox.expand(),
-              ),
-          ],
-        ),
+    await pumpApp(
+      tester,
+      Stack(
+        children: [
+          for (var i = 0; i < 2; i++)
+            AttachmentDropRegion(
+              enabled: true,
+              drags: drags.stream,
+              onDrop: dropped.add,
+              child: const SizedBox.expand(),
+            ),
+        ],
       ),
     );
 

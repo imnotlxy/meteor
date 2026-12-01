@@ -7,6 +7,8 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/chat_sounds.dart';
 
+import '../support/builders.dart';
+
 ChatMessage _message(
   String id, {
   bool isMe = false,
@@ -15,7 +17,7 @@ ChatMessage _message(
   bool isHighlighted = false,
   MessageContent content = TextContent.text,
   String body = 'hi',
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: transactionId == null ? '\$$id' : null,
   senderId: isMe ? '@me:example.org' : '@other:example.org',

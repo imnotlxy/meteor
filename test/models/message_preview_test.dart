@@ -8,6 +8,8 @@ import 'package:meteor/models/room_summary.dart';
 
 import '../support/message_documents.dart';
 
+import '../support/builders.dart';
+
 final en = lookupAppLocalizations(const Locale('en'));
 final zh = lookupAppLocalizations(
   const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
@@ -245,19 +247,15 @@ void main() {
     });
 
     test('decodes a room list preview of a room event', () {
-      final brief = RoomMessageBrief.fromJson({
-        'preview': {
-          'type': 'roomEvent',
-          'event': _eventJson('memberLeft', targetName: 'Bob'),
-        },
-        'timestampMillis': 0,
-        'senderId': '@bob:localhost',
-        'senderName': 'Bob',
-        'isOwnMessage': false,
-        'isSystem': true,
-        'isMention': false,
-        'isReplacement': false,
-      });
+      final brief = RoomMessageBrief.fromJson(
+        lastMessageJson(
+          preview: {
+            'type': 'roomEvent',
+            'event': _eventJson('memberLeft', targetName: 'Bob'),
+          },
+          isSystem: true,
+        ),
+      );
 
       expect(brief.preview.isRoomEvent, isTrue);
       expect(brief.preview.describe(zh), 'Bob 离开了房间');
@@ -266,24 +264,20 @@ void main() {
   });
 
   test('timeline messages word room events and decryption failures', () {
-    final system = ChatMessage(
+    final system = chatMessage(
       id: 'system',
       senderId: '@alice:localhost',
       senderName: 'Alice',
-      body: '',
       content: RoomEventContent(_event('memberJoined', targetName: 'Alice')),
-      timestamp: DateTime(2026),
     );
     expect(system.displayBody(zh), 'Alice 加入了房间');
     expect(system.previewText(en), 'Alice joined the room');
 
-    final undecryptable = ChatMessage(
+    final undecryptable = chatMessage(
       id: 'utd',
       senderId: '@alice:localhost',
       senderName: 'Alice',
-      body: '',
       content: const UndecryptableContent(),
-      timestamp: DateTime(2026),
     );
     expect(undecryptable.displayBody(zh), '无法解密消息');
   });
@@ -298,27 +292,25 @@ void main() {
     expect(emote.describeBy(en, 'Alice'), '* Alice waves');
     expect(const MessagePreview.text('hi').describeBy(en, 'Alice'), 'hi');
 
-    final message = ChatMessage(
+    final message = chatMessage(
       id: 'e',
       senderId: '@alice:localhost',
       senderName: 'Alice',
       body: '  waves\n hello ',
       content: TextContent.emote,
-      timestamp: DateTime(2026),
     );
     expect(message.previewText(en), '* Alice waves hello');
     expect(message.bubbleBody(en), '* Alice   waves\n hello ');
   });
 
   test('an HTML emote names its sender inside the first paragraph', () {
-    ChatMessage emote(String html) => ChatMessage(
+    ChatMessage emote(String html) => chatMessage(
       id: 'e',
       senderId: '@alice:localhost',
       senderName: 'A<b>',
       body: 'waves',
       formattedBody: html,
       content: TextContent.emote,
-      timestamp: DateTime(2026),
     );
     expect(
       emote('<p>waves</p><p>again</p>').bubbleFormattedBody(en),

@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/call/call_widgets.dart';
 import 'package:meteor/theme/motion.dart';
 
-Widget _host({required bool reducedMotion, bool pulsing = true}) => MaterialApp(
+import '../../support/app_harness.dart';
+
+Widget _host({required bool reducedMotion, bool pulsing = true}) => testApp(
   home: Builder(
     builder: (context) => MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: reducedMotion),

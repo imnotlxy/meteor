@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
 import '../../support/media_previews.dart';
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -37,14 +37,12 @@ void main() {
         _transparentPng,
       );
     }
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: imageGalleryForTesting(
-          roomId: roomId,
-          imageCount: imageCount,
-          initialIndex: 2,
-        ),
+    await pumpApp(
+      tester,
+      imageGalleryForTesting(
+        roomId: roomId,
+        imageCount: imageCount,
+        initialIndex: 2,
       ),
     );
     await tester.pump();

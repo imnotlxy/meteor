@@ -19,6 +19,7 @@ import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/services/push/push_provider.dart';
 
 import '../support/fake_native.dart';
+import '../support/builders.dart';
 
 /// What Android shows, which every isolate of the app posts to and reads.
 class _System implements FlutterLocalNotificationsPlugin {
@@ -140,44 +141,20 @@ const _sentAt = 5;
 Map<String, Object?> _roomOf({
   required int unread,
   Map<String, Object?>? preview,
-}) => {
-  'id': _room,
-  'name': 'Room',
-  'avatarUrl': null,
-  'isInvited': false,
-  'isEncrypted': true,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'lastMessage': preview == null
+}) => roomJson(
+  id: _room,
+  isEncrypted: true,
+  lastMessage: preview == null
       ? null
-      : {
-          'eventId': _event,
-          'preview': preview,
-          'timestampMillis': _sentAt,
-          'senderId': _sender,
-          'senderName': 'tpl2',
-          'isOwnMessage': false,
-          'isSystem': false,
-          'isMention': false,
-          'isReplacement': false,
-        },
-  'unreadCount': unread,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'directUserId': null,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+      : lastMessageJson(
+          eventId: _event,
+          preview: preview,
+          timestampMillis: _sentAt,
+          senderId: _sender,
+          senderName: 'tpl2',
+        ),
+  unreadCount: unread,
+);
 
 PushNotificationContent _pushed({bool readable = true}) =>
     PushNotificationContent(

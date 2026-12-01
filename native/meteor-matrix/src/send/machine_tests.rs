@@ -34,7 +34,7 @@ use tokio::task::JoinHandle;
 
 const KEY_DELIVERY: &str = "/sendToDevice/";
 const ENCRYPTED_EVENT: &str = "/send/m.room.encrypted";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 #[derive(Clone, Copy)]
 enum Sender {

@@ -1,24 +1,23 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_security.dart';
 import 'package:meteor/pages/room_security/room_security_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
+
 const _roomId = '!room:localhost';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
   /// Every command but the settings reads, as its arguments with its name as
   /// `command`.
-  final commands = <Map<String, Object?>>[];
+  final changes = <Map<String, Object?>>[];
 
   /// Answers the next change commands in order; once it runs out, they
   /// succeed at once.
@@ -34,25 +33,16 @@ class _FakeNative extends MeteorNative {
   int settingsRequests = 0;
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'room_security_settings') {
       settingsRequests++;
-      return NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode(_settings()),
-        bytes: null,
-      );
+      return commandAnswer(_settings());
     }
-    commands.add({'command': name, ...args});
+    changes.add({'command': name, ...args});
     if (results.isNotEmpty) return results.removeAt(0);
     return NativeCommandResult(
       ok: true,
@@ -91,25 +81,18 @@ class _FakeNative extends MeteorNative {
   };
 }
 
-const _forbidden = NativeCommandResult(
-  ok: false,
-  error: 'Your power level does not allow sending m.room.history_visibility',
-  errorCode: 'forbidden',
-  json: null,
-  bytes: null,
+final _forbidden = commandFailure(
+  'Your power level does not allow sending m.room.history_visibility',
+  'forbidden',
 );
 
-Widget _app() => const MaterialApp(
-  locale: Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
-  home: RoomSecurityPage(roomId: _roomId),
+Widget _app() => testApp(
+  locale: const Locale('en'),
+  home: const RoomSecurityPage(roomId: _roomId),
 );
 
 Future<void> _show(WidgetTester tester) async {
-  tester.view.physicalSize = const Size(1000, 2400);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
+  useViewSize(tester, const Size(1000, 2400));
   await tester.pumpWidget(_app());
   await tester.pumpAndSettle();
 }
@@ -146,7 +129,7 @@ void main() {
     await tester.tap(find.text('Members, from the moment they joined'));
     await tester.pumpAndSettle();
 
-    expect(native.commands, [
+    expect(native.changes, [
       {
         'command': 'set_room_join_rule',
         'roomId': _roomId,
@@ -178,7 +161,7 @@ void main() {
     await tester.tap(save);
     await tester.pumpAndSettle();
 
-    expect(native.commands.single, {
+    expect(native.changes.single, {
       'command': 'set_room_join_rule',
       'roomId': _roomId,
       'joinRule': 'restricted',
@@ -212,14 +195,14 @@ void main() {
 
     await tester.tap(find.text('Anyone'));
     await tester.pumpAndSettle();
-    expect(native.commands, isEmpty);
+    expect(native.changes, isEmpty);
 
     await tester.tap(find.byTooltip('Actions for #other:localhost'));
     await tester.pumpAndSettle();
     expect(find.text('Make main address'), findsNothing);
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
-    expect(native.commands.single, {
+    expect(native.changes.single, {
       'command': 'remove_room_alias',
       'roomId': _roomId,
       'alias': '#other:localhost',
@@ -235,7 +218,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
-    expect(native.commands.last['command'], 'add_room_alias');
+    expect(native.changes.last['command'], 'add_room_alias');
     expect(find.byType(AlertDialog), findsNothing);
   });
 
@@ -274,7 +257,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
 
-    expect(native.commands.single, {
+    expect(native.changes.single, {
       'command': 'set_room_join_rule',
       'roomId': _roomId,
       'joinRule': 'knockRestricted',
@@ -299,7 +282,7 @@ void main() {
     expect(find.text('Enable encryption?'), findsOneWidget);
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
-    expect(native.commands, isEmpty);
+    expect(native.changes, isEmpty);
 
     await tester.tap(_encryptionSwitch);
     await tester.pumpAndSettle();
@@ -307,7 +290,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Enable encryption'));
     await tester.pumpAndSettle();
 
-    expect(native.commands.single, {
+    expect(native.changes.single, {
       'command': 'enable_room_encryption',
       'roomId': _roomId,
     });
@@ -357,16 +340,11 @@ void main() {
     expect(tester.widget<FilledButton>(add).onPressed, isNull);
 
     native.results.add(
-      NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode({
-          'alias': '#taken:localhost',
-          'added': false,
-          'mainAddressError': null,
-        }),
-        bytes: null,
-      ),
+      commandAnswer({
+        'alias': '#taken:localhost',
+        'added': false,
+        'mainAddressError': null,
+      }),
     );
     await tester.enterText(field, 'taken');
     await tester.pump();
@@ -381,7 +359,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(AlertDialog), findsNothing);
-    expect(native.commands.map((command) => command['localpart']), [
+    expect(native.changes.map((command) => command['localpart']), [
       'taken',
       'planning',
     ]);
@@ -395,16 +373,11 @@ void main() {
     await _show(tester);
 
     native.results.add(
-      NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode({
-          'alias': '#planning:localhost',
-          'added': true,
-          'mainAddressError': 'network',
-        }),
-        bytes: null,
-      ),
+      commandAnswer({
+        'alias': '#planning:localhost',
+        'added': true,
+        'mainAddressError': 'network',
+      }),
     );
     native.localAliases = ['#planning:localhost'];
     await tester.tap(find.text('Add address'));
@@ -431,7 +404,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Make main address'));
     await tester.pumpAndSettle();
-    expect(native.commands.last, {
+    expect(native.changes.last, {
       'command': 'set_room_canonical_alias',
       'roomId': _roomId,
       'alias': '#planning:localhost',
@@ -456,7 +429,7 @@ void main() {
     await tester.tap(find.text('Remove'));
     await tester.pumpAndSettle();
 
-    expect(native.commands, [
+    expect(native.changes, [
       {
         'command': 'set_room_canonical_alias',
         'roomId': _roomId,

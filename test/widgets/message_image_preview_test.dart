@@ -12,6 +12,7 @@ import 'package:meteor/widgets/display_sized_image.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../support/silent_native.dart';
+import '../support/app_harness.dart';
 
 void main() {
   final originalFetcher = MessageImageRepository.instance.fetcher;
@@ -36,17 +37,16 @@ void main() {
           return Uint8List.fromList([1, 2, 3]);
         };
 
-    Future<void> pumpPreview(double extent) => tester.pumpWidget(
-      MaterialApp(
-        home: MessageImagePreview(
-          roomId: '!r:localhost',
-          imageSource: '{"url":"mxc://localhost/shared"}',
-          imageThumbnailSource: null,
-          blurhash: null,
-          width: extent,
-          height: extent,
-          borderRadius: BorderRadius.zero,
-        ),
+    Future<void> pumpPreview(double extent) => pumpApp(
+      tester,
+      MessageImagePreview(
+        roomId: '!r:localhost',
+        imageSource: '{"url":"mxc://localhost/shared"}',
+        imageThumbnailSource: null,
+        blurhash: null,
+        width: extent,
+        height: extent,
+        borderRadius: BorderRadius.zero,
       ),
     );
 
@@ -152,17 +152,16 @@ void main() {
             return nextResult ?? (throw const HubException('offline'));
           };
 
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: MessageImagePreview(
-            roomId: '!r:localhost',
-            imageSource: '{"url":"mxc://localhost/offline"}',
-            imageThumbnailSource: null,
-            blurhash: null,
-            width: 40,
-            height: 40,
-            borderRadius: BorderRadius.zero,
-          ),
+      await pumpApp(
+        tester,
+        const MessageImagePreview(
+          roomId: '!r:localhost',
+          imageSource: '{"url":"mxc://localhost/offline"}',
+          imageThumbnailSource: null,
+          blurhash: null,
+          width: 40,
+          height: 40,
+          borderRadius: BorderRadius.zero,
         ),
       );
       await tester.pump();
@@ -209,20 +208,19 @@ void main() {
               ));
         };
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Center(
-          child: MessageImagePreview(
-            roomId: '!r:localhost',
-            imageSource: '{"url":"mxc://localhost/sticker"}',
-            imageThumbnailSource: null,
-            blurhash: null,
-            width: 40,
-            height: 40,
-            borderRadius: BorderRadius.zero,
-            isSticker: true,
-            retriesOnTap: true,
-          ),
+    await pumpApp(
+      tester,
+      const Center(
+        child: MessageImagePreview(
+          roomId: '!r:localhost',
+          imageSource: '{"url":"mxc://localhost/sticker"}',
+          imageThumbnailSource: null,
+          blurhash: null,
+          width: 40,
+          height: 40,
+          borderRadius: BorderRadius.zero,
+          isSticker: true,
+          retriesOnTap: true,
         ),
       ),
     );
@@ -283,7 +281,7 @@ void main() {
     }
 
     Widget preview(TimelineImageCopy copy, {bool playsAnimation = true}) =>
-        MaterialApp(
+        testApp(
           home: MediaQuery(
             data: const MediaQueryData(devicePixelRatio: 2),
             child: Center(
@@ -400,24 +398,20 @@ void main() {
       required refetch,
     }) async => png;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: true),
-          child: child!,
-        ),
-        home: const Center(
-          child: MessageImagePreview(
-            roomId: '!r:localhost',
-            imageSource: '{"url":"mxc://localhost/arriving"}',
-            imageThumbnailSource: null,
-            blurhash: null,
-            width: 20,
-            height: 20,
-            borderRadius: BorderRadius.zero,
-          ),
+    await pumpApp(
+      tester,
+      const Center(
+        child: MessageImagePreview(
+          roomId: '!r:localhost',
+          imageSource: '{"url":"mxc://localhost/arriving"}',
+          imageThumbnailSource: null,
+          blurhash: null,
+          width: 20,
+          height: 20,
+          borderRadius: BorderRadius.zero,
         ),
       ),
+      disableAnimations: true,
     );
     expect(find.byIcon(Icons.image_outlined), findsOneWidget);
 

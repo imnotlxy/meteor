@@ -3,45 +3,19 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name);
 
 final _general = _room('!general:localhost', 'General');
 final _design = _room('!design:localhost', 'Design');
@@ -66,30 +40,11 @@ void main() {
     required double width,
     bool settle = true,
   }) async {
-    tester.view.physicalSize = Size(width, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => AppShortcuts(child: child!),
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: RoomListPage(
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  FakeTimeline(),
-            ),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: Size(width, 800),
+      builder: (context, child) => AppShortcuts(child: child!),
+      timelineFactory: emptyTimelines,
     );
     if (settle) {
       await tester.pumpAndSettle();

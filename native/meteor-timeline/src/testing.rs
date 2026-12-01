@@ -9,36 +9,16 @@ use crate::{
 use meteor_dto::{
     ChatMessageData, ChatReadReceiptData, ChatReplyDetailsData, ChatThreadSummaryData,
 };
+pub(crate) use meteor_fixtures::{
+    ALICE, BOB, MALLORY, ME, MODERATOR, edit, encrypted, event, event_id, message, reaction,
+    redaction, text, user,
+};
 use ruma::{
-    EventId, OwnedEventId, OwnedUserId, UserId,
-    events::room::power_levels::{
-        RoomPowerLevels, RoomPowerLevelsEventContent, RoomPowerLevelsSource,
-    },
-    room_version_rules::AuthorizationRules,
-    serde::Raw,
+    EventId, OwnedUserId, UserId, events::room::power_levels::RoomPowerLevels,
+    room_version_rules::AuthorizationRules, serde::Raw,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashSet};
-
-pub(crate) const ME: &str = "@me:localhost";
-pub(crate) const ALICE: &str = "@alice:localhost";
-pub(crate) const BOB: &str = "@bob:localhost";
-pub(crate) const MODERATOR: &str = "@moderator:localhost";
-pub(crate) const MALLORY: &str = "@mallory:localhost";
-
-pub(crate) fn user(id: &str) -> &UserId {
-    match <&UserId>::try_from(id) {
-        Ok(user) => user,
-        Err(error) => panic!("{id} is a user id: {error}"),
-    }
-}
-
-pub(crate) fn event_id(id: &str) -> OwnedEventId {
-    match OwnedEventId::try_from(id) {
-        Ok(event_id) => event_id,
-        Err(error) => panic!("{id} is an event id: {error}"),
-    }
-}
 
 pub(crate) fn item_id(id: &str) -> ItemId {
     ItemId::Event(event_id(id))
@@ -56,78 +36,6 @@ pub(crate) fn stored_as(event: &Value, encryption: Encryption) -> StoredEvent {
         },
         Err(error) => panic!("test events serialize: {error}"),
     }
-}
-
-pub(crate) fn event(event_type: &str, id: &str, sender: &str, ts: u64, content: Value) -> Value {
-    json!({
-        "type": event_type,
-        "event_id": id,
-        "sender": sender,
-        "origin_server_ts": ts,
-        "content": content,
-    })
-}
-
-pub(crate) fn text(id: &str, sender: &str, ts: u64, body: &str) -> Value {
-    event(
-        "m.room.message",
-        id,
-        sender,
-        ts,
-        json!({ "msgtype": "m.text", "body": body }),
-    )
-}
-
-pub(crate) fn message(id: &str, sender: &str, ts: u64, content: Value) -> Value {
-    event("m.room.message", id, sender, ts, content)
-}
-
-pub(crate) fn edit(id: &str, sender: &str, ts: u64, target: &str, body: &str) -> Value {
-    message(
-        id,
-        sender,
-        ts,
-        json!({
-            "msgtype": "m.text",
-            "body": format!("* {body}"),
-            "m.new_content": { "msgtype": "m.text", "body": body },
-            "m.relates_to": { "rel_type": "m.replace", "event_id": target },
-        }),
-    )
-}
-
-pub(crate) fn reaction(id: &str, sender: &str, ts: u64, target: &str, key: &str) -> Value {
-    event(
-        "m.reaction",
-        id,
-        sender,
-        ts,
-        json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": target, "key": key } }),
-    )
-}
-
-pub(crate) fn redaction(id: &str, sender: &str, ts: u64, target: &str) -> Value {
-    event(
-        "m.room.redaction",
-        id,
-        sender,
-        ts,
-        json!({ "redacts": target, "reason": "spam" }),
-    )
-}
-
-pub(crate) fn encrypted(id: &str, sender: &str, ts: u64, relates_to: Option<Value>) -> Value {
-    let mut content = json!({
-        "algorithm": "m.megolm.v1.aes-sha2",
-        "ciphertext": "AwgAEg",
-        "device_id": "DEVICE",
-        "sender_key": "key",
-        "session_id": "session",
-    });
-    if let Some(relates_to) = relates_to {
-        content["m.relates_to"] = relates_to;
-    }
-    event("m.room.encrypted", id, sender, ts, content)
 }
 
 pub(crate) fn poll_start(
@@ -210,14 +118,7 @@ pub(crate) const DISCLOSED: &str = "org.matrix.msc3381.poll.disclosed";
 pub(crate) const UNDISCLOSED: &str = "org.matrix.msc3381.poll.undisclosed";
 
 pub(crate) fn power_levels_of(content: Value) -> RoomPowerLevels {
-    match serde_json::from_value::<RoomPowerLevelsEventContent>(content) {
-        Ok(content) => RoomPowerLevels::new(
-            RoomPowerLevelsSource::Original(content),
-            &AuthorizationRules::V1,
-            BTreeSet::new(),
-        ),
-        Err(error) => panic!("the power levels parse: {error}"),
-    }
+    meteor_fixtures::power_levels(content, &AuthorizationRules::V1, [])
 }
 
 /// A room where only [`MODERATOR`] may redact others' events.

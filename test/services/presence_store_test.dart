@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,42 +7,35 @@ import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/presence_store.dart';
 
+import '../support/fake_native.dart';
+
 /// Answers `user_presences` once the test completes [answer], recording
 /// which users each lookup asked for.
-class _PresenceNative extends MeteorNative {
-  _PresenceNative() : super.forTesting();
+class _PresenceNative extends FakeNative {
+  _PresenceNative();
 
   final List<List<String>> lookups = [];
-  Completer<void> answer = Completer()..complete();
+  Completer<void> held = Completer()..complete();
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     final userIds = (args['userIds'] as List<Object?>).cast<String>();
     lookups.add(userIds);
-    await answer.future;
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode([
-        for (final userId in userIds)
-          {
-            'userId': userId,
-            'presence': 'online',
-            'lastActiveMillis': null,
-            'currentlyActive': true,
-            'statusMsg': null,
-          },
-      ]),
-      bytes: null,
-    );
+    await held.future;
+    return commandAnswer([
+      for (final userId in userIds)
+        {
+          'userId': userId,
+          'presence': 'online',
+          'lastActiveMillis': null,
+          'currentlyActive': true,
+          'statusMsg': null,
+        },
+    ]);
   }
 }
 
@@ -108,13 +100,13 @@ void main() {
   });
 
   test('a lookup answered after logout is dropped', () async {
-    native.answer = Completer();
+    native.held = Completer();
     final watched = store.watch('@a:localhost')..addListener(_listener);
     await pumpEventQueue();
 
     AccountSession.end();
     store.clear();
-    native.answer.complete();
+    native.held.complete();
     await pumpEventQueue();
 
     expect(watched.value.state, PresenceState.unknown);

@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
@@ -12,6 +11,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!direct:localhost';
 
@@ -33,7 +34,7 @@ Map<String, Object?> _memberJson(String userId, String name) => {
 };
 
 List<ChatMessage> _messages(List<ChatReadReceipt> receiptsOnLatest) => [
-  ChatMessage(
+  chatMessage(
     id: 'm1',
     eventId: r'$m1',
     senderId: '@me:localhost',
@@ -42,7 +43,7 @@ List<ChatMessage> _messages(List<ChatReadReceipt> receiptsOnLatest) => [
     timestamp: DateTime(2026, 10, 30, 9),
     isMe: true,
   ),
-  ChatMessage(
+  chatMessage(
     id: 'm2',
     eventId: r'$m2',
     senderId: '@me:localhost',
@@ -83,28 +84,20 @@ Future<void> _openRoom(
     clearChatRoomCaches();
     MeteorNative.instanceForTesting = null;
   });
-  tester.view.physicalSize = const Size(600, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        locale: locale,
-        theme: ThemeData(platform: TargetPlatform.linux),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: ChatRoomPage(
-          roomId: _roomId,
-          roomName: 'Ann',
-          joinedMembersCount: joinedMembersCount,
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(messages: _messages(receipts)),
-        ),
-      ),
+  useViewSize(tester, const Size(600, 900));
+  final settings = testSettings();
+  await pumpApp(
+    tester,
+    ChatRoomPage(
+      roomId: _roomId,
+      roomName: 'Ann',
+      joinedMembersCount: joinedMembersCount,
+      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+          FakeTimeline(messages: _messages(receipts)),
     ),
+    settings: settings,
+    locale: locale,
+    theme: ThemeData(platform: TargetPlatform.linux),
   );
   await tester.pumpAndSettle();
 }

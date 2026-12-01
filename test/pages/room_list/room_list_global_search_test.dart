@@ -2,19 +2,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/global_search_page.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 Map<String, Object?> _room(
   String name, {
@@ -22,58 +18,28 @@ Map<String, Object?> _room(
   String? successorId,
   String? predecessorId,
   bool isOutdatedVersion = false,
-}) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': isOutdatedVersion,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': aliases,
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-  if (successorId != null) 'successor': {'roomId': successorId},
-  if (predecessorId != null)
-    'predecessor': {
-      'roomId': predecessorId,
-      'via': ['localhost'],
-    },
-};
+}) => roomJson(
+  id: '!${name.toLowerCase()}:localhost',
+  name: name,
+  isOutdatedVersion: isOutdatedVersion,
+  aliases: aliases,
+  successor: successorId == null ? null : {'roomId': successorId},
+  predecessor: predecessorId == null
+      ? null
+      : {
+          'roomId': predecessorId,
+          'via': ['localhost'],
+        },
+);
 
 Map<String, Object?> _found(String roomId, String eventId, String body) => {
   'roomId': roomId,
-  'message': {
-    'id': eventId,
-    'eventId': eventId,
-    'content': {'kind': 'text'},
-    'senderId': '@bob:localhost',
-    'senderName': 'Bob',
-    'body': body,
-    'timestampMillis': 0,
-    'isMe': false,
-    'isHighlighted': false,
-    'canDelete': false,
-    'canEdit': false,
-    'canForward': false,
-    'isPinned': false,
-    'canPin': false,
-    'canReact': false,
-    'isEdited': false,
-    'reactions': <Object>[],
-    'readReceipts': <Object>[],
-  },
+  'message': chatMessageJson(
+    id: eventId,
+    eventId: eventId,
+    senderName: 'Bob',
+    body: body,
+  ),
 };
 
 /// The way from the room search bar to the messages of all rooms and on to
@@ -107,36 +73,15 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpPage(WidgetTester tester, {double width = 500}) async {
-    tester.view.physicalSize = Size(width, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => AppShortcuts(child: child!),
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: RoomListPage(
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
-                openedTimelines.add((
-                  roomId: roomId,
-                  focusedEventId: focusedEventId,
-                ));
-                return FakeTimeline(focusedEventId: focusedEventId);
-              },
-            ),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: Size(width, 800),
+      locale: const Locale('en'),
+      builder: (context, child) => AppShortcuts(child: child!),
+      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
+        openedTimelines.add((roomId: roomId, focusedEventId: focusedEventId));
+        return FakeTimeline(focusedEventId: focusedEventId);
+      },
     );
     await tester.pumpAndSettle();
   }

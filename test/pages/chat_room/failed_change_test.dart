@@ -1,73 +1,39 @@
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!edited:localhost';
 
 /// Answers what the chat room page asks for when it opens, and records the
 /// commands that act on the send queue.
-class _QueueNative extends MeteorNative {
-  _QueueNative() : super.forTesting();
+class _QueueNative extends FakeNative {
+  _QueueNative() : super(responses: chatRoomResponses);
 
   final queueCommands = <(String, Object?)>[];
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'retry_message' || name == 'discard_unsent_message') {
       queueCommands.add((name, args['transactionId']));
     }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 
-final _edited = ChatMessage(
+final _edited = chatMessage(
   id: 'edited',
   eventId: r'$edited',
   senderId: '@me:localhost',
@@ -99,26 +65,15 @@ void main() {
   });
 
   Future<void> showEdited(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(messages: [_edited]),
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: _roomId,
+      messages: [_edited],
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

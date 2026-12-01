@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/file_downloads.dart';
@@ -8,23 +7,23 @@ import 'package:meteor/services/transfers.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
 
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+
 const _roomId = '!room:localhost';
 const _source = 'mxc://localhost/report';
 
-Widget _app(Widget child) => MaterialApp(
+Widget _app(Widget child) => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: appLocalizationsDelegates,
-  supportedLocales: appSupportedLocales,
   home: Scaffold(
     body: Center(child: SizedBox(width: 320, child: child)),
   ),
 );
 
-final _fileMessage = ChatMessage(
+final _fileMessage = chatMessage(
   id: r'$file',
   senderId: '@me:localhost',
   senderName: 'Me',
-  body: '',
   content: const FileContent(
     ChatMediaFile(
       source: _source,
@@ -33,7 +32,6 @@ final _fileMessage = ChatMessage(
       size: 4 * 1024 * 1024,
     ),
   ),
-  timestamp: DateTime(2026),
 );
 
 Transfer _download(TransferPhase phase, {int transferred = 0, int? total}) =>

@@ -1,8 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
+
+import '../../support/app_harness.dart';
 
 const _room = RoomSummary(
   id: '!room:localhost',
@@ -17,14 +18,8 @@ void main() {
 
   setUp(chosen.clear);
 
-  Future<void> pumpTile(WidgetTester tester, Widget tile) => tester.pumpWidget(
-    MaterialApp(
-      locale: const Locale('en'),
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      home: Scaffold(body: tile),
-    ),
-  );
+  Future<void> pumpTile(WidgetTester tester, Widget tile) =>
+      pumpApp(tester, Scaffold(body: tile), locale: const Locale('en'));
 
   RoomTile tile({
     RoomSummary room = _room,

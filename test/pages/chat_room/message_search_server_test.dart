@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
@@ -13,6 +11,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 typedef _Request = ({
   String? anchorMessageId,
@@ -21,7 +21,7 @@ typedef _Request = ({
   String? serverNextBatch,
 });
 
-ChatMessage _result(String id) => ChatMessage(
+ChatMessage _result(String id) => chatMessage(
   id: id,
   senderId: '@bob:test',
   senderName: 'Bob',
@@ -61,48 +61,42 @@ Future<List<_Request>> _search(
 }) async {
   MeteorNative.instanceForTesting = SyncEventsNative();
   addTearDown(() => MeteorNative.instanceForTesting = null);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
+  final settings = testSettings();
   final requests = <_Request>[];
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: RoomMessageSearchPage(
-          roomId: '!search:test',
-          loadIndexCoverage: coverage == null ? null : (_) async => coverage,
-          indexCoverageChanges: coverageChanges,
-          cancelSearch: (roomId) async {},
-          searchMessages:
-              ({
-                required String roomId,
-                required String query,
-                required MessageSearchFilter filter,
-                String? anchorMessageId,
-                required int limit,
-                required int searchBackwardsLimit,
-                required bool useServerSearch,
-                required bool useLocalIndex,
-                String? serverNextBatch,
-              }) async {
-                final answer = answers[requests.length];
-                requests.add((
-                  anchorMessageId: anchorMessageId,
-                  useServerSearch: useServerSearch,
-                  useLocalIndex: useLocalIndex,
-                  serverNextBatch: serverNextBatch,
-                ));
-                return switch (answer) {
-                  final MessageSearchPage page => page,
-                  final HubException exception => throw exception,
-                  _ => throw StateError('$answer is no answer'),
-                };
-              },
-        ),
-      ),
+  await pumpApp(
+    tester,
+    RoomMessageSearchPage(
+      roomId: '!search:test',
+      loadIndexCoverage: coverage == null ? null : (_) async => coverage,
+      indexCoverageChanges: coverageChanges,
+      cancelSearch: (roomId) async {},
+      searchMessages:
+          ({
+            required String roomId,
+            required String query,
+            required MessageSearchFilter filter,
+            String? anchorMessageId,
+            required int limit,
+            required int searchBackwardsLimit,
+            required bool useServerSearch,
+            required bool useLocalIndex,
+            String? serverNextBatch,
+          }) async {
+            final answer = answers[requests.length];
+            requests.add((
+              anchorMessageId: anchorMessageId,
+              useServerSearch: useServerSearch,
+              useLocalIndex: useLocalIndex,
+              serverNextBatch: serverNextBatch,
+            ));
+            return switch (answer) {
+              final MessageSearchPage page => page,
+              final HubException exception => throw exception,
+              _ => throw StateError('$answer is no answer'),
+            };
+          },
     ),
+    settings: settings,
   );
   await tester.enterText(find.byType(TextField), 'meteor');
   await tester.pumpAndSettle(const Duration(milliseconds: 300));
@@ -217,20 +211,14 @@ void main() {
   ) async {
     MeteorNative.instanceForTesting = SyncEventsNative();
     addTearDown(() => MeteorNative.instanceForTesting = null);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: RoomMessageSearchPage(
-            roomId: '!search:test',
-            isRoomEncrypted: (roomId) async => true,
-          ),
-        ),
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      RoomMessageSearchPage(
+        roomId: '!search:test',
+        isRoomEncrypted: (roomId) async => true,
       ),
+      settings: settings,
     );
     await tester.pumpAndSettle();
 

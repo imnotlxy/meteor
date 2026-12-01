@@ -126,7 +126,7 @@ mod tests {
     use ruma::{EventId, MilliSecondsSinceUnixEpoch, events::AnySyncTimelineEvent, serde::Raw};
     use serde_json::{Value, json};
 
-    const ALICE: &str = "@alice:localhost";
+    use meteor_fixtures::ALICE;
 
     struct Candidate {
         raw: Raw<AnySyncTimelineEvent>,

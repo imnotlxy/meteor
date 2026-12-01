@@ -4,10 +4,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/privacy_policy_page.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+
+import '../support/app_harness.dart';
 
 /// The system's way of opening a page, which says where each one went.
 class _Browser extends UrlLauncherPlatform {
@@ -27,17 +28,8 @@ class _Browser extends UrlLauncherPlatform {
 }
 
 Future<void> _pump(WidgetTester tester, Widget home) async {
-  tester.view.physicalSize = const Size(600, 1200);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: const Locale('en'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: home,
-    ),
-  );
+  useViewSize(tester, const Size(600, 1200));
+  await pumpApp(tester, home, locale: const Locale('en'));
 }
 
 void main() {

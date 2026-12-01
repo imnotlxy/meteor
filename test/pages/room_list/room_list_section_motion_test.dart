@@ -1,45 +1,20 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/veil_transition.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name);
 
 const _compact = 500.0;
 const _expanded = 1200.0;
@@ -71,9 +46,7 @@ void main() {
     required double width,
     bool reducedMotion = false,
   }) async {
-    tester.view.physicalSize = Size(width, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, Size(width, 800));
     if (reducedMotion) {
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures(disableAnimations: true);
@@ -81,31 +54,12 @@ void main() {
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
     }
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => AppShortcuts(child: child!),
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: RoomListPage(
-              pendingNotificationTarget: ValueNotifier<NotificationTarget?>(
-                null,
-              ),
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  FakeTimeline(),
-            ),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      locale: const Locale('en'),
+      builder: (context, child) => AppShortcuts(child: child!),
+      pendingNotificationTarget: ValueNotifier<NotificationTarget?>(null),
+      timelineFactory: emptyTimelines,
     );
     await tester.pumpAndSettle();
   }

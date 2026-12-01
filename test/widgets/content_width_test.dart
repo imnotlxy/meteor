@@ -9,13 +9,12 @@ import 'package:meteor/widgets/content_width.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 void main() {
   Future<void> pumpAt(WidgetTester tester, double width, Widget body) async {
-    tester.view.physicalSize = Size(width, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: body)));
+    useViewSize(tester, Size(width, 800));
+    await pumpApp(tester, Scaffold(body: body));
   }
 
   const content = Key('content');
@@ -80,8 +79,7 @@ void main() {
   ) async {
     MeteorNative.instanceForTesting = FakeNative();
     addTearDown(() => MeteorNative.instanceForTesting = null);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     await pumpAt(
       tester,
       1600,

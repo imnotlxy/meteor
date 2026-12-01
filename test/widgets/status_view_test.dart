@@ -1,23 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/status_view.dart';
+
+import '../support/app_harness.dart';
 
 Future<void> _pump(
   WidgetTester tester,
   Widget child, {
   Size size = const Size(400, 600),
 }) async {
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(body: child),
-    ),
-  );
+  useViewSize(tester, size);
+  await pumpApp(tester, Scaffold(body: child));
 }
 
 ColorScheme _colors(WidgetTester tester) =>

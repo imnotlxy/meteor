@@ -4,12 +4,12 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/app_harness.dart';
 
 const _roomId = '!room:localhost';
 
@@ -59,23 +59,18 @@ void main() {
         ],
       },
     );
-    tester.view.physicalSize = const Size(600, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 1200));
     final picker = _FakePicker();
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: ImagePackPickerSheet(
-            roomId: _roomId,
-            imagePicker: picker,
-            canSendStickers: true,
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: ImagePackPickerSheet(
+          roomId: _roomId,
+          imagePicker: picker,
+          canSendStickers: true,
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
 

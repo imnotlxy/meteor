@@ -1,14 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
@@ -23,11 +21,9 @@ Finder _body(int index) => find.textContaining(RegExp('message $index(?!\\d)'));
 /// Decoded once, as `NativeTimeline` keeps unchanged messages identical.
 ChatMessage _message(int index) => _messages.putIfAbsent(
   index,
-  () => ChatMessage(
+  () => chatMessage(
     id: 'id$index',
     eventId: '\$event$index',
-    senderId: '@bob:localhost',
-    senderName: 'bob',
     body: 'message $index',
     timestamp: DateTime(2026, 10, 31, 12, index ~/ 60, index % 60),
   ),
@@ -52,25 +48,11 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      viewSize: const Size(600, 900),
+      roomId: _roomId,
+      timeline: timeline,
     );
     await tester.pumpAndSettle();
   }

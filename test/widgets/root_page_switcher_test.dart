@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/root_page_switcher.dart';
 import 'package:meteor/widgets/snapshot_boundary.dart';
 
+import '../support/app_harness.dart';
+
 /// A page that counts how often it starts and ends, and what it is tapped,
 /// and which asks for the focus on its own.
 class _Page extends StatefulWidget {
@@ -71,18 +73,17 @@ void main() {
     bool entersAtOnce = false,
     bool reducedMotion = false,
     bool isLocked = false,
-  }) => tester.pumpWidget(
-    MaterialApp(
-      home: MediaQuery(
-        data: MediaQueryData(disableAnimations: reducedMotion),
-        child: TickerMode(
-          enabled: !isLocked,
-          child: RootPageSwitcher(
-            leavesAtOnce: leavesAtOnce,
-            entersAtOnce: entersAtOnce,
-            isLocked: isLocked,
-            child: _Page(name, key: ValueKey(name), log: log),
-          ),
+  }) => pumpApp(
+    tester,
+    MediaQuery(
+      data: MediaQueryData(disableAnimations: reducedMotion),
+      child: TickerMode(
+        enabled: !isLocked,
+        child: RootPageSwitcher(
+          leavesAtOnce: leavesAtOnce,
+          entersAtOnce: entersAtOnce,
+          isLocked: isLocked,
+          child: _Page(name, key: ValueKey(name), log: log),
         ),
       ),
     ),
@@ -280,19 +281,18 @@ void main() {
   testWidgets('the picture is of all that shows with the page when it is '
       'given', (tester) async {
     final screen = GlobalKey();
-    Future<void> showOnScreen(String name) => tester.pumpWidget(
-      MaterialApp(
-        home: SnapshotBoundary(
-          key: screen,
-          child: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 200,
-              height: 100,
-              child: RootPageSwitcher(
-                screen: screen,
-                child: _Page(name, key: ValueKey(name), log: log),
-              ),
+    Future<void> showOnScreen(String name) => pumpApp(
+      tester,
+      SnapshotBoundary(
+        key: screen,
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 200,
+            height: 100,
+            child: RootPageSwitcher(
+              screen: screen,
+              child: _Page(name, key: ValueKey(name), log: log),
             ),
           ),
         ),
@@ -338,12 +338,8 @@ void main() {
   });
 
   testWidgets('a page that only changes is no switch', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(home: RootPageSwitcher(child: Text('one'))),
-    );
-    await tester.pumpWidget(
-      MaterialApp(home: RootPageSwitcher(child: Text('two'))),
-    );
+    await pumpApp(tester, RootPageSwitcher(child: Text('one')));
+    await pumpApp(tester, RootPageSwitcher(child: Text('two')));
 
     expectAtRest(tester);
   });

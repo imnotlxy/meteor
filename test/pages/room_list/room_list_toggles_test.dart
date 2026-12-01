@@ -3,40 +3,17 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!general:localhost';
 
 Map<String, Object?> _room([Map<String, Object?> changes = const {}]) => {
-  'id': _roomId,
-  'name': 'General',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
+  ...roomJson(id: _roomId, name: 'General', members: 2),
   ...changes,
 };
 
@@ -146,13 +123,7 @@ const _toggles = [
   ),
 ];
 
-const _failure = NativeCommandResult(
-  ok: false,
-  error: 'server unavailable',
-  json: null,
-  bytes: null,
-  errorCode: 'network',
-);
+final _failure = commandFailure('server unavailable', 'network');
 
 /// Locks in what the optimistic toggles have in common and where they
 /// differ: the change shows at once, a failure takes it back, and an answer
@@ -171,31 +142,12 @@ void main() {
       responses: {'space_list': <Object>[]},
     );
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(500, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(500, 800));
+    final settings = testSettings();
     if (showMoreErrors) {
       await tester.runAsync(() => settings.setShowMoreErrorMessages(true));
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: const RoomListPage(),
-          ),
-        ),
-      ),
-    );
+    await pumpRoomList(tester, settings: settings, locale: const Locale('en'));
     await tester.pumpAndSettle();
   }
 

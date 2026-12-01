@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
@@ -11,8 +9,10 @@ import 'package:meteor/pages/chat_room/message_search.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-ChatMessage _message(String id, String body) => ChatMessage(
+ChatMessage _message(String id, String body) => chatMessage(
   id: id,
   senderId: '@alice:test',
   senderName: 'Alice',
@@ -46,33 +46,25 @@ Future<void> _open(
   WidgetTester tester,
   Map<String, Completer<MessageSearchPage>> answers,
 ) async {
-  tester.view.physicalSize = const Size(800, 600);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: RoomMessageSearchPage(
-          roomId: '!search:test',
-          searchMessages: ({
-            required String roomId,
-            required String query,
-            required MessageSearchFilter filter,
-            String? anchorMessageId,
-            required int limit,
-            required int searchBackwardsLimit,
-            bool useServerSearch = false,
-            bool useLocalIndex = false,
-            String? serverNextBatch,
-          }) => answers[query]!.future,
-        ),
-      ),
+  useViewSize(tester, const Size(800, 600));
+  final settings = testSettings();
+  await pumpApp(
+    tester,
+    RoomMessageSearchPage(
+      roomId: '!search:test',
+      searchMessages: ({
+        required String roomId,
+        required String query,
+        required MessageSearchFilter filter,
+        String? anchorMessageId,
+        required int limit,
+        required int searchBackwardsLimit,
+        bool useServerSearch = false,
+        bool useLocalIndex = false,
+        String? serverNextBatch,
+      }) => answers[query]!.future,
     ),
+    settings: settings,
   );
   await tester.pump();
 }

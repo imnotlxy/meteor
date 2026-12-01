@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
@@ -10,6 +9,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../call/call_fakes.dart' show CallHarness;
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 const _me = ChatCallParticipant(
@@ -22,12 +23,11 @@ const _dave = ChatCallParticipant(userId: '@dave:localhost', name: 'Dave');
 
 final _startedAt = DateTime(2026, 11, 8, 14, 5);
 
-ChatMessage _message(ChatCall call, {bool isMe = false}) => ChatMessage(
+ChatMessage _message(ChatCall call, {bool isMe = false}) => chatMessage(
   id: 'call',
   eventId: r'$call',
   senderId: isMe ? _me.userId : _carol.userId,
   senderName: isMe ? 'Me' : 'Carol',
-  body: '',
   timestamp: call.startedAt,
   isMe: isMe,
   content: CallContent(call),
@@ -93,14 +93,7 @@ void main() {
         child: tile,
       );
     }
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: locale,
-        supportedLocales: AppLocalizations.supportedLocales,
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Scaffold(body: tile),
-      ),
-    );
+    await pumpApp(tester, Scaffold(body: tile), locale: locale);
     await tester.pumpAndSettle();
   }
 

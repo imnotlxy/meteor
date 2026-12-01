@@ -4,30 +4,10 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'aliases': <Object?>[],
-  'folders': <String>[],
-  'heroNames': <Object?>[],
-  'notificationMode': 'allMessages',
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name, members: 2);
 
 void main() {
   late FakeNative native;

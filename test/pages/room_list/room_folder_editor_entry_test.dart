@@ -3,40 +3,19 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-const _room = <String, Object?>{
-  'id': '!general:localhost',
-  'name': 'General',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>['Work'],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+final _room = roomJson(
+  id: '!general:localhost',
+  name: 'General',
+  members: 2,
+  folders: <String>['Work'],
+);
 
 void main() {
   late FakeNative native;
@@ -46,27 +25,10 @@ void main() {
   Future<void> pumpPage(WidgetTester tester) async {
     native = FakeNative(rooms: [_room], responses: {'space_list': <Object>[]});
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(500, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: const RoomListPage(),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: const Size(500, 800),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

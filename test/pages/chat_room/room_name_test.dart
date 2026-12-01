@@ -1,13 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!named:localhost';
 
@@ -15,29 +14,7 @@ Map<String, Object?> _summary(
   String id,
   String name, {
   int joinedMembersCount = 3,
-}) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': joinedMembersCount,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+}) => roomJson(id: id, name: name, joinedMembersCount: joinedMembersCount);
 
 void main() {
   late FakeNative native;
@@ -61,25 +38,11 @@ void main() {
   testWidgets('the header follows a rename synced while the room is open', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Before',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(),
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      viewSize: const Size(600, 900),
+      roomId: _roomId,
+      roomName: 'Before',
     );
     await tester.pumpAndSettle();
     expect(find.text('Before'), findsOneWidget);
@@ -98,21 +61,9 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester, ChatRoomPage page) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: page,
-        ),
-      ),
-    );
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(tester, page, settings: settings);
     await tester.pumpAndSettle();
   }
 
@@ -125,8 +76,7 @@ void main() {
         roomId: _roomId,
         roomName: 'Group',
         joinedMembersCount: 3,
-        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-            FakeTimeline(),
+        timelineFactory: emptyTimelines,
       ),
     );
     expect(find.text('3 members'), findsOneWidget);
@@ -148,8 +98,7 @@ void main() {
         roomName: 'Bob',
         directUserId: '@bob:localhost',
         joinedMembersCount: 2,
-        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-            FakeTimeline(),
+        timelineFactory: emptyTimelines,
       ),
     );
     expect(find.textContaining('member'), findsNothing);

@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -24,6 +23,8 @@ import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/immediate_disk.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!voice:localhost';
 const _fixtures = 'test/services/attachments/voice_fixtures';
@@ -280,14 +281,9 @@ Future<FakeNative> _openRoom(
 }) async {
   final native = FakeNative(responses: chatRoomResponses);
   MeteorNative.instanceForTesting = native;
-  tester.view.physicalSize = const Size(600, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  Widget app = MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
+  useViewSize(tester, const Size(600, 900));
+  final settings = testSettings();
+  Widget app = testApp(
     home: ChatRoomPage(
       roomId: _roomId,
       roomName: 'Room',
@@ -517,10 +513,9 @@ void main() {
   testWidgets('the chat sounds keep quiet while the user records', (
     tester,
   ) async {
-    ChatMessage message(String id, int minute) => ChatMessage(
+    ChatMessage message(String id, int minute) => chatMessage(
       id: id,
       eventId: '\$$id',
-      senderId: '@bob:localhost',
       senderName: 'Bob',
       body: id,
       timestamp: DateTime(2026, 1, 1, 10, minute),

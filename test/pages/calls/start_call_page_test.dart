@@ -1,10 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/calls/start_call_page.dart';
 import 'package:meteor/services/native/hub.dart';
+
+import '../../support/app_harness.dart';
 
 const _rooms = [
   RoomSummary(id: '!lounge:localhost', name: 'Lounge'),
@@ -28,36 +29,33 @@ void main() {
   }) async {
     directChats = [];
     picked = null;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () async {
-                picked = await Navigator.of(context).push<CallTarget>(
-                  MaterialPageRoute(
-                    builder: (_) => StartCallPage(
-                      rooms: _rooms,
-                      searchUsers: (query, {cancellation}) async => [_carol],
-                      lookupUser: (query) async => null,
-                      directChatWith:
-                          directChatWith ??
-                          (userId) async {
-                            directChats.add(userId);
-                            return '!carol:localhost';
-                          },
-                    ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => Scaffold(
+          body: TextButton(
+            onPressed: () async {
+              picked = await Navigator.of(context).push<CallTarget>(
+                MaterialPageRoute(
+                  builder: (_) => StartCallPage(
+                    rooms: _rooms,
+                    searchUsers: (query, {cancellation}) async => [_carol],
+                    lookupUser: (query) async => null,
+                    directChatWith:
+                        directChatWith ??
+                        (userId) async {
+                          directChats.add(userId);
+                          return '!carol:localhost';
+                        },
                   ),
-                );
-              },
-              child: const Text('open'),
-            ),
+                ),
+              );
+            },
+            child: const Text('open'),
           ),
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();

@@ -1,13 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/spaces/space_room_list_view.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
 
 const _space = SpaceRoom(
   roomId: '!space:localhost',
@@ -47,25 +46,19 @@ Future<void> _pumpView(
   WidgetTester tester, {
   ValueChanged<SpaceRoom>? onOpenRoom,
 }) async {
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: SpaceRoomListView(
-            space: _space,
-            onBack: () {},
-            onOpenSpace: (_) {},
-            onOpenRoom: onOpenRoom ?? (_) {},
-            onLeftSpace: () {},
-          ),
-        ),
+  final settings = testSettings();
+  await pumpApp(
+    tester,
+    Scaffold(
+      body: SpaceRoomListView(
+        space: _space,
+        onBack: () {},
+        onOpenSpace: (_) {},
+        onOpenRoom: onOpenRoom ?? (_) {},
+        onLeftSpace: () {},
       ),
     ),
+    settings: settings,
   );
   await tester.pumpAndSettle();
 }

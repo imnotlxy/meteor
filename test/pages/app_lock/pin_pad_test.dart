@@ -3,8 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/pin_pad.dart';
+
+import '../../support/app_harness.dart';
 
 void main() {
   late List<String> completed;
@@ -21,29 +22,23 @@ void main() {
     WidgetTester tester, {
     Widget? footer,
     bool reducedMotion = false,
-  }) => tester.pumpWidget(
-    MaterialApp(
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: reducedMotion),
-        child: child!,
-      ),
-      locale: const Locale('en'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(
-        body: Center(
-          child: PinPad(
-            length: 4,
-            footer: footer,
-            onCompleted: (pin) async {
-              completed.add(pin);
-              await checking?.future;
-              return takesPin;
-            },
-          ),
+  }) => pumpApp(
+    tester,
+    Scaffold(
+      body: Center(
+        child: PinPad(
+          length: 4,
+          footer: footer,
+          onCompleted: (pin) async {
+            completed.add(pin);
+            await checking?.future;
+            return takesPin;
+          },
         ),
       ),
     ),
+    disableAnimations: reducedMotion,
+    locale: const Locale('en'),
   );
 
   Future<void> tapDigits(WidgetTester tester, String digits) async {

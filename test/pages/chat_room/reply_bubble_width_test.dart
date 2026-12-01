@@ -5,14 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 const _recorderChannel = MethodChannel('com.llfbandit.record/messages');
@@ -28,7 +27,7 @@ ChatMessage _message(
   bool isMe = false,
   String? replyTo,
   MessageContent content = TextContent.text,
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: '\$$id',
   senderId: isMe ? '@me:localhost' : '@bob:localhost',
@@ -118,27 +117,15 @@ void main() {
     List<ChatMessage> messages, {
     TextDirection textDirection = TextDirection.ltr,
   }) async {
-    tester.view.physicalSize = const Size(700, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) =>
-              Directionality(textDirection: textDirection, child: child!),
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(messages: messages),
-          ),
-        ),
-      ),
+    final settings = testSettings();
+    await pumpChatRoom(
+      tester,
+      viewSize: const Size(700, 2400),
+      roomId: _roomId,
+      messages: messages,
+      settings: settings,
+      builder: (context, child) =>
+          Directionality(textDirection: textDirection, child: child!),
     );
     await tester.pumpAndSettle();
     return settings;

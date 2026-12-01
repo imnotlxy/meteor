@@ -3,9 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/services/native/hub.dart';
+
+import '../../support/app_harness.dart';
 
 void main() {
   late Directory dataDir;
@@ -24,22 +25,18 @@ void main() {
   });
 
   Future<void> pumpBanner(WidgetTester tester, RoomKeyDownload result) {
-    return tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: KeyDownloadBanner(
-              result: result,
-              isRetrying: false,
-              onRetry: () => calls.add('retry'),
-              onOpenEncryptionSettings: () => calls.add('encryption'),
-              onDismiss: () => calls.add('dismiss'),
-            ),
-          ),
+    return pumpApp(
+      tester,
+      Scaffold(
+        body: KeyDownloadBanner(
+          result: result,
+          isRetrying: false,
+          onRetry: () => calls.add('retry'),
+          onOpenEncryptionSettings: () => calls.add('encryption'),
+          onDismiss: () => calls.add('dismiss'),
         ),
       ),
+      settings: settings,
     );
   }
 

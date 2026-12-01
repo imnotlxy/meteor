@@ -2,21 +2,15 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/room_list/detail_pane_navigator.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_search_bar.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
@@ -25,6 +19,8 @@ import '../../support/fake_native.dart';
 import '../../support/fake_qr_camera.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!direct:localhost';
 const _annId = '@ann:localhost';
@@ -82,7 +78,7 @@ FakeNative _fakeNative(DirectPartner? partner, {List<Object?>? rooms}) {
   return native;
 }
 
-final _annMessage = ChatMessage(
+final _annMessage = chatMessage(
   id: 'm1',
   eventId: r'$m1',
   senderId: _annId,
@@ -103,30 +99,22 @@ Future<FakeNative> _openRoom(
 }) async {
   final native = _fakeNative(partner);
   prepare?.call(native);
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        locale: const Locale('en'),
-        theme: ThemeData(platform: TargetPlatform.linux),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: ChatRoomPage(
-          roomId: _roomId,
-          roomName: 'Ann',
-          directUserId: directUserId ?? partner?.userId,
-          directPartner: partner,
-          joinedMembersCount: 2,
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(messages: [_annMessage]),
-        ),
-      ),
+  useViewSize(tester, size);
+  final settings = testSettings();
+  await pumpApp(
+    tester,
+    ChatRoomPage(
+      roomId: _roomId,
+      roomName: 'Ann',
+      directUserId: directUserId ?? partner?.userId,
+      directPartner: partner,
+      joinedMembersCount: 2,
+      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+          FakeTimeline(messages: [_annMessage]),
     ),
+    settings: settings,
+    locale: const Locale('en'),
+    theme: ThemeData(platform: TargetPlatform.linux),
   );
   await tester.pumpAndSettle();
   return native;
@@ -162,12 +150,7 @@ String? _profileAvatarUrl(WidgetTester tester) => tester
     )
     .avatarUrl;
 
-const _lookupFailed = NativeCommandResult(
-  ok: false,
-  error: 'the homeserver is unreachable',
-  json: null,
-  bytes: null,
-);
+final _lookupFailed = commandFailure('the homeserver is unreachable');
 
 UserProfilePage _shownProfile(WidgetTester tester) =>
     tester.widget<UserProfilePage>(find.byType(UserProfilePage));
@@ -374,31 +357,15 @@ void main() {
       _fakeNative(
         _withAnn,
         rooms: [
-          {
-            'id': _roomId,
-            'name': 'Ann',
-            'isInvited': false,
-            'isEncrypted': true,
-            'isEncryptionKnown': true,
-            'isPinned': false,
-            'isLowPriority': false,
-            'isDirect': true,
-            'isSpace': false,
-            'activeMembersCount': 2,
-            'joinedMembersCount': 2,
-            'unreadCount': 0,
-            'unreadMentionsCount': 0,
-            'isMarkedUnread': false,
-            'isOutdatedVersion': false,
-            'showsMediaPreviews': true,
-            'canSendMessages': true,
-            'directUserId': _annId,
-            'directPartner': _partnerJson(_withAnn),
-            'aliases': <String>[],
-            'folders': <String>[],
-            'heroNames': <String>[],
-            'notificationMode': 'allMessages',
-          },
+          roomJson(
+            id: _roomId,
+            name: 'Ann',
+            isEncrypted: true,
+            isDirect: true,
+            members: 2,
+            directUserId: _annId,
+            directPartner: _partnerJson(_withAnn),
+          ),
         ],
       ).responses.addAll({
         'space_list': <Object>[],
@@ -418,38 +385,19 @@ void main() {
           ],
         },
       });
-      tester.view.physicalSize = Size(width, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final settings = createTestSettings();
-      addTearDown(settings.dispose);
+      useViewSize(tester, Size(width, 800));
+      final settings = testSettings();
       final notificationTarget = ValueNotifier<NotificationTarget?>(null);
       addTearDown(notificationTarget.dispose);
-      await tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            theme: ThemeData(platform: TargetPlatform.linux),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            builder: (context, child) => AppShortcuts(child: child!),
-            home: NotificationCoordinatorScope(
-              coordinator: NotificationCoordinator(
-                settings: settings,
-                taps: NotificationTapRouter(),
-              ),
-              child: RoomListPage(
-                pendingNotificationTarget: notificationTarget,
-                timelineFactory: (
-                  roomId, {
-                  threadRootEventId,
-                  focusedEventId,
-                }) => FakeTimeline(messages: [_annMessage]),
-              ),
-            ),
-          ),
-        ),
+      await pumpRoomList(
+        tester,
+        settings: settings,
+        locale: const Locale('en'),
+        theme: ThemeData(platform: TargetPlatform.linux),
+        builder: (context, child) => AppShortcuts(child: child!),
+        pendingNotificationTarget: notificationTarget,
+        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+            FakeTimeline(messages: [_annMessage]),
       );
       await tester.pumpAndSettle();
       await tester.tap(

@@ -11,21 +11,15 @@ use std::sync::{
 };
 use tokio::sync::Semaphore;
 
-const ROOM: &str = "!room:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::BOB;
+use meteor_fixtures::ROOM;
 
 fn message(id: &str, sender: &str, relates_to: Option<Value>) -> Value {
     let mut content = json!({ "msgtype": "m.text", "body": id });
     if let Some(relation) = relates_to {
         content["m.relates_to"] = relation;
     }
-    json!({
-        "type": "m.room.message",
-        "sender": sender,
-        "event_id": id,
-        "origin_server_ts": 10,
-        "content": content,
-    })
+    meteor_fixtures::message(id, sender, 10, content)
 }
 
 async fn room_with(test: &str, timeline: Vec<Value>) -> (App, Arc<Account>) {

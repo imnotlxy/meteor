@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -19,6 +18,9 @@ import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/fake_native.dart';
 
 final Uint8List _transparentPng = Uint8List.fromList(const [
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, //
@@ -80,28 +82,19 @@ class _CountingList<E> extends ListBase<E> {
 }
 
 /// Knows no profiles beyond the members a test hands the chips.
-class _NoProfilesNative extends MeteorNative {
-  _NoProfilesNative() : super.forTesting();
+class _NoProfilesNative extends FakeNative {
+  _NoProfilesNative();
 
   final List<List<String>> lookups = [];
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     lookups.add((args['userIds']! as List).cast<String>());
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode({'profiles': <Object>[], 'failedUserIds': <String>[]}),
-      bytes: null,
-    );
+    return commandAnswer({'profiles': <Object>[], 'failedUserIds': <String>[]});
   }
 }
 
@@ -126,8 +119,7 @@ void main() {
     List<RoomMember> members = const [],
     ValueChanged<String>? onOpenProfile,
   }) {
-    return MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
+    return testApp(
       home: Scaffold(
         body: Center(
           child: messageReactionChipsForTesting(
@@ -496,9 +488,7 @@ void main() {
     testWidgets('the context menu key opens a dialog on wide layouts', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(1200, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(1200, 800));
       await tester.pumpWidget(buildChips([thumbs], members: members));
 
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -521,26 +511,22 @@ void main() {
       required String tap,
     }) async {
       Object? picked;
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async {
-                picked = await Navigator.of(context).push<Object>(
-                  MaterialPageRoute(
-                    builder: (_) => Scaffold(
-                      body: Center(
-                        child: quickReactionMenuRowForTesting(
-                          skinTone: skinTone,
-                        ),
-                      ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              picked = await Navigator.of(context).push<Object>(
+                MaterialPageRoute(
+                  builder: (_) => Scaffold(
+                    body: Center(
+                      child: quickReactionMenuRowForTesting(skinTone: skinTone),
                     ),
                   ),
-                );
-              },
-              child: const Text('open'),
-            ),
+                ),
+              );
+            },
+            child: const Text('open'),
           ),
         ),
       );

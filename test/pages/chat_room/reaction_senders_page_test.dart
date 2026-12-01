@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -7,87 +6,49 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 
 import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!reactions:localhost';
 
 /// Answers what the chat room page asks for when it opens, and member
 /// profile lookups once a test completes [profilesGate].
-class _ProfilesNative extends MeteorNative {
-  _ProfilesNative() : super.forTesting();
+class _ProfilesNative extends FakeNative {
+  _ProfilesNative() : super(responses: chatRoomResponses);
 
-  final List<String> commands = [];
   final List<List<String>> profileLookups = [];
   Completer<void>? profilesGate;
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
-    commands.add(name);
+  ) async {
     if (name == 'room_member_profiles') {
       final userIds = (args['userIds']! as List).cast<String>();
       profileLookups.add(userIds);
       await profilesGate?.future;
-      return NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode({
-          'profiles': [
-            for (final userId in userIds)
-              {
-                'userId': userId,
-                'displayName': 'Name of ${userId.substring(1, 4)}',
-                'avatarUrl': null,
-              },
-          ],
-          'failedUserIds': <String>[],
-        }),
-        bytes: null,
-      );
+      return commandAnswer({
+        'profiles': [
+          for (final userId in userIds)
+            {
+              'userId': userId,
+              'displayName': 'Name of ${userId.substring(1, 4)}',
+              'avatarUrl': null,
+            },
+        ],
+        'failedUserIds': <String>[],
+      });
     }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 
@@ -111,7 +72,7 @@ ChatMessageReaction _reaction(
 ChatMessage _message(
   List<ChatMessageReaction> reactions, {
   String body = 'Lunch?',
-}) => ChatMessage(
+}) => chatMessage(
   id: 'm1',
   eventId: r'$m1',
   senderId: '@erin:localhost',
@@ -140,26 +101,15 @@ void main() {
     WidgetTester tester,
     List<ChatMessage> messages,
   ) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(messages: messages);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: _roomId,
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pump(const Duration(seconds: 1));
     return timeline;
@@ -196,7 +146,7 @@ void main() {
     ]);
 
     expect(native.profileLookups, isEmpty);
-    expect(native.commands, isNot(contains('room_members')));
+    expect(native.commandNames, isNot(contains('room_members')));
     await openSenders(tester, '👍');
     expect(native.profileLookups, [
       ['@me:x', '@bob:x', '@ann:x'],

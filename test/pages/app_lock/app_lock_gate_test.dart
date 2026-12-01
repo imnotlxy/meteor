@@ -4,13 +4,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/app_lock_gate.dart';
 import 'package:meteor/pages/app_lock/app_lock_screen.dart';
 import 'package:meteor/pages/app_lock/pin_pad.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 
 import '../../support/fake_app_lock.dart';
+import '../../support/app_harness.dart';
 
 const _pin = '2580';
 const _secret = 'A chat nobody may read';
@@ -61,10 +61,8 @@ void main() {
     await tester.pumpWidget(
       AppLockScope(
         controller: controller,
-        child: MaterialApp(
+        child: testApp(
           locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(disableAnimations: reducedMotion),
@@ -229,10 +227,8 @@ void main() {
     await tester.pumpWidget(
       AppLockScope(
         controller: controller,
-        child: MaterialApp(
+        child: testApp(
           locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) =>
               AppLockGate(lockNavigatorKey: lockNavigatorKey, child: child!),
           home: const Scaffold(body: Text(_secret)),
@@ -614,10 +610,8 @@ void main() {
     await tester.pumpWidget(
       AppLockScope(
         controller: controller,
-        child: MaterialApp(
+        child: testApp(
           locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
           home: AppLockScreen(onCancel: () => cancelled++),
         ),
       ),
@@ -651,10 +645,8 @@ void main() {
     await tester.pumpWidget(
       AppLockScope(
         controller: controller,
-        child: MaterialApp(
+        child: testApp(
           locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
           home: AppLockScreen(onCancel: () {}),
         ),
       ),

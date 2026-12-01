@@ -31,7 +31,7 @@ use crate::runtime::Session;
 use crate::runtime::testing::{App, member, new_room};
 use matrix_sdk_crypto::EncryptionSettings;
 use meteor_net::testing::Route;
-use ruma::{RoomId, events::room::message::RoomMessageEventContent, room_id, serde::Raw};
+use ruma::{events::room::message::RoomMessageEventContent, serde::Raw};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -39,11 +39,9 @@ use std::sync::{
 };
 use tokio::sync::oneshot;
 
-pub(super) const ROOM: &str = "!room:localhost";
+pub(super) use meteor_fixtures::ROOM;
 
-pub(super) fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+pub(super) use meteor_fixtures::room;
 
 pub(super) fn event(id: &str, sender: &str, ts: u64, content: Value) -> Value {
     json!({

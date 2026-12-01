@@ -3,8 +3,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
+
+import '../../support/app_harness.dart';
 
 Future<Uint8List> _png() async {
   final recorder = ui.PictureRecorder();
@@ -36,12 +37,7 @@ void main() {
     tester,
   ) async {
     final bytes = (await tester.runAsync(_png))!;
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: imageEditorPageForTesting(bytes: bytes),
-      ),
-    );
+    await pumpApp(tester, imageEditorPageForTesting(bytes: bytes));
     // Decoding runs on the engine, outside the fake clock.
     for (var i = 0; i < 100 && rotate(tester) == null; i++) {
       await tester.runAsync(
@@ -60,16 +56,9 @@ void main() {
   testWidgets(
     'going back while the image is being exported still returns the image',
     (tester) async {
-      tester.view.physicalSize = const Size(1600, 1000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(1600, 1000));
       final bytes = (await tester.runAsync(_png))!;
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: const Scaffold(body: Text('Chat')),
-        ),
-      );
+      await pumpApp(tester, const Scaffold(body: Text('Chat')));
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       Object? editorResult;
       var editorClosed = false;

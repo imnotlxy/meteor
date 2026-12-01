@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/pages/call/call_page.dart';
@@ -18,6 +17,7 @@ import 'package:meteor/services/call/screen_share_slot.dart';
 
 import 'call_fakes.dart';
 import 'call_ui_test.dart' show pumpCallApp, talking;
+import '../../support/app_harness.dart';
 
 const _en = Locale('en');
 const _zh = Locale('zh', 'Hans');
@@ -73,39 +73,34 @@ Future<ValueNotifier<CallMediaState>> _pump(
 }) async {
   final calls = log ?? <String>[];
   final live = ValueNotifier(media);
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: locale,
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      home: ValueListenableBuilder(
-        valueListenable: live,
-        builder: (context, state, _) => CallView(
-          status: const CallStatus(CallStage.inCall),
-          media: state,
-          live: live,
-          profileOf: _profileOf,
-          peerName: 'Bob',
-          roomName: 'Team',
-          isGroup: true,
-          onMinimize: () => calls.add('minimize'),
-          onOpenChat: () => calls.add('open chat'),
-          onHangUp: () => calls.add('hang up'),
-          onClose: () => calls.add('close'),
-          onRetry: () => calls.add('retry'),
-          onAllowMicrophone: () => calls.add('allow microphone'),
-          onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
-          onSetCamera: (enabled) => calls.add('camera $enabled'),
-          onUseDevice: (device) => calls.add('use ${device.deviceId}'),
-          canShareScreen: canShareScreen,
-          onSetScreenShare: (enabled) => calls.add('screen share $enabled'),
-          onOpenScreenShareSettings: () => calls.add('screen share settings'),
-        ),
+  useViewSize(tester, size);
+  await pumpApp(
+    tester,
+    ValueListenableBuilder(
+      valueListenable: live,
+      builder: (context, state, _) => CallView(
+        status: const CallStatus(CallStage.inCall),
+        media: state,
+        live: live,
+        profileOf: _profileOf,
+        peerName: 'Bob',
+        roomName: 'Team',
+        isGroup: true,
+        onMinimize: () => calls.add('minimize'),
+        onOpenChat: () => calls.add('open chat'),
+        onHangUp: () => calls.add('hang up'),
+        onClose: () => calls.add('close'),
+        onRetry: () => calls.add('retry'),
+        onAllowMicrophone: () => calls.add('allow microphone'),
+        onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
+        onSetCamera: (enabled) => calls.add('camera $enabled'),
+        onUseDevice: (device) => calls.add('use ${device.deviceId}'),
+        canShareScreen: canShareScreen,
+        onSetScreenShare: (enabled) => calls.add('screen share $enabled'),
+        onOpenScreenShareSettings: () => calls.add('screen share settings'),
       ),
     ),
+    locale: locale,
   );
   await tester.pump();
   return live;
@@ -439,27 +434,24 @@ void main() {
       tester,
     ) async {
       String? picked = 'unset';
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: _en,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async => picked = await Navigator.of(context).push(
-                screenSharePickerRoute(
-                  context,
-                  sources: () async => [
-                    _source('window:7', 'Quarterly plan', .window),
-                    _source('screen:0', 'screen', .screen),
-                    _source('screen:1', 'screen', .screen),
-                  ],
-                ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => picked = await Navigator.of(context).push(
+              screenSharePickerRoute(
+                context,
+                sources: () async => [
+                  _source('window:7', 'Quarterly plan', .window),
+                  _source('screen:0', 'screen', .screen),
+                  _source('screen:1', 'screen', .screen),
+                ],
               ),
-              child: const Text('open'),
             ),
+            child: const Text('open'),
           ),
         ),
+        locale: _en,
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
@@ -482,21 +474,18 @@ void main() {
 
     testWidgets('shows a thumbnail where there is one', (tester) async {
       final png = Uint8List.fromList(_onePixelPng);
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Scaffold(
-            body: ScreenShareSourceDialog(
-              sources: () async => [
-                ScreenShareSource(
-                  id: 'screen:0',
-                  name: 'screen',
-                  kind: ScreenShareSourceKind.screen,
-                  thumbnails: () => Stream.value(png),
-                ),
-              ],
-            ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: ScreenShareSourceDialog(
+            sources: () async => [
+              ScreenShareSource(
+                id: 'screen:0',
+                name: 'screen',
+                kind: ScreenShareSourceKind.screen,
+                thumbnails: () => Stream.value(png),
+              ),
+            ],
           ),
         ),
       );
@@ -509,21 +498,18 @@ void main() {
       tester,
     ) async {
       final pictures = StreamController<Uint8List>();
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Scaffold(
-            body: ScreenShareSourceDialog(
-              sources: () async => [
-                ScreenShareSource(
-                  id: 'screen:0',
-                  name: 'screen',
-                  kind: ScreenShareSourceKind.screen,
-                  thumbnails: () => pictures.stream,
-                ),
-              ],
-            ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: ScreenShareSourceDialog(
+            sources: () async => [
+              ScreenShareSource(
+                id: 'screen:0',
+                name: 'screen',
+                kind: ScreenShareSourceKind.screen,
+                thumbnails: () => pictures.stream,
+              ),
+            ],
           ),
         ),
       );
@@ -535,14 +521,9 @@ void main() {
     });
 
     testWidgets('tells when there is nothing to share', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Scaffold(
-            body: ScreenShareSourceDialog(sources: () async => const []),
-          ),
-        ),
+      await pumpApp(
+        tester,
+        Scaffold(body: ScreenShareSourceDialog(sources: () async => const [])),
       );
       await tester.pumpAndSettle();
       expect(find.text('There is no screen or window to share.'), findsOne);

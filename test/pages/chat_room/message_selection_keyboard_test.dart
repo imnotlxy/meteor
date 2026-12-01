@@ -1,10 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 void main() {
   late MessageSelectionController selection;
@@ -18,33 +19,24 @@ void main() {
 
   final messages = [
     for (final id in ['a', 'b'])
-      ChatMessage(
-        id: id,
-        eventId: '\$$id',
-        senderId: '@bob:localhost',
-        senderName: 'Bob',
-        body: id,
-        timestamp: DateTime(2026),
-      ),
+      chatMessage(id: id, eventId: '\$$id', senderName: 'Bob', body: id),
   ];
 
-  Future<void> pumpRows(WidgetTester tester) => tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      home: Scaffold(
-        body: Column(
-          children: [
-            for (final message in messages)
-              selectableMessageRowForTesting(
-                message: message,
-                selection: selection,
-                child: TextButton(
-                  onPressed: () => innerPresses++,
-                  child: Text(message.id),
-                ),
+  Future<void> pumpRows(WidgetTester tester) => pumpApp(
+    tester,
+    Scaffold(
+      body: Column(
+        children: [
+          for (final message in messages)
+            selectableMessageRowForTesting(
+              message: message,
+              selection: selection,
+              child: TextButton(
+                onPressed: () => innerPresses++,
+                child: Text(message.id),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     ),
   );
@@ -106,36 +98,28 @@ void main() {
   });
 
   testWidgets('a row that cannot be selected takes no focus', (tester) async {
-    final unsent = ChatMessage(
-      id: 'unsent',
-      senderId: '@bob:localhost',
-      senderName: 'Bob',
-      body: 'unsent',
-      timestamp: DateTime(2026),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Scaffold(
-          body: Column(
-            children: [
-              selectableMessageRowForTesting(
-                message: unsent,
-                selection: selection,
-                child: const Text('unsent'),
-              ),
-              selectableMessageRowForTesting(
-                message: messages.first,
-                selection: selection,
-                child: const Text('a'),
-              ),
-              selectableMessageRowForTesting(
-                message: messages.last,
-                selection: selection,
-                child: const Text('b'),
-              ),
-            ],
-          ),
+    final unsent = chatMessage(id: 'unsent', senderName: 'Bob', body: 'unsent');
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Column(
+          children: [
+            selectableMessageRowForTesting(
+              message: unsent,
+              selection: selection,
+              child: const Text('unsent'),
+            ),
+            selectableMessageRowForTesting(
+              message: messages.first,
+              selection: selection,
+              child: const Text('a'),
+            ),
+            selectableMessageRowForTesting(
+              message: messages.last,
+              selection: selection,
+              child: const Text('b'),
+            ),
+          ],
         ),
       ),
     );

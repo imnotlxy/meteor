@@ -3,6 +3,8 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 
+import '../../support/builders.dart';
+
 const _joined = RoomEventContent(
   RoomEvent(kind: RoomEventKind.memberJoined, senderName: 'Alice'),
 );
@@ -15,14 +17,13 @@ ChatMessage _message(
   bool hasEventId = true,
   bool canDelete = true,
   bool canForward = true,
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: hasEventId ? '\$$id' : null,
   content: isSystem ? _joined : TextContent.text,
   senderId: '@alice:localhost',
   senderName: senderName,
   body: body,
-  timestamp: DateTime(2026),
   canDelete: canDelete,
   canForward: canForward,
 );

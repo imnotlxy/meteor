@@ -5,9 +5,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/anchored_overlay_layout.dart';
@@ -17,6 +15,8 @@ import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/media_previews.dart';
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!secondary:localhost';
 
@@ -26,7 +26,7 @@ ChatMessage _message({
   String body = '',
   String? formattedBody,
   String? imageSource,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'target',
   eventId: r'$target',
   senderId: '@erin:localhost',
@@ -56,26 +56,15 @@ void main() {
   });
 
   Future<void> openRoom(WidgetTester tester, ChatMessage message) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1200, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(messages: [message]);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: _roomId,
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pump(const Duration(seconds: 1));
   }

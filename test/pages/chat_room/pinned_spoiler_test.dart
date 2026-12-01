@@ -1,42 +1,29 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!pins:localhost';
 
-Map<String, Object?> _imageMessage({required bool isSpoiler}) => {
-  'id': r'$pinned',
-  'content': {
-    'kind': 'image',
-    'image': {'source': 'mxc://test/secret'},
-    if (isSpoiler) 'spoiler': <String, Object?>{},
-  },
-  'senderId': '@alice:test',
-  'senderName': 'Alice',
-  'body': 'secret.png',
-  'timestampMillis': 0,
-  'isMe': false,
-  'isHighlighted': false,
-  'canDelete': false,
-  'canEdit': false,
-  'canForward': false,
-  'isPinned': true,
-  'canPin': false,
-  'canReact': false,
-  'isEdited': false,
-  'reactions': <Object>[],
-  'readReceipts': <Object>[],
-};
+Map<String, Object?> _imageMessage({required bool isSpoiler}) =>
+    chatMessageJson(
+      id: r'$pinned',
+      content: {
+        'kind': 'image',
+        'image': {'source': 'mxc://test/secret'},
+        if (isSpoiler) 'spoiler': <String, Object?>{},
+      },
+      senderId: '@alice:test',
+      senderName: 'Alice',
+      body: 'secret.png',
+      isPinned: true,
+    );
 
 FakeNative _pinnedImageNative({required bool isSpoiler}) => FakeNative(
   responses: {
@@ -57,25 +44,11 @@ FakeNative _pinnedImageNative({required bool isSpoiler}) => FakeNative(
 );
 
 Future<void> _openRoom(WidgetTester tester) async {
-  tester.view.physicalSize = const Size(600, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: ChatRoomPage(
-          roomId: _roomId,
-          roomName: 'Pins',
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(),
-        ),
-      ),
-    ),
+  await pumpChatRoom(
+    tester,
+    viewSize: const Size(600, 900),
+    roomId: _roomId,
+    roomName: 'Pins',
   );
   await tester.pumpAndSettle();
 }

@@ -4,8 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -16,15 +14,14 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!shortcuts:localhost';
 
 List<ChatMessage> _timelineMessages() => [
-  ChatMessage(
-    id: 'id0',
+  chatMessage(
     eventId: r'$event0',
-    senderId: '@bob:localhost',
-    senderName: 'bob',
     body: 'hello',
     timestamp: DateTime(2026, 10, 30, 12),
   ),
@@ -37,11 +34,9 @@ class _PendingFocusedTimeline extends FakeTimeline {
     : super(
         focusedEventId: focusedEventId,
         messages: [
-          ChatMessage(
+          chatMessage(
             id: focusedEventId,
             eventId: focusedEventId,
-            senderId: '@bob:localhost',
-            senderName: 'bob',
             body: 'old',
             timestamp: DateTime(2026, 10, 1),
           ),
@@ -68,40 +63,32 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpRoom(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => AppShortcuts(child: child!),
-          home: Actions(
-            actions: {
-              OpenRoomSwitcherIntent: CallbackAction<OpenRoomSwitcherIntent>(
-                onInvoke: (_) => roomListIntents.add(OpenRoomSwitcherIntent),
-              ),
-            },
-            child: ChatRoomPage(
-              roomId: _roomId,
-              roomName: 'Room',
-              focusComposerOnOpen: true,
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
-                if (focusedEventId == null) {
-                  return FakeTimeline(messages: _timelineMessages());
-                }
-                final timeline = _PendingFocusedTimeline(focusedEventId);
-                focusedTimelines.add(timeline);
-                return timeline;
-              },
-            ),
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      Actions(
+        actions: {
+          OpenRoomSwitcherIntent: CallbackAction<OpenRoomSwitcherIntent>(
+            onInvoke: (_) => roomListIntents.add(OpenRoomSwitcherIntent),
           ),
+        },
+        child: ChatRoomPage(
+          roomId: _roomId,
+          roomName: 'Room',
+          focusComposerOnOpen: true,
+          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) {
+            if (focusedEventId == null) {
+              return FakeTimeline(messages: _timelineMessages());
+            }
+            final timeline = _PendingFocusedTimeline(focusedEventId);
+            focusedTimelines.add(timeline);
+            return timeline;
+          },
         ),
       ),
+      settings: settings,
+      builder: (context, child) => AppShortcuts(child: child!),
     );
     await tester.pumpAndSettle();
   }
@@ -185,11 +172,9 @@ void main() {
   }, variant: TargetPlatformVariant.desktop());
 
   group('a search result still loading into a focused timeline', () {
-    ChatMessage oldMessage(String eventId) => ChatMessage(
+    ChatMessage oldMessage(String eventId) => chatMessage(
       id: eventId,
       eventId: eventId,
-      senderId: '@bob:localhost',
-      senderName: 'bob',
       body: 'old',
       timestamp: DateTime(2026, 10, 1),
     );

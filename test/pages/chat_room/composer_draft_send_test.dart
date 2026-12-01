@@ -5,9 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/message_document_reader.dart';
@@ -16,11 +14,13 @@ import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 import '../../support/immediate_disk.dart';
 
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:record/record.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!drafts:localhost';
 const _ownEventId = r'$mine';
@@ -144,31 +144,16 @@ class _FakeNative extends FakeNative {
       case 'send_audio':
         await audioGate?.future;
         if (failAudio) {
-          return const NativeCommandResult(
-            ok: false,
-            error: 'Room timeline is not available',
-            json: null,
-            bytes: null,
-          );
+          return commandFailure('Room timeline is not available');
         }
       case 'room_members' when memberFailures > 0:
         memberFailures--;
-        return const NativeCommandResult(
-          ok: false,
-          error: 'Network error',
-          json: null,
-          bytes: null,
-        );
+        return commandFailure('Network error');
       case 'send_message' || 'edit_message':
         final call = Completer<void>();
         (name == 'send_message' ? sendCalls : editCalls).add(call);
         await call.future;
-        return const NativeCommandResult(
-          ok: false,
-          error: 'Room timeline is unavailable',
-          json: null,
-          bytes: null,
-        );
+        return commandFailure('Room timeline is unavailable');
       case 'save_composer_draft':
         final draft = (args['draft']! as Map).cast<String, Object?>();
         final slot = args['slot']! as String;
@@ -184,15 +169,12 @@ class _FakeNative extends FakeNative {
 }
 
 List<ChatMessage> _timelineMessages() => [
-  ChatMessage(
-    id: 'id0',
+  chatMessage(
     eventId: r'$event0',
-    senderId: '@bob:localhost',
-    senderName: 'bob',
     body: 'hello',
     timestamp: DateTime(2026, 10, 30),
   ),
-  ChatMessage(
+  chatMessage(
     id: 'id1',
     eventId: _ownEventId,
     senderId: '@me:localhost',
@@ -213,9 +195,7 @@ Future<void> _openRoom(
   SendMessageShortcut? sendMessageShortcut,
 }) async {
   MeteorNative.instanceForTesting = native;
-  tester.view.physicalSize = const Size(600, 900);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
+  useViewSize(tester, const Size(600, 900));
   final dataDir = Directory.systemTemp.createTempSync('meteor_drafts_test');
   addTearDown(() => dataDir.deleteSync(recursive: true));
   final settings = AppSettingsController(dataDir: dataDir.path);
@@ -223,22 +203,13 @@ Future<void> _openRoom(
   if (sendMessageShortcut != null) {
     settings.setSendMessageShortcut(sendMessageShortcut).ignore();
   }
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        theme: platform == null ? null : ThemeData(platform: platform),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: ChatRoomPage(
-          roomId: _roomId,
-          roomName: 'Room',
-          threadRootEventId: threadRootEventId,
-          timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-              FakeTimeline(messages: _timelineMessages()),
-        ),
-      ),
-    ),
+  await pumpChatRoom(
+    tester,
+    roomId: _roomId,
+    threadRootEventId: threadRootEventId,
+    messages: _timelineMessages(),
+    settings: settings,
+    theme: platform == null ? null : ThemeData(platform: platform),
   );
   if (settle) {
     await tester.pumpAndSettle();

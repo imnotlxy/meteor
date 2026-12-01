@@ -1,23 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/room_list/room_unread_badge.dart';
+
+import '../../support/app_harness.dart';
 
 void main() {
   Future<void> pumpBadge(
     WidgetTester tester,
     RoomSummary room, {
     bool reducedMotion = false,
-  }) => tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: MediaQuery(
-        data: MediaQueryData(disableAnimations: reducedMotion),
-        child: Scaffold(
-          body: Center(child: RoomUnreadBadge(room: room)),
-        ),
+  }) => pumpApp(
+    tester,
+    MediaQuery(
+      data: MediaQueryData(disableAnimations: reducedMotion),
+      child: Scaffold(
+        body: Center(child: RoomUnreadBadge(room: room)),
       ),
     ),
   );
@@ -65,11 +63,10 @@ void main() {
   testWidgets('the gap before the badge comes and goes with it', (
     tester,
   ) async {
-    Future<void> pumpWithGap(RoomSummary room) => tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(child: RoomUnreadBadge(room: room, leadingGap: 4)),
-        ),
+    Future<void> pumpWithGap(RoomSummary room) => pumpApp(
+      tester,
+      Scaffold(
+        body: Center(child: RoomUnreadBadge(room: room, leadingGap: 4)),
       ),
     );
     await pumpWithGap(room(unreadCount: 2));

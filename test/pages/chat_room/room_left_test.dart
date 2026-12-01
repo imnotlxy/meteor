@@ -1,68 +1,49 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
-import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!room:localhost';
 
 /// Answers `own_membership` with the membership the hub holds, which every
 /// emitted change updates first, as the hub does.
-class _EventsNative extends MeteorNative {
-  _EventsNative() : super.forTesting();
+class _EventsNative extends FakeNative {
+  _EventsNative();
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
   final Map<String, String> memberships = {};
 
   /// Holds back the answer to `own_membership` while set.
   Completer<void>? answerHeldBack;
 
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
   void emitMembership(String roomId, String membership) {
     memberships[roomId] = membership;
-    _events.add(
-      NativeEvent(
-        name: 'own_membership_changed',
-        payload: {'roomId': roomId, 'membership': membership},
-      ),
-    );
+    emit('own_membership_changed', {
+      'roomId': roomId,
+      'membership': membership,
+    });
   }
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name != 'own_membership') {
-      return const NativeCommandResult(
-        ok: false,
-        error: 'not faked',
-        json: null,
-        bytes: null,
-      );
+      return commandFailure('not faked');
     }
     final roomId = args['roomId'] as String;
     final membership = memberships[roomId] ?? 'joined';
     await answerHeldBack?.future;
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode({'roomId': roomId, 'membership': membership}),
-      bytes: null,
-    );
+    return commandAnswer({'roomId': roomId, 'membership': membership});
   }
 }
 
@@ -82,29 +63,20 @@ void main() {
     String? threadRootEventId,
     LeaveRoomCallback? onLeaveRoom,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            key: key,
-            roomId: _roomId,
-            threadRootEventId: threadRootEventId,
-            onLeaveRoom: onLeaveRoom,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(),
-          ),
-        ),
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        key: key,
+        roomId: _roomId,
+        threadRootEventId: threadRootEventId,
+        onLeaveRoom: onLeaveRoom,
+        roomName: 'Room',
+        timelineFactory: emptyTimelines,
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

@@ -1,14 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-final _threadRoot = ChatMessage(
+final _threadRoot = chatMessage(
   id: 'root',
   eventId: r'$root',
   senderId: '@dana:localhost',
@@ -29,9 +29,7 @@ void main() {
     final selection = MessageSelectionController();
     addTearDown(selection.dispose);
     final opened = <String>[];
-    Widget list(String caller) => MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
+    Widget list(String caller) => testApp(
       home: Scaffold(
         body: messageListForTesting(
           messages: [_threadRoot],
@@ -59,7 +57,7 @@ void main() {
     addTearDown(scrollController.dispose);
     final selection = MessageSelectionController();
     addTearDown(selection.dispose);
-    final firstUnread = ChatMessage(
+    final firstUnread = chatMessage(
       id: 'unread',
       eventId: r'$unread',
       senderId: '@dana:localhost',
@@ -67,9 +65,7 @@ void main() {
       body: 'First unread',
       timestamp: DateTime(2026, 1, 1, 10, 1),
     );
-    Widget list({String? unreadDividerMessageId}) => MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
+    Widget list({String? unreadDividerMessageId}) => testApp(
       home: Scaffold(
         body: messageListForTesting(
           messages: [_threadRoot, firstUnread],

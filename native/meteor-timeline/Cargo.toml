@@ -12,3 +12,6 @@ meteor-rules = { path = "../meteor-rules" }
 parking_lot = "0.13.0"
 ruma = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+meteor-fixtures = { path = "../meteor-fixtures" }

@@ -1,12 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+
 ChatMessage _pollMessage({String? selectedAnswerId, bool isClosed = false}) {
-  return ChatMessage(
+  return chatMessage(
     id: 'poll',
     eventId: r'$poll',
     senderId: '@alice:localhost',
@@ -54,8 +56,7 @@ void main() {
   });
 
   Widget buildPoll(ChatMessage message, {bool canVote = true}) {
-    return MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
+    return testApp(
       home: Scaffold(
         body: pollMessageContentForTesting(
           message: message,

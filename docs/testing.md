@@ -23,6 +23,8 @@ Failures are never retried. Results by test name are in `target/nextest/default/
 just stress 'test(reconnect)' 50
 ```
 
+Users, rooms and event JSON come from `meteor-fixtures`, which crates take as a dev-dependency: the constants `ME`, `ALICE`, `BOB`, `CAROL` and `ROOM`, the ids `room()`, `user(id)`, `room_id(id)` and `event_id(id)`, and builders that take everything a test may be about, such as `text(id, sender, ts, body)`, `message(id, sender, ts, content)`, `event(type, id, sender, ts, content)`, `state_event(type, state_key, id, sender, content)` and `power_levels(content, rules, creators)`. A test file whose events all share a sender or a time keeps a one-line helper over these rather than its own JSON.
+
 A workspace build turns on the features any crate asks for in every crate, so a crate can build there and still fail on its own. After changing a manifest or what a crate uses of a dependency, run `just crates-check`, which checks each crate alone, with its tests, without default features and with all features.
 
 ### Room list rows
@@ -42,6 +44,18 @@ A room's stored row is updated in narrow ways (a message added to its counts, on
 - Nothing holds a future from one test to the next. A future schedules its callbacks in the zone it was made in, and those of a test's fake clock never run once the test ended, so whoever awaits it later waits forever. `rootBundle` keeps what it loaded as such a future, so a test that loads an asset under the fake clock evicts it afterwards.
 - The app lays out no HTML that came without the document Rust read it into, and shows the plain body instead. A file whose tests lay out HTML they wrote themselves calls `readHtmlWithoutDocuments()` (`test/support/message_documents.dart`) first, which has Rust read it for them and puts that back when the file is done.
 - Account-scoped state belongs to one `AccountSession`. Setting `MeteorNative.instanceForTesting` ends the session, since a stand-in is a Rust of its own; what the app keeps per stand-in rather than per session, like the sync indicator and the list of signed-in accounts, goes with the `MeteorNative` instance it came from.
+
+Widget tests pump through `test/support/app_harness.dart`, so that what the app puts around its pages is written once:
+
+```dart
+await pumpApp(tester, const AboutPage(), viewSize: const Size(500, 800), settings: testSettings());
+await pumpRoomList(tester, timelineFactory: emptyTimelines);
+await pumpChatRoom(tester, roomId: '!a:localhost', messages: [chatMessage(body: 'hi')]);
+```
+
+- `pumpApp` takes the view size, the settings scope (none unless given), the locale, the theme, `disableAnimations` and a `builder`; `testApp` is the same widget without pumping, and `useViewSize` only sets the size. `pumpRoomList` and `pumpChatRoom` add what those pages need and make their own `testSettings()` unless given some. None of them settles: the test pumps as it needs.
+- `test/support/builders.dart` builds what Rust sends and the models read from it: `roomJson()`, `lastMessageJson()`, `chatMessageJson()` and `chatMessage()`. A test names only the fields it is about, and a field added to a DTO gets its default there.
+- `FakeNative` (`test/support/fake_native.dart`) stands in for Rust: answers by command name in `responses` (`chatRoomResponses` for an open chat room), `gates` to hold an answer back, `commands`, `commandNames` and `argsOf` for what was sent, `emit` for events, and `rooms`, `emitRooms` and `emitRoom` for the room list. A test that computes answers extends it and overrides `onCommand`; `commandAnswer(value)`, `commandFailure(error, [code])` and `FakeNative.ok` are the results.
 
 ## Package tests
 

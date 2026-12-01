@@ -6,6 +6,8 @@ import 'package:meteor/services/transfers.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 
+import '../support/app_harness.dart';
+
 Transfer _transfer({
   TransferDirection direction = TransferDirection.download,
   TransferPhase phase = TransferPhase.downloading,
@@ -30,10 +32,8 @@ Transfer _transfer({
   canRetry: canRetry,
 );
 
-Widget _app(Widget child) => MaterialApp(
+Widget _app(Widget child) => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: appLocalizationsDelegates,
-  supportedLocales: appSupportedLocales,
   home: Scaffold(body: child),
 );
 

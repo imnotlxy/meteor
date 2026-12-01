@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -11,6 +9,8 @@ import 'package:meteor/services/native/native_timeline.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
@@ -19,11 +19,10 @@ const _roomId = '!room:localhost';
 String _body(int index) =>
     'message $index ${List.filled(12 + index % 7, 'lorem ipsum dolor').join(' ')}';
 
-ChatMessage _message(int index, {required int rootIndex}) => ChatMessage(
+ChatMessage _message(int index, {required int rootIndex}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
   senderId: '@l65_bob:localhost',
-  senderName: 'bob',
   body: _body(index),
   timestamp: DateTime(2026, 10, 29, 12, index ~/ 60, index % 60),
   threadSummary: index == rootIndex
@@ -73,24 +72,16 @@ void main() {
   }
 
   Future<void> pumpPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1400, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: timelineFactory,
-          ),
-        ),
+    useViewSize(tester, const Size(1400, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Room',
+        timelineFactory: timelineFactory,
       ),
+      settings: settings,
     );
     await tester.pumpAndSettle();
   }

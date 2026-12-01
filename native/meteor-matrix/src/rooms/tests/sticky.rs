@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const MEMBER: &str = "org.matrix.msc4143.rtc.member";
 
 fn sticky_member(id: &str, sticky_key: &str) -> Value {

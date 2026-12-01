@@ -4,42 +4,32 @@ import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 
+import '../support/builders.dart';
+
 void main() {
   Map<String, Object?> summaryJson(
     String? draftPreview, {
     String notificationMode = 'allMessages',
     bool isMarkedUnread = false,
   }) => {
-    'id': '!r:localhost',
-    'name': 'Room',
-    'avatarUrl': null,
-    'isInvited': false,
-    'isEncrypted': false,
-    'isEncryptionKnown': true,
-    'isPinned': false,
-    'isLowPriority': false,
-    'isDirect': false,
-    'isSpace': false,
-    'activeMembersCount': 2,
-    'joinedMembersCount': 2,
-    'lastMessage': null,
-    'unreadCount': 0,
-    'unreadMentionsCount': 0,
-    'isMarkedUnread': isMarkedUnread,
-    'isOutdatedVersion': false,
-    'showsMediaPreviews': true,
-    'canSendMessages': true,
-    'directUserId': null,
-    'aliases': <String>[],
-    'folders': <String>[],
-    'heroNames': <String>[],
+    ...roomJson(
+      id: '!r:localhost',
+      members: 2,
+      isMarkedUnread: isMarkedUnread,
+      notificationMode: notificationMode,
+    ),
+    // Rust sends the key with null when there is no draft.
     'draftPreview': draftPreview,
-    'notificationMode': notificationMode,
   };
 
   test('decodes the main timeline draft preview', () {
     expect(RoomSummary.fromJson(summaryJson('hi')).draftPreview, 'hi');
     expect(RoomSummary.fromJson(summaryJson(null)).draftPreview, isNull);
+    expect(
+      RoomSummary.fromJson(summaryJson(null)..remove('draftPreview'))
+          .draftPreview,
+      isNull,
+    );
   });
 
   test('decodes the room notification mode', () {
@@ -212,18 +202,12 @@ void main() {
       int timestamp,
       Map<String, Object?> preview, {
       Map<String, Object?>? covered,
-    }) => {
-      'eventId': eventId,
-      'preview': preview,
-      'timestampMillis': timestamp,
-      'senderId': '@bob:localhost',
-      'senderName': 'Bob',
-      'isOwnMessage': false,
-      'isSystem': false,
-      'isMention': false,
-      'isReplacement': false,
-      'covered': ?covered,
-    };
+    }) => lastMessageJson(
+      eventId: eventId,
+      preview: preview,
+      timestampMillis: timestamp,
+      covered: covered,
+    );
     const text = {'type': 'text', 'body': 'hi'};
     const reaction = {'type': 'reaction', 'key': '👍', 'message': text};
 

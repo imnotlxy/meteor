@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 pub fn me() -> OwnedUserId {
-    user_id!("@me:localhost").to_owned()
+    meteor_fixtures::user(meteor_fixtures::ME).to_owned()
 }
 
 pub fn rooms_connection(pos: Option<&str>) -> Connection {
@@ -24,10 +24,7 @@ pub fn e2ee_connection(pos: Option<&str>) -> Connection {
 }
 
 pub fn room(n: usize) -> OwnedRoomId {
-    match RoomId::parse(format!("!room{n}:localhost")) {
-        Ok(room_id) => room_id,
-        Err(error) => panic!("{error:?}"),
-    }
+    meteor_fixtures::room_id(&format!("!room{n}:localhost"))
 }
 
 pub fn some_room() -> &'static RoomId {

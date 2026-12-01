@@ -8,6 +8,8 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/widgets/avatar.dart';
 
+import '../support/app_harness.dart';
+
 /// A 1×1 PNG, which decodes for real.
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/'
@@ -32,16 +34,15 @@ void main() {
     });
     tearDown(MediaByteCache.instance.clear);
 
-    Future<void> pumpAvatar(WidgetTester tester) => tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
-          data: const MediaQueryData(devicePixelRatio: 1),
-          child: Center(
-            child: Avatar(
-              name: 'Room',
-              roomId: '!r:localhost',
-              avatarUrl: 'mxc://localhost/picture',
-            ),
+    Future<void> pumpAvatar(WidgetTester tester) => pumpApp(
+      tester,
+      MediaQuery(
+        data: const MediaQueryData(devicePixelRatio: 1),
+        child: Center(
+          child: Avatar(
+            name: 'Room',
+            roomId: '!r:localhost',
+            avatarUrl: 'mxc://localhost/picture',
           ),
         ),
       ),
@@ -96,16 +97,15 @@ void main() {
         };
 
     Future<void> pumpAvatar(double radius) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MediaQuery(
-            data: const MediaQueryData(devicePixelRatio: 1),
-            child: Avatar(
-              name: 'Room',
-              roomId: '!r:localhost',
-              avatarUrl: 'mxc://localhost/avatar',
-              radius: radius,
-            ),
+      await pumpApp(
+        tester,
+        MediaQuery(
+          data: const MediaQueryData(devicePixelRatio: 1),
+          child: Avatar(
+            name: 'Room',
+            roomId: '!r:localhost',
+            avatarUrl: 'mxc://localhost/avatar',
+            radius: radius,
           ),
         ),
       );
@@ -138,13 +138,12 @@ void main() {
           throw const HubException('too large', code: HubErrorCode.tooLarge);
         };
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Avatar(
-          name: 'Room',
-          roomId: '!r:localhost',
-          avatarUrl: 'mxc://localhost/huge-avatar',
-        ),
+    await pumpApp(
+      tester,
+      const Avatar(
+        name: 'Room',
+        roomId: '!r:localhost',
+        avatarUrl: 'mxc://localhost/huge-avatar',
       ),
     );
     await tester.pump();
@@ -175,13 +174,12 @@ void main() {
           return nextResult ?? (throw const HubException('offline'));
         };
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Avatar(
-          name: 'Room',
-          roomId: '!r:localhost',
-          avatarUrl: 'mxc://localhost/offline-avatar',
-        ),
+    await pumpApp(
+      tester,
+      const Avatar(
+        name: 'Room',
+        roomId: '!r:localhost',
+        avatarUrl: 'mxc://localhost/offline-avatar',
       ),
     );
     await tester.pump();
@@ -218,14 +216,13 @@ void main() {
         };
 
     Future<void> pumpAvatars(List<String> urls) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Column(
-            children: [
-              for (final url in urls)
-                Avatar(name: url, roomId: '!r:localhost', avatarUrl: url),
-            ],
-          ),
+      await pumpApp(
+        tester,
+        Column(
+          children: [
+            for (final url in urls)
+              Avatar(name: url, roomId: '!r:localhost', avatarUrl: url),
+          ],
         ),
       );
       await tester.pump();

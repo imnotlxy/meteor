@@ -3,10 +3,10 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
 
 /// How long Markdown messages lay out: tables, the space beside quotes and
 /// between blocks, the width of wrapped text and the underlines.
@@ -18,27 +18,25 @@ void main() {
     double width = 360,
     Brightness brightness = Brightness.light,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        theme: ThemeData(brightness: brightness),
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.topLeft,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: width),
-              child: Builder(
-                builder: (context) => messageTextForTesting(
-                  text: 'fallback',
-                  formattedText: html,
-                  style: Theme.of(context).textTheme.bodyMedium!,
-                  linkColor: Theme.of(context).colorScheme.primary,
-                ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: width),
+            child: Builder(
+              builder: (context) => messageTextForTesting(
+                text: 'fallback',
+                formattedText: html,
+                style: Theme.of(context).textTheme.bodyMedium!,
+                linkColor: Theme.of(context).colorScheme.primary,
               ),
             ),
           ),
         ),
       ),
+      theme: ThemeData(brightness: brightness),
     );
   }
 

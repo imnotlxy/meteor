@@ -2,17 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../support/fake_native.dart';
+
 void main() {
   group('HubException.fromResult', () {
     test('reads the error code and keeps the raw message as details', () {
       final error = HubException.fromResult(
         'pin_message',
-        const NativeCommandResult(
-          ok: false,
-          error: 'Failed to pin message: error sending request',
-          json: null,
-          bytes: null,
-          errorCode: 'network',
+        commandFailure(
+          'Failed to pin message: error sending request',
+          'network',
         ),
       );
 
@@ -23,12 +22,7 @@ void main() {
     test('treats results without an error code as unknown', () {
       final error = HubException.fromResult(
         'pin_message',
-        const NativeCommandResult(
-          ok: false,
-          error: 'Room not found',
-          json: null,
-          bytes: null,
-        ),
+        commandFailure('Room not found'),
       );
 
       expect(error.code, HubErrorCode.unknown);

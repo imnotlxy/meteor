@@ -1,42 +1,16 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 1,
-  'joinedMembersCount': 1,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name, members: 1);
 
 const _created = '!lounge:localhost';
 final _general = _room('!general:localhost', 'General');
@@ -63,33 +37,12 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> pumpPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1200, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: RoomListPage(
-              pendingNotificationTarget: ValueNotifier<NotificationTarget?>(
-                null,
-              ),
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  FakeTimeline(),
-            ),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: const Size(1200, 1400),
+      locale: const Locale('en'),
+      pendingNotificationTarget: ValueNotifier<NotificationTarget?>(null),
+      timelineFactory: emptyTimelines,
     );
     await tester.pumpAndSettle();
   }

@@ -5,7 +5,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
@@ -15,6 +14,8 @@ import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/widgets/line_selection_highlight.dart';
 
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 void main() {
   readHtmlWithoutDocuments();
@@ -62,19 +63,17 @@ void main() {
     tester,
   ) async {
     final theme = ThemeData(colorSchemeSeed: const Color(0xFF1976D2));
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        theme: theme,
-        home: Scaffold(
-          body: messageTextForTesting(
-            text: 'unused',
-            formattedText:
-                '<a href="https://matrix.to/#/@ann:localhost">Ann</a> hello',
-            style: const TextStyle(color: Color(0xFF123456)),
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: messageTextForTesting(
+          text: 'unused',
+          formattedText:
+              '<a href="https://matrix.to/#/@ann:localhost">Ann</a> hello',
+          style: const TextStyle(color: Color(0xFF123456)),
         ),
       ),
+      theme: theme,
     );
 
     final colors = <String, Color?>{};
@@ -339,24 +338,22 @@ void main() {
         colorSchemeSeed: Colors.indigo,
         extensions: [?fonts],
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          theme: theme,
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                final resolvedTheme = Theme.of(context);
-                return messageTextForTesting(
-                  text: text,
-                  formattedText: formattedText,
-                  style: styleFor(resolvedTheme),
-                  linkColor: linkColorFor?.call(resolvedTheme),
-                );
-              },
-            ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) {
+              final resolvedTheme = Theme.of(context);
+              return messageTextForTesting(
+                text: text,
+                formattedText: formattedText,
+                style: styleFor(resolvedTheme),
+                linkColor: linkColorFor?.call(resolvedTheme),
+              );
+            },
           ),
         ),
+        theme: theme,
       );
       final richText = tester.widget<RichText>(find.byType(RichText).first);
       final styles = <String, TextStyle?>{};
@@ -510,18 +507,16 @@ void main() {
       WidgetTester tester,
       String formattedText,
     ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.topLeft,
-              child: messageTextForTesting(
-                text: 'unused',
-                formattedText: formattedText,
-                style: const TextStyle(fontSize: 14),
-                trailingInset: inset,
-              ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: messageTextForTesting(
+              text: 'unused',
+              formattedText: formattedText,
+              style: const TextStyle(fontSize: 14),
+              trailingInset: inset,
             ),
           ),
         ),
@@ -574,17 +569,15 @@ void main() {
       final handler = _RecordingLinkHandler();
       MatrixLinkRouter.instance.attach(handler);
       addTearDown(() => MatrixLinkRouter.instance.detach(handler));
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: messageTextForTesting(
-              text: 'room event',
-              formattedText:
-                  '<a href="https://matrix.to/#/%23club%3Aexample.org">room</a> '
-                  r'<a href="matrix:roomid/room:example.org/e/ev?via=example.org">event</a>',
-              style: const TextStyle(fontSize: 14),
-            ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: messageTextForTesting(
+            text: 'room event',
+            formattedText:
+                '<a href="https://matrix.to/#/%23club%3Aexample.org">room</a> '
+                r'<a href="matrix:roomid/room:example.org/e/ev?via=example.org">event</a>',
+            style: const TextStyle(fontSize: 14),
           ),
         ),
       );
@@ -622,16 +615,14 @@ void main() {
       final handler = _RecordingLinkHandler();
       MatrixLinkRouter.instance.attach(handler);
       addTearDown(() => MatrixLinkRouter.instance.detach(handler));
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: messageTextForTesting(
-              text:
-                  'join matrix:r/club:example.org, or MATRIX:roomid/room:a.org?via=b.org. '
-                  'Not matrix:r/club nor notmatrix:r/x:y.org',
-              style: const TextStyle(fontSize: 14),
-            ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: messageTextForTesting(
+            text:
+                'join matrix:r/club:example.org, or MATRIX:roomid/room:a.org?via=b.org. '
+                'Not matrix:r/club nor notmatrix:r/x:y.org',
+            style: const TextStyle(fontSize: 14),
           ),
         ),
       );
@@ -715,17 +706,15 @@ void main() {
       required String html,
       required String scope,
     }) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => messageTextForTesting(
-                text: 'fallback',
-                formattedText: html,
-                style: Theme.of(context).textTheme.bodyMedium!,
-                spoilerScope: scope,
-              ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => messageTextForTesting(
+              text: 'fallback',
+              formattedText: html,
+              style: Theme.of(context).textTheme.bodyMedium!,
+              spoilerScope: scope,
             ),
           ),
         ),
@@ -817,20 +806,18 @@ void main() {
       tester,
     ) async {
       var opened = 0;
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: Center(
-              child: mediaSpoilerCoverForTesting(
-                messageId: 'media-test',
-                isSpoiler: true,
-                reason: 'ending of the book',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => opened++,
-                  child: const SizedBox(width: 200, height: 120),
-                ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Center(
+            child: mediaSpoilerCoverForTesting(
+              messageId: 'media-test',
+              isSpoiler: true,
+              reason: 'ending of the book',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => opened++,
+                child: const SizedBox(width: 200, height: 120),
               ),
             ),
           ),
@@ -855,20 +842,18 @@ void main() {
       WidgetTester tester, {
       required String messageId,
       bool reducedMotion = false,
-    }) => tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Builder(
-          builder: (context) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: reducedMotion),
-            child: Scaffold(
-              body: Center(
-                child: mediaSpoilerCoverForTesting(
-                  messageId: messageId,
-                  isSpoiler: true,
-                  child: const _MediaStandIn(),
-                ),
+    }) => pumpApp(
+      tester,
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducedMotion),
+          child: Scaffold(
+            body: Center(
+              child: mediaSpoilerCoverForTesting(
+                messageId: messageId,
+                isSpoiler: true,
+                child: const _MediaStandIn(),
               ),
             ),
           ),
@@ -940,14 +925,12 @@ void main() {
     });
 
     testWidgets('non-spoiler media is shown as is', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: mediaSpoilerCoverForTesting(
-            messageId: 'plain-media',
-            isSpoiler: false,
-            child: const SizedBox(width: 10, height: 10),
-          ),
+      await pumpApp(
+        tester,
+        mediaSpoilerCoverForTesting(
+          messageId: 'plain-media',
+          isSpoiler: false,
+          child: const SizedBox(width: 10, height: 10),
         ),
       );
       expect(find.byType(ImageFiltered), findsNothing);
@@ -987,33 +970,30 @@ Future<void> _pumpMessageText(
   String? scope,
   bool selectable = false,
 }) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      home: Scaffold(
-        body: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: 360,
-            child: Builder(
-              builder: (context) => messageTextForTesting(
-                text: text,
-                formattedText: formattedText,
-                style: Theme.of(context).textTheme.bodyMedium!,
-                spoilerScope: scope,
-                message: scope == null
-                    ? null
-                    : ChatMessage(
-                        id: scope,
-                        eventId: '\$$scope',
-                        senderId: '@erin:localhost',
-                        senderName: 'Erin',
-                        body: text,
-                        formattedBody: formattedText,
-                        timestamp: DateTime(2026),
-                      ),
-                selectable: selectable,
-              ),
+  await pumpApp(
+    tester,
+    Scaffold(
+      body: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 360,
+          child: Builder(
+            builder: (context) => messageTextForTesting(
+              text: text,
+              formattedText: formattedText,
+              style: Theme.of(context).textTheme.bodyMedium!,
+              spoilerScope: scope,
+              message: scope == null
+                  ? null
+                  : chatMessage(
+                      id: scope,
+                      eventId: '\$$scope',
+                      senderId: '@erin:localhost',
+                      senderName: 'Erin',
+                      body: text,
+                      formattedBody: formattedText,
+                    ),
+              selectable: selectable,
             ),
           ),
         ),
@@ -1385,21 +1365,19 @@ void richHtmlTests() {
 
     testWidgets('paint a divider that ends the message below its text and '
         'above the footer space', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 360,
-                child: Builder(
-                  builder: (context) => messageTextForTesting(
-                    text: 'fallback',
-                    formattedText: '<p>above</p><hr>',
-                    style: Theme.of(context).textTheme.bodyMedium!,
-                    trailingInset: 40,
-                  ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 360,
+              child: Builder(
+                builder: (context) => messageTextForTesting(
+                  text: 'fallback',
+                  formattedText: '<p>above</p><hr>',
+                  style: Theme.of(context).textTheme.bodyMedium!,
+                  trailingInset: 40,
                 ),
               ),
             ),
@@ -1535,7 +1513,7 @@ void richHtmlTests() {
       String? eventId,
       String? transactionId,
       required String html,
-    }) => ChatMessage(
+    }) => chatMessage(
       id: id,
       eventId: eventId,
       transactionId: transactionId,
@@ -1543,30 +1521,27 @@ void richHtmlTests() {
       senderName: 'Erin',
       body: 'fallback',
       formattedBody: html,
-      timestamp: DateTime(2026),
     );
 
     Future<void> pumpMessages(
       WidgetTester tester,
       List<ChatMessage> messages,
     ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final message in messages)
-                    messageTextForTesting(
-                      text: message.body,
-                      formattedText: message.formattedBody,
-                      style: Theme.of(context).textTheme.bodyMedium!,
-                      message: message,
-                    ),
-                ],
-              ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: Builder(
+            builder: (context) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final message in messages)
+                  messageTextForTesting(
+                    text: message.body,
+                    formattedText: message.formattedBody,
+                    style: Theme.of(context).textTheme.bodyMedium!,
+                    message: message,
+                  ),
+              ],
             ),
           ),
         ),

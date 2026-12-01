@@ -12,6 +12,7 @@ use crate::error::OpResult;
 use crate::rooms::RoomListRow;
 use crate::testing::{ScratchDir, scratch_dir};
 use meteor_dto::AccountId;
+use meteor_fixtures::member_content;
 use meteor_net::testing::Route;
 use ruma::OwnedRoomId;
 use serde_json::{Value, json};
@@ -316,22 +317,12 @@ static NEXT_EVENT: AtomicU64 = AtomicU64::new(0);
 
 /// A state event as a server sends it, without any `prev_content`.
 pub(crate) fn state_event(event_type: &str, state_key: &str, content: Value) -> Value {
-    json!({
-        "type": event_type,
-        "state_key": state_key,
-        "sender": "@alice:localhost",
-        "event_id": format!("$state{}", NEXT_EVENT.fetch_add(1, Ordering::Relaxed)),
-        "origin_server_ts": 1,
-        "content": content,
-    })
+    let id = format!("$state{}", NEXT_EVENT.fetch_add(1, Ordering::Relaxed));
+    meteor_fixtures::state_event(event_type, state_key, &id, "@alice:localhost", content)
 }
 
 pub(crate) fn member(user: &str, membership: &str, name: Option<&str>) -> Value {
-    let content = match name {
-        Some(name) => json!({ "membership": membership, "displayname": name }),
-        None => json!({ "membership": membership }),
-    };
-    state_event("m.room.member", user, content)
+    state_event("m.room.member", user, member_content(membership, name))
 }
 
 /// A joined room, seen for the first time.

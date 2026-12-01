@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/encryption_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/inline_error.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
 
 class _FakeNative extends FakeNative {
   _FakeNative()
@@ -59,14 +59,7 @@ void main() {
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   Future<void> showPage(WidgetTester tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        locale: Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: EncryptionPage(),
-      ),
-    );
+    await pumpApp(tester, const EncryptionPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
   }
 
@@ -222,14 +215,7 @@ void main() {
   testWidgets('the new recovery key stays up until the user says it is saved', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        locale: Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: EncryptionPage(),
-      ),
-    );
+    await pumpApp(tester, const EncryptionPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(FilledButton, 'Enable backup'));
@@ -275,14 +261,7 @@ void main() {
         null,
       ),
     );
-    await tester.pumpWidget(
-      const MaterialApp(
-        locale: Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: EncryptionPage(),
-      ),
-    );
+    await pumpApp(tester, const EncryptionPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Enable backup'));
     await tester.pumpAndSettle();

@@ -6,9 +6,9 @@ use meteor_rules::calls::CALL_MEMBER;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const OTHER: &str = "!other:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::BOB;
 
 fn now_millis() -> u64 {
     let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH);

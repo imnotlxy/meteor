@@ -1,19 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/chat_background.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 void main() {
   late Directory dataDir;
@@ -42,7 +41,7 @@ void main() {
     addTearDown(settings.dispose);
     final timeline = FakeTimeline(
       messages: [
-        ChatMessage(
+        chatMessage(
           id: 'hello',
           eventId: r'$hello',
           senderId: '@erin:localhost',
@@ -50,7 +49,7 @@ void main() {
           body: 'Hello',
           timestamp: DateTime(2026, 1, 1, 10),
         ),
-        ChatMessage(
+        chatMessage(
           id: 'joined',
           eventId: r'$joined',
           senderId: '@frank:localhost',
@@ -67,20 +66,11 @@ void main() {
         ),
       ],
     );
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: '!labels:localhost',
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: '!labels:localhost',
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pump(const Duration(seconds: 1));
 

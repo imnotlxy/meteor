@@ -4,8 +4,8 @@ use meteor_sync::sticky::StickyEvent;
 use ruma::{UInt, owned_event_id, user_id};
 use serde_json::{Value, json};
 
-const ALICE: &str = "@alice:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::ALICE;
+use meteor_fixtures::BOB;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {

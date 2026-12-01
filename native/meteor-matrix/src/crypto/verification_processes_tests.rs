@@ -379,7 +379,7 @@ async fn a_flow_that_timed_out_gives_the_store_to_who_waits() {
     seeker.has_the_key().await;
 }
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 /// Alice and Carol ask Bob at once, and the machine both flows are in is
 /// kept until the last of them is over.

@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
@@ -9,6 +8,7 @@ import 'package:meteor/widgets/verification_flows_dialog.dart';
 
 import '../support/fake_native.dart';
 import '../support/fake_qr_camera.dart';
+import '../support/app_harness.dart';
 
 VerificationFlow _flow(
   VerificationFlowState state, {
@@ -70,18 +70,15 @@ void main() {
 
   Future<void> openDialog(WidgetTester tester) async {
     late BuildContext context;
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Builder(
-          builder: (builderContext) {
-            context = builderContext;
-            return const SizedBox.shrink();
-          },
-        ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (builderContext) {
+          context = builderContext;
+          return const SizedBox.shrink();
+        },
       ),
+      locale: const Locale('en'),
     );
     showDialog<void>(
       context: context,
@@ -389,9 +386,7 @@ void main() {
   testWidgets('the QR code fits a narrow screen in whole pixels per module', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(320, 640));
     flows.value = [_flow(VerificationFlowState.showingQrCode, qrCode: _qrCode)];
     await openDialog(tester);
 
@@ -528,9 +523,7 @@ void main() {
       const otherFlow =
           'This code belongs to another verification. Scan the code shown now.';
       // Tall enough that the dialog does not scroll, so its height shows.
-      tester.view.physicalSize = const Size(1200, 1600);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(1200, 1600));
       native.responses['scan_qr_verification'] = 'otherVerification';
       flows.value = [_flow(VerificationFlowState.ready, canScanQrCode: true)];
       await openDialog(tester);

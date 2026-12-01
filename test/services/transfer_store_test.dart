@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,45 +10,36 @@ import 'package:meteor/services/transfers.dart';
 import '../support/fake_native.dart';
 
 /// Lists one transfer once the test completes [answer].
-class _TransfersNative extends MeteorNative {
-  _TransfersNative() : super.forTesting();
+class _TransfersNative extends FakeNative {
+  _TransfersNative();
 
-  final answer = Completer<void>();
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
+  final held = Completer<void>();
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
-    await answer.future;
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: jsonEncode([
-        {
-          'id': 'download:1',
-          'direction': 'download',
-          'roomId': '!room:localhost',
-          'transactionId': null,
-          'mediaSource': 'mxc://localhost/file',
-          'fileName': 'file.pdf',
-          'phase': 'downloading',
-          'transferredBytes': 1,
-          'totalBytes': 2,
-          'failure': null,
-          'errorMessage': null,
-          'retriesAutomatically': false,
-          'canCancel': true,
-          'canRetry': false,
-        },
-      ]),
-      bytes: null,
-    );
+  ) async {
+    await held.future;
+    return commandAnswer([
+      {
+        'id': 'download:1',
+        'direction': 'download',
+        'roomId': '!room:localhost',
+        'transactionId': null,
+        'mediaSource': 'mxc://localhost/file',
+        'fileName': 'file.pdf',
+        'phase': 'downloading',
+        'transferredBytes': 1,
+        'totalBytes': 2,
+        'failure': null,
+        'errorMessage': null,
+        'retriesAutomatically': false,
+        'canCancel': true,
+        'canRetry': false,
+      },
+    ]);
   }
 }
 
@@ -64,14 +54,14 @@ void main() {
     final reloading = store.reload();
     AccountSession.end();
     store.clear();
-    native.answer.complete();
+    native.held.complete();
     await reloading;
 
     expect(store.transfers, isEmpty);
   });
 
   test('a listing answered in the same session is applied', () async {
-    final native = _TransfersNative()..answer.complete();
+    final native = _TransfersNative()..held.complete();
     MeteorNative.instanceForTesting = native;
     final store = TransferStore.forTesting();
 

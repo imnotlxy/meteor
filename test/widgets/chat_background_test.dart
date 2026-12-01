@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/services/account_session.dart';
@@ -16,6 +15,8 @@ import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/display_sized_image.dart';
+
+import '../support/app_harness.dart';
 
 const _room = '!room:example.org';
 const _otherRoom = '!other:example.org';
@@ -54,12 +55,7 @@ ThemeData _theme(Brightness brightness) => buildAppTheme(
 );
 
 Widget _app(Widget child, {Brightness brightness = Brightness.light}) =>
-    MaterialApp(
-      theme: _theme(brightness),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: child,
-    );
+    testApp(theme: _theme(brightness), home: child);
 
 Future<Uint8List> _png() async {
   final recorder = ui.PictureRecorder();
@@ -819,9 +815,7 @@ void main() {
     ) async {
       const image = ImageChatBackground('image-a');
       await tester.runAsync(() => _store.setRoomBackground(_room, image));
-      tester.view.physicalSize = const Size(1000, 700);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(1000, 700));
 
       await pumpLayer(tester, brightness: Brightness.light);
 

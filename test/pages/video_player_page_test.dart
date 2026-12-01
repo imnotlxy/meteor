@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
@@ -17,6 +16,7 @@ import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
 
 const _video = PlayableVideo(
   roomId: '!room:localhost',
@@ -97,12 +97,7 @@ class _FakeVideoPlatform extends VideoPlayerPlatform {
   }
 }
 
-Widget _app(Widget child) => MaterialApp(
-  locale: const Locale('en'),
-  localizationsDelegates: appLocalizationsDelegates,
-  supportedLocales: appSupportedLocales,
-  home: child,
-);
+Widget _app(Widget child) => testApp(locale: const Locale('en'), home: child);
 
 void main() {
   late _FakeVideoPlatform platform;

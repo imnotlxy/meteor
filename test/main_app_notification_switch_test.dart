@@ -9,30 +9,10 @@ import 'package:meteor/theme/app_fonts.dart';
 
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
+import 'support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name, members: 2);
 
 /// A notification of another account opens its room in that account, also
 /// when the switch to it ends and the next session starts with no frame in

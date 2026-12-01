@@ -6,6 +6,8 @@ import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   late MxcImageFetcher realFetcher;
 
@@ -33,10 +35,9 @@ void main() {
         };
 
     Future<void> pumpImage(double height) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MxcImage(url: 'mxc://localhost/emote', height: height),
-        ),
+      await pumpApp(
+        tester,
+        MxcImage(url: 'mxc://localhost/emote', height: height),
       );
       await tester.pump();
     }
@@ -68,14 +69,13 @@ void main() {
           (throw const HubException('missing', code: HubErrorCode.notFound));
     };
 
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Center(
-          child: MxcImage(
-            url: 'mxc://localhost/inline',
-            height: 32,
-            retriesOnTap: true,
-          ),
+    await pumpApp(
+      tester,
+      const Center(
+        child: MxcImage(
+          url: 'mxc://localhost/inline',
+          height: 32,
+          retriesOnTap: true,
         ),
       ),
     );

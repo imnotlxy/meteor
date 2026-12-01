@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -11,40 +10,18 @@ import 'package:meteor/share_extension/share_host.dart';
 import 'package:meteor/share_extension/share_sheet.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
+import '../support/builders.dart';
 
-Map<String, Object?> _room(String name, {required int lastMessageAt}) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-  'lastMessage': {
-    'preview': {'type': 'text', 'body': 'hi'},
-    'timestampMillis': lastMessageAt,
-    'senderId': '@bob:localhost',
-    'senderName': 'Bob',
-    'isOwnMessage': false,
-    'isSystem': false,
-    'isMention': false,
-    'isReplacement': false,
-  },
-};
+Map<String, Object?> _room(String name, {required int lastMessageAt}) =>
+    roomJson(
+      id: '!${name.toLowerCase()}:localhost',
+      name: name,
+      lastMessage: lastMessageJson(
+        preview: {'type': 'text', 'body': 'hi'},
+        timestampMillis: lastMessageAt,
+      ),
+    );
 
 Map<String, Object?> _account(
   String id, {
@@ -60,13 +37,8 @@ Map<String, Object?> _account(
   'unreadMentionsCount': 0,
 };
 
-NativeCommandResult _failure(HubErrorCode code) => NativeCommandResult(
-  ok: false,
-  error: code.name,
-  json: null,
-  bytes: null,
-  errorCode: code.name,
-);
+NativeCommandResult _failure(HubErrorCode code) =>
+    commandFailure(code.name, code.name);
 
 const _photo = SharedFile(
   path: '/nowhere/photo.jpg',
@@ -150,18 +122,13 @@ void main() {
     SharedContent content, {
     bool settles = true,
   }) async {
-    tester.view.physicalSize = const Size(420, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: ShareSheet(
-          hub: const ShareHub('/data'),
-          host: const ShareHost(),
-          content: content,
-        ),
+    useViewSize(tester, const Size(420, 800));
+    await pumpApp(
+      tester,
+      ShareSheet(
+        hub: const ShareHub('/data'),
+        host: const ShareHost(),
+        content: content,
       ),
     );
     await (settles ? tester.pumpAndSettle() : finish(tester));
@@ -389,15 +356,12 @@ void main() {
 
   testWidgets('moves nothing while the shared items are read', (tester) async {
     final content = Completer<SharedContent>();
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: SharedContentLoader(
-          content: content.future,
-          onCancel: () {},
-          builder: (content) => Text(content.text!),
-        ),
+    await pumpApp(
+      tester,
+      SharedContentLoader(
+        content: content.future,
+        onCancel: () {},
+        builder: (content) => Text(content.text!),
       ),
     );
     await finish(tester);

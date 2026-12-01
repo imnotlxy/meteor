@@ -4,7 +4,6 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
 import 'package:meteor/services/media_autoplay.dart';
@@ -13,14 +12,15 @@ import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
-ChatMessage _image(String id, {String mimeType = 'image/gif'}) => ChatMessage(
+ChatMessage _image(String id, {String mimeType = 'image/gif'}) => chatMessage(
   id: id,
   senderId: '@a:localhost',
   senderName: 'A',
-  body: '',
   content: ImageContent(
     ChatImage(
       source: '{"url":"mxc://localhost/$id"}',
@@ -30,7 +30,6 @@ ChatMessage _image(String id, {String mimeType = 'image/gif'}) => ChatMessage(
       height: 180,
     ),
   ),
-  timestamp: DateTime(2026),
 );
 
 void main() {
@@ -73,39 +72,30 @@ void main() {
     if (!autoplay) {
       await tester.runAsync(() => settings.setAutoplayAnimations(false));
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: disableAnimations),
-            child: child!,
-          ),
-          home: Scaffold(
-            body: SizedBox(
-              height: 400,
-              child: ListView(
-                scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
-                children: [
-                  for (final message in messages)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 300),
-                      child: imageMessageContentForTesting(
-                        roomId: _roomId,
-                        message: message,
-                        onOpenImage: onOpenImage,
-                      ),
-                    ),
-                ],
-              ),
-            ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: SizedBox(
+          height: 400,
+          child: ListView(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(2000),
+            children: [
+              for (final message in messages)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 300),
+                  child: imageMessageContentForTesting(
+                    roomId: _roomId,
+                    message: message,
+                    onOpenImage: onOpenImage,
+                  ),
+                ),
+            ],
           ),
         ),
       ),
+      settings: settings,
+      locale: const Locale('en'),
+      disableAnimations: disableAnimations,
     );
     await tester.pump();
     return settings;

@@ -137,12 +137,7 @@ void main() {
     });
 
     test('keeps what was told if it fails', () async {
-      native.responses['list_accounts'] = const NativeCommandResult(
-        ok: false,
-        error: 'nope',
-        json: null,
-        bytes: null,
-      );
+      native.responses['list_accounts'] = commandFailure('nope');
 
       await listWhileTold();
 

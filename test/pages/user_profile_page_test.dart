@@ -4,16 +4,16 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/user_profile_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
+
 const _bobId = '@bob:localhost';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
   String status = 'verified';
   int statusRequests = 0;
@@ -32,18 +32,11 @@ class _FakeNative extends MeteorNative {
   Completer<void>? ignoredUsersAnswer;
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  void emit(String name, Object? payload) =>
-      _events.add(NativeEvent(name: name, payload: payload));
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     switch (name) {
       case 'user_verification_status':
         statusRequests++;
@@ -86,34 +79,24 @@ class _FakeNative extends MeteorNative {
           bytes: null,
         );
       case 'account_info':
-        return NativeCommandResult(
-          ok: true,
-          error: null,
-          json: jsonEncode({'matrixId': '@me:localhost', 'displayName': 'Me'}),
-          bytes: null,
-        );
+        return commandAnswer({
+          'matrixId': '@me:localhost',
+          'displayName': 'Me',
+        });
       default:
-        return const NativeCommandResult(
-          ok: false,
-          error: 'not faked',
-          json: null,
-          bytes: null,
-        );
+        return commandFailure('not faked');
     }
   }
 }
 
-Widget _app({String userId = _bobId, bool fromDirectChat = false}) =>
-    MaterialApp(
-      locale: const Locale('en'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: UserProfilePage(
-        userId: userId,
-        displayName: 'Bob',
-        fromDirectChat: fromDirectChat,
-      ),
-    );
+Widget _app({String userId = _bobId, bool fromDirectChat = false}) => testApp(
+  locale: const Locale('en'),
+  home: UserProfilePage(
+    userId: userId,
+    displayName: 'Bob',
+    fromDirectChat: fromDirectChat,
+  ),
+);
 
 Finder get _verifiedMark => find.byIcon(Icons.verified_rounded);
 

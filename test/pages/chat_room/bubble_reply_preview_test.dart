@@ -3,33 +3,30 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 void main() {
   late int jumps;
 
   setUp(() => jumps = 0);
 
-  Future<void> pumpPreview(WidgetTester tester) => tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 240,
-            child: bubbleReplyPreviewForTesting(
-              message: ChatMessage(
-                id: 'a',
-                eventId: r'$a',
-                senderId: '@bob:localhost',
-                senderName: 'Bob',
-                body: 'the original',
-                timestamp: DateTime(2026),
-              ),
-              onTap: () => jumps++,
+  Future<void> pumpPreview(WidgetTester tester) => pumpApp(
+    tester,
+    Scaffold(
+      body: Center(
+        child: SizedBox(
+          width: 240,
+          child: bubbleReplyPreviewForTesting(
+            message: chatMessage(
+              id: 'a',
+              eventId: r'$a',
+              senderName: 'Bob',
+              body: 'the original',
             ),
+            onTap: () => jumps++,
           ),
         ),
       ),

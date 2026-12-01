@@ -4,8 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
@@ -15,6 +13,8 @@ import 'package:meteor/services/video_metadata.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!media:localhost';
 const _recorderChannel = MethodChannel('com.llfbandit.record/messages');
@@ -127,38 +127,28 @@ void main() {
   }
 
   Future<void> openRoom(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     final settings = AppSettingsController(dataDir: files.path);
     addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(
-                  messages: [
-                    ChatMessage(
-                      id: 'id0',
-                      eventId: r'$event0',
-                      senderId: '@bob:localhost',
-                      senderName: 'bob',
-                      body: 'hello',
-                      timestamp: DateTime(2026, 10, 31),
-                    ),
-                  ],
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Room',
+        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+            FakeTimeline(
+              messages: [
+                chatMessage(
+                  eventId: r'$event0',
+                  body: 'hello',
+                  timestamp: DateTime(2026, 10, 31),
                 ),
-            mediaPicker: picker,
-            readVideoMetadata: readVideo,
-          ),
-        ),
+              ],
+            ),
+        mediaPicker: picker,
+        readVideoMetadata: readVideo,
       ),
+      settings: settings,
     );
     await tester.pumpAndSettle();
   }

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../integration_test/support/text_entry.dart';
+import '../support/app_harness.dart';
 
 void main() {
   testWidgets(
@@ -20,11 +21,7 @@ void main() {
       );
       final controller = TextEditingController();
       addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Material(child: TextField(controller: controller)),
-        ),
-      );
+      await pumpApp(tester, Material(child: TextField(controller: controller)));
 
       final focusNode = tester
           .state<EditableTextState>(find.byType(EditableText))

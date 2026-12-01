@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/about_page.dart';
 import 'package:meteor/pages/developer_options_page.dart';
 import 'package:meteor/pages/licenses_page.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/services/sound_licenses.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 final _version = find.widgetWithText(ListTile, 'Version');
 final _licenses = find.widgetWithText(ListTile, 'Open source licenses');
@@ -39,22 +39,14 @@ void main() {
   tearDown(() => rootBundle.evict(privacyPolicyAsset));
 
   Future<void> pumpAbout(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 1200));
+    settings = testSettings();
     await tester.runAsync(settings.load);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const AboutPage(),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      const AboutPage(),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

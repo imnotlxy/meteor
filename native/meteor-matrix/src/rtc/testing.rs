@@ -12,7 +12,7 @@ use meteor_net::testing::Route;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-pub(super) const ROOM: &str = "!room:localhost";
+pub(super) use meteor_fixtures::ROOM;
 
 pub(super) struct Fixture {
     pub(super) server: TestServer,

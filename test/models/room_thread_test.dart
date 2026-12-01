@@ -4,6 +4,8 @@ import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_thread.dart';
 
+import '../support/builders.dart';
+
 Map<String, Object?> _preview(String eventId, String body, int millis) => {
   'eventId': eventId,
   'senderId': '@thr:localhost',
@@ -28,30 +30,19 @@ void main() {
   });
 
   test('decodes a thread summary on a timeline message', () {
-    final message = ChatMessage.fromJson({
-      'id': r'$root',
-      'eventId': r'$root',
-      'content': {'kind': 'text'},
-      'senderId': '@thr:localhost',
-      'senderName': 'Thr',
-      'body': 'root',
-      'timestampMillis': 0,
-      'isMe': false,
-      'isHighlighted': false,
-      'canDelete': false,
-      'canEdit': false,
-      'canForward': false,
-      'isPinned': false,
-      'canPin': false,
-      'canReact': false,
-      'isEdited': false,
-      'reactions': <Object>[],
-      'readReceipts': <Object>[],
-      'threadSummary': {
-        'numReplies': 2,
-        'latestReply': _preview(r'$reply', 'latest', 1000),
-      },
-    });
+    final message = ChatMessage.fromJson(
+      chatMessageJson(
+        id: r'$root',
+        eventId: r'$root',
+        senderId: '@thr:localhost',
+        senderName: 'Thr',
+        body: 'root',
+        threadSummary: {
+          'numReplies': 2,
+          'latestReply': _preview(r'$reply', 'latest', 1000),
+        },
+      ),
+    );
 
     expect(message.threadSummary?.replyCount, 2);
     expect(

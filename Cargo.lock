@@ -2614,6 +2614,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "meteor-fixtures"
+version = "0.1.0"
+dependencies = [
+ "ruma",
+ "serde_json",
+]
+
+[[package]]
 name = "meteor-matrix"
 version = "0.1.0"
 dependencies = [
@@ -2630,6 +2638,7 @@ dependencies = [
  "meteor-crypto-store",
  "meteor-dto",
  "meteor-faults",
+ "meteor-fixtures",
  "meteor-net",
  "meteor-qr",
  "meteor-rules",
@@ -2697,6 +2706,7 @@ version = "0.1.0"
 dependencies = [
  "html5ever",
  "meteor-dto",
+ "meteor-fixtures",
  "meteor-sync",
  "ruma",
  "serde",
@@ -2722,6 +2732,7 @@ name = "meteor-sync"
 version = "0.1.0"
 dependencies = [
  "http",
+ "meteor-fixtures",
  "ruma",
  "serde",
  "serde_json",
@@ -2732,6 +2743,7 @@ name = "meteor-timeline"
 version = "0.1.0"
 dependencies = [
  "meteor-dto",
+ "meteor-fixtures",
  "meteor-rules",
  "parking_lot 0.13.0",
  "ruma",

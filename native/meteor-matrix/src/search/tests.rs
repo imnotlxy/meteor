@@ -18,7 +18,7 @@ use super::{IndexInbox, index::MessageIndex};
 use async_trait::async_trait;
 use meteor_net::NetError;
 use parking_lot::Mutex;
-use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, room_id};
+use ruma::{OwnedEventId, OwnedRoomId, RoomId, room_id};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
@@ -31,20 +31,13 @@ use tokio::sync::{Notify, oneshot, watch};
 
 const ROOM_ID: &str = "!room:localhost";
 
-fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+use meteor_fixtures::room;
 
 fn other_room() -> &'static RoomId {
     room_id!("!other:localhost")
 }
 
-fn event_id(id: &str) -> OwnedEventId {
-    match EventId::parse(id) {
-        Ok(id) => id,
-        Err(error) => panic!("{id} should be an event ID: {error}"),
-    }
-}
+use meteor_fixtures::event_id;
 
 fn message(id: &str, text: &str, timestamp: i64) -> FakeEvent {
     FakeEvent {

@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -10,15 +9,17 @@ import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
 
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+
 const _publicRoom = '!public:localhost';
 const _privateRoom = '!private:localhost';
 const _unlistedRoom = '!unlisted:localhost';
 
-ChatMessage _image(String id, {bool isMe = false}) => ChatMessage(
+ChatMessage _image(String id, {bool isMe = false}) => chatMessage(
   id: id,
   senderId: isMe ? '@me:localhost' : '@other:localhost',
   senderName: isMe ? 'Me' : 'Other',
-  body: '',
   isMe: isMe,
   content: ImageContent(
     ChatImage(
@@ -30,14 +31,12 @@ ChatMessage _image(String id, {bool isMe = false}) => ChatMessage(
       height: 180,
     ),
   ),
-  timestamp: DateTime(2026),
 );
 
-ChatMessage _video(String id) => ChatMessage(
+ChatMessage _video(String id) => chatMessage(
   id: id,
   senderId: '@other:localhost',
   senderName: 'Other',
-  body: '',
   content: VideoContent(
     ChatMediaFile(
       source: 'mxc://localhost/$id',
@@ -52,13 +51,10 @@ ChatMessage _video(String id) => ChatMessage(
       height: 720,
     ),
   ),
-  timestamp: DateTime(2026),
 );
 
-Widget _app(List<Widget> children) => MaterialApp(
+Widget _app(List<Widget> children) => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: appLocalizationsDelegates,
-  supportedLocales: appSupportedLocales,
   home: Scaffold(
     body: ListView(
       children: [

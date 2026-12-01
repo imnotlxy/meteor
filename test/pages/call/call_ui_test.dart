@@ -6,7 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/pages/call/call_button.dart';
 import 'package:meteor/pages/call/call_layer.dart';
@@ -29,6 +28,7 @@ import 'package:meteor/services/notification_target.dart';
 import '../../support/fake_darwin_notification_plugin.dart';
 import '../../support/test_settings.dart';
 import 'call_fakes.dart';
+import '../../support/app_harness.dart';
 
 const _en = Locale('en');
 const _zh = Locale('zh', 'Hans');
@@ -53,17 +53,13 @@ Future<void> pumpCallApp(
   ThemeData? theme,
 }) async {
   if (size != null) {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, size);
   }
   final navigatorKey = GlobalKey<NavigatorState>();
-  final app = MaterialApp(
+  final app = testApp(
     navigatorKey: navigatorKey,
     locale: locale,
     theme: theme,
-    localizationsDelegates: appLocalizationsDelegates,
-    supportedLocales: appSupportedLocales,
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: true),
       child: CallLayer(
@@ -129,36 +125,31 @@ Future<void> pumpCallView(
   bool routeRefused = false,
 }) async {
   final calls = log ?? <String>[];
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: locale,
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      home: CallView(
-        status: status,
-        media: media,
-        roomName: 'Bob',
-        peerName: 'Bob',
-        microphoneDenied: microphoneDenied,
-        onMinimize: () => calls.add('minimize'),
-        onOpenChat: () => calls.add('open chat'),
-        onHangUp: () => calls.add('hang up'),
-        onClose: () => calls.add('close'),
-        onRetry: () => calls.add('retry'),
-        onAllowMicrophone: () => calls.add('allow microphone'),
-        onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
-        onSetCamera: (enabled) => calls.add('camera $enabled'),
-        onUseDevice: (device) => calls.add('use ${device.deviceId}'),
-        systemAudio: routes != null,
-        routes: routes ?? const [],
-        currentRoute: currentRoute,
-        routeRefused: routeRefused,
-        onRoute: (route) => calls.add('route ${route.id}'),
-      ),
+  useViewSize(tester, size);
+  await pumpApp(
+    tester,
+    CallView(
+      status: status,
+      media: media,
+      roomName: 'Bob',
+      peerName: 'Bob',
+      microphoneDenied: microphoneDenied,
+      onMinimize: () => calls.add('minimize'),
+      onOpenChat: () => calls.add('open chat'),
+      onHangUp: () => calls.add('hang up'),
+      onClose: () => calls.add('close'),
+      onRetry: () => calls.add('retry'),
+      onAllowMicrophone: () => calls.add('allow microphone'),
+      onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
+      onSetCamera: (enabled) => calls.add('camera $enabled'),
+      onUseDevice: (device) => calls.add('use ${device.deviceId}'),
+      systemAudio: routes != null,
+      routes: routes ?? const [],
+      currentRoute: currentRoute,
+      routeRefused: routeRefused,
+      onRoute: (route) => calls.add('route ${route.id}'),
     ),
+    locale: locale,
   );
   await tester.pump();
 }
@@ -515,27 +506,24 @@ void main() {
       addTearDown(center.dispose);
       await mine.center.start();
       final navigatorKey = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => ValueListenableBuilder(
-            valueListenable: center,
-            builder: (context, center, _) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: CallLayer(
-                center: center,
-                navigatorKey: navigatorKey,
-                alertOutlets: alerts.outlets,
-                openInAccount: opened.add,
-                declineInAccount: (call) async => declined.add(call),
-                switchToAccount: (accountId) async => switched.add(accountId),
-                child: child!,
-              ),
+      await pumpApp(
+        tester,
+        const Scaffold(),
+        navigatorKey: navigatorKey,
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: center,
+          builder: (context, center, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: CallLayer(
+              center: center,
+              navigatorKey: navigatorKey,
+              alertOutlets: alerts.outlets,
+              openInAccount: opened.add,
+              declineInAccount: (call) async => declined.add(call),
+              switchToAccount: (accountId) async => switched.add(accountId),
+              child: child!,
             ),
           ),
-          home: const Scaffold(),
         ),
       );
       final call = notified(r'$ring', roomId: theirRoom, accountId: them);
@@ -581,27 +569,24 @@ void main() {
       addTearDown(center.dispose);
       await mine.center.start();
       final navigatorKey = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => ValueListenableBuilder(
-            valueListenable: center,
-            builder: (context, center, _) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: CallLayer(
-                center: center,
-                navigatorKey: navigatorKey,
-                alertOutlets: alerts.outletsWithPanel,
-                accountsRinging: () => accounts,
-                declineInAccount: (call) async => declined.add(call),
-                switchToAccount: (accountId) async => switched.add(accountId),
-                child: child!,
-              ),
+      await pumpApp(
+        tester,
+        const Scaffold(),
+        navigatorKey: navigatorKey,
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: center,
+          builder: (context, center, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: CallLayer(
+              center: center,
+              navigatorKey: navigatorKey,
+              alertOutlets: alerts.outletsWithPanel,
+              accountsRinging: () => accounts,
+              declineInAccount: (call) async => declined.add(call),
+              switchToAccount: (accountId) async => switched.add(accountId),
+              child: child!,
             ),
           ),
-          home: const Scaffold(),
         ),
       );
       final call = notified(r'$ring', roomId: theirRoom, accountId: them);
@@ -654,25 +639,22 @@ void main() {
       addTearDown(center.dispose);
       await mine.center.start();
       final navigatorKey = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => ValueListenableBuilder(
-            valueListenable: center,
-            builder: (context, center, _) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: CallLayer(
-                center: center,
-                navigatorKey: navigatorKey,
-                alertOutlets: alerts.outlets,
-                switchToAccount: (_) async {},
-                child: child!,
-              ),
+      await pumpApp(
+        tester,
+        const Scaffold(),
+        navigatorKey: navigatorKey,
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: center,
+          builder: (context, center, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: CallLayer(
+              center: center,
+              navigatorKey: navigatorKey,
+              alertOutlets: alerts.outlets,
+              switchToAccount: (_) async {},
+              child: child!,
             ),
           ),
-          home: const Scaffold(),
         ),
       );
 
@@ -712,28 +694,25 @@ void main() {
       addTearDown(center.dispose);
       await mine.center.start();
       final navigatorKey = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          builder: (context, child) => ValueListenableBuilder(
-            valueListenable: center,
-            builder: (context, center, _) => MediaQuery(
-              data: MediaQuery.of(context).copyWith(disableAnimations: true),
-              child: CallLayer(
-                center: center,
-                navigatorKey: navigatorKey,
-                alertOutlets: alerts.outlets,
-                switchToAccount: (_) async => throw const HubException(
-                  'refused',
-                  code: HubErrorCode.unknown,
-                ),
-                child: child!,
+      await pumpApp(
+        tester,
+        const Scaffold(),
+        navigatorKey: navigatorKey,
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: center,
+          builder: (context, center, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: CallLayer(
+              center: center,
+              navigatorKey: navigatorKey,
+              alertOutlets: alerts.outlets,
+              switchToAccount: (_) async => throw const HubException(
+                'refused',
+                code: HubErrorCode.unknown,
               ),
+              child: child!,
             ),
           ),
-          home: const Scaffold(),
         ),
       );
 
@@ -968,11 +947,7 @@ void main() {
     });
 
     testWidgets('nothing shows without the call layer', (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(body: CallButton(roomId: dm)),
-        ),
-      );
+      await pumpApp(tester, const Scaffold(body: CallButton(roomId: dm)));
       expect(find.byType(IconButton), findsNothing);
     });
   });

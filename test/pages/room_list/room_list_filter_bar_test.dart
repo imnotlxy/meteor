@@ -1,8 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/room_folders.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
+
+import '../../support/app_harness.dart';
 
 const _folders = [RoomFolder(name: 'Work'), RoomFolder(name: 'Zebra')];
 
@@ -18,9 +19,7 @@ Widget _harness(
   required double width,
   bool disableAnimations = false,
 }) {
-  return MaterialApp(
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
+  return testApp(
     locale: const Locale('en'),
     home: Builder(
       builder: (context) => MediaQuery(
@@ -78,9 +77,7 @@ void main() {
   testWidgets('a wide list shows the whole row as it is', (tester) async {
     final selection = ValueNotifier(const _Selection());
     addTearDown(selection.dispose);
-    tester.view.physicalSize = const Size(1600, 600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1600, 600));
     await tester.pumpWidget(_harness(selection, width: 1600));
     await tester.pump();
 

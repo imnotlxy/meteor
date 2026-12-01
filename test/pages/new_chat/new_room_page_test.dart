@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/new_chat/new_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -9,6 +7,7 @@ import 'package:meteor/widgets/inline_error.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
 
 class _FakeNative extends FakeNative {
   _FakeNative()
@@ -22,13 +21,7 @@ class _FakeNative extends FakeNative {
   Map<String, Object?>? get createArgs => argsOf('create_room').lastOrNull;
 
   set createErrorCode(String code) =>
-      responses['create_room'] = NativeCommandResult(
-        ok: false,
-        error: 'M_FORBIDDEN',
-        json: null,
-        bytes: null,
-        errorCode: code,
-      );
+      responses['create_room'] = commandFailure('M_FORBIDDEN', code);
 }
 
 void main() {
@@ -38,19 +31,13 @@ void main() {
       'added to the space', (tester) async {
     final native = _FakeNative();
     MeteorNative.instanceForTesting = native;
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     final navigator = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          navigatorKey: navigator,
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const Scaffold(),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      const Scaffold(),
+      settings: settings,
+      navigatorKey: navigator,
     );
     final created = navigator.currentState!.push<String>(
       MaterialPageRoute(
@@ -79,18 +66,8 @@ void main() {
   ) async {
     final native = _FakeNative();
     MeteorNative.instanceForTesting = native;
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const NewRoomPage(),
-        ),
-      ),
-    );
+    final settings = testSettings();
+    await pumpApp(tester, const NewRoomPage(), settings: settings);
     await tester.pumpAndSettle();
 
     final publish = find.widgetWithText(
@@ -118,18 +95,12 @@ void main() {
       'snackbar', (tester) async {
     final native = _FakeNative()..createErrorCode = 'forbidden';
     MeteorNative.instanceForTesting = native;
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: const NewRoomPage(),
-        ),
-      ),
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      const NewRoomPage(),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
     InputDecoration nameDecoration() =>
@@ -171,18 +142,8 @@ void main() {
           'displayName': 'Me',
         };
       MeteorNative.instanceForTesting = native;
-      final settings = createTestSettings();
-      addTearDown(settings.dispose);
-      await tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: const NewRoomPage(),
-          ),
-        ),
-      );
+      final settings = testSettings();
+      await pumpApp(tester, const NewRoomPage(), settings: settings);
       await tester.pumpAndSettle();
       return native;
     }

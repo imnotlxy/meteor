@@ -4,7 +4,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/app_lock/app_lock_gate.dart';
 import 'package:meteor/pages/app_lock/app_lock_screen.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_route.dart';
@@ -22,6 +21,7 @@ import '../support/fake_app_lock.dart';
 import '../support/fake_header_bar.dart';
 import '../support/media_previews.dart';
 import '../support/silent_native.dart';
+import '../support/app_harness.dart';
 
 const _pin = '2580';
 
@@ -56,7 +56,7 @@ void main() {
         key: screen,
         child: AppLockScope(
           controller: appLock,
-          child: MaterialApp(
+          child: testApp(
             navigatorKey: navigatorKey,
             theme: buildAppTheme(
               colorScheme: buildAppColorScheme(
@@ -67,8 +67,6 @@ void main() {
               fonts: const AppFonts(emoji: 'emoji', monospace: 'monospace'),
             ),
             locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
             builder: (context, child) => LinuxHeaderBarSync(
               isReady: true,
               child: AppLockGate(

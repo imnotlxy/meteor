@@ -10,6 +10,8 @@ import 'package:meteor/widgets/inline_looping_video.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
+import '../support/app_harness.dart';
+
 PlayableVideo _video(String name) => PlayableVideo(
   roomId: '!room:localhost',
   source: 'mxc://localhost/$name',
@@ -168,7 +170,7 @@ void main() {
     ),
   );
 
-  Widget app(Widget child) => MaterialApp(home: Scaffold(body: child));
+  Widget app(Widget child) => testApp(home: Scaffold(body: child));
 
   testWidgets('a hidden clip loads nothing', (tester) async {
     await tester.pumpWidget(app(inline(_video('a'), plays: false)));

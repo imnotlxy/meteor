@@ -2,8 +2,8 @@ use super::*;
 use crate::rtc::members::{CallMember, Join, MembershipKind, joined_membership};
 use ruma::{UInt, event_id, owned_event_id, owned_user_id, user_id};
 
-const ALICE: &str = "@alice:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::ALICE;
+use meteor_fixtures::BOB;
 
 fn ts(ms: u64) -> MilliSecondsSinceUnixEpoch {
     MilliSecondsSinceUnixEpoch(UInt::new_saturating(ms))

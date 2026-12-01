@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/account_page.dart';
 import 'package:meteor/pages/settings_page.dart';
@@ -12,6 +10,7 @@ import 'package:meteor/services/sign_out.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 final _accountEntry = find.widgetWithText(ListTile, 'Account');
 
@@ -42,26 +41,19 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 1600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 1600));
+    final settings = testSettings();
     await tester.pumpWidget(
       SignOutScope(
         controller: signOut,
-        child: AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: SettingsPage(
-              openInBrowser: (url) async {
-                opened.add(url);
-                return true;
-              },
-            ),
+        child: testApp(
+          settings: settings,
+          locale: const Locale('en'),
+          home: SettingsPage(
+            openInBrowser: (url) async {
+              opened.add(url);
+              return true;
+            },
           ),
         ),
       ),

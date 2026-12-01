@@ -4,30 +4,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-class _RecordingNative extends MeteorNative {
-  _RecordingNative() : super.forTesting();
+import '../../support/fake_native.dart';
+
+class _RecordingNative extends FakeNative {
+  _RecordingNative();
 
   Map<String, Object?>? args;
   Uint8List? payload;
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     this.args = args;
     this.payload = payload;
-    return const NativeCommandResult(
-      ok: true,
-      error: null,
-      json: null,
-      bytes: null,
-    );
+    return FakeNative.ok;
   }
 }
 

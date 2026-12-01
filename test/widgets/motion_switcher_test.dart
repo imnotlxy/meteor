@@ -5,6 +5,7 @@ import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_switcher.dart';
 
 import '../support/animation_controller_watch.dart';
+import '../support/app_harness.dart';
 
 const _step = Durations.short3;
 
@@ -318,7 +319,7 @@ void main() {
     addTearDown(controller.dispose);
     final focusNode = FocusNode();
     addTearDown(focusNode.dispose);
-    Widget field(String trailing) => MaterialApp(
+    Widget field(String trailing) => testApp(
       home: Material(
         child: Row(
           children: [

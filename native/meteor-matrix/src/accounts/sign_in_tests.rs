@@ -397,7 +397,7 @@ async fn coming_back_to_the_foreground_refreshes_a_token_past_half_its_life_ahea
     held.until_arrived().await;
 }
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 
 fn must_room_id() -> OwnedRoomId {
     match OwnedRoomId::try_from(ROOM) {

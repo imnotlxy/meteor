@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/app_harness.dart';
 
 const _fileSelectorChannel = MethodChannel('plugins.flutter.io/file_selector');
 
@@ -36,12 +36,7 @@ void main() {
   testWidgets('an edited image is saved by Rust, which replaces the chosen '
       'file only once it has all of it', (tester) async {
     final bytes = Uint8List.fromList([137, 80, 78, 71, 1, 2, 3]);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: const Scaffold(body: Text('gallery')),
-      ),
-    );
+    await pumpApp(tester, const Scaffold(body: Text('gallery')));
     final context = tester.element(find.text('gallery'));
 
     await tester.runAsync(() => saveEditedGalleryImage(context, bytes));

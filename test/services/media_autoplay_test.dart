@@ -2,15 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/services/media_autoplay.dart';
 
+import '../support/builders.dart';
+
 ChatMessage _video({
   Duration? duration,
   bool loops = false,
   int? size = 512 * 1024,
-}) => ChatMessage(
+}) => chatMessage(
   id: r'$video',
   senderId: '@a:localhost',
   senderName: 'A',
-  body: '',
   content: VideoContent(
     ChatMediaFile(
       source: 'mxc://localhost/clip',
@@ -20,7 +21,6 @@ ChatMessage _video({
     ),
     ChatMessageVideo(duration: duration, loops: loops),
   ),
-  timestamp: DateTime(2026),
 );
 
 void main() {

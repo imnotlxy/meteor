@@ -6,34 +6,31 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!room:localhost';
 const _channel = MethodChannel('cc.lxy.meteor/audio_transcription');
 final _apple = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 /// Serves every voice message from one real file, as Rust's media cache would.
-class _MediaCacheNative extends MeteorNative {
-  _MediaCacheNative(this.path) : super.forTesting();
+class _MediaCacheNative extends FakeNative {
+  _MediaCacheNative(this.path);
 
   final String path;
-  final List<String> commands = [];
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
-    commands.add(name);
+  ) async {
     return NativeCommandResult(
       ok: true,
       error: null,
@@ -57,11 +54,10 @@ class _WatchedFile implements File {
       throw UnsupportedError('$path was opened in Dart');
 }
 
-ChatMessage _voice(String id, {int? durationMillis = 4000}) => ChatMessage(
+ChatMessage _voice(String id, {int? durationMillis = 4000}) => chatMessage(
   id: id,
   senderId: '@alice:localhost',
   senderName: 'Alice',
-  body: '',
   content: AudioContent(
     ChatAudio(
       source: 'mxc://localhost/$id',
@@ -74,7 +70,6 @@ ChatMessage _voice(String id, {int? durationMillis = 4000}) => ChatMessage(
     ),
     isVoiceMessage: true,
   ),
-  timestamp: DateTime(2026),
 );
 
 void main() {
@@ -117,26 +112,21 @@ void main() {
     ChatMessage message, {
     Locale locale = const Locale('en'),
   }) async {
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: locale,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Scaffold(
-            body: Center(
-              child: SizedBox(
-                width: 360,
-                child: audioMessageContentForTesting(
-                  roomId: _roomId,
-                  message: message,
-                ),
-              ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Center(
+          child: SizedBox(
+            width: 360,
+            child: audioMessageContentForTesting(
+              roomId: _roomId,
+              message: message,
             ),
           ),
         ),
       ),
+      settings: settings,
+      locale: locale,
     );
   }
 
@@ -221,7 +211,7 @@ void main() {
       MeteorNative.instanceForTesting = native;
       late List<String> commandsWhileRecognizing;
       answer = () async {
-        commandsWhileRecognizing = [...native.commands];
+        commandsWhileRecognizing = [...native.commandNames];
         return {'text': 'hello'};
       };
 
@@ -236,7 +226,7 @@ void main() {
           commands.where((name) => name == 'message_media_file').length -
           commands.where((name) => name == 'message_media_file_release').length;
       expect(outstanding(commandsWhileRecognizing), 1);
-      expect(outstanding(native.commands), 0);
+      expect(outstanding(native.commandNames), 0);
     });
   });
 
@@ -334,16 +324,11 @@ void main() {
     'the settings offer no Apple servers for transcription',
     variant: _apple,
     (tester) async {
-      await tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            home: generalSettingsPageForTesting(),
-          ),
-        ),
+      await pumpApp(
+        tester,
+        generalSettingsPageForTesting(),
+        settings: settings,
+        locale: const Locale('en'),
       );
       await tester.scrollUntilVisible(
         find.byType(SegmentedButton<VoicePlaybackSpeed>),

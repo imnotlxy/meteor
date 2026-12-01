@@ -3,8 +3,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/settings_page.dart';
+
+import '../support/app_harness.dart';
 
 void main() {
   testWidgets('a setting that could not be written stays announced below the '
@@ -15,16 +16,11 @@ void main() {
       ..writeAsStringSync('');
     final settings = AppSettingsController(dataDir: location.path);
     addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: generalSettingsPageForTesting(),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      generalSettingsPageForTesting(),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pump();
     final notice = find.text('Changes not saved yet');

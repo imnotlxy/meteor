@@ -2,8 +2,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/settings_group.dart';
 
+import '../support/app_harness.dart';
+
 Future<ColorScheme> _pump(WidgetTester tester, Widget group) async {
-  await tester.pumpWidget(MaterialApp(home: Scaffold(body: group)));
+  await pumpApp(tester, Scaffold(body: group));
   return Theme.of(tester.element(find.byType(SettingsGroup))).colorScheme;
 }
 
@@ -39,21 +41,20 @@ void main() {
   group('a sliver group', () {
     Future<Set<int>> pumpRows(WidgetTester tester, int count) async {
       final built = <int>{};
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: SettingsSliverView(
-              slivers: [
-                SliverSettingsGroup(
-                  title: 'Devices',
-                  itemCount: count,
-                  itemBuilder: (context, index) {
-                    built.add(index);
-                    return SizedBox(height: 72, child: Text('Row $index'));
-                  },
-                ),
-              ],
-            ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: SettingsSliverView(
+            slivers: [
+              SliverSettingsGroup(
+                title: 'Devices',
+                itemCount: count,
+                itemBuilder: (context, index) {
+                  built.add(index);
+                  return SizedBox(height: 72, child: Text('Row $index'));
+                },
+              ),
+            ],
           ),
         ),
       );

@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
+import '../support/app_harness.dart';
+
 const _menuCorner = Offset(100, 100);
 const _anchor = Rect.fromLTWH(20, 200, 200, 60);
 
@@ -11,7 +13,7 @@ const _anchor = Rect.fromLTWH(20, 200, 200, 60);
 final _reducedLater = ValueNotifier(false);
 
 Widget _app({required WidgetBuilder button, bool reducedMotion = false}) =>
-    MaterialApp(
+    testApp(
       builder: (context, child) => ValueListenableBuilder(
         valueListenable: _reducedLater,
         builder: (context, reducedLater, _) => MediaQuery(

@@ -1,7 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/pages/share_target_page.dart';
@@ -10,6 +9,8 @@ import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
+import '../support/builders.dart';
 
 Map<String, Object?> _room(
   String name, {
@@ -21,42 +22,24 @@ Map<String, Object?> _room(
   String? successorId,
   List<String> aliases = const [],
   String? directUserId,
-}) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': isInvited,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': directUserId != null,
-  'directUserId': ?directUserId,
-  'isSpace': isSpace,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': isOutdatedVersion,
-  'showsMediaPreviews': true,
-  'canSendMessages': canSendMessages,
-  'aliases': aliases,
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-  if (successorId != null) 'successor': {'roomId': successorId},
-  if (lastMessageAt != null)
-    'lastMessage': {
-      'preview': {'type': 'text', 'body': 'hi'},
-      'timestampMillis': lastMessageAt,
-      'senderId': '@bob:localhost',
-      'senderName': 'Bob',
-      'isOwnMessage': false,
-      'isSystem': false,
-      'isMention': false,
-      'isReplacement': false,
-    },
-};
+}) => roomJson(
+  id: '!${name.toLowerCase()}:localhost',
+  name: name,
+  isInvited: isInvited,
+  isDirect: directUserId != null,
+  directUserId: directUserId,
+  isSpace: isSpace,
+  isOutdatedVersion: isOutdatedVersion,
+  canSendMessages: canSendMessages,
+  aliases: aliases,
+  successor: successorId == null ? null : {'roomId': successorId},
+  lastMessage: lastMessageAt == null
+      ? null
+      : lastMessageJson(
+          preview: {'type': 'text', 'body': 'hi'},
+          timestampMillis: lastMessageAt,
+        ),
+);
 
 List<String> _names(Iterable<RoomSummary> rooms) => [
   for (final room in rooms) room.name,
@@ -170,23 +153,18 @@ void main() {
       WidgetTester tester, {
       double width = 400,
     }) async {
-      tester.view.physicalSize = Size(width, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, Size(width, 800));
       late Future<RoomSummary?> picked;
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () =>
-                  picked = showShareTargetPage(context, shares: shares),
-              child: const Text('open'),
-            ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () =>
+                picked = showShareTargetPage(context, shares: shares),
+            child: const Text('open'),
           ),
         ),
+        locale: const Locale('en'),
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
@@ -261,13 +239,10 @@ void main() {
   testWidgets('the sign-in notice tells of a waiting share', (tester) async {
     final shares = IncomingShares(channel: const MethodChannel('test/none'))
       ..receive(const SharedContent(id: 'share', text: 'hi'));
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Scaffold(body: PendingShareNotice(shares: shares)),
-      ),
+    await pumpApp(
+      tester,
+      Scaffold(body: PendingShareNotice(shares: shares)),
+      locale: const Locale('en'),
     );
     expect(find.byType(Card), findsOneWidget);
 

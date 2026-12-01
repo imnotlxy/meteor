@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 const SPACE: &str = "!space:localhost";
 const SUB: &str = "!sub:localhost";
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const OTHER: &str = "!other:localhost";
 
 fn create_space_event() -> Value {

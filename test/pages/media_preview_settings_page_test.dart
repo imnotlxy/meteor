@@ -2,20 +2,17 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/pages/media_preview_settings_page.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
 
-const _serverError = NativeCommandResult(
-  ok: false,
-  error: 'Failed to save account data: 500',
-  errorCode: 'server',
-  json: null,
-  bytes: null,
+final _serverError = commandFailure(
+  'Failed to save account data: 500',
+  'server',
 );
 
 Map<String, Object?> _config(String previews, {bool hides = false}) => {
@@ -39,13 +36,10 @@ void main() {
   });
 
   Future<void> pump(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: MediaPreviewSettingsPage(policy: policy),
-      ),
+    await pumpApp(
+      tester,
+      MediaPreviewSettingsPage(policy: policy),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

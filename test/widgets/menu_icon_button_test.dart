@@ -3,8 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
-  Widget app(Widget child) => MaterialApp(
+  Widget app(Widget child) => testApp(
     home: Scaffold(body: Center(child: child)),
   );
 

@@ -12,15 +12,11 @@ use crate::{
     testing::{ScratchDir, scratch_dir},
 };
 use meteor_store::{SendKind, SendRow, SendStage, Staleness, Store};
-use ruma::{
-    OwnedEventId, OwnedTransactionId, RoomId, owned_event_id, owned_room_id, owned_user_id, room_id,
-};
+use ruma::{OwnedEventId, OwnedTransactionId, owned_event_id, owned_room_id, owned_user_id};
 use serde_json::{Value, json};
 use std::sync::{Arc, mpsc};
 
-fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+use meteor_fixtures::room;
 
 fn must<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
     match result {

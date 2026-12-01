@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
@@ -9,6 +8,7 @@ import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
 
 void main() {
   useSilentNative();
@@ -45,16 +45,12 @@ void main() {
 
   testWidgets('an open gallery follows settings that tighten, but keeps the '
       'image it was opened on', (tester) async {
-    tester.view.physicalSize = const Size(1600, 1200);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1600, 1200));
     // What opening the gallery on the first image does.
     policy.reveal('0');
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: imageGalleryForTesting(roomId: roomId, imageCount: 2),
-      ),
+    await pumpApp(
+      tester,
+      imageGalleryForTesting(roomId: roomId, imageCount: 2),
     );
     await tester.pump();
     Future<void> page(IconData chevron) async {

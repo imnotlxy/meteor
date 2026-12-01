@@ -8,7 +8,7 @@ use meteor_net::testing::{HeldAnswers, Route};
 use ruma::directory::RoomTypeFilter;
 use serde_json::{Value, json};
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const SHORT_DEADLINE: Duration = Duration::from_millis(100);
 
 async fn signed_in(test: &str) -> (App, Arc<Account>) {

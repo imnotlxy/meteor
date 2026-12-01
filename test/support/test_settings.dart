@@ -17,3 +17,10 @@ AppSettingsController createTestSettings() {
   addTearDown(() => dataDir.deleteSync(recursive: true));
   return AppSettingsController(dataDir: dataDir.path);
 }
+
+/// [createTestSettings], disposed when the test ends.
+AppSettingsController testSettings() {
+  final settings = createTestSettings();
+  addTearDown(settings.dispose);
+  return settings;
+}

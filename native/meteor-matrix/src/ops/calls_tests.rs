@@ -17,7 +17,7 @@ use std::sync::atomic::AtomicUsize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const ROOM: &str = "!call:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::BOB;
 const SERVICE: &str = "https://jwt.localhost";
 const SFU: &str = "wss://sfu.localhost";
 

@@ -7,6 +7,8 @@ import 'package:meteor/services/directory_search.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
+import '../support/fake_native.dart';
+
 const _timeout = HubException('timed out', code: HubErrorCode.timeout);
 
 const _bob = DirectChatUserEntry(displayName: 'Bob', mxid: '@bob:hs');
@@ -315,8 +317,8 @@ void main() {
 }
 
 /// Never answers, as a server in trouble would not.
-class _PendingNative extends MeteorNative {
-  _PendingNative() : super.forTesting();
+class _PendingNative extends FakeNative {
+  _PendingNative();
 
   final cancelled = <int>[];
   final retried = <int>[];
@@ -337,12 +339,11 @@ class _PendingNative extends MeteorNative {
   Stream<NativeEvent> get events => _events.stream;
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) => Completer<NativeCommandResult>().future;
+  ) => Completer<NativeCommandResult>().future;
 
   @override
   void cancelCommand(int requestId) => cancelled.add(requestId);

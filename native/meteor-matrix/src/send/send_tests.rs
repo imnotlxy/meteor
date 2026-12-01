@@ -38,11 +38,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::broadcast::Receiver;
 
-pub(super) const ROOM: &str = "!room:localhost";
+pub(super) use meteor_fixtures::ROOM;
 
-pub(super) fn room() -> &'static RoomId {
-    room_id!("!room:localhost")
-}
+pub(super) use meteor_fixtures::room;
 
 pub(super) fn target() -> SendTarget {
     SendTarget::room(room().to_owned())

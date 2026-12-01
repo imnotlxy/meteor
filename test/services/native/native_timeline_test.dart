@@ -9,6 +9,7 @@ import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/sign_out.dart';
 
 import '../../support/fake_native.dart';
+import '../../support/builders.dart';
 
 /// Stands in for Rust's timeline snapshots: each timeline key maps to the
 /// revisions of its items, and every item read counts as one decode.
@@ -80,25 +81,12 @@ class _FakeNative extends FakeNative {
   }
 }
 
-Map<String, Object?> _messageJson(String id) => {
-  'id': id,
-  'content': {'kind': 'text'},
-  'senderId': '@tpl1:localhost',
-  'senderName': 'tpl1',
-  'body': 'decrypted secret',
-  'timestampMillis': 0,
-  'isMe': false,
-  'isHighlighted': false,
-  'canDelete': false,
-  'canEdit': false,
-  'canForward': false,
-  'isPinned': false,
-  'canPin': false,
-  'canReact': false,
-  'isEdited': false,
-  'reactions': <Object>[],
-  'readReceipts': <Object>[],
-};
+Map<String, Object?> _messageJson(String id) => chatMessageJson(
+  id: id,
+  senderId: '@tpl1:localhost',
+  senderName: 'tpl1',
+  body: 'decrypted secret',
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -190,13 +178,7 @@ void main() {
 
     for (final code in ['sessionEnded', 'network']) {
       test('leaves no error behind when closing fails with $code', () async {
-        final failure = NativeCommandResult(
-          ok: false,
-          error: 'failed',
-          json: null,
-          bytes: null,
-          errorCode: code,
-        );
+        final failure = commandFailure('failed', code);
         native.responses
           ..['focused_timeline_open'] = <String, Object?>{}
           ..['timeline_close'] = failure

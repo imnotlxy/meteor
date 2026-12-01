@@ -2,8 +2,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/reaction_motion.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -18,6 +16,8 @@ import '../../support/animation_controller_watch.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!motion:localhost';
 const _recorderChannel = MethodChannel('com.llfbandit.record/messages');
@@ -26,7 +26,7 @@ ChatMessage _message(
   String id, {
   bool isMe = false,
   List<ChatMessageReaction> reactions = const [],
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: '\$$id',
   senderId: isMe ? '@me:localhost' : '@$id:localhost',
@@ -195,7 +195,7 @@ double _previewStripHeight(WidgetTester tester) => tester
     )
     .height;
 
-ChatMessage _own(String id, {List<String> readBy = const []}) => ChatMessage(
+ChatMessage _own(String id, {List<String> readBy = const []}) => chatMessage(
   id: id,
   eventId: '\$$id',
   senderId: '@me:localhost',
@@ -291,38 +291,26 @@ void main() {
     required List<ChatMessage> messages,
     bool reducedMotion = false,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
     final timeline = FakeTimeline(messages: messages);
     isMotionReduced = ValueNotifier(reducedMotion);
     addTearDown(isMotionReduced.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ValueListenableBuilder(
-            valueListenable: isMotionReduced,
-            builder: (context, isReduced, _) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: isReduced),
-              child: ChatRoomPage(
-                roomId: _roomId,
-                roomName: 'Room',
-                timelineFactory: (
-                  roomId, {
-                  threadRootEventId,
-                  focusedEventId,
-                }) => timeline,
-              ),
-            ),
+    await pumpApp(
+      tester,
+      ValueListenableBuilder(
+        valueListenable: isMotionReduced,
+        builder: (context, isReduced, _) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: isReduced),
+          child: ChatRoomPage(
+            roomId: _roomId,
+            roomName: 'Room',
+            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+                timeline,
           ),
         ),
       ),
+      settings: settings,
     );
     await tester.pumpAndSettle();
     return timeline;

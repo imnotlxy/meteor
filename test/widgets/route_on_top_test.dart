@@ -2,6 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/route_on_top.dart';
 
+import '../support/app_harness.dart';
+
 class _OnTopProbe extends StatelessWidget {
   const _OnTopProbe(this.seen);
 
@@ -20,18 +22,17 @@ void main() {
     final seen = <bool>[];
     final root = GlobalKey<NavigatorState>();
     final nested = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(
-      MaterialApp(
-        navigatorKey: root,
-        home: EnclosingRouteScope(
-          child: Navigator(
-            key: nested,
-            onGenerateInitialRoutes: (navigator, initialRoute) => [
-              MaterialPageRoute<void>(builder: (context) => _OnTopProbe(seen)),
-            ],
-          ),
+    await pumpApp(
+      tester,
+      EnclosingRouteScope(
+        child: Navigator(
+          key: nested,
+          onGenerateInitialRoutes: (navigator, initialRoute) => [
+            MaterialPageRoute<void>(builder: (context) => _OnTopProbe(seen)),
+          ],
         ),
       ),
+      navigatorKey: root,
     );
     expect(seen.last, isTrue);
 

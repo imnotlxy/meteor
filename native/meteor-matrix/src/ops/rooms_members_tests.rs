@@ -13,20 +13,16 @@ use futures_util::poll;
 use meteor_dto::{ErrorCode, PowerLevelActionData as Action, RoomMemberData, RoomMembersData};
 use meteor_net::testing::Route;
 use ruma::{
-    UserId,
-    events::room::{
-        member::MembershipState,
-        power_levels::{RoomPowerLevels, RoomPowerLevelsEventContent},
-    },
+    events::room::{member::MembershipState, power_levels::RoomPowerLevels},
     owned_user_id, room_id,
     room_version_rules::AuthorizationRules,
 };
 use serde_json::{Value, json};
 use std::{pin::pin, sync::Arc};
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const ADMIN: &str = "@admin:localhost";
-const MODERATOR: &str = "@moderator:localhost";
+use meteor_fixtures::MODERATOR;
 const MEMBER: &str = "@member:localhost";
 const SPAMMER: &str = "@spammer:localhost";
 const LEVELS: &str = "state/m.room.power_levels";
@@ -625,15 +621,7 @@ async fn a_change_of_members_waits_for_what_is_being_prepared() {
 }
 
 fn power_levels(content: Value, rules: &AuthorizationRules) -> RoomPowerLevels {
-    let content = match serde_json::from_value::<RoomPowerLevelsEventContent>(content) {
-        Ok(content) => content,
-        Err(error) => panic!("invalid power levels: {error}"),
-    };
-    RoomPowerLevels::new(
-        content.into(),
-        rules,
-        [owned_user_id!("@creator:localhost")],
-    )
+    meteor_fixtures::power_levels(content, rules, [owned_user_id!("@creator:localhost")])
 }
 
 fn staffed_room(extra: Value) -> RoomPowerLevels {
@@ -647,12 +635,7 @@ fn staffed_room(extra: Value) -> RoomPowerLevels {
     power_levels(content, &AuthorizationRules::V1)
 }
 
-fn user(id: &str) -> &UserId {
-    match <&UserId>::try_from(id) {
-        Ok(user_id) => user_id,
-        Err(error) => panic!("invalid user id {id}: {error}"),
-    }
-}
+use meteor_fixtures::user;
 
 fn actions(kick: bool, ban: bool, unban: bool, change: bool) -> MemberActions {
     MemberActions {

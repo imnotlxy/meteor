@@ -1,93 +1,48 @@
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_timeline.dart';
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!history:localhost';
 
 /// Answers what the chat room page asks for when it opens, and the edit
 /// history with [history], or fails it while [failHistory] is set.
-class _HistoryNative extends MeteorNative {
-  _HistoryNative() : super.forTesting();
+class _HistoryNative extends FakeNative {
+  _HistoryNative() : super(responses: chatRoomResponses);
 
   final List<Map<String, Object?>> historyRequests = [];
   bool failHistory = false;
   Map<String, Object?> history = const {'versions': <Object>[]};
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'message_edit_history') {
       historyRequests.add(args);
       if (failHistory) {
-        return const NativeCommandResult(
-          ok: false,
-          error: 'relations request failed: M_UNKNOWN',
-          errorCode: 'network',
-          json: null,
-          bytes: null,
-        );
+        return commandFailure('relations request failed: M_UNKNOWN', 'network');
       }
-      return NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode(history),
-        bytes: null,
-      );
+      return commandAnswer(history);
     }
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: switch (name) {
-        'knock_requests' => jsonEncode({
-          'roomId': args['roomId'],
-          'requests': <Object>[],
-        }),
-        'own_membership' => jsonEncode({
-          'roomId': args['roomId'],
-          'membership': 'joined',
-        }),
-        'pinned_messages' => jsonEncode({
-          'roomId': args['roomId'],
-          'canPin': false,
-          'isLoading': false,
-          'messages': <Object>[],
-        }),
-        'room_identity_warnings' => jsonEncode({
-          'roomId': args['roomId'],
-          'warnings': <Object>[],
-        }),
-        'typing_users' => jsonEncode({
-          'roomId': args['roomId'],
-          'users': <Object>[],
-        }),
-        _ => null,
-      },
-      bytes: null,
-    );
+    return super.onCommand(name, args, payload);
   }
 }
 
-final _edited = ChatMessage(
+final _edited = chatMessage(
   id: 'edited',
   eventId: r'$original',
   senderId: '@erin:localhost',
@@ -154,29 +109,18 @@ void main() {
     bool showMoreErrorMessages = false,
     ChatMessage? message,
   }) async {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, size);
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
     if (showMoreErrorMessages) {
       await tester.runAsync(() => settings.setShowMoreErrorMessages(true));
     }
     final timeline = FakeTimeline(messages: [message ?? _edited]);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: _roomId,
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pumpAndSettle();
   }
@@ -200,13 +144,12 @@ void main() {
       actionsFor(_edited).more,
       contains(MessageMenuAction.viewEditHistory),
     );
-    final unedited = ChatMessage(
+    final unedited = chatMessage(
       id: 'plain',
       eventId: r'$plain',
       senderId: '@erin:localhost',
       senderName: 'Erin',
       body: 'hello',
-      timestamp: DateTime(2026),
     );
     expect([
       ...actionsFor(unedited).primary,
@@ -215,13 +158,12 @@ void main() {
   });
 
   test('edited polls offer no edit history', () {
-    final poll = ChatMessage(
+    final poll = chatMessage(
       id: 'poll',
       eventId: r'$poll',
       senderId: '@erin:localhost',
       senderName: 'Erin',
       body: 'Lunch?',
-      timestamp: DateTime(2026),
       isEdited: true,
       latestEditEventId: r'$pollEdit',
       content: const PollContent(
@@ -279,7 +221,7 @@ void main() {
         _version(r'$original', 'First take', at: DateTime(2026, 1, 1, 10)),
       ],
     };
-    final pending = ChatMessage(
+    final pending = chatMessage(
       id: 'edited',
       eventId: r'$original',
       senderId: '@erin:localhost',

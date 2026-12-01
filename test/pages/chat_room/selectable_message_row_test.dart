@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 void main() {
   group('Selection highlight radius', () {
@@ -46,38 +47,29 @@ void main() {
 
     final messages = [
       for (final id in ['a', 'b', 'c', 'd', 'e'])
-        ChatMessage(
-          id: id,
-          eventId: '\$$id',
-          senderId: '@bob:localhost',
-          senderName: 'Bob',
-          body: id,
-          timestamp: DateTime(2026),
-        ),
+        chatMessage(id: id, eventId: '\$$id', senderName: 'Bob', body: id),
     ];
 
     /// Rows a..e where something (e.g. a day separator) sits between c and d.
     Future<void> pumpRows(WidgetTester tester, TextDirection direction) {
       String? linked(int index) =>
           index < 0 || index >= messages.length ? null : messages[index].id;
-      return tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Directionality(
-            textDirection: direction,
-            child: Scaffold(
-              body: Column(
-                children: [
-                  for (var i = 0; i < messages.length; i++)
-                    selectableMessageRowForTesting(
-                      message: messages[i],
-                      selection: selection,
-                      previousRowMessageId: i == 3 ? null : linked(i - 1),
-                      nextRowMessageId: i == 2 ? null : linked(i + 1),
-                      child: SizedBox(height: 40, child: Text(messages[i].id)),
-                    ),
-                ],
-              ),
+      return pumpApp(
+        tester,
+        Directionality(
+          textDirection: direction,
+          child: Scaffold(
+            body: Column(
+              children: [
+                for (var i = 0; i < messages.length; i++)
+                  selectableMessageRowForTesting(
+                    message: messages[i],
+                    selection: selection,
+                    previousRowMessageId: i == 3 ? null : linked(i - 1),
+                    nextRowMessageId: i == 2 ? null : linked(i + 1),
+                    child: SizedBox(height: 40, child: Text(messages[i].id)),
+                  ),
+              ],
             ),
           ),
         ),
@@ -140,13 +132,11 @@ void main() {
   });
 
   group('Selectable message row', () {
-    final message = ChatMessage(
+    final message = chatMessage(
       id: 'm1',
       eventId: r'$m1',
-      senderId: '@bob:localhost',
       senderName: 'Bob',
       body: 'Saturday?',
-      timestamp: DateTime(2026),
     );
     late MessageSelectionController selection;
     late int bubbleTaps;
@@ -158,17 +148,15 @@ void main() {
     tearDown(() => selection.dispose());
 
     Future<void> pumpRow(WidgetTester tester) {
-      return tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(
-            body: selectableMessageRowForTesting(
-              message: message,
-              selection: selection,
-              child: TextButton(
-                onPressed: () => bubbleTaps++,
-                child: const Text('bubble'),
-              ),
+      return pumpApp(
+        tester,
+        Scaffold(
+          body: selectableMessageRowForTesting(
+            message: message,
+            selection: selection,
+            child: TextButton(
+              onPressed: () => bubbleTaps++,
+              child: const Text('bubble'),
             ),
           ),
         ),
@@ -200,11 +188,10 @@ void main() {
   });
 }
 
-final _otherMessage = ChatMessage(
+final _otherMessage = chatMessage(
   id: 'other',
   eventId: r'$other',
   senderId: '@alice:localhost',
   senderName: 'Alice',
   body: 'Hi',
-  timestamp: DateTime(2026),
 );

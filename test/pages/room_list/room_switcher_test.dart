@@ -2,9 +2,10 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/room_list/room_switcher.dart';
+
+import '../../support/app_harness.dart';
 
 const _general = RoomSummary(
   id: '!general:localhost',
@@ -102,21 +103,18 @@ void main() {
       List<RoomSummary> rooms = _rooms,
     }) async {
       final results = <RoomSummary?>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async => results.add(
-                await showRoomSwitcher(
-                  context,
-                  rooms: rooms,
-                  recentRoomIds: const [],
-                ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => results.add(
+              await showRoomSwitcher(
+                context,
+                rooms: rooms,
+                recentRoomIds: const [],
               ),
-              child: const Text('open'),
             ),
+            child: const Text('open'),
           ),
         ),
       );

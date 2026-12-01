@@ -3,6 +3,8 @@ import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 
+import '../support/builders.dart';
+
 const _imageSource = '{"url":"mxc://localhost/cat"}';
 const _fileSource = '{"url":"mxc://localhost/f"}';
 
@@ -219,13 +221,11 @@ void main() {
 
   test('only calls, room events and deletions are system rows', () {
     for (final MapEntry(key: name, value: json) in _encoded.entries) {
-      final message = ChatMessage(
+      final message = chatMessage(
         id: name,
         senderId: '@alice:localhost',
         senderName: 'Alice',
-        body: '',
         content: MessageContent.fromJson(json),
-        timestamp: DateTime(2026),
       );
       expect(
         message.isSystem,

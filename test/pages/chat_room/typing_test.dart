@@ -1,14 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!typing:localhost';
 const _otherRoomId = '!other:localhost';
@@ -39,11 +36,8 @@ class _FakeNative extends FakeNative {
 }
 
 List<ChatMessage> _timelineMessages() => [
-  ChatMessage(
-    id: 'id0',
+  chatMessage(
     eventId: r'$event0',
-    senderId: '@bob:localhost',
-    senderName: 'bob',
     body: 'hello',
     timestamp: DateTime(2026, 10, 30, 12),
   ),
@@ -63,32 +57,18 @@ void main() {
     String roomId = _roomId,
     String? threadRootEventId,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 900));
     // The typing dots hop for as long as someone types, so nothing would
     // settle while they do.
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            key: ValueKey((roomId, threadRootEventId)),
-            roomId: roomId,
-            roomName: 'Room',
-            threadRootEventId: threadRootEventId,
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(messages: _timelineMessages()),
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      pageKey: ValueKey((roomId, threadRootEventId)),
+      roomId: roomId,
+      threadRootEventId: threadRootEventId,
+      messages: _timelineMessages(),
     );
     await tester.pumpAndSettle();
   }

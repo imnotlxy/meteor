@@ -21,6 +21,7 @@ import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 
 import 'call_fakes.dart';
+import '../../support/app_harness.dart';
 
 const _en = Locale('en');
 const _zh = Locale('zh', 'Hans');
@@ -90,36 +91,31 @@ Future<ValueNotifier<CallMediaState>> _pumpGroup(
 }) async {
   final calls = log ?? <String>[];
   final live = ValueNotifier(media);
-  tester.view.physicalSize = size;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: locale,
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      home: ValueListenableBuilder(
-        valueListenable: live,
-        builder: (context, state, _) => CallView(
-          status: const CallStatus(CallStage.inCall),
-          media: state,
-          live: live,
-          profileOf: _profileOf,
-          peerName: 'Bob',
-          roomName: 'Team',
-          isGroup: isGroup,
-          onMinimize: () => calls.add('minimize'),
-          onOpenChat: () => calls.add('open chat'),
-          onHangUp: () => calls.add('hang up'),
-          onClose: () => calls.add('close'),
-          onRetry: () => calls.add('retry'),
-          onAllowMicrophone: () => calls.add('allow microphone'),
-          onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
-          onSetCamera: (enabled) => calls.add('camera $enabled'),
-          onUseDevice: (device) => calls.add('use ${device.deviceId}'),
-        ),
+  useViewSize(tester, size);
+  await pumpApp(
+    tester,
+    ValueListenableBuilder(
+      valueListenable: live,
+      builder: (context, state, _) => CallView(
+        status: const CallStatus(CallStage.inCall),
+        media: state,
+        live: live,
+        profileOf: _profileOf,
+        peerName: 'Bob',
+        roomName: 'Team',
+        isGroup: isGroup,
+        onMinimize: () => calls.add('minimize'),
+        onOpenChat: () => calls.add('open chat'),
+        onHangUp: () => calls.add('hang up'),
+        onClose: () => calls.add('close'),
+        onRetry: () => calls.add('retry'),
+        onAllowMicrophone: () => calls.add('allow microphone'),
+        onSetMicrophone: (enabled) => calls.add('microphone $enabled'),
+        onSetCamera: (enabled) => calls.add('camera $enabled'),
+        onUseDevice: (device) => calls.add('use ${device.deviceId}'),
       ),
     ),
+    locale: locale,
   );
   await tester.pump();
   return live;

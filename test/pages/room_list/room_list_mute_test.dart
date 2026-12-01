@@ -1,41 +1,16 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!general:localhost';
 
-Map<String, Object?> _room(String notificationMode) => {
-  'id': _roomId,
-  'name': 'General',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': notificationMode,
-};
+Map<String, Object?> _room(String notificationMode) =>
+    roomJson(id: _roomId, name: 'General', notificationMode: notificationMode);
 
 class _FakeNative extends FakeNative {
   _FakeNative(String initialMode)
@@ -56,13 +31,7 @@ class _FakeNative extends FakeNative {
     if (name == 'set_room_notification_mode') {
       expect(args['roomId'], _roomId);
       if (failSaves) {
-        return const NativeCommandResult(
-          ok: false,
-          error: 'push rules unavailable',
-          json: null,
-          bytes: null,
-          errorCode: 'network',
-        );
+        return commandFailure('push rules unavailable', 'network');
       }
       // The hub re-emits the room once its push rules change.
       emitRoom(_room('${args['mode']}'));
@@ -80,27 +49,10 @@ void main() {
   Future<void> pumpPage(WidgetTester tester, String initialMode) async {
     native = _FakeNative(initialMode);
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(500, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: NotificationCoordinator(
-              settings: settings,
-              taps: NotificationTapRouter(),
-            ),
-            child: const RoomListPage(),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      viewSize: const Size(500, 800),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

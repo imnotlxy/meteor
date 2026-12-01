@@ -17,8 +17,8 @@ use ruma::{
 };
 use serde_json::{Value, json};
 
-const ALICE: &str = "@alice:localhost";
-const BOB: &str = "@bob:localhost";
+use meteor_fixtures::ALICE;
+use meteor_fixtures::BOB;
 
 fn plain(body: &str) -> OutgoingText {
     OutgoingText {

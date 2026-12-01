@@ -11,7 +11,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 async fn ignore(chat: &Chat, users: &[&str]) {
     let ignored: serde_json::Map<String, Value> = users

@@ -4,8 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
@@ -13,10 +11,12 @@ import 'package:meteor/pages/chat_room/message_search.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!search:test';
 
-ChatMessage _result(int index) => ChatMessage(
+ChatMessage _result(int index) => chatMessage(
   id: '\$result$index',
   senderId: '@alice:test',
   senderName: 'Alice',
@@ -64,37 +64,29 @@ Future<List<ChatMessage?>> _openSearch(
   Future<bool> Function(ChatMessage message)? prepareResult,
   VoidCallback? discardPreparedResult,
 }) async {
-  tester.view.physicalSize = const Size(800, 600);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
+  useViewSize(tester, const Size(800, 600));
+  final settings = testSettings();
   final picked = <ChatMessage?>[];
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => picked.add(
-              await Navigator.of(context).push<ChatMessage>(
-                MaterialPageRoute(
-                  builder: (context) => RoomMessageSearchPage(
-                    roomId: _roomId,
-                    searchMessages: _searchFullPage,
-                    prepareResult: prepareResult,
-                    discardPreparedResult: discardPreparedResult,
-                  ),
-                ),
+  await pumpApp(
+    tester,
+    Builder(
+      builder: (context) => TextButton(
+        onPressed: () async => picked.add(
+          await Navigator.of(context).push<ChatMessage>(
+            MaterialPageRoute(
+              builder: (context) => RoomMessageSearchPage(
+                roomId: _roomId,
+                searchMessages: _searchFullPage,
+                prepareResult: prepareResult,
+                discardPreparedResult: discardPreparedResult,
               ),
             ),
-            child: const Text('open'),
           ),
         ),
+        child: const Text('open'),
       ),
     ),
+    settings: settings,
   );
   await tester.tap(find.text('open'));
   await tester.pumpAndSettle();

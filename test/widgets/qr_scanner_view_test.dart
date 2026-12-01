@@ -9,6 +9,8 @@ import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
 
+import '../support/app_harness.dart';
+
 class _FakeSession implements QrCameraSession {
   _FakeSession(this.camera);
 
@@ -136,16 +138,13 @@ Future<AppLocalizations> _pump(
   Future<bool> Function(ScannedQrCode code)? onScanned,
   Widget? notice,
 }) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(
-        body: QrScannerView(
-          backend: backend,
-          onScanned: onScanned ?? (_) async => true,
-          notice: notice,
-        ),
+  await pumpApp(
+    tester,
+    Scaffold(
+      body: QrScannerView(
+        backend: backend,
+        onScanned: onScanned ?? (_) async => true,
+        notice: notice,
       ),
     ),
   );

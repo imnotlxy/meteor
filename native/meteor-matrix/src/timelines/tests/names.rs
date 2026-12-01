@@ -7,7 +7,7 @@ use crate::runtime::{reload_members, testing::member};
 use meteor_net::SendOptions;
 use serde_json::{Value, json};
 
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 fn by_carol(shown: &[Value]) -> Option<&Value> {
     shown.iter().find(|message| message["eventId"] == "$carol")

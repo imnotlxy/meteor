@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/invite_preview_sheet.dart';
@@ -13,6 +10,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
+import '../support/builders.dart';
 
 const _invite = RoomSummary(
   id: '!club:remote.example',
@@ -22,21 +21,9 @@ const _invite = RoomSummary(
   inviter: Inviter(userId: '@bob:remote.example', displayName: 'Bob'),
 );
 
-const _sessionEnded = NativeCommandResult(
-  ok: false,
-  error: 'Not logged in',
-  json: null,
-  bytes: null,
-  errorCode: 'sessionEnded',
-);
+final _sessionEnded = commandFailure('Not logged in', 'sessionEnded');
 
-const _offline = NativeCommandResult(
-  ok: false,
-  error: 'connection refused',
-  json: null,
-  bytes: null,
-  errorCode: 'network',
-);
+final _offline = commandFailure('connection refused', 'network');
 
 /// Counts who listens to the hub's events, to tell a subscription that was
 /// let go of from one that was not.
@@ -92,36 +79,30 @@ void main() {
 
   Future<Future<InviteAnswer?>> openSheet(WidgetTester tester) async {
     late Future<InviteAnswer?> answer;
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                navigator = Navigator.of(context);
-                return TextButton(
-                  onPressed: () => answer = showInvitePreviewSheet(
-                    context,
-                    _invite,
-                    previewRoom: (roomIdOrAlias, {via = const []}) async {
-                      previews.add((roomIdOrAlias, via));
-                      if (previewFailure case final failure?) throw failure;
-                      return preview;
-                    },
-                  ),
-                  child: const Text('open'),
-                );
-              },
-            ),
-          ),
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) {
+            navigator = Navigator.of(context);
+            return TextButton(
+              onPressed: () => answer = showInvitePreviewSheet(
+                context,
+                _invite,
+                previewRoom: (roomIdOrAlias, {via = const []}) async {
+                  previews.add((roomIdOrAlias, via));
+                  if (previewFailure case final failure?) throw failure;
+                  return preview;
+                },
+              ),
+              child: const Text('open'),
+            );
+          },
         ),
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
@@ -271,7 +252,7 @@ void main() {
   ) async {
     preview = RoomPreview(
       history: [
-        ChatMessage(
+        chatMessage(
           id: r'$one',
           eventId: r'$one',
           senderId: '@bob:remote.example',
@@ -489,27 +470,21 @@ void main() {
   testWidgets('the sheet follows the membership of the account it was opened '
       'for', (tester) async {
     native.emit('foreground_account', 'a');
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => showInvitePreviewSheet(
-                context,
-                _invite,
-                previewRoom: (_, {via = const []}) async => preview,
-              ),
-              child: const Text('open'),
-            ),
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showInvitePreviewSheet(
+            context,
+            _invite,
+            previewRoom: (_, {via = const []}) async => preview,
           ),
+          child: const Text('open'),
         ),
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     native.emit('foreground_account', 'b');

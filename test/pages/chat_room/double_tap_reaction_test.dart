@@ -5,9 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/services/emoji_preferences.dart';
@@ -21,6 +19,8 @@ import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/media_previews.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _added = 'HapticFeedbackType.lightImpact';
 const _removed = 'HapticFeedbackType.selectionClick';
@@ -35,11 +35,8 @@ ChatMessage _message({
   List<ChatMessageReaction> reactions = const [],
   ChatMessageSendState? sendState,
   String? transactionId,
-}) => ChatMessage(
-  id: 'id0',
+}) => chatMessage(
   eventId: eventId,
-  senderId: '@bob:localhost',
-  senderName: 'bob',
   body: body,
   content: content,
   timestamp: DateTime(2026, 11, 8),
@@ -135,28 +132,16 @@ void main() {
     );
     MeteorNative.instanceForTesting = native;
     final timeline = FakeTimeline(messages: [message]);
-    tester.view.physicalSize = const Size(600, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 1000));
+    settings = testSettings();
     if (configure != null) {
       await tester.runAsync(() => configure(settings));
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChatRoomPage(
-            roomId: '!doubletap:localhost',
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                timeline,
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      roomId: '!doubletap:localhost',
+      timeline: timeline,
+      settings: settings,
     );
     await tester.pumpAndSettle();
   }

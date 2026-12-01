@@ -3,7 +3,7 @@ use crate::rtc::{MembershipKind, open_slot_content};
 use ruma::{UInt, owned_event_id, room_id, user_id};
 use serde_json::json;
 
-const ME: &str = "@me:localhost";
+use meteor_fixtures::ME;
 
 fn own() -> OwnDevice<'static> {
     OwnDevice {

@@ -1,15 +1,15 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 import '../../support/fake_qr_camera.dart';
+import '../../support/app_harness.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!room:localhost';
 
@@ -19,48 +19,32 @@ Map<String, Object?> _warning(String name, String kind) => {
   'kind': kind,
 };
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
   List<Map<String, Object?>> warnings = [];
 
   /// Every command but the initial query, as its arguments with its name as
   /// `command`.
-  final commands = <Map<String, Object?>>[];
+  final changes = <Map<String, Object?>>[];
 
   /// Answers the next commands in order; once it runs out, they succeed.
   final results = <NativeCommandResult>[];
 
-  @override
-  Stream<NativeEvent> get events => _events.stream;
-
   void emitWarnings(List<Map<String, Object?>> warnings) {
-    _events.add(
-      NativeEvent(
-        name: 'room_identity_warnings',
-        payload: {'roomId': _roomId, 'warnings': warnings},
-      ),
-    );
+    emit('room_identity_warnings', {'roomId': _roomId, 'warnings': warnings});
   }
 
   @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'room_identity_warnings') {
-      return NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode({'roomId': _roomId, 'warnings': warnings}),
-        bytes: null,
-      );
+      return commandAnswer({'roomId': _roomId, 'warnings': warnings});
     }
-    commands.add({'command': name, ...args});
+    changes.add({'command': name, ...args});
     if (results.isNotEmpty) return results.removeAt(0);
     return NativeCommandResult(
       ok: true,
@@ -71,18 +55,14 @@ class _FakeNative extends MeteorNative {
   }
 }
 
-Widget _app() => MaterialApp(
+Widget _app() => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
   home: const Scaffold(body: IdentityWarningBanner(roomId: _roomId)),
 );
 
 /// The banner between a message list and a composer, as on the chat page.
-Widget _chatLikeApp() => MaterialApp(
+Widget _chatLikeApp() => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
   home: Scaffold(
     body: Column(
       children: [
@@ -148,7 +128,7 @@ void main() {
     await tester.tap(find.text('Got it'));
     await tester.pumpAndSettle();
 
-    expect(native.commands, [
+    expect(native.changes, [
       {'command': 'acknowledge_identity_change', 'userId': '@bob:localhost'},
     ]);
     expect(_banner, findsNothing);
@@ -158,15 +138,7 @@ void main() {
     tester,
   ) async {
     native.warnings = [_warning('Bob', 'pinViolation')];
-    native.results.add(
-      const NativeCommandResult(
-        ok: false,
-        error: 'store failure',
-        errorCode: 'network',
-        json: null,
-        bytes: null,
-      ),
-    );
+    native.results.add(commandFailure('store failure', 'network'));
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
 
@@ -193,7 +165,7 @@ void main() {
     await tester.tap(find.text('Verify again'));
     await tester.pumpAndSettle();
 
-    expect(native.commands, [
+    expect(native.changes, [
       {
         'command': 'start_user_verification',
         'userId': '@bob:localhost',
@@ -293,7 +265,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(lastAcknowledge.hitTestable());
       await tester.pumpAndSettle();
-      expect(native.commands, [
+      expect(native.changes, [
         {
           'command': 'acknowledge_identity_change',
           'userId': '@member19:localhost',

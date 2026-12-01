@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart'
     show VideoTrack, VideoViewFit;
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/pages/call/call_button.dart';
@@ -19,6 +18,7 @@ import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
 import 'call_fakes.dart';
+import '../../support/app_harness.dart';
 
 const _probe = Key('probe');
 const _carol = '@carol:x';
@@ -39,31 +39,28 @@ Future<void> _pumpLayer(
   tester.view.padding = FakeViewPadding(bottom: bottomInset);
   addTearDown(tester.view.reset);
   final navigatorKey = GlobalKey<NavigatorState>();
-  await tester.pumpWidget(
-    MaterialApp(
-      navigatorKey: navigatorKey,
-      locale: const Locale('en'),
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      builder: (context, child) => ValueListenableBuilder(
-        valueListenable: reduced,
-        builder: (_, isReduced, _) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(disableAnimations: isReduced),
-          child: CallLayer(
-            center: harness.center,
-            navigatorKey: navigatorKey,
-            pageDepth: ValueNotifier(2),
-            child: child!,
-          ),
+  await pumpApp(
+    tester,
+    Scaffold(
+      appBar: AppBar(actions: const [CallButton(roomId: dm)]),
+      body: const SafeArea(
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(key: _probe, width: 10, height: 10),
         ),
       ),
-      home: Scaffold(
-        appBar: AppBar(actions: const [CallButton(roomId: dm)]),
-        body: const SafeArea(
-          child: Align(
-            alignment: Alignment.bottomCenter,
-            child: SizedBox(key: _probe, width: 10, height: 10),
-          ),
+    ),
+    navigatorKey: navigatorKey,
+    locale: const Locale('en'),
+    builder: (context, child) => ValueListenableBuilder(
+      valueListenable: reduced,
+      builder: (_, isReduced, _) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(disableAnimations: isReduced),
+        child: CallLayer(
+          center: harness.center,
+          navigatorKey: navigatorKey,
+          pageDepth: ValueNotifier(2),
+          child: child!,
         ),
       ),
     ),
@@ -487,32 +484,26 @@ void main() {
         'opens the call', (tester) async {
       final harness = CallHarness();
       final reduced = ValueNotifier(true);
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(400, 800));
       final navigatorKey = GlobalKey<NavigatorState>();
-      await tester.pumpWidget(
-        MaterialApp(
-          navigatorKey: navigatorKey,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          locale: const Locale('en'),
-          builder: (context, child) => ValueListenableBuilder(
-            valueListenable: reduced,
-            builder: (_, isReduced, _) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: isReduced),
-              child: CallLayer(
-                center: harness.center,
-                navigatorKey: navigatorKey,
-                pageDepth: ValueNotifier(1),
-                child: child!,
-              ),
+      await pumpApp(
+        tester,
+        Scaffold(
+          appBar: AppBar(actions: const [CallButton(roomId: dm)]),
+          bottomNavigationBar: const CallMiniBarSlot(),
+        ),
+        navigatorKey: navigatorKey,
+        locale: const Locale('en'),
+        builder: (context, child) => ValueListenableBuilder(
+          valueListenable: reduced,
+          builder: (_, isReduced, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: isReduced),
+            child: CallLayer(
+              center: harness.center,
+              navigatorKey: navigatorKey,
+              pageDepth: ValueNotifier(1),
+              child: child!,
             ),
-          ),
-          home: Scaffold(
-            appBar: AppBar(actions: const [CallButton(roomId: dm)]),
-            bottomNavigationBar: const CallMiniBarSlot(),
           ),
         ),
       );
@@ -559,47 +550,41 @@ void main() {
       Map<String, VideoTrack> cameras = const {},
       _Renderers? renderers,
     }) async {
-      tester.view.physicalSize = const Size(1280, 720);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(1280, 720));
       final live = ValueNotifier(_talking(others, cameras: cameras));
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          locale: const Locale('en'),
-          builder: (context, child) => CallVideoRendering(
-            renderer: (renderers ?? _Renderers()).call,
-            child: child!,
-          ),
-          home: ValueListenableBuilder(
-            valueListenable: reduced,
-            builder: (context, isReduced, _) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: isReduced),
-              child: ValueListenableBuilder(
-                valueListenable: live,
-                builder: (context, state, _) => CallView(
-                  status: const CallStatus(CallStage.inCall),
-                  media: state,
-                  live: live,
-                  profileOf: profileOf,
-                  peerName: 'Team',
-                  roomName: 'Team',
-                  isGroup: true,
-                  onMinimize: () {},
-                  onOpenChat: () {},
-                  onHangUp: () {},
-                  onClose: () {},
-                  onRetry: () {},
-                  onAllowMicrophone: () {},
-                  onSetMicrophone: (_) {},
-                  onSetCamera: (_) {},
-                  onUseDevice: (_) {},
-                ),
+      await pumpApp(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: reduced,
+          builder: (context, isReduced, _) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: isReduced),
+            child: ValueListenableBuilder(
+              valueListenable: live,
+              builder: (context, state, _) => CallView(
+                status: const CallStatus(CallStage.inCall),
+                media: state,
+                live: live,
+                profileOf: profileOf,
+                peerName: 'Team',
+                roomName: 'Team',
+                isGroup: true,
+                onMinimize: () {},
+                onOpenChat: () {},
+                onHangUp: () {},
+                onClose: () {},
+                onRetry: () {},
+                onAllowMicrophone: () {},
+                onSetMicrophone: (_) {},
+                onSetCamera: (_) {},
+                onUseDevice: (_) {},
               ),
             ),
           ),
+        ),
+        locale: const Locale('en'),
+        builder: (context, child) => CallVideoRendering(
+          renderer: (renderers ?? _Renderers()).call,
+          child: child!,
         ),
       );
       await tester.pump();
@@ -945,9 +930,7 @@ void main() {
       tester,
     ) async {
       final media = ValueNotifier(_talking([bob]));
-      Widget view(bool denied) => MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
+      Widget view(bool denied) => testApp(
         locale: const Locale('en'),
         home: CallView(
           status: const CallStatus(CallStage.inCall),

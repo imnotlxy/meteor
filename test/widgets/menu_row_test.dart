@@ -7,6 +7,8 @@ import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 
+import '../support/app_harness.dart';
+
 typedef _RowLook = ({
   double height,
   double iconSize,
@@ -33,18 +35,17 @@ void main() {
     Brightness brightness,
     void Function(BuildContext context) onOpen,
   ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: appTheme(platform, brightness),
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => onOpen(context),
-              child: const Text(open),
-            ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => onOpen(context),
+            child: const Text(open),
           ),
         ),
       ),
+      theme: appTheme(platform, brightness),
     );
     await tester.tap(find.text(open));
     await tester.pumpAndSettle();
@@ -156,40 +157,39 @@ void main() {
         await tester.tapAt(const Offset(790, 590));
         await tester.pumpAndSettle();
 
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: appTheme(platform, brightness),
-            builder: (context, child) => MenuRowButtonTheme(child: child!),
-            home: Scaffold(
-              body: Builder(
-                builder: (context) {
-                  final destructive = destructiveMenuItemStyle(
-                    Theme.of(context).colorScheme,
-                  );
-                  return MenuIconButton(
-                    menuChildren: [
-                      MenuItemButton(
-                        leadingIcon: const Icon(Icons.reply),
-                        onPressed: () {},
-                        child: const Text(reply),
-                      ),
-                      MenuItemButton(
-                        leadingIcon: const Icon(Icons.delete_outline),
-                        style: destructive,
-                        onPressed: () {},
-                        child: const Text(delete),
-                      ),
-                      MenuItemButton(
-                        leadingIcon: const Icon(Icons.logout),
-                        style: destructive,
-                        child: const Text(waiting),
-                      ),
-                    ],
-                  );
-                },
-              ),
+        await pumpApp(
+          tester,
+          Scaffold(
+            body: Builder(
+              builder: (context) {
+                final destructive = destructiveMenuItemStyle(
+                  Theme.of(context).colorScheme,
+                );
+                return MenuIconButton(
+                  menuChildren: [
+                    MenuItemButton(
+                      leadingIcon: const Icon(Icons.reply),
+                      onPressed: () {},
+                      child: const Text(reply),
+                    ),
+                    MenuItemButton(
+                      leadingIcon: const Icon(Icons.delete_outline),
+                      style: destructive,
+                      onPressed: () {},
+                      child: const Text(delete),
+                    ),
+                    MenuItemButton(
+                      leadingIcon: const Icon(Icons.logout),
+                      style: destructive,
+                      child: const Text(waiting),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
+          theme: appTheme(platform, brightness),
+          builder: (context, child) => MenuRowButtonTheme(child: child!),
         );
         await tester.tap(find.byType(IconButton));
         await tester.pumpAndSettle();
@@ -210,28 +210,27 @@ void main() {
   testWidgets('a selectable row lines its label up with an icon row', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: appTheme(TargetPlatform.linux, Brightness.light),
-        builder: (context, child) => MenuRowButtonTheme(child: child!),
-        home: Scaffold(
-          body: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SelectableMenuItem(
-                selected: true,
-                onPressed: () {},
-                child: const Text('Chosen'),
-              ),
-              MenuItemButton(
-                leadingIcon: const Icon(Icons.reply),
-                onPressed: () {},
-                child: const Text('Reply'),
-              ),
-            ],
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SelectableMenuItem(
+              selected: true,
+              onPressed: () {},
+              child: const Text('Chosen'),
+            ),
+            MenuItemButton(
+              leadingIcon: const Icon(Icons.reply),
+              onPressed: () {},
+              child: const Text('Reply'),
+            ),
+          ],
         ),
       ),
+      theme: appTheme(TargetPlatform.linux, Brightness.light),
+      builder: (context, child) => MenuRowButtonTheme(child: child!),
     );
 
     expect(
@@ -249,12 +248,7 @@ void main() {
       final theme = buildAppTheme(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: theme,
-          home: Scaffold(body: row),
-        ),
-      );
+      await pumpApp(tester, Scaffold(body: row), theme: theme);
       return theme.colorScheme;
     }
 

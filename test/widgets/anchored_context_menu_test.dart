@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/anchored_context_menu.dart';
 
+import '../support/app_harness.dart';
+
 const _actions = [
   AnchoredMenuAction(value: 'reply', icon: Icons.reply, label: 'Reply'),
   AnchoredMenuAction(value: 'copy', icon: Icons.copy, label: 'Copy'),
@@ -114,39 +116,32 @@ void main() {
       ValueChanged<Object?>? onResult,
       bool reducedMotion = false,
     }) async {
-      tester.view.physicalSize = const Size(420, 860);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        MaterialApp(
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: reducedMotion),
-            child: child!,
-          ),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () async {
-                  final result = await showAnchoredContextMenu<Object>(
-                    context: context,
-                    anchorRect: anchorRect,
-                    alignEnd: alignEnd,
-                    reactionBar: TextButton(
-                      onPressed: () => Navigator.of(context).pop('👍'),
-                      child: const Text('👍'),
-                    ),
-                    actions: _actions,
-                    moreActions: moreActions,
-                    moreLabel: 'More',
-                  );
-                  onResult?.call(result);
-                },
-                child: const Text('open'),
-              ),
+      useViewSize(tester, const Size(420, 860));
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                final result = await showAnchoredContextMenu<Object>(
+                  context: context,
+                  anchorRect: anchorRect,
+                  alignEnd: alignEnd,
+                  reactionBar: TextButton(
+                    onPressed: () => Navigator.of(context).pop('👍'),
+                    child: const Text('👍'),
+                  ),
+                  actions: _actions,
+                  moreActions: moreActions,
+                  moreLabel: 'More',
+                );
+                onResult?.call(result);
+              },
+              child: const Text('open'),
             ),
           ),
         ),
+        disableAnimations: reducedMotion,
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();

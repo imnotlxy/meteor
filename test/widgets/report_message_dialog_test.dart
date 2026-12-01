@@ -1,26 +1,24 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/widgets/report_message_dialog.dart';
+
+import '../support/app_harness.dart';
 
 void main() {
   late String? result;
 
   Future<void> openAndType(WidgetTester tester) async {
     result = 'unset';
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async =>
-                result = await showReportMessageDialog(context),
-            child: const Text('open'),
-          ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () async =>
+              result = await showReportMessageDialog(context),
+          child: const Text('open'),
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();

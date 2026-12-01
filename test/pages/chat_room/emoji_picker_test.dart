@@ -1,10 +1,11 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/custom_emoji.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
+
+import '../../support/app_harness.dart';
 
 Finder _tooltip(String message) => find.byWidgetPredicate(
   (widget) => widget is Tooltip && widget.message == message,
@@ -37,9 +38,8 @@ void main() {
     TargetPlatform platform = TargetPlatform.android,
     EmojiSkinTone skinTone = EmojiSkinTone.none,
   }) {
-    return MaterialApp(
+    return testApp(
       theme: ThemeData(platform: platform),
-      localizationsDelegates: appLocalizationsDelegates,
       home: Scaffold(
         body: Center(
           child: SizedBox(
@@ -85,9 +85,7 @@ void main() {
   testWidgets('every tab keeps a full touch target on a narrow picker', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(320, 640);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(320, 640));
     await tester.pumpWidget(buildPicker());
 
     expect(
@@ -182,9 +180,7 @@ void main() {
     ].take(60).toList();
 
     Future<void> paste(WidgetTester tester) async {
-      tester.view.physicalSize = const Size(400, 640);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+      useViewSize(tester, const Size(400, 640));
       await tester.pumpWidget(buildPicker());
       await tester.tap(_tooltip('My emoji'));
       await tester.pumpAndSettle();

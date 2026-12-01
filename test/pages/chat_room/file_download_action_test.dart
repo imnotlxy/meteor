@@ -3,10 +3,11 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/transfers.dart';
+
+import '../../support/app_harness.dart';
 
 void main() {
   late Completer<String?> pickedLocation;
@@ -42,24 +43,21 @@ void main() {
   });
 
   Future<void> pumpAction(WidgetTester tester, {bool reducedMotion = false}) =>
-      tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(disableAnimations: reducedMotion),
-              child: Scaffold(
-                body: Center(
-                  child: ListenableBuilder(
-                    listenable: download,
-                    builder: (context, _) => FileDownloadAction(
-                      download: download,
-                      color: Colors.black,
-                      onStart: () =>
-                          unawaited(download.start(confirmButtonText: 'Save')),
-                    ),
+      pumpApp(
+        tester,
+        Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(disableAnimations: reducedMotion),
+            child: Scaffold(
+              body: Center(
+                child: ListenableBuilder(
+                  listenable: download,
+                  builder: (context, _) => FileDownloadAction(
+                    download: download,
+                    color: Colors.black,
+                    onStart: () =>
+                        unawaited(download.start(confirmButtonText: 'Save')),
                   ),
                 ),
               ),

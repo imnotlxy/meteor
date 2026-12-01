@@ -1,32 +1,24 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/identity_reset_dialog.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-NativeCommandResult _ok(Object? value) => NativeCommandResult(
-  ok: true,
-  error: null,
-  json: jsonEncode(value),
-  bytes: null,
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
+
+NativeCommandResult _ok(Object? value) => commandAnswer(value);
+
+final _serverError = commandFailure(
+  'Failed to reset the encryption identity: 500',
+  'server',
 );
 
-const _serverError = NativeCommandResult(
-  ok: false,
-  error: 'Failed to reset the encryption identity: 500',
-  errorCode: 'server',
-  json: null,
-  bytes: null,
-);
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
-
-  final commands = <String>[];
   final passwords = <String>[];
 
   /// Answers to the next commands of each name, in order.
@@ -40,16 +32,11 @@ class _FakeNative extends MeteorNative {
       _approval ??= Completer<NativeCommandResult>();
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
-    commands.add(name);
+  ) async {
     if (name == 'submit_identity_reset_password') {
       passwords.add(args['password']! as String);
     }
@@ -76,10 +63,8 @@ var _browserOpens = true;
 NativeCommandResult _approvalAt(String url) =>
     _ok({'kind': 'oauthApprovalRequired', 'approvalUrl': url});
 
-Widget _app() => MaterialApp(
+Widget _app() => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
   home: Builder(
     builder: (context) => Scaffold(
       body: TextButton(
@@ -165,7 +150,7 @@ void main() {
     expect(tester.widget<FilledButton>(_confirmButton).onPressed, isNull);
     await tester.tap(_confirmButton);
     await tester.pump();
-    expect(native.commands, isEmpty);
+    expect(native.commandNames, isEmpty);
 
     await tester.ensureVisible(_understoodBox);
     await tester.tap(_understoodBox);
@@ -201,7 +186,7 @@ void main() {
         find.widgetWithText(FilledButton, 'Set up recovery key'),
       );
       await tester.pumpAndSettle();
-      expect(native.commands, contains('enable_backup'));
+      expect(native.commandNames, contains('enable_backup'));
       expect(find.text('EsTc new recovery key'), findsNothing);
       await tester.tap(_inDialog(find.byTooltip('Show recovery key')));
       await tester.pump();
@@ -227,7 +212,7 @@ void main() {
     await _openAndConfirm(tester, settle: false);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(native.commands, contains('cancel_identity_reset'));
+    expect(native.commandNames, contains('cancel_identity_reset'));
     expect(_dialog, findsNothing);
   });
 
@@ -239,11 +224,11 @@ void main() {
       await _openAndConfirm(tester, settle: false);
       expect(find.text('Approve in your browser'), findsOneWidget);
       expect(_inDialog(find.byType(CircularProgressIndicator)), findsOneWidget);
-      expect(native.commands, contains('await_identity_reset_approval'));
+      expect(native.commandNames, contains('await_identity_reset_approval'));
 
       await tester.tap(_inDialog(find.text('Cancel')));
       await tester.pumpAndSettle();
-      expect(native.commands, contains('cancel_identity_reset'));
+      expect(native.commandNames, contains('cancel_identity_reset'));
       expect(_dialog, findsNothing);
     },
   );
@@ -303,8 +288,11 @@ void main() {
 
       await _openAndConfirm(tester);
       expect(_openedUrls, isEmpty);
-      expect(native.commands, isNot(contains('await_identity_reset_approval')));
-      expect(native.commands, contains('cancel_identity_reset'));
+      expect(
+        native.commandNames,
+        isNot(contains('await_identity_reset_approval')),
+      );
+      expect(native.commandNames, contains('cancel_identity_reset'));
       expect(
         _inDialog(find.textContaining('not a secure HTTPS address')),
         findsOneWidget,
@@ -343,7 +331,7 @@ void main() {
       ]) {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
-      expect(native.commands, isNot(contains(_retry)));
+      expect(native.commandNames, isNot(contains(_retry)));
 
       for (final state in [
         AppLifecycleState.hidden,
@@ -353,7 +341,7 @@ void main() {
         tester.binding.handleAppLifecycleStateChanged(state);
       }
       await tester.pump();
-      expect(native.commands.where((name) => name == _retry), hasLength(1));
+      expect(native.commandNames.where((name) => name == _retry), hasLength(1));
 
       native.approval.complete(_ok({'kind': 'done'}));
       await tester.pumpAndSettle();
@@ -362,7 +350,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
-      expect(native.commands.where((name) => name == _retry), hasLength(1));
+      expect(native.commandNames.where((name) => name == _retry), hasLength(1));
     },
   );
 
@@ -374,7 +362,7 @@ void main() {
     await _openAndConfirm(tester, settle: false);
     await tester.tap(_inDialog(find.text("I've approved")));
     await tester.pump();
-    expect(native.commands, contains(_retry));
+    expect(native.commandNames, contains(_retry));
     expect(find.text('Approve in your browser'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
 
@@ -417,7 +405,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
     await tester.pumpAndSettle();
     expect(
-      native.commands.where((name) => name == 'start_identity_reset'),
+      native.commandNames.where((name) => name == 'start_identity_reset'),
       hasLength(2),
     );
     expect(find.text('Encryption identity reset'), findsOneWidget);

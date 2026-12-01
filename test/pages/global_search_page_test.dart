@@ -4,9 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_media.dart';
@@ -18,8 +15,11 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 
+import '../support/fake_native.dart';
 import '../support/silent_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
+import '../support/builders.dart';
 
 typedef _Request = ({
   String query,
@@ -34,7 +34,7 @@ GlobalMessageSearchResult _found(
   String sender = 'Bob',
 }) => GlobalMessageSearchResult(
   roomId: room,
-  message: ChatMessage(
+  message: chatMessage(
     id: id,
     senderId: '@${sender.toLowerCase()}:test',
     senderName: sender,
@@ -159,76 +159,63 @@ Future<_Search> _open(
   MessageSearchSenders? senders,
   SyncEventsNative? native,
 }) async {
-  tester.view.physicalSize = Size(width, 600);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
+  useViewSize(tester, Size(width, 600));
   native ??= SyncEventsNative();
   MeteorNative.instanceForTesting = native;
   addTearDown(() => MeteorNative.instanceForTesting = null);
-  final settings = createTestSettings();
-  addTearDown(settings.dispose);
+  final settings = testSettings();
   if (!useServerSearch) {
     await tester.runAsync(() => settings.setUseServerMessageSearch(false));
   }
   final search = _Search(native);
-  await tester.pumpWidget(
-    AppSettingsScope(
-      controller: settings,
-      child: MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Builder(
-          builder: (context) => TextButton(
-            child: const Text('open'),
-            onPressed: () async {
-              search.opened = await Navigator.of(context)
-                  .push<GlobalMessageSearchResult>(
-                    MaterialPageRoute(
-                      builder: (context) => GlobalSearchPage(
-                        initialQuery: initialQuery,
-                        roomOf: (roomId) => roomId == '!tea:test'
-                            ? (
-                                name: 'Tea room',
-                                avatarUrl: null,
-                                isSpace: false,
-                              )
-                            : null,
-                        senders: senders ?? _senders,
-                        cancelSearch:
-                            cancel ?? () async => search.cancellations++,
-                        searchMessages:
-                            ({
-                              required String query,
-                              required MessageSearchFilter filter,
-                              required int limit,
-                              required bool useServerSearch,
-                              String? cursor,
-                            }) async {
-                              var answer = answers[search.requests.length];
-                              search.requests.add((
-                                query: query,
-                                filter: filter,
-                                useServerSearch: useServerSearch,
-                                cursor: cursor,
-                              ));
-                              if (answer is Completer<Object>) {
-                                answer = await answer.future;
-                              }
-                              return switch (answer) {
-                                final GlobalMessageSearchPage page => page,
-                                final HubException exception => throw exception,
-                                _ => throw StateError('$answer is no answer'),
-                              };
-                            },
-                      ),
-                    ),
-                  );
-              search.closed = true;
-            },
-          ),
-        ),
+  await pumpApp(
+    tester,
+    Builder(
+      builder: (context) => TextButton(
+        child: const Text('open'),
+        onPressed: () async {
+          search.opened = await Navigator.of(context)
+              .push<GlobalMessageSearchResult>(
+                MaterialPageRoute(
+                  builder: (context) => GlobalSearchPage(
+                    initialQuery: initialQuery,
+                    roomOf: (roomId) => roomId == '!tea:test'
+                        ? (name: 'Tea room', avatarUrl: null, isSpace: false)
+                        : null,
+                    senders: senders ?? _senders,
+                    cancelSearch: cancel ?? () async => search.cancellations++,
+                    searchMessages:
+                        ({
+                          required String query,
+                          required MessageSearchFilter filter,
+                          required int limit,
+                          required bool useServerSearch,
+                          String? cursor,
+                        }) async {
+                          var answer = answers[search.requests.length];
+                          search.requests.add((
+                            query: query,
+                            filter: filter,
+                            useServerSearch: useServerSearch,
+                            cursor: cursor,
+                          ));
+                          if (answer is Completer<Object>) {
+                            answer = await answer.future;
+                          }
+                          return switch (answer) {
+                            final GlobalMessageSearchPage page => page,
+                            final HubException exception => throw exception,
+                            _ => throw StateError('$answer is no answer'),
+                          };
+                        },
+                  ),
+                ),
+              );
+          search.closed = true;
+        },
       ),
     ),
+    settings: settings,
   );
   await tester.tap(find.text('open'));
   if (staysSearching) {
@@ -541,7 +528,7 @@ void main() {
         _page([
           GlobalMessageSearchResult(
             roomId: '!tea:test',
-            message: ChatMessage(
+            message: chatMessage(
               id: r'$c1',
               senderId: '@bob:test',
               senderName: 'Bob',
@@ -818,12 +805,9 @@ void main() {
       senders: _sendersWithUnnamed(native, profiles),
       native: native,
     );
-    native.responses['room_member_profiles'] = const NativeCommandResult(
-      ok: false,
-      error: 'offline',
-      json: null,
-      bytes: null,
-      errorCode: 'network',
+    native.responses['room_member_profiles'] = commandFailure(
+      'offline',
+      'network',
     );
 
     await tester.tap(find.text('Sender'));

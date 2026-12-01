@@ -3,26 +3,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/pinned_messages.dart';
 
-Map<String, Object?> _messageJson(String eventId, String body) => {
-  'id': 'id-$eventId',
-  'eventId': eventId,
-  'content': {'kind': 'text'},
-  'senderId': '@alice:localhost',
-  'senderName': 'Alice',
-  'body': body,
-  'timestampMillis': 0,
-  'isMe': false,
-  'isHighlighted': false,
-  'canDelete': false,
-  'canEdit': false,
-  'canForward': false,
-  'isPinned': true,
-  'canPin': true,
-  'canReact': false,
-  'isEdited': false,
-  'reactions': <Object>[],
-  'readReceipts': <Object>[],
-};
+import '../support/builders.dart';
+
+Map<String, Object?> _messageJson(String eventId, String body) =>
+    chatMessageJson(
+      id: 'id-$eventId',
+      eventId: eventId,
+      senderId: '@alice:localhost',
+      senderName: 'Alice',
+      body: body,
+      isPinned: true,
+      canPin: true,
+    );
 
 void main() {
   final l10n = lookupAppLocalizations(const Locale('en'));

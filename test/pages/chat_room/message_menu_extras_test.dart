@@ -5,7 +5,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
@@ -22,6 +21,8 @@ import 'package:meteor_files/meteor_files.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!group:localhost';
 const _directRoomId = '!direct:localhost';
@@ -86,7 +87,7 @@ ChatMessage _message({
   String? imageSource,
   String? imageMimeType,
   String? imageFileName,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'target',
   eventId: r'$target',
   senderId: '@erin:localhost',
@@ -136,26 +137,19 @@ void main() {
     ChatMessage message, {
     String? directUserId,
   }) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1200, 900));
     final settings = AppSettingsController(dataDir: dataDir.path);
     addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Lounge',
-            directUserId: directUserId,
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(messages: [message]),
-          ),
-        ),
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Lounge',
+        directUserId: directUserId,
+        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+            FakeTimeline(messages: [message]),
       ),
+      settings: settings,
     );
     await tester.pump(const Duration(seconds: 1));
   }

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
@@ -612,12 +611,7 @@ class _PerAccountNative extends FakeNative {
       accountId: accountId,
     ));
     return (held[accountId]?.future ?? Future<void>.value()).then(
-      (_) => NativeCommandResult(
-        ok: true,
-        error: null,
-        json: jsonEncode(calls[accountId] ?? const <Object?>[]),
-        bytes: null,
-      ),
+      (_) => commandAnswer(calls[accountId] ?? const <Object?>[]),
     );
   }
 }

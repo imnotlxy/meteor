@@ -3,22 +3,20 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
 
 import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 Map<String, Object?> _room(
   String name, {
@@ -26,29 +24,15 @@ Map<String, Object?> _room(
   int mentions = 0,
   bool isDirect = false,
   bool isMarkedUnread = false,
-}) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': isDirect,
-  'isSpace': false,
-  'activeMembersCount': isDirect ? 2 : 3,
-  'joinedMembersCount': isDirect ? 2 : 3,
-  'unreadCount': unread,
-  'unreadMentionsCount': mentions,
-  'isMarkedUnread': isMarkedUnread,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+}) => roomJson(
+  id: '!${name.toLowerCase()}:localhost',
+  name: name,
+  isDirect: isDirect,
+  members: isDirect ? 2 : 3,
+  unreadCount: unread,
+  unreadMentionsCount: mentions,
+  isMarkedUnread: isMarkedUnread,
+);
 
 final _initialRooms = [
   _room('General', unread: 2),
@@ -103,13 +87,7 @@ class _FakeNative extends FakeNative {
         await markGate?.future;
       }
       if (failMarks) {
-        return const NativeCommandResult(
-          ok: false,
-          error: 'account data unavailable',
-          json: null,
-          bytes: null,
-          errorCode: 'network',
-        );
+        return commandFailure('account data unavailable', 'network');
       }
       if (echoMarks) {
         emitSummary({..._serverRooms[roomId]!, 'isMarkedUnread': unread});
@@ -134,33 +112,20 @@ void main() {
   final pendingOpenRoomId = ValueNotifier<NotificationTarget?>(null);
 
   Future<void> pumpPage(WidgetTester tester, {double width = 500}) async {
-    tester.view.physicalSize = Size(width, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, Size(width, 800));
+    final settings = testSettings();
     coordinator = NotificationCoordinator(
       settings: settings,
       taps: NotificationTapRouter(),
     );
     pendingOpenRoomId.value = null;
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: NotificationCoordinatorScope(
-            coordinator: coordinator,
-            child: RoomListPage(
-              pendingNotificationTarget: pendingOpenRoomId,
-              timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                  FakeTimeline(),
-            ),
-          ),
-        ),
-      ),
+    await pumpRoomList(
+      tester,
+      settings: settings,
+      locale: const Locale('en'),
+      coordinator: coordinator,
+      pendingNotificationTarget: pendingOpenRoomId,
+      timelineFactory: emptyTimelines,
     );
     await tester.pumpAndSettle();
   }

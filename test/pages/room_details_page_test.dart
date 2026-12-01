@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/edit_room_profile_dialog.dart';
 import 'package:meteor/pages/room_details_page.dart';
@@ -17,12 +16,14 @@ import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 
+import '../support/app_harness.dart';
+import '../support/builders.dart';
+
 const _roomId = '!room:localhost';
 
-class _FakeNative extends MeteorNative with FakeRoomLists {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
   final savedModes = <String>[];
   NativeCommandResult? nicknameResult;
 
@@ -67,12 +68,7 @@ class _FakeNative extends MeteorNative with FakeRoomLists {
   /// The `upgrade` the room details offer, if any.
   Map<String, Object?>? upgrade;
   final upgradeCommands = <Map<String, Object?>>[];
-  NativeCommandResult upgradeResult = NativeCommandResult(
-    ok: true,
-    error: null,
-    json: jsonEncode('!new:localhost'),
-    bytes: null,
-  );
+  NativeCommandResult upgradeResult = commandAnswer('!new:localhost');
 
   final reportCommands = <Map<String, Object?>>[];
   NativeCommandResult reportResult = _succeeded;
@@ -81,20 +77,11 @@ class _FakeNative extends MeteorNative with FakeRoomLists {
   Future<void>? reportGate;
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  void emit(String name, [Object? payload, String? accountId]) {
-    _events.add(NativeEvent(name: name, payload: payload));
-  }
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'set_room_notification_mode') {
       savedModes.add(args['mode'] as String);
     }
@@ -171,41 +158,25 @@ class _FakeNative extends MeteorNative with FakeRoomLists {
 
 typedef RoomProfilePermissionsJson = ({bool name, bool topic, bool avatar});
 
-const _succeeded = NativeCommandResult(
-  ok: true,
-  error: null,
-  json: null,
-  bytes: null,
+const _succeeded = FakeNative.ok;
+
+final _forbidden = commandFailure(
+  'Your power level does not allow sending m.room.topic in this room',
+  'forbidden',
 );
 
-const _forbidden = NativeCommandResult(
-  ok: false,
-  error: 'Your power level does not allow sending m.room.topic in this room',
-  errorCode: 'forbidden',
-  json: null,
-  bytes: null,
+final _unrecognized = commandFailure(
+  'M_UNRECOGNIZED: Unrecognized request',
+  'unsupported',
 );
 
-const _unrecognized = NativeCommandResult(
-  ok: false,
-  error: 'M_UNRECOGNIZED: Unrecognized request',
-  errorCode: 'unsupported',
-  json: null,
-  bytes: null,
+final _sessionEnded = commandFailure(
+  'The session the command was issued in has ended',
+  'sessionEnded',
 );
 
-const _sessionEnded = NativeCommandResult(
-  ok: false,
-  error: 'The session the command was issued in has ended',
-  errorCode: 'sessionEnded',
-  json: null,
-  bytes: null,
-);
-
-Widget _app({TargetPlatform platform = TargetPlatform.android}) => MaterialApp(
+Widget _app({TargetPlatform platform = TargetPlatform.android}) => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
   theme: ThemeData(platform: platform),
   home: const RoomDetailsPage(roomId: _roomId, roomName: 'Room'),
 );
@@ -256,29 +227,8 @@ Avatar _dialogAvatar(WidgetTester tester) => tester.widget<Avatar>(
 bool _isEnabled(WidgetTester tester, Finder field) =>
     tester.widget<TextField>(field).enabled ?? true;
 
-Map<String, Object?> _summary(String notificationMode) => {
-  'id': _roomId,
-  'name': 'Room',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': notificationMode,
-};
+Map<String, Object?> _summary(String notificationMode) =>
+    roomJson(id: _roomId, notificationMode: notificationMode);
 
 void main() {
   late _FakeNative native;
@@ -292,13 +242,10 @@ void main() {
 
   testWidgets('shows a mode changed on another device and lets the user '
       'restore the previous one', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        locale: Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: RoomDetailsPage(roomId: _roomId, roomName: 'Room'),
-      ),
+    await pumpApp(
+      tester,
+      const RoomDetailsPage(roomId: _roomId, roomName: 'Room'),
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
     expect(find.text('All messages'), findsOneWidget);
@@ -331,9 +278,7 @@ void main() {
       'keeps the input', (tester) async {
     final native = _FakeNative()..nicknameResult = _forbidden;
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(800, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(800, 2400));
     await tester.pumpWidget(_app());
     await tester.pumpAndSettle();
     final field = find.descendant(
@@ -916,27 +861,24 @@ void main() {
     testWidgets('leaving as well closes the page and skips the second '
         'confirmation', (tester) async {
       final leaves = <bool>[];
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => RoomDetailsPage(
-                    roomId: _roomId,
-                    roomName: 'Room',
-                    onLeaveRoom: ({bool confirmed = false}) =>
-                        leaves.add(confirmed),
-                  ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => RoomDetailsPage(
+                  roomId: _roomId,
+                  roomName: 'Room',
+                  onLeaveRoom: ({bool confirmed = false}) =>
+                      leaves.add(confirmed),
                 ),
               ),
-              child: const Text('open'),
             ),
+            child: const Text('open'),
           ),
         ),
+        locale: const Locale('en'),
       );
       await tester.tap(find.text('open'));
       await openReportDialog(tester);
@@ -962,23 +904,20 @@ void main() {
     tearDown(() => MatrixLinkRouter.instance.detach(links));
 
     Future<void> openUpgradeDialog(WidgetTester tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) =>
-                      const RoomDetailsPage(roomId: _roomId, roomName: 'Room'),
-                ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    const RoomDetailsPage(roomId: _roomId, roomName: 'Room'),
               ),
-              child: const Text('open'),
             ),
+            child: const Text('open'),
           ),
         ),
+        locale: const Locale('en'),
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
@@ -1040,12 +979,9 @@ void main() {
 
     testWidgets('a refused upgrade is explained in the dialog, not in a '
         'snackbar', (tester) async {
-      native.upgradeResult = const NativeCommandResult(
-        ok: false,
-        error: 'Failed to upgrade the room: forbidden',
-        errorCode: 'forbidden',
-        json: null,
-        bytes: null,
+      native.upgradeResult = commandFailure(
+        'Failed to upgrade the room: forbidden',
+        'forbidden',
       );
       await openUpgradeDialog(tester);
 

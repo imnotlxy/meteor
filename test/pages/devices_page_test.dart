@@ -1,20 +1,19 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 
 import '../support/fake_qr_camera.dart';
+import '../support/app_harness.dart';
+import '../support/fake_native.dart';
 
-class _FakeNative extends MeteorNative {
-  _FakeNative() : super.forTesting();
+class _FakeNative extends FakeNative {
+  _FakeNative();
 
-  final StreamController<NativeEvent> _events = StreamController.broadcast();
   final List<String> verificationRequests = [];
 
   /// Holds back the answer to the verification request. Made when it is
@@ -36,15 +35,11 @@ class _FakeNative extends MeteorNative {
   final passwordsSent = <String>[];
 
   @override
-  Stream<NativeEvent> get events => _events.stream;
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     switch (name) {
       case 'list_devices':
         final answer = _ok(devices);
@@ -63,12 +58,7 @@ class _FakeNative extends MeteorNative {
         await (requestSent = Completer()).future;
         return _ok(r'$flow');
       default:
-        return const NativeCommandResult(
-          ok: false,
-          error: 'not faked',
-          json: null,
-          bytes: null,
-        );
+        return commandFailure('not faked');
     }
   }
 }
@@ -90,20 +80,10 @@ Map<String, Object?> _device(
   'isCrossSigned': false,
 };
 
-NativeCommandResult _failed(String errorCode) => NativeCommandResult(
-  ok: false,
-  error: 'Failed to log out device',
-  json: null,
-  bytes: null,
-  errorCode: errorCode,
-);
+NativeCommandResult _failed(String errorCode) =>
+    commandFailure('Failed to log out device', errorCode);
 
-NativeCommandResult _ok(Object? value) => NativeCommandResult(
-  ok: true,
-  error: null,
-  json: jsonEncode(value),
-  bytes: null,
-);
+NativeCommandResult _ok(Object? value) => commandAnswer(value);
 
 void main() {
   late _FakeNative native;
@@ -141,14 +121,7 @@ void main() {
         'displayName': null,
       },
     ];
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const DevicesPage(),
-      ),
-    );
+    await pumpApp(tester, const DevicesPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
 
     expect(find.text('Meteor (Linux)'), findsOneWidget);
@@ -166,14 +139,7 @@ void main() {
       for (var index = 0; index < 300; index++)
         _device('OTHER$index', isCurrentDevice: false),
     ];
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const DevicesPage(),
-      ),
-    );
+    await pumpApp(tester, const DevicesPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
 
     expect(find.text('CURRENT'), findsWidgets);
@@ -185,14 +151,7 @@ void main() {
 
   testWidgets('verifying a device sends one request however often it is '
       'tapped', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const DevicesPage(),
-      ),
-    );
+    await pumpApp(tester, const DevicesPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
 
     final verify = find.widgetWithText(FilledButton, 'Verify');
@@ -210,14 +169,7 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const DevicesPage(),
-      ),
-    );
+    await pumpApp(tester, const DevicesPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
   }
 
@@ -307,14 +259,7 @@ void main() {
 
   testWidgets('an older device list answering last does not bring back a '
       'logged-out device', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const DevicesPage(),
-      ),
-    );
+    await pumpApp(tester, const DevicesPage(), locale: const Locale('en'));
     await tester.pumpAndSettle();
     expect(find.text('OTHER'), findsOneWidget);
 

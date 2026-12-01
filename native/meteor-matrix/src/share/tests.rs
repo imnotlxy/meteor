@@ -56,7 +56,7 @@ async fn close() {
     shares().close().await;
 }
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const SECRET: &[u8] = b"the minutes of the meeting, not for the server";
 
 /// Alice's app with one room synced, Bob in it as far as the server goes.

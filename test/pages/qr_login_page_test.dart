@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/qr_login_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
@@ -15,6 +14,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 
 import '../support/fake_native.dart';
 import '../support/fake_qr_camera.dart';
+import '../support/app_harness.dart';
 
 const _server = 'https://matrix.example.org/';
 const _code = [0x4d, 0x41, 0x54, 0x52, 0x49, 0x58, 0x02];
@@ -92,22 +92,19 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester, QrLoginPage page) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        home: Builder(
-          builder: (context) => Center(
-            child: TextButton(
-              onPressed: () =>
-                  Navigator.of(context)
-                      .push(MaterialPageRoute<void>(builder: (_) => page)),
-              child: const Text('open'),
-            ),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () =>
+                Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => page)),
+            child: const Text('open'),
           ),
         ),
       ),
+      locale: const Locale('en'),
     );
     await tester.tap(find.text('open'));
     await routeSettles(tester);
@@ -333,12 +330,9 @@ void main() {
   testWidgets('a start the hub refuses is a failure to try again from', (
     tester,
   ) async {
-    native.responses['qr_login_start'] = const NativeCommandResult(
-      ok: false,
-      error: 'refused',
-      json: null,
-      bytes: null,
-      errorCode: 'unsupported',
+    native.responses['qr_login_start'] = commandFailure(
+      'refused',
+      'unsupported',
     );
     await show(tester, signInShowing);
 

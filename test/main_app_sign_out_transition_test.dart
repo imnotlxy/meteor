@@ -14,30 +14,10 @@ import 'package:meteor/widgets/root_page_switcher.dart';
 import 'support/fake_app_lock.dart';
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
+import 'support/builders.dart';
 
-Map<String, Object?> _room(String id, String name) => {
-  'id': id,
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String id, String name) =>
+    roomJson(id: id, name: name, members: 2);
 
 /// Nothing of an account that signed out stays on screen, not even for the
 /// frames a switch of the root page or a pop would take.

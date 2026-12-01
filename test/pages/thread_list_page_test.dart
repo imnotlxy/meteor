@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
 
 class _ThreadsRequest {
   final bool loadMore;
@@ -45,11 +45,9 @@ Map<String, Object?> _thread(String body) => {
   'numReplies': 1,
 };
 
-Widget _app() => const MaterialApp(
-  locale: Locale('en'),
-  localizationsDelegates: AppLocalizations.localizationsDelegates,
-  supportedLocales: AppLocalizations.supportedLocales,
-  home: ThreadListPage(roomId: '!room:localhost', roomName: 'Room'),
+Widget _app() => testApp(
+  locale: const Locale('en'),
+  home: const ThreadListPage(roomId: '!room:localhost', roomName: 'Room'),
 );
 
 void main() {

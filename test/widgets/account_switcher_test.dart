@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/pages/login_page.dart';
@@ -13,6 +11,7 @@ import 'package:meteor/widgets/avatar.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 Map<String, Object?> _account(
   String id,
@@ -66,22 +65,12 @@ void main() {
   });
 
   Future<void> pumpSwitcherButton(WidgetTester tester, {double width = 400}) {
-    tester.view.physicalSize = Size(width, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    return tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: Scaffold(
-            appBar: AppBar(actions: const [AccountSwitcherButton()]),
-          ),
-        ),
-      ),
+    useViewSize(tester, Size(width, 900));
+    final settings = testSettings();
+    return pumpApp(
+      tester,
+      Scaffold(appBar: AppBar(actions: const [AccountSwitcherButton()])),
+      settings: settings,
     );
   }
 
@@ -257,12 +246,9 @@ void main() {
   testWidgets('a switch that finds the session lost leads to a new login', (
     tester,
   ) async {
-    native.responses['switch_account'] = const NativeCommandResult(
-      ok: false,
-      error: 'store damaged',
-      errorCode: 'needsSignIn',
-      json: null,
-      bytes: null,
+    native.responses['switch_account'] = commandFailure(
+      'store damaged',
+      'needsSignIn',
     );
     await pumpSwitcherButton(tester);
     await openSwitcher(tester);
@@ -351,17 +337,11 @@ void main() {
       WidgetTester tester, {
       bool isAddingAccount = false,
     }) {
-      final settings = createTestSettings();
-      addTearDown(settings.dispose);
-      return tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: LoginPage(isAddingAccount: isAddingAccount),
-          ),
-        ),
+      final settings = testSettings();
+      return pumpApp(
+        tester,
+        LoginPage(isAddingAccount: isAddingAccount),
+        settings: settings,
       );
     }
 

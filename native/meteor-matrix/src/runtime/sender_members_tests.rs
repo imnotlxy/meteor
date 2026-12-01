@@ -9,21 +9,15 @@ use meteor_net::testing::Route;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const OTHER_ROOM: &str = "!other:localhost";
 const SETTLED: &str = "rooms.sender.settled";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 const DAVE: &str = "@dave:localhost";
 const MEMBER_LOOKUP: &str = "/state/m.room.member/";
 
 fn message(id: &str, sender: &str) -> Value {
-    json!({
-        "type": "m.room.message",
-        "event_id": id,
-        "sender": sender,
-        "origin_server_ts": 5,
-        "content": { "msgtype": "m.text", "body": "hello" },
-    })
+    meteor_fixtures::text(id, sender, 5, "hello")
 }
 
 /// A room listed by a server that takes `$LAZY` for a state key: the latest

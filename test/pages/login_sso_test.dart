@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
@@ -14,6 +13,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 class _Browser extends UrlLauncherPlatform {
   final opened = <String>[];
@@ -146,16 +146,11 @@ void main() {
     WidgetTester tester, {
     AccountSummary? signInAgainTo,
   }) async {
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: LoginPage(signInAgainTo: signInAgainTo),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      LoginPage(signInAgainTo: signInAgainTo),
+      settings: settings,
+      locale: const Locale('en'),
     );
     if (signInAgainTo == null) {
       await tester.enterText(find.byType(TextFormField), 'example.org');
@@ -473,12 +468,9 @@ void main() {
       offerRegistration();
       native.responses['oauth_login'] = (Map<String, Object?> args) =>
           args['createAccount'] == true
-          ? const NativeCommandResult(
-              ok: false,
-              error: 'the server does not offer to create accounts',
-              errorCode: 'unknown',
-              json: null,
-              bytes: null,
+          ? commandFailure(
+              'the server does not offer to create accounts',
+              'unknown',
             )
           : _loginUrl(nextAttempt++);
       await showSsoSection(tester);

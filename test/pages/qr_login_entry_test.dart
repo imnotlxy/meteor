@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/login_page.dart';
@@ -12,6 +11,7 @@ import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import '../support/fake_native.dart';
 import '../support/fake_qr_camera.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 const _signIn = 'Sign in with QR code';
 const _letIn = 'Sign in another device';
@@ -67,17 +67,7 @@ void main() {
       QrCameraBackend.debugOverride = FakeQrCamera(present: present);
 
   Future<void> show(WidgetTester tester, Widget page) async {
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: page,
-        ),
-      ),
-    );
+    await pumpApp(tester, page, settings: settings, locale: const Locale('en'));
     await tester.pumpAndSettle();
   }
 

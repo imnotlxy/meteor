@@ -1,11 +1,9 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
@@ -17,13 +15,14 @@ import 'package:meteor/services/playback_problem.dart';
 import '../../support/fake_audio.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/media_previews.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
+import '../../support/fake_native.dart';
 
 const _roomId = '!room:localhost';
 
-Widget _app(Widget child, {double width = 360}) => MaterialApp(
+Widget _app(Widget child, {double width = 360}) => testApp(
   locale: const Locale('en'),
-  localizationsDelegates: appLocalizationsDelegates,
-  supportedLocales: appSupportedLocales,
   home: Scaffold(
     body: Center(
       child: SizedBox(width: width, child: child),
@@ -31,11 +30,10 @@ Widget _app(Widget child, {double width = 360}) => MaterialApp(
   ),
 );
 
-ChatMessage _voice(String id) => ChatMessage(
+ChatMessage _voice(String id) => chatMessage(
   id: id,
   senderId: '@me:localhost',
   senderName: 'Me',
-  body: '',
   content: AudioContent(
     ChatAudio(
       source: 'mxc://localhost/$id',
@@ -45,7 +43,6 @@ ChatMessage _voice(String id) => ChatMessage(
       fileName: '$id.ogg',
     ),
   ),
-  timestamp: DateTime(2026),
 );
 
 /// Keeps the room links opened instead of following them.
@@ -64,12 +61,11 @@ ChatMessage _receivedVoice(
   String id, {
   bool isMe = false,
   bool isRetracted = false,
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: '\$$id',
   senderId: isMe ? '@me:localhost' : '@alice:localhost',
   senderName: isMe ? 'Me' : 'Alice',
-  body: '',
   content: isRetracted
       ? const RedactedContent(ChatRedaction())
       : AudioContent(
@@ -83,13 +79,12 @@ ChatMessage _receivedVoice(
           isVoiceMessage: true,
         ),
   isMe: isMe,
-  timestamp: DateTime(2026),
 );
 
 /// Serves every voice message's file from a path named after its source,
 /// as Rust's media cache would.
-class _MediaCacheNative extends MeteorNative {
-  _MediaCacheNative() : super.forTesting();
+class _MediaCacheNative extends FakeNative {
+  _MediaCacheNative();
 
   /// Names each answer after how many files were asked for so far, to tell
   /// a path asked for again from one remembered.
@@ -101,23 +96,14 @@ class _MediaCacheNative extends MeteorNative {
   var _leases = 0;
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
+  ) async {
     if (name == 'message_media_file_release') {
       held.remove(args['lease']);
-      return const NativeCommandResult(
-        ok: true,
-        error: null,
-        json: null,
-        bytes: null,
-      );
+      return FakeNative.ok;
     }
     final source = args['mediaSource'] as String?;
     final suffix = numbersAnswers ? '-${++_answers}' : '';
@@ -186,11 +172,10 @@ void main() {
         _app(
           videoMessageContentForTesting(
             roomId: _roomId,
-            message: ChatMessage(
+            message: chatMessage(
               id: r'$video',
               senderId: '@me:localhost',
               senderName: 'Me',
-              body: '',
               content: const VideoContent(
                 ChatMediaFile(
                   source: 'mxc://localhost/clip',
@@ -204,7 +189,6 @@ void main() {
                   height: 720,
                 ),
               ),
-              timestamp: DateTime(2026),
             ),
           ),
         ),
@@ -897,17 +881,14 @@ void main() {
       for (final width in const [280.0, 360.0, 559.0, 560.0, 1200.0]) {
         testWidgets('fits in $width logical pixels, even at a large text '
             'size with long names', (tester) async {
-          tester.view.physicalSize = const Size(1400, 900);
-          tester.view.devicePixelRatio = 1;
-          addTearDown(tester.view.reset);
+          useViewSize(tester, const Size(1400, 900));
 
           final longName = 'A very long name ' * 8;
-          final message = ChatMessage(
+          final message = chatMessage(
             id: 'a',
             eventId: r'$a',
             senderId: '@alice:localhost',
             senderName: longName,
-            body: '',
             content: AudioContent(
               ChatAudio(
                 source: 'mxc://localhost/a',
@@ -918,7 +899,6 @@ void main() {
               ),
               isVoiceMessage: true,
             ),
-            timestamp: DateTime(2026),
           );
           await playOutsideItsChat(tester, messages: [message], width: width);
           await tester.pumpWidget(

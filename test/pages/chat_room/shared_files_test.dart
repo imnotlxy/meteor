@@ -3,9 +3,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/composer_drafts.dart';
@@ -15,6 +12,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!shared:localhost';
 const _channel = MethodChannel('test/shared_files');
@@ -73,48 +72,37 @@ void main() {
   );
 
   Future<void> openRoom(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            shares: shares,
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(
-                  messages: [
-                    ChatMessage(
-                      id: 'id0',
-                      eventId: r'$event0',
-                      senderId: '@bob:localhost',
-                      senderName: 'bob',
-                      body: 'hello',
-                      timestamp: DateTime(2026, 11, 9),
-                    ),
-                    ChatMessage(
-                      id: 'id1',
-                      eventId: r'$event1',
-                      senderId: '@me:localhost',
-                      senderName: 'me',
-                      body: 'my words',
-                      timestamp: DateTime(2026, 11, 9, 1),
-                      isMe: true,
-                      canEdit: true,
-                    ),
-                  ],
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Room',
+        shares: shares,
+        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+            FakeTimeline(
+              messages: [
+                chatMessage(
+                  eventId: r'$event0',
+                  body: 'hello',
+                  timestamp: DateTime(2026, 11, 9),
                 ),
-          ),
-        ),
+                chatMessage(
+                  id: 'id1',
+                  eventId: r'$event1',
+                  senderId: '@me:localhost',
+                  senderName: 'me',
+                  body: 'my words',
+                  timestamp: DateTime(2026, 11, 9, 1),
+                  isMe: true,
+                  canEdit: true,
+                ),
+              ],
+            ),
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     await tester.pumpAndSettle();
   }

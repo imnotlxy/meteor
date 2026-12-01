@@ -8,6 +8,8 @@ import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/emoji_spans.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 
+import '../support/app_harness.dart';
+
 const _emoji = 'Test Emoji';
 
 List<(String, String?)> _leaves(InlineSpan span) {
@@ -136,15 +138,12 @@ void main() {
     controller.selection = const TextSelection(baseOffset: 0, extentOffset: 2);
     controller.toggleFormat(TextFormat.bold);
     controller.selection = const TextSelection.collapsed(offset: 4);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(
-          colorScheme: const ColorScheme.light(),
-          fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
-        ),
-        home: Scaffold(
-          body: TextField(controller: controller, autofocus: true),
-        ),
+    await pumpApp(
+      tester,
+      Scaffold(body: TextField(controller: controller, autofocus: true)),
+      theme: buildAppTheme(
+        colorScheme: const ColorScheme.light(),
+        fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
       ),
     );
     await tester.pump();
@@ -165,15 +164,12 @@ void main() {
     const text = 'a❤\uFE0Fb';
     final controller = FormattingTextEditingController(text: text);
     addTearDown(controller.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(
-          colorScheme: const ColorScheme.light(),
-          fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
-        ),
-        home: Scaffold(
-          body: TextField(controller: controller, autofocus: true),
-        ),
+    await pumpApp(
+      tester,
+      Scaffold(body: TextField(controller: controller, autofocus: true)),
+      theme: buildAppTheme(
+        colorScheme: const ColorScheme.light(),
+        fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
       ),
     );
     controller.value = controller.value.copyWith(
@@ -193,13 +189,12 @@ void main() {
   });
 
   testWidgets('EmojiText uses the theme emoji font', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(
-          colorScheme: const ColorScheme.light(),
-          fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
-        ),
-        home: const EmojiText('👍❤️'),
+    await pumpApp(
+      tester,
+      const EmojiText('👍❤️'),
+      theme: buildAppTheme(
+        colorScheme: const ColorScheme.light(),
+        fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
       ),
     );
     final paragraph = tester.renderObject<RenderParagraph>(
@@ -214,15 +209,12 @@ void main() {
     const text = 'a❤️b☺️c';
     final controller = FormattingTextEditingController(text: text);
     addTearDown(controller.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(
-          colorScheme: const ColorScheme.light(),
-          fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
-        ),
-        home: Scaffold(
-          body: TextField(controller: controller, autofocus: true),
-        ),
+    await pumpApp(
+      tester,
+      Scaffold(body: TextField(controller: controller, autofocus: true)),
+      theme: buildAppTheme(
+        colorScheme: const ColorScheme.light(),
+        fonts: const AppFonts(emoji: _emoji, monospace: 'Mono'),
       ),
     );
     await tester.pump();

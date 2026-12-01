@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
+
+import '../support/app_harness.dart';
 
 const _roomId = '!club:example.org';
 
@@ -66,8 +67,7 @@ class _FakeKnocks {
   }
 }
 
-Widget _app(Widget home) =>
-    MaterialApp(localizationsDelegates: appLocalizationsDelegates, home: home);
+Widget _app(Widget home) => testApp(home: home);
 
 void main() {
   testWidgets('lists who asks, with their ID and reason', (tester) async {

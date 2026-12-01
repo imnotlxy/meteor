@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
@@ -16,6 +15,8 @@ import 'package:meteor/services/native/native_timeline.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
@@ -45,12 +46,7 @@ class _FakeNative extends FakeNative {
   ) async {
     if (name == 'mark_room_read_up_to' && failingReads > 0) {
       failingReads--;
-      return const NativeCommandResult(
-        ok: false,
-        error: 'offline',
-        json: null,
-        bytes: null,
-      );
+      return commandFailure('offline');
     }
     return super.onCommand(name, args, payload);
   }
@@ -63,7 +59,7 @@ ChatMessage _message(
   bool isMe = false,
   bool isHighlighted = false,
   bool isSystem = false,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
   senderId: isMe ? '@me:localhost' : '@l249_bob:localhost',
@@ -87,38 +83,16 @@ ChatMessage _deleted(ChatMessage message) => _message(
 );
 
 /// Far older than the live timeline holds.
-ChatMessage _old(int index) => ChatMessage(
+ChatMessage _old(int index) => chatMessage(
   id: 'old$index',
   eventId: '\$old$index',
   senderId: '@l249_bob:localhost',
-  senderName: 'bob',
   body: 'old #$index.',
   timestamp: DateTime(2026, 1, 1, 12, index ~/ 60, index % 60),
 );
 
-Map<String, Object?> _room({required int unreadCount}) => {
-  'id': _roomId,
-  'name': 'Room',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': unreadCount,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room({required int unreadCount}) =>
+    roomJson(id: _roomId, members: 2, unreadCount: unreadCount);
 
 void main() {
   late _FakeNative native;
@@ -143,33 +117,25 @@ void main() {
     Widget Function(Widget page)? host,
     Size size = const Size(600, 900),
   }) async {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, size);
+    final settings = testSettings();
     if (!showDeletedMessages) {
       // Outside the fake async zone, whose microtasks would hold up the
       // write.
       await tester.runAsync(() => settings.setShowDeletedMessages(false));
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: (host ?? (page) => page)(
-            ChatRoomPage(
-              key: UniqueKey(),
-              roomId: _roomId,
-              roomName: 'Room',
-              threadRootEventId: threadRootEventId,
-              timelineFactory: timelineFactory,
-            ),
-          ),
+    await pumpApp(
+      tester,
+      (host ?? (page) => page)(
+        ChatRoomPage(
+          key: UniqueKey(),
+          roomId: _roomId,
+          roomName: 'Room',
+          threadRootEventId: threadRootEventId,
+          timelineFactory: timelineFactory,
         ),
       ),
+      settings: settings,
     );
     if (settle) {
       await tester.pumpAndSettle();
@@ -799,11 +765,10 @@ void main() {
     const wide = Size(1100, 900);
     const narrow = Size(700, 900);
 
-    ChatMessage threadRoot(int index) => ChatMessage(
+    ChatMessage threadRoot(int index) => chatMessage(
       id: 'id$index',
       eventId: '\$event$index',
       senderId: '@l249_bob:localhost',
-      senderName: 'bob',
       body: 'message #$index.',
       timestamp: DateTime(2026, 11, 3, 12, 0, index),
       threadSummary: const ChatThreadSummary(replyCount: 2),

@@ -1,12 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/sync_status_title.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
 
 const _rawError = 'error sending request: connection refused';
 
@@ -26,21 +25,15 @@ void main() {
     required Locale locale,
     bool showMoreErrors = false,
   }) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     if (showMoreErrors) {
       await tester.runAsync(() => settings.setShowMoreErrorMessages(true));
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: locale,
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: const Scaffold(body: SyncStatusTitle()),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      const Scaffold(body: SyncStatusTitle()),
+      settings: settings,
+      locale: locale,
     );
     await tester.pump();
   }

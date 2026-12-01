@@ -2,9 +2,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/event_source_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -12,6 +9,8 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!group:localhost';
 const _eventId = r'$target';
@@ -32,7 +31,7 @@ Map<String, Object?> _source({
   'decryptionFailure': decryptionFailure,
 };
 
-final _message = ChatMessage(
+final _message = chatMessage(
   id: 'target',
   eventId: _eventId,
   senderId: '@erin:localhost',
@@ -74,31 +73,18 @@ void main() {
     );
   }
 
-  Future<void> pumpApp(
+  Future<void> pumpSized(
     WidgetTester tester,
     Widget home, {
     Size size = const Size(1200, 900),
     bool developerOptions = false,
   }) async {
-    tester.view.physicalSize = size;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, size);
+    final settings = testSettings();
     if (developerOptions) {
       await tester.runAsync(() => settings.setDeveloperOptionsEnabled(true));
     }
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: home,
-        ),
-      ),
-    );
+    await pumpApp(tester, home, settings: settings, locale: const Locale('en'));
     await tester.pump(const Duration(seconds: 1));
   }
 
@@ -106,7 +92,7 @@ void main() {
     WidgetTester tester, {
     required Size size,
     required bool developerOptions,
-  }) => pumpApp(
+  }) => pumpSized(
     tester,
     ChatRoomPage(
       roomId: _roomId,
@@ -173,7 +159,7 @@ void main() {
   }
 
   group('the page', () {
-    Future<void> openPage(WidgetTester tester) => pumpApp(
+    Future<void> openPage(WidgetTester tester) => pumpSized(
       tester,
       const EventSourcePage(roomId: _roomId, eventId: _eventId),
       size: const Size(800, 1600),

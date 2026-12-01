@@ -1,15 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
-import '../../support/fake_timeline.dart';
-import '../../support/test_settings.dart';
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
@@ -18,10 +16,9 @@ ChatMessage _message(
   String body,
   ChatTextKind textKind, {
   String? formattedBody,
-}) => ChatMessage(
+}) => chatMessage(
   id: eventId,
   eventId: eventId,
-  senderId: '@bob:localhost',
   senderName: 'Bob <3',
   body: body,
   formattedBody: formattedBody,
@@ -65,25 +62,11 @@ void main() {
     WidgetTester tester,
     List<ChatMessage> messages,
   ) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-                FakeTimeline(messages: messages),
-          ),
-        ),
-      ),
+    await pumpChatRoom(
+      tester,
+      viewSize: const Size(600, 900),
+      roomId: _roomId,
+      messages: messages,
     );
     await tester.pumpAndSettle();
     return Theme.of(tester.element(find.byType(ChatRoomPage))).colorScheme;

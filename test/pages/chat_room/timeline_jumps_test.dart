@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
@@ -16,6 +14,8 @@ import 'package:meteor/services/native/native_timeline.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
@@ -26,19 +26,8 @@ class _FakeNative extends FakeNative {
     responses['room_unread_mentions'] = (_) => unreadMentions;
     responses['jump_to_date_supported'] = (_) => jumpToDateSupported;
     responses['room_event_at'] = (_) => eventAtDateError == null
-        ? NativeCommandResult(
-            ok: true,
-            error: null,
-            json: jsonEncode(eventAtDate),
-            bytes: null,
-          )
-        : NativeCommandResult(
-            ok: false,
-            error: 'failed',
-            errorCode: eventAtDateError,
-            json: null,
-            bytes: null,
-          );
+        ? commandAnswer(eventAtDate)
+        : commandFailure('failed', eventAtDateError);
   }
 
   List<String> unreadMentions = const [];
@@ -51,66 +40,29 @@ class _FakeNative extends FakeNative {
   int count(String name) => argsOf(name).length;
 }
 
-Map<String, Object?> _summary({required int unreadMentionsCount}) => {
-  'id': _roomId,
-  'name': 'Room',
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'unreadCount': 0,
-  'unreadMentionsCount': unreadMentionsCount,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _summary({required int unreadMentionsCount}) =>
+    roomJson(id: _roomId, unreadMentionsCount: unreadMentionsCount);
 
 /// A search result for the live message with [index]; without an event ID
 /// when [withEventId] is off, as a local echo has none.
-Map<String, Object?> _searchHit(int index, {bool withEventId = true}) => {
-  'id': 'id$index',
-  if (withEventId) 'eventId': '\$event$index',
-  'content': {'kind': 'text'},
-  'senderId': '@bob:localhost',
-  'senderName': 'bob',
-  'body': 'needle $index',
-  'timestampMillis': 0,
-  'isMe': false,
-  'isHighlighted': false,
-  'canDelete': false,
-  'canEdit': false,
-  'canForward': false,
-  'isPinned': false,
-  'canPin': false,
-  'canReact': false,
-  'isEdited': false,
-  'reactions': <Object>[],
-  'readReceipts': <Object>[],
-};
+Map<String, Object?> _searchHit(int index, {bool withEventId = true}) =>
+    chatMessageJson(
+      id: 'id$index',
+      eventId: withEventId ? '\$event$index' : null,
+      body: 'needle $index',
+    );
 
 /// One message a minute on 29 October 2026 from noon on.
-ChatMessage _message(int index) => ChatMessage(
+ChatMessage _message(int index) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
-  senderId: '@bob:localhost',
-  senderName: 'bob',
   body: 'message $index',
   timestamp: DateTime(2026, 10, 29, 12).add(Duration(minutes: index)),
 );
 
 /// A message of the user's that can be edited, sent at the time of number
 /// [index].
-ChatMessage _ownMessage(int index, {required String body}) => ChatMessage(
+ChatMessage _ownMessage(int index, {required String body}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
   senderId: '@me:localhost',
@@ -123,11 +75,9 @@ ChatMessage _ownMessage(int index, {required String body}) => ChatMessage(
 
 /// History far older than the live timeline, from 1 January 2025 on;
 /// `$ancient` is number 20.
-ChatMessage _ancient(int index) => ChatMessage(
+ChatMessage _ancient(int index) => chatMessage(
   id: 'ancient$index',
   eventId: index == 20 ? r'$ancient' : '\$ancient$index',
-  senderId: '@bob:localhost',
-  senderName: 'bob',
   body: 'ancient #$index.',
   timestamp: DateTime(2025, 1, 1 + index ~/ 10, 12, index % 10),
 );
@@ -176,26 +126,18 @@ void main() {
     int unreadMentionsCount = 0,
     bool settle = true,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          locale: const Locale('en'),
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            unreadMentionsCount: unreadMentionsCount,
-            timelineFactory: timelineFactory,
-          ),
-        ),
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Room',
+        unreadMentionsCount: unreadMentionsCount,
+        timelineFactory: timelineFactory,
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     if (settle) {
       await tester.pumpAndSettle();
@@ -667,10 +609,8 @@ void main() {
       live.messages = [
         for (final message in live.messages)
           message.id == 'id4'
-              ? ChatMessage(
+              ? chatMessage(
                   id: 'id4',
-                  senderId: '@bob:localhost',
-                  senderName: 'bob',
                   body: 'message 4',
                   timestamp: message.timestamp,
                 )
@@ -807,7 +747,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    ChatMessage grown(ChatMessage message) => ChatMessage(
+    ChatMessage grown(ChatMessage message) => chatMessage(
       id: message.id,
       eventId: message.eventId,
       senderId: message.senderId,
@@ -1006,11 +946,9 @@ void main() {
     ) async {
       live.messages = [
         for (var i = 0; i < 30; i++)
-          ChatMessage(
+          chatMessage(
             id: 'day$i',
             eventId: '\$day$i',
-            senderId: '@bob:localhost',
-            senderName: 'bob',
             body: 'day $i',
             timestamp: DateTime(2026, 10, 1 + i, 12),
           ),
@@ -1031,11 +969,9 @@ void main() {
       native.eventAtDate = r'$ancient';
       live.messages = [
         for (var i = 0; i < 25; i++)
-          ChatMessage(
+          chatMessage(
             id: 'day$i',
             eventId: '\$day$i',
-            senderId: '@bob:localhost',
-            senderName: 'bob',
             body: 'day $i',
             timestamp: DateTime(2026, 10, 3 + i, 12),
           ),
@@ -1165,11 +1101,9 @@ void main() {
       native.eventAtDateError = 'unsupported';
       live.messages = [
         for (var i = 0; i < 25; i++)
-          ChatMessage(
+          chatMessage(
             id: 'day$i',
             eventId: '\$day$i',
-            senderId: '@bob:localhost',
-            senderName: 'bob',
             body: 'day $i',
             timestamp: DateTime(2026, 10, 3 + i, 12),
           ),

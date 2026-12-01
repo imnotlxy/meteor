@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/link_preview.dart';
 import 'package:meteor/pages/chat_room/bubble/link_preview_card.dart';
@@ -24,6 +23,8 @@ import '../../support/fake_timeline.dart';
 import '../../support/media_previews.dart';
 import '../../support/test_settings.dart';
 import '../../support/message_documents.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!links:localhost';
 const _page = 'https://example.org/rocket';
@@ -51,7 +52,7 @@ ChatMessage _message(
   String? formattedBody,
   List<LinkPreview>? linkPreviews,
   MessageContent content = TextContent.text,
-}) => ChatMessage(
+}) => chatMessage(
   id: id,
   eventId: '\$$id',
   senderId: '@erin:localhost',
@@ -76,36 +77,14 @@ final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 Map<String, Object?> _summary({
   required bool isEncrypted,
   bool isEncryptionKnown = true,
-}) => {
-  'id': _roomId,
-  'name': 'Room',
-  'isInvited': false,
-  'isEncrypted': isEncrypted,
-  'isEncryptionKnown': isEncryptionKnown,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 2,
-  'joinedMembersCount': 2,
-  'unreadCount': 0,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'canSendMessages': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
-
-const _failure = NativeCommandResult(
-  ok: false,
-  error: 'offline',
-  json: null,
-  bytes: null,
+}) => roomJson(
+  id: _roomId,
+  isEncrypted: isEncrypted,
+  isEncryptionKnown: isEncryptionKnown,
+  members: 2,
 );
+
+final _failure = commandFailure('offline');
 
 void main() {
   readHtmlWithoutDocuments();
@@ -160,17 +139,13 @@ void main() {
     }
   }
 
-  Widget chatRoom(AppSettingsController settings) => AppSettingsScope(
-    controller: settings,
-    child: MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      home: ChatRoomPage(
-        roomId: _roomId,
-        roomName: 'Room',
-        timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-            timeline,
-      ),
+  Widget chatRoom(AppSettingsController settings) => testApp(
+    settings: settings,
+    home: ChatRoomPage(
+      roomId: _roomId,
+      roomName: 'Room',
+      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+          timeline,
     ),
   );
 
@@ -195,11 +170,8 @@ void main() {
     );
     MeteorNative.instanceForTesting = native;
     timeline = FakeTimeline(messages: messages);
-    tester.view.physicalSize = const Size(1000, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(1000, 900));
+    final settings = testSettings();
     if (!previewsInUnencryptedRooms) {
       await tester.runAsync(
         () => settings.setLinkPreviewsIn(false, encrypted: false),

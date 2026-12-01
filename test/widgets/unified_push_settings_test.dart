@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/push_gateway.dart';
 import 'package:meteor/services/push/unified_push/push_gateway_choice.dart';
 import 'package:meteor/services/push/unified_push/unified_push_provider.dart';
@@ -10,6 +9,7 @@ import 'package:meteor/widgets/unified_push_settings.dart';
 import 'package:meteor_unifiedpush/meteor_unifiedpush.dart';
 
 import '../support/fake_unified_push_connector.dart';
+import '../support/app_harness.dart';
 
 const _ntfy = UnifiedPushDistributor(id: 'io.heckel.ntfy', name: 'ntfy');
 const _other = UnifiedPushDistributor(id: 'org.other', name: 'Other');
@@ -33,13 +33,10 @@ void main() {
   }
 
   Future<void> show(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: const Scaffold(body: UnifiedPushSettings(enabled: true)),
-      ),
+    await pumpApp(
+      tester,
+      const Scaffold(body: UnifiedPushSettings(enabled: true)),
+      locale: const Locale('en'),
     );
     await tester.pump();
   }

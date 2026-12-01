@@ -15,7 +15,7 @@ use std::sync::{
 
 const CLEAR: &str = "!clear:localhost";
 const OTHER: &str = "!other:localhost";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::CAROL;
 
 fn clear_room() -> Value {
     let mut state = vec![

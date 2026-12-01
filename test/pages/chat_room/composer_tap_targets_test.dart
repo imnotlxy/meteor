@@ -1,19 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/widgets/min_tap_target.dart';
 
 import '../../support/tap_target.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 void main() {
   late int presses;
 
   setUp(() => presses = 0);
 
-  Widget wrap(Widget child) => MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+  Widget wrap(Widget child) => testApp(
     home: Scaffold(
       body: Align(
         alignment: Alignment.bottomCenter,
@@ -22,15 +21,13 @@ void main() {
     ),
   );
 
-  final message = ChatMessage(
+  final message = chatMessage(
     id: 'a',
     eventId: r'$a',
-    senderId: '@bob:localhost',
     senderName: 'Bob',
     body:
         'A message that is long enough to run into the cancel button, '
         'and then some more, and then some more again, so it surely does',
-    timestamp: DateTime(2026),
   );
 
   testWidgets('cancelling a reply has a touch target, with the look it had', (

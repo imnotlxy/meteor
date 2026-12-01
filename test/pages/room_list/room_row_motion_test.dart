@@ -2,19 +2,17 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_row_motion.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/widgets/veil_transition.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 /// A room whose latest message is from [time], which is what orders the
 /// list: the later, the higher.
@@ -23,41 +21,13 @@ Map<String, Object?> _room(
   int time, {
   bool isPinned = false,
   double? order,
-}) => {
-  'id': '!${name.toLowerCase().replaceAll(' ', '-')}:localhost',
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': isPinned,
-  'isLowPriority': false,
-  'favouriteOrder': ?order,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'lastMessage': {
-    'eventId': '\$$name-$time',
-    'preview': {'type': 'text', 'body': 'hello'},
-    'timestampMillis': time,
-    'senderId': '@bob:localhost',
-    'senderName': 'Bob',
-    'isOwnMessage': false,
-    'isSystem': false,
-    'isMention': false,
-    'isReplacement': false,
-  },
-  'unreadCount': 0,
-  'canSendMessages': true,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+}) => roomJson(
+  id: '!${name.toLowerCase().replaceAll(' ', '-')}:localhost',
+  name: name,
+  isPinned: isPinned,
+  favouriteOrder: order,
+  lastMessage: lastMessageJson(eventId: '\$$name-$time', timestampMillis: time),
+);
 
 const _latest = 1000000;
 
@@ -85,9 +55,7 @@ void main() {
   }) async {
     native = FakeNative(rooms: rooms, responses: {'space_list': <Object>[]});
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = Size(width, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, Size(width, 900));
     if (reducedMotion) {
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures(disableAnimations: true);
@@ -95,28 +63,12 @@ void main() {
         tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
       );
     }
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    final settings = testSettings();
     // The tiles' day-rollover timer is a process-wide singleton; creating it
     // on the real clock keeps it out of the fake clock's pending timers.
     await tester.runAsync(
-      () => tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            home: NotificationCoordinatorScope(
-              coordinator: NotificationCoordinator(
-                settings: settings,
-                taps: NotificationTapRouter(),
-              ),
-              child: const RoomListPage(),
-            ),
-          ),
-        ),
-      ),
+      () =>
+          pumpRoomList(tester, settings: settings, locale: const Locale('en')),
     );
     if (rooms == null) {
       // The list goes on loading, which never settles.

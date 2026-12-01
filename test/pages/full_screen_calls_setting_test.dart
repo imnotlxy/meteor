@@ -1,7 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/full_screen_calls_setting.dart';
+
+import '../support/app_harness.dart';
 
 class _Access implements FullScreenCallAccess {
   _Access({required this.allows});
@@ -17,13 +18,10 @@ class _Access implements FullScreenCallAccess {
 }
 
 Future<void> _pump(WidgetTester tester, FullScreenCallAccess access) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      locale: const Locale('en'),
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: appSupportedLocales,
-      home: Scaffold(body: FullScreenCallsSetting(access: access)),
-    ),
+  await pumpApp(
+    tester,
+    Scaffold(body: FullScreenCallsSetting(access: access)),
+    locale: const Locale('en'),
   );
   await tester.pumpAndSettle();
 }

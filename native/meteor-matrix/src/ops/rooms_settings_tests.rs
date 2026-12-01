@@ -8,10 +8,10 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const NEW_ROOM: &str = "!new:localhost";
-const BOB: &str = "@bob:localhost";
-const CAROL: &str = "@carol:localhost";
+use meteor_fixtures::BOB;
+use meteor_fixtures::CAROL;
 
 fn levels(own: i64) -> Value {
     let content = json!({

@@ -9,8 +9,8 @@ use ruma::{RoomId, events::room::member::MembershipState};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-const BOB: &str = "@bob:localhost";
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::BOB;
+use meteor_fixtures::ROOM;
 
 async fn in_room(test: &str) -> (App, Arc<Account>) {
     let app = App::start(test).await;

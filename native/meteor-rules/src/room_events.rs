@@ -238,8 +238,8 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-    const ALICE: &str = "@alice:localhost";
-    const BOB: &str = "@bob:localhost";
+    use meteor_fixtures::ALICE;
+    use meteor_fixtures::BOB;
 
     fn state_event(
         event_type: &str,

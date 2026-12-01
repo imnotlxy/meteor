@@ -4,11 +4,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
+
+import '../support/app_harness.dart';
 
 /// A composer wired like the chat room's, reading the send shortcut from
 /// [settings] at key time.
@@ -45,28 +46,23 @@ class _Harness {
     SendMessageShortcut shortcut,
   ) async {
     settings.setSendMessageShortcut(shortcut).ignore();
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          theme: ThemeData(platform: platform),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Scaffold(
-            body: Builder(
-              builder: (context) {
-                _context = context;
-                return TextField(
-                  controller: controller,
-                  focusNode: focusNode,
-                  maxLines: 3,
-                  keyboardType: TextInputType.multiline,
-                );
-              },
-            ),
-          ),
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: Builder(
+          builder: (context) {
+            _context = context;
+            return TextField(
+              controller: controller,
+              focusNode: focusNode,
+              maxLines: 3,
+              keyboardType: TextInputType.multiline,
+            );
+          },
         ),
       ),
+      settings: settings,
+      theme: ThemeData(platform: platform),
     );
     focusNode.requestFocus();
     await tester.pump();
@@ -371,21 +367,16 @@ void main() {
       final settings = AppSettingsController(dataDir: dataDir.path);
       addTearDown(settings.dispose);
       settings.setSendMessageShortcut(shortcut).ignore();
-      await tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            theme: ThemeData(platform: platform),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            home: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => showShortcutsHelpDialog(context),
-                child: const Text('help'),
-              ),
-            ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showShortcutsHelpDialog(context),
+            child: const Text('help'),
           ),
         ),
+        settings: settings,
+        theme: ThemeData(platform: platform),
       );
       await tester.tap(find.text('help'));
       await tester.pumpAndSettle();

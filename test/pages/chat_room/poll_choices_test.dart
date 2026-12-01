@@ -1,8 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _me = '@me:localhost';
 const _carol = '@carol:localhost';
@@ -42,7 +44,7 @@ ChatPoll _poll({
   );
 }
 
-ChatMessage _message(ChatPoll poll) => ChatMessage(
+ChatMessage _message(ChatPoll poll) => chatMessage(
   id: 'poll',
   eventId: r'$poll',
   senderId: _carol,
@@ -61,8 +63,7 @@ void main() {
     shownVoters = [];
   });
 
-  Widget buildPoll(ChatPoll poll) => MaterialApp(
-    localizationsDelegates: appLocalizationsDelegates,
+  Widget buildPoll(ChatPoll poll) => testApp(
     home: Scaffold(
       body: pollMessageContentForTesting(
         message: _message(poll),
@@ -246,9 +247,7 @@ void main() {
   });
 
   testWidgets('the voters sheet lists who chose each answer', (tester) async {
-    tester.view.physicalSize = const Size(1200, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(1200, 900));
     final poll = ValueNotifier<ChatPoll?>(
       _poll(
         maxSelections: 2,
@@ -259,18 +258,16 @@ void main() {
       ),
     );
     addTearDown(poll.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showPollVotersForTesting(
-              context,
-              poll: poll,
-              initialAnswerId: 'rice',
-            ),
-            child: const Text('open'),
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => TextButton(
+          onPressed: () => showPollVotersForTesting(
+            context,
+            poll: poll,
+            initialAnswerId: 'rice',
           ),
+          child: const Text('open'),
         ),
       ),
     );

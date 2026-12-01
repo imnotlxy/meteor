@@ -6,6 +6,8 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 
+import '../support/app_harness.dart';
+
 class _Composer extends StatefulWidget {
   const _Composer({required this.controller});
 
@@ -69,12 +71,7 @@ Future<FormattingTextEditingController> _pumpComposer(
 ) async {
   final controller = FormattingTextEditingController(text: text);
   addTearDown(controller.dispose);
-  await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      home: Scaffold(body: _Composer(controller: controller)),
-    ),
-  );
+  await pumpApp(tester, Scaffold(body: _Composer(controller: controller)));
   await tester.pump();
   return controller;
 }
@@ -113,18 +110,16 @@ void main() {
       );
       controller.toggleFormat(TextFormat.bold);
       late TextSpan span;
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Builder(
-            builder: (context) {
-              span = controller.buildTextSpan(
-                context: context,
-                withComposing: false,
-              );
-              return const SizedBox.shrink();
-            },
-          ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) {
+            span = controller.buildTextSpan(
+              context: context,
+              withComposing: false,
+            );
+            return const SizedBox.shrink();
+          },
         ),
       );
       final children = span.children!.cast<TextSpan>();
@@ -144,27 +139,25 @@ void main() {
       );
       controller.toggleFormat(TextFormat.code);
       late TextSpan span;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: ThemeData(
-            extensions: const [
-              AppFonts(
-                emoji: 'Noto Color Emoji',
-                monospace: 'DejaVu Sans Mono',
-                monospaceFallback: ['Noto Sans Mono CJK SC'],
-              ),
-            ],
-          ),
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Builder(
-            builder: (context) {
-              span = controller.buildTextSpan(
-                context: context,
-                withComposing: false,
-              );
-              return const SizedBox.shrink();
-            },
-          ),
+      await pumpApp(
+        tester,
+        Builder(
+          builder: (context) {
+            span = controller.buildTextSpan(
+              context: context,
+              withComposing: false,
+            );
+            return const SizedBox.shrink();
+          },
+        ),
+        theme: ThemeData(
+          extensions: const [
+            AppFonts(
+              emoji: 'Noto Color Emoji',
+              monospace: 'DejaVu Sans Mono',
+              monospaceFallback: ['Noto Sans Mono CJK SC'],
+            ),
+          ],
         ),
       );
       final children = span.children!.cast<TextSpan>();

@@ -8,6 +8,7 @@ import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 void main() {
   late AppSettingsController settings;
@@ -18,25 +19,16 @@ void main() {
     Future<void> Function(AppSettingsController settings)? configure,
     Widget? page,
   }) async {
-    settings = createTestSettings();
-    addTearDown(settings.dispose);
+    settings = testSettings();
     if (configure != null) {
       await tester.runAsync(() => configure(settings));
     }
     pendingSaves = [];
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          home:
-              page ??
-              Scaffold(
-                body: DoubleTapReactionSetting(onSave: pendingSaves.add),
-              ),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      page ??
+          Scaffold(body: DoubleTapReactionSetting(onSave: pendingSaves.add)),
+      settings: settings,
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
@@ -134,9 +126,7 @@ void main() {
   });
 
   testWidgets('the general settings offer it in Chinese too', (tester) async {
-    tester.view.physicalSize = const Size(600, 4000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(600, 4000));
     await pumpSetting(tester, page: generalSettingsPageForTesting());
 
     expect(find.byType(DoubleTapReactionSetting), findsOneWidget);

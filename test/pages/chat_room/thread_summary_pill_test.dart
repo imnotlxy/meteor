@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
@@ -9,6 +8,8 @@ import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 final _yesterday = DateTime.now().subtract(const Duration(days: 1));
 
@@ -16,7 +17,7 @@ ChatMessage _threadRoot({
   bool isMe = false,
   int replyCount = 5,
   ThreadEventPreview? latestReply,
-}) => ChatMessage(
+}) => chatMessage(
   id: 'root',
   eventId: r'$root',
   senderId: isMe ? '@me:localhost' : '@dana:localhost',
@@ -67,24 +68,21 @@ void main() {
     addTearDown(scrollController.dispose);
     final selection = MessageSelectionController();
     addTearDown(selection.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: theme,
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(textScaler: textScaler),
-          child: child!,
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: messageListForTesting(
+          messages: [message],
+          scrollController: scrollController,
+          selection: selection,
+          onOpenThread: opened.add,
+          chatFontScale: chatFontScale,
         ),
-        home: Scaffold(
-          body: messageListForTesting(
-            messages: [message],
-            scrollController: scrollController,
-            selection: selection,
-            onOpenThread: opened.add,
-            chatFontScale: chatFontScale,
-          ),
-        ),
+      ),
+      theme: theme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: textScaler),
+        child: child!,
       ),
     );
     await tester.pumpAndSettle();
@@ -220,7 +218,7 @@ void main() {
     await pumpList(
       tester,
       textScaler: textScaler,
-      ChatMessage(
+      chatMessage(
         id: 'root',
         eventId: r'$root',
         senderId: '@dana:localhost',
@@ -237,9 +235,7 @@ void main() {
   testWidgets('keeps the reply count readable on a narrow, enlarged screen', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(320, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    useViewSize(tester, const Size(320, 800));
 
     await pumpList(
       tester,

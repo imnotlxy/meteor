@@ -7,6 +7,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 
 import '../../support/message_documents.dart';
+import '../../support/builders.dart';
 
 /// The message text estimate as it was before text units were cached, kept
 /// verbatim so the cached estimate can be checked against it bit for bit.
@@ -137,26 +138,17 @@ ChatMessage _message(
   String body, {
   bool isEdited = false,
   String? formattedBody,
-}) => ChatMessage.fromJson({
-  'formattedBody': ?formattedBody,
-  'id': '\$${body.hashCode}',
-  'content': {'kind': 'text'},
-  'senderId': '@tpl1:localhost',
-  'senderName': 'tpl1',
-  'body': body,
-  'timestampMillis': 1700000000000,
-  'isMe': false,
-  'isHighlighted': false,
-  'canDelete': false,
-  'canEdit': false,
-  'canForward': false,
-  'isPinned': false,
-  'canPin': false,
-  'canReact': false,
-  'isEdited': isEdited,
-  'reactions': <Object>[],
-  'readReceipts': <Object>[],
-});
+}) => ChatMessage.fromJson(
+  chatMessageJson(
+    formattedBody: formattedBody,
+    id: '\$${body.hashCode}',
+    senderId: '@tpl1:localhost',
+    senderName: 'tpl1',
+    body: body,
+    timestampMillis: 1700000000000,
+    isEdited: isEdited,
+  ),
+);
 
 void main() {
   readHtmlWithoutDocuments();

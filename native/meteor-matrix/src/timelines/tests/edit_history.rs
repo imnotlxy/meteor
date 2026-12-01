@@ -4,11 +4,10 @@ use super::{Chat, Writer, must, room};
 use crate::crypto::test_server::{ALICE, BOB};
 use meteor_dto::{MessageEditHistoryData, MessageVersionData};
 use meteor_net::testing::Route;
-use ruma::OwnedEventId;
 use serde_json::{Value, json};
 
 const ORIGINAL_ID: &str = "$original";
-const MALLORY: &str = "@mallory:localhost";
+use meteor_fixtures::MALLORY;
 
 fn original(content: Value) -> Value {
     json!({
@@ -82,9 +81,7 @@ async fn room_with(original: Value, pages: Vec<Vec<Value>>) -> Chat {
     chat
 }
 
-fn event_id(event_id: &str) -> OwnedEventId {
-    must(OwnedEventId::try_from(event_id))
-}
+use meteor_fixtures::event_id;
 
 async fn history(chat: &Chat) -> MessageEditHistoryData {
     history_showing(chat, None).await

@@ -22,7 +22,7 @@ const SERVICE_GET_TOKEN: &str = "POST /jwt/get_token";
 const SFU: &str = "wss://sfu.example.com";
 /// [`SFU`] as it is connected to.
 const SFU_CONNECTED: &str = "wss://sfu.example.com/";
-const ROOM: &str = "!room:localhost";
+use meteor_fixtures::ROOM;
 const SLOT: &str = "m.call#ROOM";
 const MEMBER: &str = "member-1";
 

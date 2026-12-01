@@ -14,6 +14,8 @@ import 'package:meteor/services/push/push_manager.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
 
+import '../../support/fake_native.dart';
+
 /// Hands out the launch notification once, the way
 /// `FirebaseMessaging.getInitialMessage` does on a cold start.
 class _LaunchedFromPushProvider implements PushProvider {
@@ -104,34 +106,25 @@ class _SlowStartProvider extends _RegisteredProvider {
 }
 
 /// Records the pusher commands sent to Rust.
-class _PusherNative extends MeteorNative {
-  _PusherNative() : super.forTesting();
+class _PusherNative extends FakeNative {
+  _PusherNative();
 
-  final List<String> commands = [];
+  final List<String> pusherCommands = [];
 
   /// Turns down every `set_pusher`, like a homeserver that is down.
   bool refusePushers = false;
 
   @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
+  Future<NativeCommandResult> onCommand(
+    String name,
+    Map<String, Object?> args,
     Uint8List? payload,
-    String? accountId,
-  ]) async {
-    commands.add('$name ${args['pushkey']}');
+  ) async {
+    pusherCommands.add('$name ${args['pushkey']}');
     if (refusePushers && name == 'set_pusher') {
-      return NativeCommandResult(
-        ok: false,
-        error: 'down',
-        json: null,
-        bytes: null,
-      );
+      return commandFailure('down');
     }
-    return NativeCommandResult(ok: true, error: null, json: null, bytes: null);
+    return FakeNative.ok;
   }
 }
 
@@ -307,7 +300,7 @@ void main() {
     await pumpEventQueue();
 
     expect(provider.calls, ['start', 'stop', 'started', 'stop']);
-    expect(native.commands, isEmpty);
+    expect(native.pusherCommands, isEmpty);
   });
 
   test('registers no pusher before the stored one is loaded', () async {
@@ -337,13 +330,13 @@ void main() {
     final started = manager.start();
     manager.setAuthenticated(true);
     await pumpEventQueue();
-    expect(native.commands, isEmpty);
+    expect(native.pusherCommands, isEmpty);
 
     store.loaded.complete();
     await started;
     await _settled(manager);
 
-    expect(native.commands.take(2), [
+    expect(native.pusherCommands.take(2), [
       'set_pusher new-token',
       'delete_pusher old-token',
     ]);
@@ -497,12 +490,15 @@ void main() {
     await manager.start();
     manager.setAuthenticated(true);
     await _settled(manager);
-    expect(native.commands, ['set_pusher endpoint']);
+    expect(native.pusherCommands, ['set_pusher endpoint']);
 
     provider.losses.add(null);
     await _settled(manager);
 
-    expect(native.commands, ['set_pusher endpoint', 'delete_pusher endpoint']);
+    expect(native.pusherCommands, [
+      'set_pusher endpoint',
+      'delete_pusher endpoint',
+    ]);
     expect(await PushRegistrationStore(dataDir: dataDir.path).load(), isNull);
   });
 
@@ -534,7 +530,7 @@ void main() {
     provider.losses.add(null);
     await _settled(manager);
 
-    expect(native.commands, isEmpty);
+    expect(native.pusherCommands, isEmpty);
     expect(
       (await PushRegistrationStore(dataDir: dataDir.path).load())?.providerId,
       PushProviderKind.unifiedPush.id,
@@ -560,7 +556,7 @@ void main() {
     await manager.start();
     manager.setAuthenticated(true);
     await _settled(manager);
-    expect(native.commands, ['set_pusher endpoint']);
+    expect(native.pusherCommands, ['set_pusher endpoint']);
     expect(manager.retryPending, isTrue);
 
     provider.losses.add(null);
@@ -591,7 +587,7 @@ void main() {
     manager.setAuthenticated(true);
     await _settled(manager);
 
-    expect(native.commands, ['set_pusher endpoint']);
+    expect(native.pusherCommands, ['set_pusher endpoint']);
     expect(
       (await PushRegistrationStore(
         dataDir: dataDir.path,

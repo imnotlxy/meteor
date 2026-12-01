@@ -13,6 +13,8 @@ import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/typing_dots.dart';
 
 import '../../support/silent_native.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _emptyRowHeight = 46.0;
 const _viewWidth = 580.0;
@@ -25,7 +27,7 @@ final _transition = Durations.short4 + const Duration(milliseconds: 10);
 
 List<ChatMessage> _messages(int count) => [
   for (var index = 0; index < count; index++)
-    ChatMessage(
+    chatMessage(
       id: 'id$index',
       eventId: '\$event$index',
       senderId: '@dana:localhost',
@@ -53,40 +55,35 @@ void main() {
     Locale locale = const Locale('en'),
     bool overBackground = false,
   }) async {
-    tester.view.physicalSize = const Size(_viewWidth, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        locale: locale,
-        home: Builder(
-          builder: (context) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              disableAnimations: disableAnimations,
-              textScaler: textScaler,
-            ),
-            child: Scaffold(
-              body: Builder(
-                builder: (context) {
-                  listContext = context;
-                  final list = messageListForTesting(
-                    messages: _messages(messageCount),
-                    scrollController: scrollController,
-                    selection: _selection,
-                    onOpenThread: (_) {},
-                    typingUsers: typingUsers,
-                  );
-                  return overBackground
-                      ? ChatBackgroundLayer(roomId: _roomId, child: list)
-                      : list;
-                },
-              ),
+    useViewSize(tester, const Size(_viewWidth, 800));
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: disableAnimations,
+            textScaler: textScaler,
+          ),
+          child: Scaffold(
+            body: Builder(
+              builder: (context) {
+                listContext = context;
+                final list = messageListForTesting(
+                  messages: _messages(messageCount),
+                  scrollController: scrollController,
+                  selection: _selection,
+                  onOpenThread: (_) {},
+                  typingUsers: typingUsers,
+                );
+                return overBackground
+                    ? ChatBackgroundLayer(roomId: _roomId, child: list)
+                    : list;
+              },
             ),
           ),
         ),
       ),
+      locale: locale,
     );
   }
 

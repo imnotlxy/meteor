@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
 import 'package:meteor/pages/video_player_page.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 
 import '../support/fake_native.dart';
+import '../support/app_harness.dart';
 
 const _pageSize = Size(800, 600);
 const _thumbnailRadius = BorderRadius.all(Radius.circular(12));
@@ -61,53 +61,39 @@ void main() {
     bool reducesMotion = false,
     ui.Image? picture,
   }) async {
-    tester.view.physicalSize = _pageSize;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        locale: const Locale('en'),
-        localizationsDelegates: appLocalizationsDelegates,
-        supportedLocales: appSupportedLocales,
-        builder: (context, child) => ValueListenableBuilder(
-          valueListenable: turnsReducedMotionOn,
-          builder: (context, turnedOn, _) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: reducesMotion || turnedOn),
-            child: child!,
-          ),
-        ),
-        home: Scaffold(
-          body: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: () => listTaps++,
-            child: GalleryThumbnailScope(
-              thumbnails: GalleryThumbnails(),
-              child: Padding(
-                padding: EdgeInsets.only(
-                  left: _thumbnailBox.left,
-                  top: _thumbnailBox.top,
-                ),
-                child: Align(
-                  alignment: Alignment.topLeft,
-                  child: GalleryThumbnail(
-                    key: const ValueKey('thumbnail'),
-                    messageId: 'v',
-                    fit: BoxFit.cover,
-                    borderRadius: _thumbnailRadius,
-                    child: Builder(
-                      builder: (context) => GestureDetector(
-                        onTap: () => VideoPlayerPage.open(
-                          context,
-                          video: _video,
-                          messageId: messageId,
-                        ),
-                        child: SizedBox.fromSize(
-                          size: _thumbnailBox.size,
-                          child: picture == null
-                              ? const ColoredBox(color: Color(0xFF336699))
-                              : RawImage(image: picture, fit: BoxFit.cover),
-                        ),
+    useViewSize(tester, _pageSize);
+    await pumpApp(
+      tester,
+      Scaffold(
+        body: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => listTaps++,
+          child: GalleryThumbnailScope(
+            thumbnails: GalleryThumbnails(),
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: _thumbnailBox.left,
+                top: _thumbnailBox.top,
+              ),
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: GalleryThumbnail(
+                  key: const ValueKey('thumbnail'),
+                  messageId: 'v',
+                  fit: BoxFit.cover,
+                  borderRadius: _thumbnailRadius,
+                  child: Builder(
+                    builder: (context) => GestureDetector(
+                      onTap: () => VideoPlayerPage.open(
+                        context,
+                        video: _video,
+                        messageId: messageId,
+                      ),
+                      child: SizedBox.fromSize(
+                        size: _thumbnailBox.size,
+                        child: picture == null
+                            ? const ColoredBox(color: Color(0xFF336699))
+                            : RawImage(image: picture, fit: BoxFit.cover),
                       ),
                     ),
                   ),
@@ -115,6 +101,15 @@ void main() {
               ),
             ),
           ),
+        ),
+      ),
+      locale: const Locale('en'),
+      builder: (context, child) => ValueListenableBuilder(
+        valueListenable: turnsReducedMotionOn,
+        builder: (context, turnedOn, _) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(disableAnimations: reducesMotion || turnedOn),
+          child: child!,
         ),
       ),
     );

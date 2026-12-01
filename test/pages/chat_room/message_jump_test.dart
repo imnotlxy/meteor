@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -12,6 +11,8 @@ import 'package:meteor/services/native/native_timeline.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _roomId = '!room:localhost';
 
@@ -23,26 +24,12 @@ Map<String, Object?> _searchResults(List<String> eventIds) => {
   'searchedIndex': false,
 };
 
-Map<String, Object?> _searchHit(String eventId) => {
-  'id': 'hit-$eventId',
-  'eventId': eventId,
-  'content': {'kind': 'text'},
-  'senderId': '@l65_bob:localhost',
-  'senderName': 'bob',
-  'body': 'needle $eventId',
-  'timestampMillis': 0,
-  'isMe': false,
-  'isHighlighted': false,
-  'canDelete': false,
-  'canEdit': false,
-  'canForward': false,
-  'isPinned': false,
-  'canPin': false,
-  'canReact': false,
-  'isEdited': false,
-  'reactions': <Object>[],
-  'readReceipts': <Object>[],
-};
+Map<String, Object?> _searchHit(String eventId) => chatMessageJson(
+  id: 'hit-$eventId',
+  eventId: eventId,
+  senderId: '@l65_bob:localhost',
+  body: 'needle $eventId',
+);
 
 class _FakeTimeline extends FakeTimeline {
   _FakeTimeline(
@@ -67,7 +54,7 @@ class _FakeTimeline extends FakeTimeline {
       loadNextCalls++;
       replaceMessages([
         ...messages.take(messages.length - 1),
-        ChatMessage(
+        chatMessage(
           id: last.id,
           eventId: last.eventId,
           senderId: last.senderId,
@@ -82,22 +69,20 @@ class _FakeTimeline extends FakeTimeline {
   }
 }
 
-ChatMessage _message(int index, {String? body, String? replyTo}) => ChatMessage(
+ChatMessage _message(int index, {String? body, String? replyTo}) => chatMessage(
   id: 'id$index',
   eventId: '\$event$index',
   senderId: '@l65_bob:localhost',
-  senderName: 'bob',
   body: body ?? 'message $index',
   timestamp: DateTime(2026, 10, 29, 12, index ~/ 60, index % 60),
   replyToEventId: replyTo,
 );
 
 /// History far older than the live timeline; `$ancient` is number 20.
-ChatMessage _ancient(int index) => ChatMessage(
+ChatMessage _ancient(int index) => chatMessage(
   id: 'ancient$index',
   eventId: index == 20 ? r'$ancient' : '\$ancient$index',
   senderId: '@l65_bob:localhost',
-  senderName: 'bob',
   body: 'ancient #$index.',
   timestamp: DateTime(2025, 1, 1, index ~/ 60, index % 60),
 );
@@ -158,29 +143,17 @@ void main() {
     WidgetTester tester, {
     bool reducedMotion = false,
   }) async {
-    tester.view.physicalSize = const Size(600, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          localizationsDelegates: AppLocalizations.localizationsDelegates,
-          supportedLocales: AppLocalizations.supportedLocales,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(disableAnimations: reducedMotion),
-            child: child!,
-          ),
-          home: ChatRoomPage(
-            roomId: _roomId,
-            roomName: 'Room',
-            timelineFactory: timelineFactory,
-          ),
-        ),
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      ChatRoomPage(
+        roomId: _roomId,
+        roomName: 'Room',
+        timelineFactory: timelineFactory,
       ),
+      settings: settings,
+      disableAnimations: reducedMotion,
     );
     await tester.pumpAndSettle();
   }

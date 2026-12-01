@@ -1,8 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
+
+import '../../support/app_harness.dart';
 
 void main() {
   group('HistoryPaginationBackoff', () {
@@ -63,13 +64,7 @@ void main() {
 
   group('History pagination indicator', () {
     Future<void> pump(WidgetTester tester, Widget child) {
-      return tester.pumpWidget(
-        MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          home: Scaffold(body: child),
-        ),
-      );
+      return pumpApp(tester, Scaffold(body: child), locale: const Locale('en'));
     }
 
     testWidgets('offers a retry after a failed load', (tester) async {

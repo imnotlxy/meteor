@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/space.dart';
@@ -10,6 +8,8 @@ import 'package:meteor/pages/new_chat/discover_page.dart';
 import 'package:meteor/pages/new_chat/own_knocks.dart';
 
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
 const _remoteClub = DiscoverRoomEntry(
   roomId: '!club',
@@ -27,7 +27,7 @@ const _joinedLounge = DiscoverRoomEntry(
   membership: SpaceRoomMembership.joined,
 );
 
-ChatMessage _message(String id, String body, int minute) => ChatMessage(
+ChatMessage _message(String id, String body, int minute) => chatMessage(
   id: id,
   eventId: id,
   senderId: '@bob:remote.example',
@@ -53,23 +53,17 @@ void main() {
   /// Wraps what the page pops with, so awaiting the pump does not wait for
   /// the pop.
   Future<(Future<Object?>,)> pumpPage(WidgetTester tester) async {
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
-    await tester.pumpWidget(
-      AppSettingsScope(
-        controller: settings,
-        child: MaterialApp(
-          locale: const Locale('en'),
-          localizationsDelegates: appLocalizationsDelegates,
-          supportedLocales: appSupportedLocales,
-          home: Builder(
-            builder: (context) {
-              navigator = Navigator.of(context);
-              return const Scaffold();
-            },
-          ),
-        ),
+    final settings = testSettings();
+    await pumpApp(
+      tester,
+      Builder(
+        builder: (context) {
+          navigator = Navigator.of(context);
+          return const Scaffold();
+        },
       ),
+      settings: settings,
+      locale: const Locale('en'),
     );
     final result = navigator.push<Object>(
       MaterialPageRoute(

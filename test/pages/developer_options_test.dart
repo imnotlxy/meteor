@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/about_page.dart';
 import 'package:meteor/pages/settings_page.dart';
@@ -11,6 +10,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/app_harness.dart';
 
 final _developerOptions = find.widgetWithText(ListTile, 'Developer options');
 final _about = find.widgetWithText(ListTile, 'About');
@@ -52,23 +52,16 @@ void main() {
   });
 
   Future<void> pumpPage(WidgetTester tester, Widget page) async {
-    tester.view.physicalSize = const Size(600, 4000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(600, 4000));
+    settings = testSettings();
     await tester.runAsync(settings.load);
     await tester.pumpWidget(
       SignOutScope(
         controller: signOut,
-        child: AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: AppLocalizations.localizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: page,
-          ),
+        child: testApp(
+          settings: settings,
+          locale: const Locale('en'),
+          home: page,
         ),
       ),
     );

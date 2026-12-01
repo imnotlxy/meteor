@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/widgets/back_scope.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 
+import '../support/app_harness.dart';
+
 void main() {
   late List<String> systemCalls;
 
@@ -46,9 +48,7 @@ void main() {
     tester,
   ) async {
     final navigator = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(
-      MaterialApp(navigatorKey: navigator, home: page('Rooms')),
-    );
+    await pumpApp(tester, page('Rooms'), navigatorKey: navigator);
     unawaited(
       navigator.currentState!.push(
         MaterialPageRoute<void>(builder: (_) => page('Lobby')),
@@ -72,7 +72,7 @@ void main() {
   testWidgets('back closes an open menu of the first page instead of the app', (
     tester,
   ) async {
-    await tester.pumpWidget(MaterialApp(home: page('Rooms')));
+    await pumpApp(tester, page('Rooms'));
     await openMenu(tester);
 
     await tester.binding.handlePopRoute();
@@ -91,14 +91,9 @@ void main() {
     tester,
   ) async {
     var pageBacks = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: BackScope(
-          canPop: false,
-          onBack: () => pageBacks++,
-          child: page('Space'),
-        ),
-      ),
+    await pumpApp(
+      tester,
+      BackScope(canPop: false, onBack: () => pageBacks++, child: page('Space')),
     );
     await openMenu(tester);
 
@@ -118,9 +113,7 @@ void main() {
     tester,
   ) async {
     final navigator = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(
-      MaterialApp(navigatorKey: navigator, home: page('Rooms')),
-    );
+    await pumpApp(tester, page('Rooms'), navigatorKey: navigator);
     unawaited(
       navigator.currentState!.push(
         MaterialPageRoute<void>(builder: (_) => page('Lobby')),

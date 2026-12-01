@@ -70,7 +70,7 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    const ME: &str = "@me:localhost";
+    use meteor_fixtures::ME;
 
     fn evaluator() -> PushEvaluator {
         let me = owned_user_id!("@me:localhost");

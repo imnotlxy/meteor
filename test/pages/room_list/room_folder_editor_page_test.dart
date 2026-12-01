@@ -2,11 +2,12 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/interrupted_room_folder_save.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/room_list/room_folder_editor_page.dart';
 import 'package:meteor/services/native/hub.dart';
+
+import '../../support/app_harness.dart';
 
 const _rooms = [
   RoomSummary(id: '!a', name: 'Alpha', folders: ['Work']),
@@ -21,18 +22,15 @@ Future<void> _pumpEditor(
   InterruptedRoomFolderSave? interrupted,
   required RoomFolderSaver onSave,
 }) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: RoomFolderEditorPage(
-        folderName: folderName,
-        rooms: _rooms,
-        folderNames: folderNames,
-        interrupted: interrupted,
-        onSave: onSave,
-        onDelete: () {},
-      ),
+  await pumpApp(
+    tester,
+    RoomFolderEditorPage(
+      folderName: folderName,
+      rooms: _rooms,
+      folderNames: folderNames,
+      interrupted: interrupted,
+      onSave: onSave,
+      onDelete: () {},
     ),
   );
   await tester.pump();

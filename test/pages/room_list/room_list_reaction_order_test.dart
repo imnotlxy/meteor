@@ -1,65 +1,36 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/native/meteor_native.dart';
-import 'package:meteor/services/notification_coordinator.dart';
-import 'package:meteor/services/notification_tap_router.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
+import '../../support/app_harness.dart';
+import '../../support/builders.dart';
 
-Map<String, Object?> _message(String eventId, int timestamp) => {
-  'eventId': eventId,
-  'preview': {'type': 'text', 'body': 'see you at 8'},
-  'timestampMillis': timestamp,
-  'senderId': '@me:localhost',
-  'senderName': 'Me',
-  'isOwnMessage': true,
-  'isSystem': false,
-  'isMention': false,
-  'isReplacement': false,
-};
+Map<String, Object?> _message(String eventId, int timestamp) => lastMessageJson(
+  eventId: eventId,
+  preview: {'type': 'text', 'body': 'see you at 8'},
+  timestampMillis: timestamp,
+  senderId: '@me:localhost',
+  senderName: 'Me',
+  isOwnMessage: true,
+);
 
-Map<String, Object?> _reaction(int timestamp, Map<String, Object?> covered) => {
-  'eventId': r'$reaction',
-  'preview': {'type': 'reaction', 'key': '👍', 'message': covered['preview']},
-  'timestampMillis': timestamp,
-  'senderId': '@bob:localhost',
-  'senderName': 'Bob',
-  'isOwnMessage': false,
-  'isSystem': false,
-  'isMention': false,
-  'isReplacement': false,
-  'covered': covered,
-};
+Map<String, Object?> _reaction(int timestamp, Map<String, Object?> covered) =>
+    lastMessageJson(
+      eventId: r'$reaction',
+      preview: {'type': 'reaction', 'key': '👍', 'message': covered['preview']},
+      timestampMillis: timestamp,
+      covered: covered,
+    );
 
-Map<String, Object?> _room(String name, Map<String, Object?> lastMessage) => {
-  'id': '!${name.toLowerCase()}:localhost',
-  'name': name,
-  'isInvited': false,
-  'isEncrypted': false,
-  'isEncryptionKnown': true,
-  'isPinned': false,
-  'isLowPriority': false,
-  'isDirect': false,
-  'isSpace': false,
-  'activeMembersCount': 3,
-  'joinedMembersCount': 3,
-  'lastMessage': lastMessage,
-  'unreadCount': 0,
-  'canSendMessages': true,
-  'unreadMentionsCount': 0,
-  'isMarkedUnread': false,
-  'isOutdatedVersion': false,
-  'showsMediaPreviews': true,
-  'aliases': <String>[],
-  'folders': <String>[],
-  'heroNames': <String>[],
-  'notificationMode': 'allMessages',
-};
+Map<String, Object?> _room(String name, Map<String, Object?> lastMessage) =>
+    roomJson(
+      id: '!${name.toLowerCase()}:localhost',
+      name: name,
+      lastMessage: lastMessage,
+    );
 
 /// Checks that a reaction shown as a room's preview leaves the room where its
 /// latest message puts it.
@@ -77,31 +48,13 @@ void main() {
       responses: {'space_list': <Object>[]},
     );
     MeteorNative.instanceForTesting = native;
-    tester.view.physicalSize = const Size(500, 900);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final settings = createTestSettings();
-    addTearDown(settings.dispose);
+    useViewSize(tester, const Size(500, 900));
+    final settings = testSettings();
     // The tiles' day-rollover timer is a process-wide singleton; creating it
     // on the real clock keeps it out of the fake clock's pending timers.
     await tester.runAsync(
-      () => tester.pumpWidget(
-        AppSettingsScope(
-          controller: settings,
-          child: MaterialApp(
-            locale: const Locale('en'),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: appSupportedLocales,
-            home: NotificationCoordinatorScope(
-              coordinator: NotificationCoordinator(
-                settings: settings,
-                taps: NotificationTapRouter(),
-              ),
-              child: const RoomListPage(),
-            ),
-          ),
-        ),
-      ),
+      () =>
+          pumpRoomList(tester, settings: settings, locale: const Locale('en')),
     );
     await tester.pumpAndSettle();
   }

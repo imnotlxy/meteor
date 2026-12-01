@@ -21,12 +21,9 @@ import 'support/fake_audio.dart';
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
 
-const _notPorted = NativeCommandResult(
-  ok: false,
-  error: 'Command configure_storage is not ported',
-  json: null,
-  bytes: null,
-  errorCode: 'notPorted',
+final _notPorted = commandFailure(
+  'Command configure_storage is not ported',
+  'notPorted',
 );
 
 Widget _app({AppSettingsController? settings}) => MainApp(

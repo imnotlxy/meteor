@@ -15,6 +15,25 @@ typedef FakeCommand = ({
   String? accountId,
 });
 
+/// A command Rust answered with [value].
+NativeCommandResult commandAnswer(Object? value) => NativeCommandResult(
+  ok: true,
+  error: null,
+  json: jsonEncode(value),
+  bytes: null,
+);
+
+/// A command Rust refused with [error], and with [errorCode] when it knows
+/// the kind of failure.
+NativeCommandResult commandFailure(String error, [String? errorCode]) =>
+    NativeCommandResult(
+      ok: false,
+      error: error,
+      json: null,
+      bytes: null,
+      errorCode: errorCode,
+    );
+
 /// Stands in for Rust in tests: answers commands from [responses], holds them
 /// back at [gates], records them in [commands] and delivers [emit]ted events.
 class FakeNative extends MeteorNative with FakeRoomLists {

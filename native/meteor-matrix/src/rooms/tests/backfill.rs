@@ -21,7 +21,7 @@ use std::{
 use tokio::sync::watch;
 
 const IGNORED: &str = "@ignored:localhost";
-const MALLORY: &str = "@mallory:localhost";
+use meteor_fixtures::MALLORY;
 
 /// A server's `/messages`, a page per `from` token.
 #[derive(Default)]
