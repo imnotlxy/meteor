@@ -19,10 +19,16 @@ pub(crate) type Migration = fn(&Connection) -> Result<(), StoreError>;
 /// [`StoreError::PrereleaseSchema`].
 const FIRST_VERSION: u32 = 13;
 
-pub(crate) const MIGRATIONS: &[Migration] = &[|connection| {
-    connection.execute_batch(include_str!("schema/initial.sql"))?;
-    Ok(())
-}];
+pub(crate) const MIGRATIONS: &[Migration] = &[
+    |connection| {
+        connection.execute_batch(include_str!("schema/initial.sql"))?;
+        Ok(())
+    },
+    |connection| {
+        connection.execute_batch(include_str!("schema/listed_rows.sql"))?;
+        Ok(())
+    },
+];
 
 pub(crate) fn current_version() -> u32 {
     version_of(MIGRATIONS)
@@ -114,6 +120,48 @@ mod tests {
             crate::schema_shape::shape(&connection)?,
             include_str!("schema/initial_shape.txt")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_current_schema_is_the_one_written_down() -> TestResult {
+        let mut connection = Connection::open_in_memory()?;
+        migrate(&mut connection, MIGRATIONS)?;
+        assert_eq!(
+            crate::schema_shape::shape(&connection)?,
+            include_str!("schema/current_shape.txt")
+        );
+        Ok(())
+    }
+
+    /// A room stored before its list row was kept has none, and says so.
+    #[test]
+    fn rooms_from_before_listed_rows_were_stored_keep_their_data_and_start_stale() -> TestResult {
+        let mut connection = Connection::open_in_memory()?;
+        migrate(&mut connection, &MIGRATIONS[..1])?;
+        connection.execute_batch(
+            "INSERT INTO rooms(room_id, membership, name, encryption, is_direct, is_space,
+                 members_complete, joined_count, invited_count, notification_count,
+                 highlight_count, unread_messages, marked_unread, sync_generation, preview,
+                 preview_status)
+             VALUES ('!old:server', 'join', 'Old', 1, 0, 0, 1, 3, 0, 5, 2, 7, 0, 4, x'0102', 1);",
+        )?;
+
+        migrate(&mut connection, MIGRATIONS)?;
+
+        assert_eq!(schema_version(&connection)?, current_version());
+        let kept: (String, i64, i64, Vec<u8>) = connection.query_row(
+            "SELECT name, notification_count, highlight_count, preview FROM rooms",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(kept, ("Old".to_owned(), 5, 2, vec![1, 2]));
+        let listed: (Option<Vec<u8>>, i64, i64, i64) = connection.query_row(
+            "SELECT summary, listed_unread, listed_mentions, stale FROM rooms",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )?;
+        assert_eq!(listed, (None, 0, 0, 1));
         Ok(())
     }
 

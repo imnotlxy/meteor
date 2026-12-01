@@ -125,7 +125,7 @@ async fn ignored_users(
     let user_id = own_user_id.to_owned();
     session
         .store
-        .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ignored))
+        .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ignored.clone()))
         .await
         .map_err(store_failure)
 }

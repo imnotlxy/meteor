@@ -149,6 +149,7 @@ impl ReadTx<'_> {
 
 impl ReplayableTx<'_> {
     pub fn put_chunk(&mut self, chunk: &ChunkRow) -> Result<(), StoreError> {
+        self.wrote_of(&chunk.room_id);
         self.connection
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO chunks({CHUNK_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)"
@@ -166,6 +167,7 @@ impl ReplayableTx<'_> {
     /// Removes a chunk with its events. Relinking its neighbours is the
     /// caller's part of the same transaction.
     pub fn remove_chunk(&mut self, room_id: &RoomId, chunk_id: i64) -> Result<(), StoreError> {
+        self.wrote_of(room_id);
         for table in ["chunks", "chunk_events"] {
             self.connection
                 .prepare_cached(&format!(
@@ -182,6 +184,7 @@ impl ReplayableTx<'_> {
         at: ChunkEventPosition,
         event_id: &EventId,
     ) -> Result<(), StoreError> {
+        self.wrote_of(room_id);
         self.connection
             .prepare_cached(
                 "INSERT OR REPLACE INTO chunk_events(room_id, chunk_id, position, event_id)
@@ -201,6 +204,7 @@ impl ReplayableTx<'_> {
         room_id: &RoomId,
         at: ChunkEventPosition,
     ) -> Result<(), StoreError> {
+        self.wrote_of(room_id);
         self.connection
             .prepare_cached(
                 "DELETE FROM chunk_events WHERE room_id = ?1 AND chunk_id = ?2 AND position = ?3",

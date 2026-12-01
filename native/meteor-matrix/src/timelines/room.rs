@@ -56,6 +56,7 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::RangeBounds,
+    sync::Arc,
 };
 
 /// As many events as a timeline opens with, read from the store.
@@ -96,7 +97,7 @@ struct ReadFacts {
     power_levels: Option<String>,
     /// The room's version and creators decide what its power levels mean.
     create: Option<String>,
-    push_rules: String,
+    push_rules: Arc<str>,
     own_name: String,
     member_count: u64,
     pinned: Vec<OwnedEventId>,
@@ -406,7 +407,7 @@ impl RoomCore {
             is_known: room.is_some(),
             power_levels: raw_state(StateEventType::RoomPowerLevels)?,
             create: raw_state(StateEventType::RoomCreate)?,
-            push_rules: serde_json::to_string(&account.ruleset).unwrap_or_default(),
+            push_rules: account.ruleset_json.clone(),
             own_name: own_name.clone(),
             member_count,
             pinned: pinned.clone(),
@@ -433,7 +434,7 @@ impl RoomCore {
             );
             context.power_levels = Some(power_levels.into());
             PushEvaluator {
-                ruleset: account.evaluated,
+                ruleset: account.evaluated.clone(),
                 room: context,
             }
         });

@@ -5,6 +5,9 @@
 mod accepted;
 mod backfill;
 mod cost;
+mod golden;
+mod incremental;
+mod interleaved;
 mod left_elsewhere;
 mod list;
 mod media_previews;
@@ -67,7 +70,7 @@ pub(super) fn rules() -> Arc<RoomRules> {
 pub(super) struct Fixture {
     dir: Box<dyn AsRef<Path> + Send + Sync>,
     pub(super) store: Arc<Store>,
-    pub(super) model: RoomsModel,
+    pub(super) model: Arc<RoomsModel>,
     tape: Mutex<Tape>,
     pos: Mutex<u32>,
 }
@@ -83,7 +86,7 @@ impl Fixture {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let dir = Box::new(scratch_dir(name));
         let store = Arc::new(Store::open(dir.join("meteor.sqlite3")).await?);
-        let model = RoomsModel::open(store.clone(), user_id.clone(), rules()).await?;
+        let model = Arc::new(RoomsModel::open(store.clone(), user_id.clone(), rules()).await?);
         Ok(Self {
             dir,
             store,
@@ -95,6 +98,14 @@ impl Fixture {
 
     /// The account after a restart: same database, nothing kept in memory.
     pub(super) async fn reopened(self) -> Result<Self, Box<dyn std::error::Error>> {
+        self.reopened_with(rules()).await
+    }
+
+    /// [`Self::reopened`] with other settings of what shows.
+    pub(super) async fn reopened_with(
+        self,
+        rules: Arc<RoomRules>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let Self {
             dir,
             store,
@@ -107,7 +118,7 @@ impl Fixture {
         store.close().await?;
         let path = dir.as_ref().as_ref().join("meteor.sqlite3");
         let store = Arc::new(Store::open(path).await?);
-        let model = RoomsModel::open(store.clone(), me(), rules()).await?;
+        let model = Arc::new(RoomsModel::open(store.clone(), me(), rules).await?);
         Ok(Self {
             dir,
             store,
@@ -275,8 +286,8 @@ impl Fixture {
             .map(str::to_owned))
     }
 
-    /// Writes what decrypting the event gave, as the timeline will, and
-    /// refreshes the room.
+    /// Writes what decrypting the event gave and has the room's row take it
+    /// in within the same write, as the timeline does.
     pub(super) async fn decrypt(
         &self,
         room: &str,
@@ -296,17 +307,22 @@ impl Fixture {
         decrypted["room_id"] = json!(room_id);
         let raw = Raw::new(&decrypted)?.cast_unchecked();
         let written_room = room_id.clone();
-        self.store
+        let rows = self.model.row_refresh();
+        let touched = self
+            .store
             .write_replayable(move |tx| {
                 let Some(mut event) = tx.event(&written_room, &event_id)? else {
                     return Err(StoreError::Closed);
                 };
+                let counted = event.clone();
                 event.decrypted = Some(raw);
                 event.utd_session_id = None;
-                tx.put_event(&event)
+                tx.put_event(&event)?;
+                rows.run_decrypted(tx, vec![counted])
             })
             .await?;
-        self.model.refresh(BTreeSet::from([room_id])).await?;
+        assert_eq!(touched, BTreeSet::from([room_id]));
+        self.model.publish_refreshed(touched).await?;
         Ok(())
     }
 }

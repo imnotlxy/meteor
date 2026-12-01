@@ -25,6 +25,14 @@ just stress 'test(reconnect)' 50
 
 A workspace build turns on the features any crate asks for in every crate, so a crate can build there and still fail on its own. After changing a manifest or what a crate uses of a dependency, run `just crates-check`, which checks each crate alone, with its tests, without default features and with all features.
 
+### Room list rows
+
+A room's stored row is updated in narrow ways (a message added to its counts, one decrypted event judged again), and each of them has to give what working the whole row out from the store gives. Three things hold them to that:
+
+- In test builds, every row that is worked out in part or handed out is compared with the whole way (`rooms::row::checks`), in whichever test that happens. A difference aborts the test, so no caller can swallow it. Tests that count statements, or plant rows of another build, turn it off with `checks::turn_off()`.
+- `rooms/tests/interleaved.rs` takes an account through steps drawn from fixed seeds, in any order, and compares every room after each step. A failure prints its seed and steps. More seeds: `METEOR_ROW_SEEDS=100..120 cargo nextest run -p meteor-matrix --run-ignored only more_seeds`.
+- `rooms/tests/golden.rs` fails when what a fixed set of rooms is worked out or encoded as changes without `ROW_REVISION` or `SUMMARY_REVISION` (`rooms/mod.rs`) being bumped, which is what has stores of earlier builds redo their rows. After bumping: `UPDATE_ROOM_ROWS_GOLDEN=1 cargo nextest run -p meteor-matrix rooms::tests::golden`.
+
 ## Flutter tests
 
 `flutter test` runs each test file in a process of its own, but the files also pass when they run together in one: a file that imports several test files and calls each one's `main` inside `group('<path>', main)`. That is much cheaper than a process per file, so checks run them that way. A file therefore leaves the process as it found it:

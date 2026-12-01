@@ -33,7 +33,10 @@ use ruma::{
         relation::RelationType,
     },
 };
-use std::{collections::BTreeSet, ops::ControlFlow};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::ControlFlow,
+};
 
 /// A room's unread state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -314,6 +317,117 @@ pub(crate) fn advance(
         marked_unread: room.marked_unread,
         local_read_echo: None,
     })
+}
+
+/// How far a walk over events that read differently now had to go.
+enum Rejudged {
+    /// Down to the oldest of them, with nothing on the way deciding
+    /// differently where the count ends.
+    Newest,
+    /// To where the count ends, as a recount goes.
+    Whole(Option<OwnedEventId>),
+    /// Where the count ends moved with what the events read as now.
+    Elsewhere,
+}
+
+/// The unread state after stored events took in what decrypting them gave,
+/// `counted` being these events as they were counted. Only as good as nothing
+/// else changed since: then all older than the oldest of them count as they
+/// did, and the walk ends there, adding what the events on its way count for
+/// now in place of what they counted for. Whatever that does not hold for
+/// takes the recount: an echo waiting to settle, as for [`advance`], or an
+/// event the count now ends on or no longer does.
+pub(crate) fn rejudge(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    counted: &[StoredEvent],
+    push: &RoomPush<'_>,
+    account: &AccountView,
+) -> Result<UnreadState, StoreError> {
+    if room.local_read_echo.is_some() {
+        return recount(tx, room, push, account);
+    }
+    let confirmed = confirmed_reads(tx, room, account)?;
+    let pass = || UnreadPass {
+        confirmed: &confirmed,
+        echo: None,
+        floor: room.unread_floor.as_deref(),
+        notifies_after: room.notifies_after.as_deref(),
+        silent: false,
+        redacted: BTreeSet::new(),
+        push,
+        account,
+        walk: UnreadWalk::default(),
+    };
+    let (mut now, mut before) = (pass(), pass());
+    // An event fetched on its own has no place in the timeline yet, and the
+    // walk would look for it all the way down.
+    let mut awaited: BTreeMap<&EventId, &StoredEvent> = BTreeMap::new();
+    for event in counted {
+        if tx.event_position(&room.room_id, &event.event_id)?.is_some() {
+            // The first copy of an event is the one from before the write.
+            awaited.entry(&event.event_id).or_insert(event);
+        }
+    }
+    if awaited.is_empty() {
+        return Ok(UnreadState::of(room));
+    }
+    let walked = walk_newest_first(tx, &room.room_id, |event| {
+        let counted_as = awaited.remove::<EventId>(&event.event_id).unwrap_or(event);
+        let flow = now.visit(event);
+        if before.visit(counted_as) != flow {
+            return Ok(ControlFlow::Break(Rejudged::Elsewhere));
+        }
+        Ok(match flow {
+            ControlFlow::Break(read) => ControlFlow::Break(Rejudged::Whole(read)),
+            ControlFlow::Continue(()) if awaited.is_empty() => ControlFlow::Break(Rejudged::Newest),
+            ControlFlow::Continue(()) => ControlFlow::Continue(()),
+        })
+    })?;
+    let (now, before) = (now.walk, before.walk);
+    let whole = |read_up_to: Option<OwnedEventId>| UnreadState {
+        read_up_to: read_up_to.or_else(|| room.read_up_to.clone()),
+        notification_count: now.notifications,
+        highlight_count: now.highlights,
+        unread_messages: now.messages,
+        marked_unread: room.marked_unread,
+        local_read_echo: None,
+    };
+    let older = |stored: u64, counted: u64| stored.checked_sub(counted);
+    match walked {
+        Walked::Stopped {
+            stopped: Rejudged::Newest,
+            ..
+        } => {
+            let older = (
+                older(room.notification_count, before.notifications),
+                older(room.highlight_count, before.highlights),
+                older(room.unread_messages, before.messages),
+            );
+            // Counts that hold less than these events counted for were not
+            // counted from them.
+            let (Some(notifications), Some(highlights), Some(messages)) = older else {
+                return recount(tx, room, push, account);
+            };
+            Ok(UnreadState {
+                read_up_to: room.read_up_to.clone(),
+                notification_count: notifications + now.notifications,
+                highlight_count: highlights + now.highlights,
+                unread_messages: messages + now.messages,
+                marked_unread: room.marked_unread,
+                local_read_echo: None,
+            })
+        }
+        Walked::Stopped {
+            stopped: Rejudged::Whole(read),
+            ..
+        } => Ok(whole(read)),
+        Walked::Stopped {
+            stopped: Rejudged::Elsewhere,
+            ..
+        } => recount(tx, room, push, account),
+        Walked::Finished { .. } => Ok(whole(None)),
+    }
 }
 
 /// An echo stands in for the server's receipt only until that one covers it.

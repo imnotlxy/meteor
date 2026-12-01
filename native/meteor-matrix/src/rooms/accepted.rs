@@ -202,6 +202,12 @@ impl AcceptedWrites {
         }
     }
 
+    /// Whether there is anything to [`Self::restore`] of the room.
+    pub(super) fn covers(&self, room_id: &RoomId) -> bool {
+        let writes = self.lock();
+        writes.accepted.iter().any(|(room, _)| room == room_id)
+    }
+
     /// Stores again what an answer just gave the room may have lacked, in the
     /// order the server took it. Tells if the membership the answer brought
     /// was taken back, which makes it no change at all.

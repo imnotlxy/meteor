@@ -201,6 +201,15 @@ pub(crate) fn summary(
     }))
 }
 
+/// A call rings for a while and then no longer does, with nothing stored
+/// changing: such a row is only good at the time it was read.
+pub(super) fn reads_differently_in_time(summary: &RoomSummaryData) -> bool {
+    let rings = |brief: &RoomMessageBriefData| {
+        brief.ringing.is_some() || brief.covered.as_ref().is_some_and(|c| c.ringing.is_some())
+    };
+    summary.last_message.as_ref().is_some_and(rings)
+}
+
 /// The room list would otherwise download what the timeline holds back.
 fn hide_others_thumbnail(brief: &mut RoomMessageBriefData) {
     if let Some(covered) = &mut brief.covered {

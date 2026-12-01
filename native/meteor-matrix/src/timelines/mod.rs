@@ -6,6 +6,8 @@
 
 mod date_jumps;
 mod decrypt;
+#[cfg(test)]
+pub(crate) use decrypt::write_decrypted;
 mod edit_history;
 mod event_source;
 mod focused;

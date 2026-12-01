@@ -236,6 +236,7 @@ impl ReplayableTx<'_> {
     }
 
     pub fn put_receipt(&mut self, receipt: &ReceiptRow) -> Result<(), StoreError> {
+        self.wrote_of(&receipt.room_id);
         self.connection
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO receipts({RECEIPT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"

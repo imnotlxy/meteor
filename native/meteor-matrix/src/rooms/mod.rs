@@ -6,6 +6,20 @@
 //! row survives restarts, and whatever changes one of its inputs later, be it
 //! a late decryption or new push rules, only takes [`RoomsModel::refresh`].
 //!
+//! What the list shows of a room is encoded in the write that works its row
+//! out, and stored with it: handing a row out, and starting up, takes reading
+//! that back. A stored row says how far it can be trusted ([`Staleness`]).
+//! The store sees to that itself: a write to what a row comes from, by
+//! whomever, leaves the row marked as waiting to be worked out again unless
+//! the same write worked it out or answers for it (`row::RowWork`,
+//! [`RowRefresh::list_written`]). A row so marked is handed out as worked
+//! out on the spot, from the snapshot it is read in, and whoever refreshes
+//! it next works it out whole, however little they came for. So a narrow way
+//! of updating a row only has to be right for the writes it knows of; for
+//! everything else the row falls back to being worked out whole. What
+//! changes every row at once marks them all in its own write and works them
+//! out after it, a few per write, so that sending and drafts get in between.
+//!
 //! The encoded rows are kept in memory for a [`RoomListSnapshot`], which
 //! costs the reader nothing, and only rows that read differently get a new
 //! revision. The app reads the snapshot through `meteor_room_list_snapshot`.
@@ -83,9 +97,12 @@ use crate::crypto::pause;
 use accepted::AcceptedWrite;
 use account::AccountView;
 use meteor_dto::{AccountUnreadData, MessagePreviewData, RoomMessageBriefData, RoomSummaryData};
-use meteor_store::{PreviewStatus, ReadTx, ReplayableTx, Store, StoreError, SyncConnection};
+use meteor_store::{
+    MetaKey, PreviewStatus, ReadTx, ReplayableTx, Staleness, Store, StoreError, StoredEvent,
+    SyncConnection,
+};
 use meteor_sync::{RoomBatch, SyncBatch};
-use row::RowWork;
+use row::{Listed, RowWork};
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
     events::{
@@ -99,7 +116,7 @@ use std::{
     fmt,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, broadcast, watch};
@@ -135,6 +152,77 @@ pub struct RoomListChange {
 }
 
 const CHANGE_BACKLOG: usize = 64;
+
+/// How many stale rows one write works out before other writes get their
+/// turn.
+const STALE_ROWS_PER_WRITE: usize = 64;
+
+/// Counts the changes to what a row is worked out as: bump it whenever the
+/// same stored events, state, receipts and account data give another stored
+/// row than before, be it a name, a count, the event that previews the room
+/// or its links. Rows stored under another number are worked out again on
+/// the next start. `rooms/tests/golden.rs` fails when what a fixed set of
+/// rooms is worked out as changes without this.
+pub(crate) const ROW_REVISION: u32 = 1;
+
+/// Counts the changes to how a stored row is encoded for the list: bump it
+/// whenever the same row and the same store give other bytes than before,
+/// such as for a field `RoomSummaryData` gained, renamed or words another
+/// way. Summaries stored under another number are encoded anew on the next
+/// start, from rows that stand. The same test holds this one.
+pub(crate) const SUMMARY_REVISION: u32 = 1;
+
+/// What the stored rows were made by: the two revisions, and the settings
+/// that decide what shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RowsStamp {
+    row: u32,
+    summary: u32,
+    hides_unknown_msgtypes: bool,
+}
+
+impl RowsStamp {
+    fn encoded(self) -> Vec<u8> {
+        let hides = u8::from(self.hides_unknown_msgtypes);
+        format!("rows {} {} {hides}", self.row, self.summary).into_bytes()
+    }
+
+    /// `None` for what no build that counts revisions wrote.
+    fn parse(stored: &[u8]) -> Option<Self> {
+        let mut parts = std::str::from_utf8(stored).ok()?.split(' ');
+        let stamp = Self {
+            row: parts
+                .next()
+                .filter(|name| *name == "rows")
+                .and(parts.next())?
+                .parse()
+                .ok()?,
+            summary: parts.next()?.parse().ok()?,
+            hides_unknown_msgtypes: match parts.next()? {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            },
+        };
+        parts.next().is_none().then_some(stamp)
+    }
+
+    /// How stale rows stored under `stored` are for a build and settings
+    /// that make this stamp. The setting decides which event previews a
+    /// room, which is part of the row.
+    fn staleness_of(self, stored: Option<Self>) -> Staleness {
+        match stored {
+            Some(stored) if stored == self => Staleness::Fresh,
+            Some(stored)
+                if stored.row == self.row
+                    && stored.hides_unknown_msgtypes == self.hides_unknown_msgtypes =>
+            {
+                Staleness::Summary
+            }
+            _ => Staleness::Row,
+        }
+    }
+}
 
 /// The room list as of now, with what changed since a revision the reader
 /// holds, so that it reads only those rows.
@@ -268,6 +356,16 @@ pub struct RoomsModel {
     members_turns: Mutex<HashMap<OwnedRoomId, Arc<AsyncMutex<()>>>>,
     /// Moves on when a room goes out whose preview takes older history.
     previews_unsettled: watch::Sender<u64>,
+    /// Rows were left marked as stale by a write whose follow-up failed, for
+    /// the next response to take up.
+    rows_wait: AtomicBool,
+    /// Keeps what the account's rules parse to for as long as the account
+    /// is open.
+    _parsed_rules: account::ParsedRulesKept,
+    /// Fails the working out of stale rows once this many writes of it went
+    /// through.
+    #[cfg(test)]
+    pub(crate) settling_fails_after: Mutex<Option<usize>>,
     /// Holds a publish back between its read and taking the result in.
     #[cfg(test)]
     read_pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -324,6 +422,10 @@ impl RoomsModel {
         let (changes, _) = broadcast::channel(CHANGE_BACKLOG);
         let model = Self {
             store,
+            _parsed_rules: account::ParsedRulesKept::of(&user_id),
+            rows_wait: AtomicBool::new(false),
+            #[cfg(test)]
+            settling_fails_after: Mutex::default(),
             user_id,
             rules,
             pack_revisions: Arc::default(),
@@ -337,6 +439,7 @@ impl RoomsModel {
             #[cfg(test)]
             read_pause: Mutex::default(),
         };
+        model.take_up_stored_rows().await?;
         model.publish_all().await?;
         Ok(model)
     }
@@ -420,6 +523,13 @@ impl RoomsModel {
         if !outcome.changed_rooms.is_empty() {
             pause::at("rooms.sync.stored").await;
         }
+        let mut outcome = outcome;
+        // From here on the response is committed along with its `pos`, and
+        // nothing that fails takes that back: whoever acts on the outcome
+        // gets it, and rows that could not follow say so in the store.
+        if outcome.rows_left_stale || self.rows_wait.load(Ordering::SeqCst) {
+            outcome.changed_rooms.extend(self.settle_or_leave().await);
+        }
         holds.retain(|room_id, _| outcome.brought_encrypted(room_id));
         // A room on the list that took in encrypted events goes out from the
         // timelines, once they tried decrypting: its row would otherwise tell of
@@ -432,8 +542,25 @@ impl RoomsModel {
             .filter(|room_id| !holds.contains_key(*room_id))
             .cloned()
             .collect();
-        self.publish(rooms).await?;
+        if let Err(error) = self.publish(rooms).await {
+            eprintln!("meteor: handing out rows after a sync response failed: {error}");
+        }
         Ok((outcome, holds))
+    }
+
+    /// Works out the stale rows after a write that is committed whatever
+    /// becomes of this. Rows it does not get to stay marked, and go out as
+    /// what they are worked out to be at the time; the next response tries
+    /// again. Returns the rooms to hand out.
+    async fn settle_or_leave(&self) -> BTreeSet<OwnedRoomId> {
+        let mut touched = BTreeSet::new();
+        let settled = self.settle_stale_rows(Staleness::Summary, &mut touched);
+        if let Err(error) = settled.await {
+            eprintln!("meteor: working out stale rows failed: {error}");
+            let left = self.store.read(|tx| tx.stale_rooms(Staleness::Row)).await;
+            touched.extend(left.unwrap_or_default());
+        }
+        touched
     }
 
     fn hold_rooms_bringing_encrypted(&self, batch: &SyncBatch) -> RowHolds {
@@ -453,13 +580,25 @@ impl RoomsModel {
     }
 
     /// Works the rooms out again after something they depend on changed:
-    /// an event decrypted, a draft saved, a message queued or sent, a setting
-    /// of what shows flipped.
+    /// state or members stored outside of sync, a setting of what shows
+    /// flipped. What only changes how the stored row shows takes
+    /// [`Self::refresh_shown`].
     pub async fn refresh(&self, rooms: BTreeSet<OwnedRoomId>) -> Result<(), StoreError> {
         let refresh = self.row_refresh();
         let touched = self
             .store
             .write_replayable(move |tx| refresh.run(tx, rooms))
+            .await?;
+        self.publish_refreshed(touched).await
+    }
+
+    /// [`Self::refresh`] for what none of the stored row comes from, such as
+    /// a draft saved: the rooms are only read anew.
+    pub async fn refresh_shown(&self, rooms: BTreeSet<OwnedRoomId>) -> Result<(), StoreError> {
+        let refresh = self.row_refresh();
+        let touched = self
+            .store
+            .write_replayable(move |tx| refresh.run_shown(tx, rooms))
             .await?;
         self.publish_refreshed(touched).await
     }
@@ -479,6 +618,95 @@ impl RoomsModel {
         touched: BTreeSet<OwnedRoomId>,
     ) -> Result<(), StoreError> {
         self.publish(touched.into_iter().collect()).await
+    }
+
+    fn stamp(&self) -> RowsStamp {
+        RowsStamp {
+            row: ROW_REVISION,
+            summary: SUMMARY_REVISION,
+            hides_unknown_msgtypes: self.rules.hides_unknown_msgtypes(),
+        }
+    }
+
+    /// Has the stored rows be what this build makes of the store under these
+    /// settings, before any is handed out. Rows of another row revision or
+    /// other settings are worked out again, summaries of another summary
+    /// revision encoded anew, and rows left stale by a write whose follow-up
+    /// never ran get what they were left for.
+    async fn take_up_stored_rows(&self) -> Result<(), StoreError> {
+        let stamp = self.stamp();
+        let (stale, any_stale) = self
+            .store
+            .read(move |tx| {
+                let stored = tx.meta(MetaKey::ListedRowsStamp)?;
+                let stored = stored.as_deref().and_then(RowsStamp::parse);
+                Ok((
+                    stamp.staleness_of(stored),
+                    !tx.stale_rooms(Staleness::Summary)?.is_empty(),
+                ))
+            })
+            .await?;
+        if stale != Staleness::Fresh {
+            self.store
+                .write_replayable(move |tx| {
+                    tx.mark_rooms_stale(stale)?;
+                    tx.set_meta(MetaKey::ListedRowsStamp, &stamp.encoded())
+                })
+                .await?;
+        }
+        if stale != Staleness::Fresh || any_stale {
+            let mut touched = BTreeSet::new();
+            self.settle_stale_rows(Staleness::Summary, &mut touched)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Works out the rows that are at least as stale as `least`, a few per
+    /// write, and adds the rooms to hand out to `touched`. A row that reads differently
+    /// as time passes stays stale however often it is encoded, so this goes
+    /// through the stale rows once rather than until none is left. Should a
+    /// write fail, the rows it and the writes after it were to work out stay
+    /// marked.
+    async fn settle_stale_rows(
+        &self,
+        least: Staleness,
+        touched: &mut BTreeSet<OwnedRoomId>,
+    ) -> Result<(), StoreError> {
+        self.rows_wait.store(true, Ordering::SeqCst);
+        let stale = self.store.read(move |tx| tx.stale_rooms(least)).await?;
+        for rooms in stale.chunks(STALE_ROWS_PER_WRITE) {
+            #[cfg(test)]
+            self.fail_settling_if_told()?;
+            let refresh = self.row_refresh();
+            let rooms = rooms.iter().cloned().collect();
+            let settled = self
+                .store
+                .write_replayable(move |tx| refresh.run_shown(tx, rooms))
+                .await?;
+            touched.extend(settled);
+        }
+        self.rows_wait.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn fail_settling_if_told(&self) -> Result<(), StoreError> {
+        let mut after = self
+            .settling_fails_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match after.as_mut() {
+            Some(0) => {
+                *after = None;
+                Err(StoreError::Closed)
+            }
+            Some(writes) => {
+                *writes -= 1;
+                Ok(())
+            }
+            None => Ok(()),
+        }
     }
 
     /// To be taken before a `/members` request goes out, for its answer.
@@ -604,16 +832,14 @@ impl RoomsModel {
     /// The setting of whether unknown message types show changed.
     pub async fn set_hide_unknown_msgtypes(&self, hidden: bool) -> Result<(), StoreError> {
         self.rules.set_hide_unknown_msgtypes(hidden);
-        self.refresh_all().await
+        let stamp = self.stamp().encoded();
+        self.write_and_publish_all(move |tx| tx.set_meta(MetaKey::ListedRowsStamp, &stamp))
+            .await
     }
 
     /// [`Self::refresh`] for every room.
     pub async fn refresh_all(&self) -> Result<(), StoreError> {
-        let rooms = self
-            .store
-            .read(|tx| Ok(tx.rooms()?.into_iter().map(|room| room.room_id).collect()))
-            .await?;
-        self.refresh(rooms).await
+        self.write_and_publish_all(|_| Ok(())).await
     }
 
     async fn set_local_read_echo(
@@ -704,15 +930,55 @@ impl RoomsModel {
     pub async fn forget_room(&self, room_id: OwnedRoomId) -> Result<(), StoreError> {
         let mut touched = BTreeSet::from([room_id.clone()]);
         let forgotten = touched.clone();
+        let refresh = self.row_refresh();
         let dependents = self
             .store
             .write_durable(move |tx| {
                 tx.remove_room(&room_id)?;
-                upgrades::dependents(tx, &forgotten)
+                let dependents = upgrades::dependents(tx, &forgotten)?;
+                refresh.relist(tx, &dependents)?;
+                Ok(dependents)
             })
             .await?;
         touched.extend(dependents);
         self.publish(touched.into_iter().collect()).await
+    }
+
+    /// Puts a page of history in place of `gap`, its events newest first as
+    /// `/messages` lists them, `None` standing for a room nothing is stored
+    /// of yet. The page may lie among what the user has not read, where its
+    /// events count and one of them may preview the room, so the row takes
+    /// them in with the write that stores them: whoever decrypts them next
+    /// finds events the row has counted.
+    pub(crate) async fn take_in_page(
+        &self,
+        room_id: &RoomId,
+        gap: Option<meteor_store::ChunkRow>,
+        newest_first: Vec<Raw<ruma::events::AnySyncTimelineEvent>>,
+        end: Option<String>,
+    ) -> Result<event_log::FilledGap, StoreError> {
+        let room_id = room_id.to_owned();
+        let own_user = self.user_id.clone();
+        let rows = self.row_refresh();
+        let (filled, rooms) = self
+            .store
+            .write_replayable(move |tx| {
+                let gap = match gap {
+                    Some(gap) => gap,
+                    None if event_log::gap_stands(tx, &room_id, None)? => {
+                        event_log::gap_of_empty_log(tx, &room_id)?
+                    }
+                    None => return Ok((event_log::FilledGap::default(), BTreeSet::new())),
+                };
+                let filled =
+                    event_log::fill_gap(tx, &gap, &newest_first, end.as_deref(), &own_user)?;
+                Ok((filled, rows.run_or_leave(tx, BTreeSet::from([room_id]))))
+            })
+            .await?;
+        if let Err(error) = self.publish_refreshed(rooms).await {
+            eprintln!("meteor: handing out a room after a page of its history failed: {error}");
+        }
+        Ok(filled)
     }
 
     /// Every change of a room goes out through [`Self::publish`], so whatever
@@ -750,46 +1016,39 @@ impl RoomsModel {
             .await
     }
 
+    /// Runs `write`, which changes what every row comes from. The rows are
+    /// marked stale in the same transaction and worked out after it, a few
+    /// per write, all of them by the time this returns.
+    pub(crate) async fn write_and_publish_all<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let written = self
+            .store
+            .write_replayable(move |tx| {
+                let written = write(tx)?;
+                tx.mark_rooms_stale(Staleness::Row)?;
+                Ok(written)
+            })
+            .await?;
+        let mut touched = BTreeSet::new();
+        self.settle_stale_rows(Staleness::Row, &mut touched).await?;
+        self.publish(touched.into_iter().collect()).await?;
+        Ok(written)
+    }
+
     /// Runs `write` and refreshes the room in the same transaction.
     pub(crate) async fn write_and_publish<T: Send + 'static>(
         &self,
         room_id: OwnedRoomId,
         write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
     ) -> Result<T, StoreError> {
-        self.write_and_refresh(Some(room_id), write).await
-    }
-
-    /// Runs `write` and refreshes every room in the same transaction.
-    pub(crate) async fn write_and_publish_all<T: Send + 'static>(
-        &self,
-        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
-    ) -> Result<T, StoreError> {
-        self.write_and_refresh(None, write).await
-    }
-
-    /// Refreshes `room_id`, or every room for `None`.
-    async fn write_and_refresh<T: Send + 'static>(
-        &self,
-        room_id: Option<OwnedRoomId>,
-        write: impl FnOnce(&mut ReplayableTx<'_>) -> Result<T, StoreError> + Send + 'static,
-    ) -> Result<T, StoreError> {
-        let user_id = self.user_id.clone();
-        let rules = self.rules.clone();
+        let refresh = self.row_refresh();
         let (written, touched) = self
             .store
             .write_replayable(move |tx| {
                 let written = write(tx)?;
-                let account = AccountView::read(tx, &user_id)?;
-                let rooms = match room_id {
-                    Some(room_id) => vec![room_id],
-                    None => tx.rooms()?.into_iter().map(|room| room.room_id).collect(),
-                };
-                let work = rooms
-                    .into_iter()
-                    .map(|room_id| (room_id, RowWork::everything()))
-                    .collect();
-                let touched =
-                    row::refresh_rooms(tx, work, BTreeSet::new(), rules.as_ref(), &account)?;
+                let touched = refresh.run(tx, BTreeSet::from([room_id]))?;
                 Ok((written, touched))
             })
             .await?;
@@ -811,12 +1070,10 @@ impl RoomsModel {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// [`Self::publish`] for every room, which reads the stored rows in one
+    /// pass.
     async fn publish_all(&self) -> Result<(), StoreError> {
-        let rooms = self
-            .store
-            .read(|tx| Ok(tx.rooms()?.into_iter().map(|room| room.room_id).collect()))
-            .await?;
-        self.publish(rooms).await
+        self.publish_rows(None).await
     }
 
     /// Encodes the rooms again as committed by now, and makes a new revision
@@ -826,18 +1083,26 @@ impl RoomsModel {
     /// with a later ticket has seen every commit one with an earlier ticket
     /// was to show, and for a room both read only the later one counts. The
     /// change goes out with the rows still locked, so revisions go out in order.
-    async fn publish(&self, mut rooms: Vec<OwnedRoomId>) -> Result<(), StoreError> {
+    async fn publish(&self, rooms: Vec<OwnedRoomId>) -> Result<(), StoreError> {
+        self.publish_rows(Some(rooms)).await
+    }
+
+    /// `None` stands for every room.
+    async fn publish_rows(&self, mut rooms: Option<Vec<OwnedRoomId>>) -> Result<(), StoreError> {
         // Before reading: whatever the read finds of events a hold is for, the
         // hold is in here, as it was taken before they were stored.
         let (ticket, held) = {
             let mut rows = self.lock_rows();
             rows.last_ticket += 1;
-            rooms.extend(std::mem::take(&mut rows.unsettled));
+            let unsettled = std::mem::take(&mut rows.unsettled);
+            if let Some(rooms) = &mut rooms {
+                rooms.extend(unsettled);
+                rooms.sort_unstable();
+                rooms.dedup();
+            }
             let held: BTreeSet<_> = rows.held.keys().cloned().collect();
             (rows.last_ticket, held)
         };
-        rooms.sort_unstable();
-        rooms.dedup();
         let user_id = self.user_id.clone();
         let rules = self.rules.clone();
         #[cfg(test)]
@@ -849,13 +1114,12 @@ impl RoomsModel {
         let (encoded, preview_unsettled) = self
             .store
             .read(move |tx| {
-                let preview_unsettled = any_preview_unsettled(tx, &rooms)?;
-                let encoded = encode_rows(tx, rooms, &held, rules.as_ref(), &user_id);
+                let read = read_rows(tx, rooms, &held, rules.as_ref(), &user_id);
                 #[cfg(test)]
                 if let Some(pause) = pause {
                     pause();
                 }
-                Ok((encoded?, preview_unsettled))
+                read
             })
             .await?;
         if preview_unsettled {
@@ -937,42 +1201,78 @@ fn note_awaited_key(summary: &mut RoomSummaryData) {
 
 type EncodedRows = Vec<(OwnedRoomId, Option<(Vec<u8>, AccountUnreadData)>)>;
 
-fn any_preview_unsettled(tx: &ReadTx<'_>, rooms: &[OwnedRoomId]) -> Result<bool, StoreError> {
-    for room_id in rooms {
-        if tx
-            .room(room_id)?
-            .is_some_and(|room| room.preview_status == PreviewStatus::NeedsBackfill)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-fn encode_rows(
+/// Reads the rows of `rooms`, or of every room for `None`, and whether any
+/// of them has a preview that waits for older history. A row comes as stored,
+/// unless the store says it is stale or a hold is on it: such a summary is
+/// read from what it comes from, and so is the row itself where that waits
+/// to be worked out.
+fn read_rows(
     tx: &ReadTx<'_>,
-    rooms: Vec<OwnedRoomId>,
+    rooms: Option<Vec<OwnedRoomId>>,
     held: &BTreeSet<OwnedRoomId>,
     rules: &RoomRules,
     user_id: &ruma::UserId,
-) -> Result<EncodedRows, StoreError> {
-    let account = AccountView::read(tx, user_id)?;
-    let mut encoded = Vec::with_capacity(rooms.len());
-    for room_id in rooms {
+) -> Result<(EncodedRows, bool), StoreError> {
+    let stored = match rooms {
+        Some(rooms) => {
+            let mut stored = Vec::with_capacity(rooms.len());
+            for room_id in rooms {
+                let row = tx.listed_row(&room_id)?;
+                stored.push((room_id, row));
+            }
+            stored
+        }
+        None => {
+            let rows = tx.listed_rows()?.into_iter();
+            rows.map(|(room_id, row)| (room_id, Some(row))).collect()
+        }
+    };
+    let mut account = None;
+    let mut preview_unsettled = false;
+    let mut encoded = Vec::with_capacity(stored.len());
+    for (room_id, stored) in stored {
+        let Some(stored) = stored else {
+            encoded.push((room_id, None));
+            continue;
+        };
+        preview_unsettled |= stored.preview_status == PreviewStatus::NeedsBackfill;
+        let is_held = held.contains(&room_id);
+        #[cfg(test)]
+        row::checks::stored_is_current(tx, &room_id, &stored, rules, user_id)?;
+        if stored.stale == Staleness::Fresh && !is_held {
+            let unread = AccountUnreadData {
+                unread_count: stored.unread,
+                unread_mentions_count: stored.mentions,
+            };
+            encoded.push((room_id, stored.summary.map(|summary| (summary, unread))));
+            continue;
+        }
+        let account = match &account {
+            Some(account) => account,
+            None => account.insert(AccountView::read(tx, user_id)?),
+        };
         let row = match tx.room(&room_id)? {
-            Some(room) => list::summary(tx, &room, rules, &account)?
-                .map(|mut summary| {
-                    if held.contains(&room_id) {
-                        note_awaited_key(&mut summary);
-                    }
-                    row::encoded(&summary).map(|encoded| (encoded, list::unread_of(&summary)))
-                })
-                .transpose()?,
+            Some(room) => {
+                // Nothing stored of a row that waits to be worked out can be
+                // trusted, so what goes out is worked out here, from the same
+                // snapshot: whoever works it out for the store gives the same.
+                let room = if stored.stale == Staleness::Row {
+                    row::worked_out(tx, room, &RowWork::everything(), rules, account)?
+                } else {
+                    room
+                };
+                let mut summary = list::summary(tx, &room, rules, account)?;
+                if is_held && let Some(summary) = &mut summary {
+                    note_awaited_key(summary);
+                }
+                let listed = Listed::of_summary(summary.as_ref())?;
+                listed.summary.map(|summary| (summary, listed.unread))
+            }
             None => None,
         };
         encoded.push((room_id, row));
     }
-    Ok(encoded)
+    Ok((encoded, preview_unsettled))
 }
 
 /// What [`RoomsModel::refresh`] does to the rows, without a write of its own.
@@ -989,11 +1289,114 @@ impl RowRefresh {
         tx: &mut ReplayableTx<'_>,
         rooms: BTreeSet<OwnedRoomId>,
     ) -> Result<BTreeSet<OwnedRoomId>, StoreError> {
+        let rooms = rooms.into_iter();
+        self.work(
+            tx,
+            rooms.map(|room| (room, RowWork::everything())).collect(),
+        )
+    }
+
+    /// [`Self::run`] for a write that matters more than how the list shows
+    /// it, such as a page of history: should working the rows out fail, the
+    /// write goes on without it, and the store marks the rows it leaves
+    /// behind as waiting to be worked out.
+    pub(crate) fn run_or_leave(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        rooms: BTreeSet<OwnedRoomId>,
+    ) -> BTreeSet<OwnedRoomId> {
+        let left = rooms.clone();
+        match tx.all_or_nothing(|tx| self.run(tx, rooms)) {
+            Ok(touched) => touched,
+            Err(error) => {
+                eprintln!("meteor: working out rooms after a write to them failed: {error}");
+                left
+            }
+        }
+    }
+
+    /// [`Self::run`] for a write that changes none of what the stored rows
+    /// come from, only what shows next to it, as the send queue and drafts
+    /// do: the rooms are read anew, and nothing is counted. Should the write
+    /// have changed what a row comes from after all, or the row wait to be
+    /// worked out, that row is worked out whole.
+    pub(crate) fn run_shown(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        rooms: BTreeSet<OwnedRoomId>,
+    ) -> Result<BTreeSet<OwnedRoomId>, StoreError> {
+        let rooms = rooms.into_iter();
+        self.work(tx, rooms.map(|room| (room, RowWork::default())).collect())
+    }
+
+    /// [`Self::run`] for the write that stores what decrypting events gave,
+    /// `counted` being the events as they stood before it: the preview is
+    /// chosen anew, and only these events are judged again.
+    pub(crate) fn run_decrypted(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        counted: Vec<StoredEvent>,
+    ) -> Result<BTreeSet<OwnedRoomId>, StoreError> {
+        let mut by_room: BTreeMap<OwnedRoomId, Vec<StoredEvent>> = BTreeMap::new();
+        for event in counted {
+            by_room
+                .entry(event.room_id.clone())
+                .or_default()
+                .push(event);
+        }
+        let by_room = by_room.into_iter();
+        self.work(
+            tx,
+            by_room
+                .map(|(room, counted)| (room, RowWork::decrypted(counted)))
+                .collect(),
+        )
+    }
+
+    /// For a write that set the rows of `written` by hand, as commands do
+    /// ahead of sync: it answers for these rows being what they should be,
+    /// and what the list shows of them, and of the rooms that read through
+    /// them, is stored as of this write. Returns the rooms to hand out.
+    pub(crate) fn list_written(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        written: &BTreeSet<OwnedRoomId>,
+    ) -> Result<BTreeSet<OwnedRoomId>, StoreError> {
+        for room_id in written {
+            tx.row_follows_writes(room_id);
+            #[cfg(test)]
+            row::checks::written_by_hand(room_id);
+        }
+        let mut touched = upgrades::dependents(tx, written)?;
+        touched.extend(written.iter().cloned());
+        self.relist(tx, &touched)?;
+        Ok(touched)
+    }
+
+    /// Stores what the list shows of `rooms` as of this write, from their
+    /// rows as they stand: for rooms that read through one that changed.
+    pub(crate) fn relist(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        rooms: &BTreeSet<OwnedRoomId>,
+    ) -> Result<(), StoreError> {
         let account = AccountView::read(tx, &self.user_id)?;
-        let work = rooms
-            .into_iter()
-            .map(|room_id| (room_id, RowWork::everything()))
-            .collect();
-        row::refresh_rooms(tx, work, BTreeSet::new(), self.rules.as_ref(), &account)
+        row::list_rooms(tx, rooms, self.rules.as_ref(), &account)
+    }
+
+    fn work(
+        &self,
+        tx: &mut ReplayableTx<'_>,
+        work: BTreeMap<OwnedRoomId, RowWork>,
+    ) -> Result<BTreeSet<OwnedRoomId>, StoreError> {
+        let account = AccountView::read(tx, &self.user_id)?;
+        row::refresh_rooms(
+            tx,
+            work,
+            BTreeMap::new(),
+            BTreeSet::new(),
+            self.rules.as_ref(),
+            &account,
+        )
     }
 }

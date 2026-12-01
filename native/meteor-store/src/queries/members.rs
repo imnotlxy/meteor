@@ -151,6 +151,7 @@ impl ReadTx<'_> {
 
 impl ReplayableTx<'_> {
     pub fn put_member(&mut self, member: &MemberRow) -> Result<(), StoreError> {
+        self.wrote_of(&member.room_id);
         self.connection
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO members({MEMBER_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
@@ -163,6 +164,26 @@ impl ReplayableTx<'_> {
                 member.avatar.as_ref().map(|avatar| avatar.as_str()),
                 member.power,
             ])?;
+        Ok(())
+    }
+
+    /// Sets the power of every member of the room in one statement: `levels`
+    /// for those it names, as a JSON object by user ID, and `default` for
+    /// everyone else.
+    pub fn set_member_powers(
+        &mut self,
+        room_id: &RoomId,
+        levels: &str,
+        default: i64,
+    ) -> Result<(), StoreError> {
+        self.wrote_of(room_id);
+        self.connection
+            .prepare_cached(
+                "UPDATE members SET power = COALESCE(
+                     (SELECT value FROM json_each(?2) WHERE key = members.user_id), ?3)
+                 WHERE room_id = ?1",
+            )?
+            .execute(params![room_id.as_str(), levels, default])?;
         Ok(())
     }
 }

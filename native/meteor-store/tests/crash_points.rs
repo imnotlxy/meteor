@@ -9,7 +9,8 @@
 use meteor_faults::POINTS;
 use meteor_store::{
     ChunkEventPosition, ChunkRow, DurableTx, MemberRow, PreviewStatus, ReadStore, ReadTx,
-    ReplayableTx, RoomRow, SendKind, StateRow, Store, StoreError, StoredEvent, SyncConnection,
+    ReplayableTx, RoomRow, SendKind, Staleness, StateRow, Store, StoreError, StoredEvent,
+    SyncConnection,
 };
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt,
@@ -86,6 +87,7 @@ fn apply_batch(tx: &mut ReplayableTx<'_>, batch: u32) -> Result<(), StoreError> 
         predecessor: None,
         preview: None,
         preview_status: PreviewStatus::Unset,
+        stale: Staleness::Summary,
     })?;
     tx.put_member(&MemberRow {
         room_id: room.clone(),
@@ -249,21 +251,37 @@ fn integrity(database: &Path) -> Result<String, rusqlite::Error> {
     Connection::open(database)?.query_row("PRAGMA integrity_check", [], |row| row.get(0))
 }
 
-async fn check_after_kill(database: PathBuf, point: &str, passing: u32) -> TestResult {
+/// How many migrations had committed, `None` for all of them.
+fn migrations_done_when_killed_at(point: &str, passing: u32) -> Option<u32> {
+    match point {
+        "store.migrate.commit.before" => Some(passing - 1),
+        "store.migrate.commit.after" => Some(passing),
+        _ => None,
+    }
+}
+
+async fn check_after_kill(
+    database: PathBuf,
+    point: &str,
+    passing: u32,
+    migrations: u32,
+) -> TestResult {
     let context = format!("killed at {point}:{passing}");
     let applied = batches_applied_when_killed_at(point, passing);
+    let migrated =
+        migrations_done_when_killed_at(point, passing).is_none_or(|done| done == migrations);
 
     // First the way a notification process would meet the crashed database:
     // read-only, with the WAL the dead writer left and no writer to recover it.
     match ReadStore::open(&database).await {
-        Ok(reader) => {
+        Ok(reader) if migrated => {
             let label = context.clone();
             reader
                 .read(move |tx| assert_exactly(tx, applied, &label))
                 .await?;
         }
-        Err(StoreError::OlderSchema { found: 0, .. }) if point == "store.migrate.commit.before" => {
-        }
+        // Only the app migrates, so a reader waits for it to.
+        Err(StoreError::OlderSchema { .. }) if !migrated => {}
         other => panic!("{context}: {:?}", other.err()),
     }
 
@@ -314,7 +332,8 @@ async fn every_crash_point_of_the_store_leaves_a_consistent_database() -> TestRe
                 Some(SIGKILL),
                 "{point}:{passing}: {status}"
             );
-            check_after_kill(database, point, passing).await?;
+            let migrations = passings["store.migrate.commit.after"];
+            check_after_kill(database, point, passing, migrations).await?;
         }
     }
     Ok(())

@@ -12,10 +12,11 @@ use super::{
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
 };
 use crate::{
-    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, LinkPreviewRow, MemberRow, MetaKey,
-    PendingReadProgressRow, PendingReadRow, PreviewStatus, ReceiptRow, RoomEncryption, RoomRow,
-    SendDependencyKind, SendKind, SendRow, SendStage, StateRow, StickyEventRow, Store, StoreError,
-    StoredEvent, StrippedStateRow, SyncConnection,
+    ChunkEventPosition, ChunkRow, DraftKind, DraftRow, HeroRow, LinkPreviewRow, ListedRow,
+    ListedSummary, MemberRow, MetaKey, PendingReadProgressRow, PendingReadRow, PreviewStatus,
+    ReceiptRow, RoomEncryption, RoomRow, SendDependencyKind, SendKind, SendRow, SendStage,
+    Staleness, StateRow, StickyEventRow, Store, StoreError, StoredEvent, StrippedStateRow,
+    SyncConnection,
 };
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedRoomId, OwnedTransactionId, RoomId, TransactionId, UInt,
@@ -88,6 +89,7 @@ pub(super) fn room(room_id: OwnedRoomId) -> RoomRow {
         predecessor: Some(owned_room_id!("!old:server")),
         preview: Some(vec![1, 2]),
         preview_status: PreviewStatus::Known,
+        stale: Staleness::Summary,
     }
 }
 
@@ -137,6 +139,7 @@ async fn a_room_reads_back_whole_and_a_bare_one_too() -> TestResult {
         .write_replayable(move |tx| {
             for row in &rows {
                 tx.put_room(row)?;
+                tx.row_follows_writes(&row.room_id);
             }
             Ok(())
         })
@@ -307,6 +310,385 @@ async fn stripped_state_goes_when_the_invite_is_settled() -> TestResult {
         .read(|tx| tx.stripped_state(room_id!("!invite:server")))
         .await?;
     assert!(after.is_empty());
+    Ok(())
+}
+
+fn listed(summary: &[u8], stale: Staleness) -> ListedSummary<'_> {
+    ListedSummary {
+        summary: Some(summary),
+        unread: 3,
+        mentions: 1,
+        stale,
+    }
+}
+
+async fn listed_row(fixture: &Fixture, room_id: &RoomId) -> Result<Option<ListedRow>, StoreError> {
+    let room_id = room_id.to_owned();
+    fixture.store.read(move |tx| tx.listed_row(&room_id)).await
+}
+
+/// A room with its list row stored, as fresh.
+async fn listed_room(fixture: &Fixture, room_id: &RoomId) -> TestResult {
+    let stored = room(room_id.to_owned());
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&stored)?;
+            tx.row_worked_out(&stored.room_id);
+            tx.set_listed_row(&stored.room_id, &listed(b"the row", Staleness::Fresh))
+        })
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_row_reads_back_with_its_room_and_among_all() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    let new = room(room_id.to_owned());
+    fixture
+        .store
+        .write_replayable(move |tx| tx.put_room(&new))
+        .await?;
+    let unlisted = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(unlisted.summary, None);
+    assert_eq!(unlisted.stale, Staleness::Row);
+
+    listed_room(&fixture, room_id).await?;
+
+    let expected = ListedRow {
+        summary: Some(b"the row".to_vec()),
+        unread: 3,
+        mentions: 1,
+        stale: Staleness::Fresh,
+        preview_status: PreviewStatus::Known,
+    };
+    assert_eq!(listed_row(&fixture, room_id).await?, Some(expected.clone()));
+    let (all, stored, stale) = fixture
+        .store
+        .read(move |tx| {
+            Ok((
+                tx.listed_rows()?,
+                tx.room(room_id)?,
+                tx.stale_rooms(Staleness::Summary)?,
+            ))
+        })
+        .await?;
+    assert_eq!(all, [(room_id.to_owned(), expected)]);
+    assert_eq!(stored.map(|room| room.stale), Some(Staleness::Fresh));
+    assert!(stale.is_empty());
+    assert_eq!(listed_row(&fixture, room_id!("!none:server")).await?, None);
+    Ok(())
+}
+
+/// A row is only as good as what it was encoded from.
+#[tokio::test]
+async fn a_write_to_what_a_list_row_is_encoded_from_leaves_it_stale() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    type Write = fn(&mut crate::ReplayableTx<'_>) -> Result<(), StoreError>;
+    let writes: [(&str, Write); 5] = [
+        ("the room", |tx| {
+            tx.put_room(&room(owned_room_id!("!room:server")))
+        }),
+        ("a member", |tx| {
+            tx.put_member(&MemberRow {
+                room_id: owned_room_id!("!room:server"),
+                user_id: owned_user_id!("@a:server"),
+                membership: MembershipState::Join,
+                display_name: None,
+                avatar: None,
+                power: 0,
+            })
+        }),
+        ("an event", |tx| {
+            let event = event(room_id!("!room:server"), "$new").map_err(|_| StoreError::Closed)?;
+            tx.put_event(&event)
+        }),
+        ("the heroes", |tx| {
+            tx.set_room_heroes(room_id!("!room:server"), &[])
+        }),
+        ("its account data", |tx| {
+            let tags = raw(r#"{"type":"m.tag","content":{}}"#).map_err(|_| StoreError::Closed)?;
+            let event_type = RoomAccountDataEventType::from("m.tag");
+            tx.put_room_account_data(room_id!("!room:server"), &event_type, &tags)
+        }),
+    ];
+    for (what, write) in writes {
+        listed_room(&fixture, room_id).await?;
+        fixture.store.write_replayable(write).await?;
+        let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+        assert_eq!(row.stale, Staleness::Row, "{what}");
+        assert_eq!(row.summary.as_deref(), Some(&b"the row"[..]), "{what}");
+
+        // A summary stored anew says nothing of the row it was encoded from.
+        fixture
+            .store
+            .write_replayable(move |tx| {
+                write(tx)?;
+                tx.set_listed_row(room_id, &listed(b"the row", Staleness::Fresh))
+            })
+            .await?;
+        let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+        assert_eq!(row.stale, Staleness::Row, "{what}");
+
+        // Worked out and stored anew in the same write, the row is as good
+        // as that write.
+        fixture
+            .store
+            .write_replayable(move |tx| {
+                write(tx)?;
+                assert!(tx.row_is_behind(room_id), "{what}");
+                tx.row_worked_out(room_id);
+                assert!(!tx.row_is_behind(room_id), "{what}");
+                tx.set_listed_row(room_id, &listed(b"the row", Staleness::Fresh))
+            })
+            .await?;
+        let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+        assert_eq!(row.stale, Staleness::Fresh, "{what}");
+    }
+    Ok(())
+}
+
+/// Who writes a row by hand answers for it, which holds for what that write
+/// wrote and for nothing a row was left to wait for before.
+#[tokio::test]
+async fn answering_for_a_row_covers_the_writes_of_its_transaction_alone() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    listed_room(&fixture, room_id).await?;
+
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&room(room_id.to_owned()))?;
+            tx.row_follows_writes(room_id);
+            tx.set_listed_row(room_id, &listed(b"by hand", Staleness::Fresh))
+        })
+        .await?;
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.stale, Staleness::Fresh);
+
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&room(room_id.to_owned()))?;
+            tx.row_follows_writes(room_id);
+            tx.put_room(&room(room_id.to_owned()))?;
+            tx.set_listed_row(room_id, &listed(b"by hand", Staleness::Fresh))
+        })
+        .await?;
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.stale, Staleness::Row);
+
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&room(room_id.to_owned()))?;
+            tx.row_follows_writes(room_id);
+            tx.set_listed_row(room_id, &listed(b"by hand", Staleness::Fresh))
+        })
+        .await?;
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.stale, Staleness::Row);
+    assert_eq!(row.summary.as_deref(), Some(&b"by hand"[..]));
+    Ok(())
+}
+
+/// A row worked out whole no longer waits for that, whether or not its
+/// summary gets stored in the same write.
+#[tokio::test]
+async fn a_row_worked_out_stops_waiting_even_without_a_summary() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    listed_room(&fixture, room_id).await?;
+    fixture
+        .store
+        .write_replayable(|tx| tx.mark_rooms_stale(Staleness::Row))
+        .await?;
+
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.row_worked_out(room_id);
+            Ok(())
+        })
+        .await?;
+
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.stale, Staleness::Summary);
+    Ok(())
+}
+
+/// A draft shows beside what the row holds and changes none of it.
+#[tokio::test]
+async fn a_write_beside_a_row_leaves_only_its_summary_stale() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    listed_room(&fixture, room_id).await?;
+
+    fixture
+        .store
+        .write_durable(move |tx| {
+            tx.put_draft(&crate::DraftRow {
+                room_id: room_id.to_owned(),
+                thread: None,
+                kind: crate::DraftKind::Message,
+                body: b"a draft".to_vec(),
+            })?;
+            assert!(!tx.row_is_behind(room_id));
+            Ok(())
+        })
+        .await?;
+
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.stale, Staleness::Summary);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_never_makes_a_list_row_less_stale() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    listed_room(&fixture, room_id).await?;
+    fixture
+        .store
+        .write_replayable(|tx| tx.mark_rooms_stale(Staleness::Row))
+        .await?;
+
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&room(room_id.to_owned()))?;
+            tx.mark_room_stale(room_id, Staleness::Summary)?;
+            tx.mark_rooms_stale(Staleness::Summary)
+        })
+        .await?;
+
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.stale, Staleness::Row);
+    let stale = fixture
+        .store
+        .read(|tx| tx.stale_rooms(Staleness::Row))
+        .await?;
+    assert_eq!(stale, [room_id.to_owned()]);
+    Ok(())
+}
+
+/// The stored row may hold the words of the event.
+#[tokio::test]
+async fn a_redaction_takes_the_stored_list_row_along() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    let said = event(room_id, "$said")?;
+    fixture
+        .store
+        .write_replayable(move |tx| tx.put_event(&said))
+        .await?;
+    listed_room(&fixture, room_id).await?;
+
+    let copy = StoredEvent {
+        redacted: true,
+        ..event(room_id, "$said")?
+    };
+    let redacted = fixture
+        .store
+        .write_replayable(move |tx| tx.redact_event(&copy))
+        .await?;
+
+    assert!(redacted);
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.summary, None);
+    assert_eq!(row.stale, Staleness::Row);
+    Ok(())
+}
+
+/// A part of a write that is taken back takes the row it stored back too, so
+/// that what the rest of the write did to the room still shows as unlisted.
+#[tokio::test]
+async fn a_list_row_stored_in_a_part_that_fails_does_not_count() -> TestResult {
+    let fixture = fixture().await?;
+    let room_id = room_id!("!room:server");
+    listed_room(&fixture, room_id).await?;
+
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            tx.put_room(&room(room_id.to_owned()))?;
+            let failed = tx.all_or_nothing(|tx| {
+                tx.set_listed_row(room_id, &listed(b"half done", Staleness::Fresh))?;
+                Err::<(), _>(StoreError::Closed)
+            });
+            assert!(failed.is_err());
+            Ok(())
+        })
+        .await?;
+
+    let row = listed_row(&fixture, room_id).await?.ok_or("no room")?;
+    assert_eq!(row.summary.as_deref(), Some(&b"the row"[..]));
+    assert_eq!(row.stale, Staleness::Row);
+    Ok(())
+}
+
+#[tokio::test]
+async fn member_powers_are_set_for_the_whole_room_at_once() -> TestResult {
+    let fixture = fixture().await?;
+    let member = |room: &str, user: &str| -> Result<MemberRow, Box<dyn std::error::Error>> {
+        Ok(MemberRow {
+            room_id: RoomId::parse(room)?,
+            user_id: ruma::UserId::parse(user)?,
+            membership: MembershipState::Join,
+            display_name: Some("Name".to_owned()),
+            avatar: None,
+            power: 1,
+        })
+    };
+    let members = [
+        member("!room:server", "@admin:server")?,
+        member("!room:server", "@creator:server")?,
+        member("!room:server", "@muted:server")?,
+        member("!room:server", "@someone:server")?,
+        member("!other:server", "@admin:server")?,
+    ];
+    let stored = members.clone();
+    fixture
+        .store
+        .write_replayable(move |tx| {
+            for member in &stored {
+                tx.put_member(member)?;
+            }
+            let named = format!(
+                r#"{{"@admin:server":100,"@creator:server":{},"@muted:server":-1,"@gone:server":50}}"#,
+                i64::MAX
+            );
+            tx.set_member_powers(room_id!("!room:server"), &named, 7)
+        })
+        .await?;
+
+    let (room, other) = fixture
+        .store
+        .read(|tx| {
+            Ok((
+                tx.members(room_id!("!room:server"))?,
+                tx.members(room_id!("!other:server"))?,
+            ))
+        })
+        .await?;
+    let powers: Vec<(String, i64)> = room
+        .iter()
+        .map(|member| (member.user_id.to_string(), member.power))
+        .collect();
+    assert_eq!(
+        powers,
+        [
+            ("@admin:server".to_owned(), 100),
+            ("@creator:server".to_owned(), i64::MAX),
+            ("@muted:server".to_owned(), -1),
+            ("@someone:server".to_owned(), 7),
+        ]
+    );
+    assert!(room.iter().all(|member| member.display_name.is_some()));
+    assert_eq!(other, [members[4].clone()]);
     Ok(())
 }
 

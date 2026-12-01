@@ -11,7 +11,7 @@ use crate::{
     rooms::{RoomRules, RoomsModel, new_room},
     testing::{ScratchDir, scratch_dir},
 };
-use meteor_store::{SendKind, SendRow, SendStage, Store};
+use meteor_store::{SendKind, SendRow, SendStage, Staleness, Store};
 use ruma::{
     OwnedEventId, OwnedTransactionId, RoomId, owned_event_id, owned_room_id, owned_user_id, room_id,
 };
@@ -490,10 +490,11 @@ async fn taking_back_a_sent_row_keeps_the_row_if_its_redaction_cant_be_written()
     assert!(fixture.row(&txn_id).await.is_none());
 }
 
-/// The room's row says it was replaced, which its state doesn't, so the
-/// refresh writes the row anew and then looks for the rooms that replaced it,
-/// where it finds one it can't read. The message is queued all the same, and
-/// the row is left as it was rather than half done.
+/// The room's row waits to be worked out and says the room was replaced,
+/// which its state doesn't, so the queue's change has the row worked out and
+/// written anew. Only then are the rooms that replaced it looked for, where
+/// one can't be read. The message is queued all the same, and the row is
+/// left as it was rather than half done: still waiting, with what it held.
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_room_row_that_fails_to_refresh_stays_as_it_was_and_the_message_still_queues() {
     let fixture = Fixture::new("send-queue-row-fails").await;
@@ -506,6 +507,9 @@ async fn a_room_row_that_fails_to_refresh_stays_as_it_was_and_the_message_still_
             .write_replayable(move |tx| tx.put_room(&stored))
             .await,
     );
+    row.stale = Staleness::Row;
+    let before = must(fixture.store.read(|tx| tx.room(room())).await);
+    assert_eq!(before, Some(row.clone()));
     fixture.change_schema(
         "CREATE TEMP TABLE unreadable AS SELECT * FROM rooms WHERE room_id = '!room:localhost';
          UPDATE unreadable SET room_id = 'no room id', successor = '!room:localhost';

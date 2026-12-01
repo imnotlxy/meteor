@@ -10,8 +10,8 @@ use super::{
 use crate::rooms::{RoomsModel, RowRefresh};
 use meteor_faults::crash_point;
 use meteor_store::{
-    DurableTx, ReadTx, ReplayableTx, SendDependencyKind, SendKind, SendRow, SendStage, Store,
-    StoreError,
+    DurableTx, ReadTx, ReplayableTx, SendDependencyKind, SendKind, SendRow, SendStage, Staleness,
+    Store, StoreError,
 };
 use meteor_sync::SyncBatch;
 use meteor_timeline::item::LocalSendState;
@@ -185,18 +185,23 @@ fn fail_row(
     Ok((failed, Vec::new()))
 }
 
-/// The rows of the room list `room_id` has a hand in, worked out again in the
-/// write that changed its queue. A row that fails to come out right stays as
+/// The rows of the room list `room_id` has a hand in, read anew in the write
+/// that changed its queue: the queue shows next to what the row holds, and
+/// changes none of it. A row that fails to come out right stays as
 /// it was: what the user sent matters more than how the list shows it.
 fn refreshed_rows(
     refresh: &RowRefresh,
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
 ) -> BTreeSet<OwnedRoomId> {
-    match tx.all_or_nothing(|tx| refresh.run(tx, BTreeSet::from([room_id.to_owned()]))) {
+    match tx.all_or_nothing(|tx| refresh.run_shown(tx, BTreeSet::from([room_id.to_owned()]))) {
         Ok(touched) => touched,
         Err(error) => {
             eprintln!("meteor: updating a room after its queue changed failed: {error}");
+            // Whoever hands the row out next reads it anew.
+            if let Err(error) = tx.mark_room_stale(room_id, Staleness::Summary) {
+                eprintln!("meteor: marking a room's row as stale failed: {error}");
+            }
             BTreeSet::new()
         }
     }

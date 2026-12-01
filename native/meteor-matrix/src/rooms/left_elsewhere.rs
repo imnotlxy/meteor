@@ -11,7 +11,7 @@
 //! also follows the first sync of each start, since a leave and a join made
 //! while the app was closed leave the count unchanged.
 
-use super::{RoomsModel, upgrades};
+use super::RoomsModel;
 use crate::accounts::AccountTasks;
 use meteor_store::StoreError;
 use ruma::{OwnedRoomId, events::room::member::MembershipState};
@@ -280,6 +280,7 @@ async fn mark_left_unless_changed(
     if not_held.is_empty() {
         return Ok(CheckOutcome::Done);
     }
+    let refresh = model.row_refresh();
     let (outcome, left) = model
         .store()
         .write_replayable(move |tx| {
@@ -307,8 +308,7 @@ async fn mark_left_unless_changed(
                     Marking::Changed => outcome = CheckOutcome::Inconclusive,
                 }
             }
-            let dependents = upgrades::dependents(tx, &left)?;
-            left.extend(dependents);
+            let left = refresh.list_written(tx, &left)?;
             Ok((outcome, left))
         })
         .await?;

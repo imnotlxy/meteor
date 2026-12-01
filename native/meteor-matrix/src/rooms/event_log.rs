@@ -278,6 +278,9 @@ pub(crate) fn thread_count_of(
 enum Merged {
     /// The store did not hold the event.
     New,
+    /// The store did not hold the event, and held its redaction: what is
+    /// stored of it now is what that leaves, not the copy.
+    NewRedacted,
     /// The store has the event, and what it has stands.
     Known,
     /// The copy is what a redaction left of the event the store held, which
@@ -297,8 +300,12 @@ fn merge_content(
         if let Some(bundled) = bundled_thread_of(&copy.raw) {
             tx.put_thread_count(&thread_count_of(&copy.room_id, &copy.event_id, bundled))?;
         }
-        apply_stored_redaction(tx, copy, own_user)?;
-        return Ok(Merged::New);
+        let taken_back = apply_stored_redaction(tx, copy, own_user)?;
+        return Ok(if taken_back {
+            Merged::NewRedacted
+        } else {
+            Merged::New
+        });
     }
     if copy.redacted
         && let Some(held) = tx.event(&copy.room_id, &copy.event_id)?
@@ -332,26 +339,28 @@ fn last_judgement(
 
 /// A redaction takes the words of its target off the disk at once, in
 /// whichever order the two reach the store. What shows goes by the redaction
-/// event, which reaches the timeline as any other.
+/// event, which reaches the timeline as any other. Tells whether `new` is
+/// the event that lost its words.
 fn apply_stored_redaction(
     tx: &mut ReplayableTx<'_>,
     new: &StoredEvent,
     own_user: &UserId,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let room_id = &new.room_id;
     let (target, redaction) = match redaction_target(new) {
         Some(target_id) => (tx.event(room_id, &target_id)?, Some(new.clone())),
-        None if new.redacted => return Ok(()),
+        None if new.redacted => return Ok(false),
         None => (Some(new.clone()), tx.redaction_of(room_id, &new.event_id)?),
     };
+    let mut new_was_redacted = false;
     if let (Some(target), Some(redaction)) = (target, redaction) {
         let copy = StoredEvent {
             push_actions: last_judgement(tx, &target, own_user)?,
             ..redacted_copy(tx, &target, &redaction)?
         };
-        tx.redact_event(&copy)?;
+        new_was_redacted = tx.redact_event(&copy)? && copy.event_id == new.event_id;
     }
-    Ok(())
+    Ok(new_was_redacted)
 }
 
 /// What `redaction` leaves of `target`, as a server would send it.
@@ -419,6 +428,9 @@ pub(crate) struct LiveAppend {
     pub(crate) moved: bool,
     /// Stored events that a copy showed to have been redacted.
     pub(crate) redacted: Vec<OwnedEventId>,
+    /// An event of `fresh` came after its redaction, so what the store holds
+    /// of it is not the copy listed there.
+    pub(crate) fresh_taken_back: bool,
     pub(crate) gap_added: bool,
 }
 
@@ -451,10 +463,12 @@ pub(crate) fn append_live(
             positions.insert(copy.event_id.clone(), position);
         }
         let merged = merge_content(tx, &copy, own_user)?;
-        if merged == Merged::Redacted {
-            appended.redacted.push(copy.event_id.clone());
+        match merged {
+            Merged::Redacted => appended.redacted.push(copy.event_id.clone()),
+            Merged::NewRedacted => appended.fresh_taken_back = true,
+            Merged::New | Merged::Known => {}
         }
-        if merged != Merged::New {
+        if matches!(merged, Merged::Known | Merged::Redacted) {
             stored_before.insert(copy.event_id.clone());
         }
         copies.push(copy);
@@ -484,8 +498,9 @@ pub(crate) fn append_live(
         append_gap(tx, room_id, token)?;
         appended.gap_added = true;
     }
+    let mut tail = None;
     for copy in copies {
-        let at = next_position(tx, room_id)?;
+        let at = next_position(tx, room_id, &mut tail)?;
         tx.put_chunk_event(room_id, at, &copy.event_id)?;
         if !stored_before.contains(&copy.event_id) {
             appended.fresh.push(copy);
@@ -564,23 +579,46 @@ fn append_gap(tx: &mut ReplayableTx<'_>, room_id: &RoomId, token: &str) -> Resul
     append_chunk(tx, room_id, Some(token.to_owned())).map(|_| ())
 }
 
+/// The end of the timeline while a batch is appended to it, which nothing
+/// else writes to meanwhile.
+struct Tail {
+    chunk_id: i64,
+    events: u64,
+    after_last: i64,
+}
+
+/// Where the next event of a batch goes. The end is read for the first of
+/// them, and from then on it is where the last one went.
 fn next_position(
     tx: &mut ReplayableTx<'_>,
     room_id: &RoomId,
+    tail: &mut Option<Tail>,
 ) -> Result<ChunkEventPosition, StoreError> {
-    if let Some(tail) = tx.last_chunk(room_id)?.filter(|c| c.gap_token.is_none()) {
-        let (events, after_last) = tx.chunk_fill(room_id, tail.chunk_id)?;
-        if events < u64::from(CHUNK_CAPACITY) {
-            return Ok(ChunkEventPosition {
-                chunk_id: tail.chunk_id,
-                position: after_last,
-            });
-        }
+    if tail.is_none()
+        && let Some(last) = tx.last_chunk(room_id)?.filter(|c| c.gap_token.is_none())
+    {
+        let (events, after_last) = tx.chunk_fill(room_id, last.chunk_id)?;
+        *tail = Some(Tail {
+            chunk_id: last.chunk_id,
+            events,
+            after_last,
+        });
     }
-    Ok(ChunkEventPosition {
-        chunk_id: append_chunk(tx, room_id, None)?,
-        position: 0,
-    })
+    let tail = match tail {
+        Some(tail) if tail.events < u64::from(CHUNK_CAPACITY) => tail,
+        _ => tail.insert(Tail {
+            chunk_id: append_chunk(tx, room_id, None)?,
+            events: 0,
+            after_last: 0,
+        }),
+    };
+    let at = ChunkEventPosition {
+        chunk_id: tail.chunk_id,
+        position: tail.after_last,
+    };
+    tail.events += 1;
+    tail.after_last += 1;
+    Ok(at)
 }
 
 /// How a walk over the timeline ended.

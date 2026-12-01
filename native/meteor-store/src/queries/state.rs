@@ -116,6 +116,7 @@ impl ReadTx<'_> {
 
 impl ReplayableTx<'_> {
     pub fn put_state_event(&mut self, state: &StateRow) -> Result<(), StoreError> {
+        self.wrote_of(&state.room_id);
         self.connection
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO room_state({STATE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)"
@@ -147,6 +148,7 @@ impl ReplayableTx<'_> {
     }
 
     pub fn put_stripped_state(&mut self, state: &StrippedStateRow) -> Result<(), StoreError> {
+        self.wrote_of(&state.room_id);
         self.connection
             .prepare_cached(&format!(
                 "INSERT OR REPLACE INTO stripped_state({STRIPPED_COLUMNS}) VALUES (?1, ?2, ?3, ?4)"
@@ -167,6 +169,7 @@ impl ReplayableTx<'_> {
         event_type: &StateEventType,
         state_key: &str,
     ) -> Result<bool, StoreError> {
+        self.wrote_of(room_id);
         let removed = self
             .connection
             .prepare_cached(
@@ -178,6 +181,7 @@ impl ReplayableTx<'_> {
 
     /// Drops an invite's stripped state, once the room is joined or gone.
     pub fn clear_stripped_state(&mut self, room_id: &RoomId) -> Result<(), StoreError> {
+        self.wrote_of(room_id);
         self.connection
             .prepare_cached("DELETE FROM stripped_state WHERE room_id = ?1")?
             .execute([room_id.as_str()])?;

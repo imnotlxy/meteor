@@ -15,6 +15,7 @@ use ruma::{
     serde::Raw,
 };
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// A room the server just created for the user.
 pub struct CreatedRoom {
@@ -42,6 +43,7 @@ impl RoomsModel {
     /// taken to it from the list.
     pub async fn add_created(&self, created: CreatedRoom) -> Result<bool, StoreError> {
         let room_id = created.room_id.clone();
+        let refresh = self.row_refresh();
         let added = self
             .store
             .write_replayable(move |tx| {
@@ -59,6 +61,7 @@ impl RoomsModel {
                 room.joined_count = 1;
                 room.invited_count = created.invited;
                 tx.put_room(&room)?;
+                refresh.list_written(tx, &BTreeSet::from([room.room_id]))?;
                 Ok(true)
             })
             .await?;
@@ -78,10 +81,25 @@ impl RoomsModel {
         let raw = serde_json::value::to_raw_value(&event)
             .map(Raw::<AnyGlobalAccountDataEvent>::from_json)
             .map_err(|error| StoreError::Io(error.into()))?;
-        self.write_and_publish(room_id.to_owned(), move |tx| {
-            tx.put_account_data(&GlobalAccountDataEventType::Direct, &raw)
-        })
-        .await
+        // The server's copy may hold what another device changed and sync
+        // has yet to bring, so the rooms to work out are those it says
+        // something else of than the store did, whichever room this is about:
+        // sync finds nothing new in its echo.
+        let refresh = self.row_refresh();
+        let user_id = self.user_id.clone();
+        let room_id = room_id.to_owned();
+        let touched = self
+            .store
+            .write_replayable(move |tx| {
+                let earlier = AccountView::read(tx, &user_id)?;
+                tx.put_account_data(&GlobalAccountDataEventType::Direct, &raw)?;
+                let account = AccountView::read(tx, &user_id)?;
+                let mut rooms = earlier.rooms_direct_differs_in(&account);
+                rooms.insert(room_id);
+                refresh.run(tx, rooms)
+            })
+            .await?;
+        self.publish_refreshed(touched).await
     }
 
     /// The joined direct chats with `user_id`, most recently active first:

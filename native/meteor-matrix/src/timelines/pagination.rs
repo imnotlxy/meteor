@@ -13,6 +13,7 @@ use ruma::{
     events::AnySyncTimelineEvent,
     serde::Raw,
 };
+use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 
 /// The most a page asks for, whatever Dart wants.
@@ -232,22 +233,10 @@ impl Timelines {
         let page = self
             .messages(room_id, from.as_deref(), Direction::Backward, limit)
             .await?;
-        let owned_room = room_id.to_owned();
-        let page_events = page.events.clone();
-        let own_user = self.inner.own_user_id.clone();
         let filled = self
             .inner
-            .store
-            .write_replayable(move |tx| {
-                let gap = match gap {
-                    Some(gap) => gap,
-                    None if event_log::gap_stands(tx, &owned_room, None)? => {
-                        event_log::gap_of_empty_log(tx, &owned_room)?
-                    }
-                    None => return Ok(event_log::FilledGap::default()),
-                };
-                event_log::fill_gap(tx, &gap, &page_events, page.end.as_deref(), &own_user)
-            })
+            .rooms
+            .take_in_page(room_id, gap, page.events.clone(), page.end.clone())
             .await
             .map_err(store_error)?;
         drop(turn);
@@ -273,7 +262,7 @@ impl Timelines {
         inbox.note_events(room_id, redacted.iter().cloned());
         self.inner
             .call_log
-            .rooms_changed(std::collections::BTreeSet::from([room_id.to_owned()]));
+            .rooms_changed(BTreeSet::from([room_id.to_owned()]));
     }
 
     /// Goes back further in a timeline. Returns whether its start is reached.
@@ -409,11 +398,14 @@ pub(super) fn store_error(error: StoreError) -> HubError {
     HubError::new(meteor_dto::ErrorCode::Unknown, error.to_string())
 }
 
-/// What a page of history holds that is new, by id.
+/// The events a page of history holds, by id and each once: servers may list
+/// an event twice.
 pub(super) fn ids_of(room_id: &RoomId, events: &[Raw<AnySyncTimelineEvent>]) -> Vec<OwnedEventId> {
+    let mut listed = BTreeSet::new();
     events
         .iter()
         .filter_map(|raw| event_log::stored_event(room_id, raw))
         .map(|event| event.event_id)
+        .filter(|event_id| listed.insert(event_id.clone()))
         .collect()
 }

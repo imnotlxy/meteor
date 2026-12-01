@@ -18,7 +18,7 @@ impl RoomsModel {
     pub(crate) async fn ruleset(&self) -> Result<Ruleset, StoreError> {
         let user_id = self.user_id.clone();
         self.store
-            .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ruleset))
+            .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ruleset.clone()))
             .await
     }
 
@@ -51,7 +51,7 @@ fn put_ruleset(
     user_id: &UserId,
     change: impl FnOnce(Ruleset) -> Ruleset,
 ) -> Result<(), StoreError> {
-    let ruleset = change(AccountView::read(tx, user_id)?.ruleset);
+    let ruleset = change(AccountView::read(tx, user_id)?.ruleset.clone());
     let event_type = GlobalAccountDataEventType::PushRules;
     let event = json!({
         "type": event_type.to_string(),

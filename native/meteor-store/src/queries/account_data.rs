@@ -63,6 +63,7 @@ impl ReplayableTx<'_> {
         event_type: &RoomAccountDataEventType,
         raw: &Raw<AnyRoomAccountDataEvent>,
     ) -> Result<(), StoreError> {
+        self.wrote_of(room_id);
         self.connection
             .prepare_cached(
                 "INSERT OR REPLACE INTO room_account_data(room_id, type, raw) VALUES (?1, ?2, ?3)",

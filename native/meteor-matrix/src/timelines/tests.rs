@@ -20,6 +20,7 @@ mod search_index;
 mod sending;
 mod settling_previews;
 mod typing;
+mod unread_rows;
 mod views;
 mod window_search;
 

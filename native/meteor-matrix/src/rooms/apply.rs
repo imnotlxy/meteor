@@ -8,7 +8,7 @@ use super::{
     event_log::{self, redaction_target},
     media_previews,
     packs::{PackRevisions, apply_timeline_packs},
-    row::{RowWork, new_room, refresh_rooms},
+    row::{Carried, RowWork, new_room, refresh_rooms},
     rules::RoomRules,
     settings::stored_encryption,
     state::{self, is_stripped},
@@ -19,7 +19,7 @@ use crate::crypto::changes_key_recipients;
 use meteor_rules::calls::CALL_MEMBER;
 use meteor_store::{
     HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomEncryption, RoomRow as StoredRoom,
-    StateRow, StoreError, StoredEvent, StrippedStateRow,
+    Staleness, StateRow, StoreError, StoredEvent, StrippedStateRow,
 };
 use meteor_sync::{RoomBatch, StateCoverage, SyncBatch};
 use ruma::{
@@ -61,6 +61,10 @@ pub struct ApplyOutcome {
     pub changed_members: BTreeMap<OwnedRoomId, BTreeSet<OwnedUserId>>,
     /// Rooms that got sticky events or lost some to redactions.
     pub sticky_rooms: BTreeSet<OwnedRoomId>,
+    /// Rows the response reaches were left for after its commit, marked as
+    /// stale: [`RoomsModel::apply_held`](super::RoomsModel::apply_held) works
+    /// them out before it returns.
+    pub rows_left_stale: bool,
 }
 
 impl ApplyOutcome {
@@ -132,11 +136,15 @@ pub fn apply_batch(
     batch: &SyncBatch,
     context: &ApplyContext<'_>,
 ) -> Result<ApplyOutcome, StoreError> {
+    let earlier = if batch.account_data.is_empty() {
+        None
+    } else {
+        Some(AccountView::read(tx, context.user_id)?)
+    };
     let mut outcome = ApplyOutcome {
         changed_account_data: apply_account_data(tx, batch)?,
         ..ApplyOutcome::default()
     };
-    let account_changed = outcome.changed_account_data.iter().any(reaches_rooms);
     if outcome
         .changed_account_data
         .contains(&GlobalAccountDataEventType::IgnoredUserList)
@@ -146,49 +154,83 @@ pub fn apply_batch(
         tx.unbound_thread_counts()?;
     }
     let account = AccountView::read(tx, context.user_id)?;
+    let reach = AccountReach::of(earlier.as_ref(), &account, &outcome.changed_account_data);
+    if let Some(stale) = reach.every_row {
+        // Every row waits to be worked out again, which is too much for the
+        // write that holds everyone else up: the rows say so from this
+        // commit on, and get their turn after it, a few at a time.
+        tx.mark_rooms_stale(stale)?;
+        outcome.rows_left_stale = true;
+    }
     tx.remove_expired_sticky_events(context.received_at)?;
 
     let mut work = BTreeMap::new();
+    let mut carried = BTreeMap::new();
     for (room_id, room_batch) in &batch.rooms {
-        let room_work = apply_room(tx, room_id, room_batch, context, &mut outcome)?;
-        if context.accepted.restore(tx, room_id)? {
-            outcome.membership_changes.remove(room_id);
+        let (mut room_work, mut room) = apply_room(tx, room_id, room_batch, context, &mut outcome)?;
+        if context.accepted.covers(room_id) {
+            // What is put back is none of what the response was seen to
+            // change.
+            room_work.reach_everything();
+            // What restoring reads and changes is the stored row.
+            if let Some(room) = room.take() {
+                tx.put_room(&room.room)?;
+            }
+            if context.accepted.restore(tx, room_id)? {
+                outcome.membership_changes.remove(room_id);
+            }
         }
+        carried.extend(room.map(|room| (room_id.clone(), room)));
         work.insert(room_id.clone(), room_work);
     }
-    if account_changed {
-        for room in tx.rooms()? {
-            work.entry(room.room_id)
-                .or_insert_with(RowWork::default)
-                .reach_everything();
-        }
-    } else if outcome
-        .changed_account_data
-        .iter()
-        .any(is_media_preview_config)
-    {
-        // Nothing stored reads differently, but every row is read anew.
-        for room in tx.rooms()? {
-            work.entry(room.room_id).or_insert_with(RowWork::default);
-        }
+    for room_id in reach.direct {
+        work.entry(room_id)
+            .or_insert_with(RowWork::of_sync)
+            .reach_everything();
     }
     let moved = outcome.membership_changes.keys().cloned().collect();
-    outcome.changed_rooms = refresh_rooms(tx, work, moved, context.rules, &account)?;
+    outcome.changed_rooms = refresh_rooms(tx, work, carried, moved, context.rules, &account)?;
     Ok(outcome)
+}
+
+/// How far a change of the account's data reaches into the rows.
+#[derive(Default)]
+struct AccountReach {
+    /// Every row has to be worked out again, this far.
+    every_row: Option<Staleness>,
+    /// Rooms `m.direct` says something else of than before.
+    direct: BTreeSet<OwnedRoomId>,
+}
+
+impl AccountReach {
+    /// Servers write the same rules and lists out in other words, and
+    /// `m.direct` changes with every direct chat made, so what counts is what
+    /// the events say, and of which rooms.
+    fn of(
+        earlier: Option<&AccountView>,
+        account: &AccountView,
+        changed: &[GlobalAccountDataEventType],
+    ) -> Self {
+        let Some(earlier) = earlier else {
+            return Self::default();
+        };
+        let every_row = if !earlier.judges_like(account) {
+            Some(Staleness::Row)
+        } else if changed.iter().any(is_media_preview_config) {
+            // Nothing stored reads differently, but every row is read anew.
+            Some(Staleness::Summary)
+        } else {
+            None
+        };
+        Self {
+            every_row,
+            direct: earlier.rooms_direct_differs_in(account),
+        }
+    }
 }
 
 fn is_media_preview_config(event_type: &GlobalAccountDataEventType) -> bool {
     media_previews::MEDIA_PREVIEW_CONFIG_TYPES.contains(&event_type.to_string().as_str())
-}
-
-/// Whether a change shows in every room's row.
-fn reaches_rooms(event_type: &GlobalAccountDataEventType) -> bool {
-    matches!(
-        event_type,
-        GlobalAccountDataEventType::PushRules
-            | GlobalAccountDataEventType::IgnoredUserList
-            | GlobalAccountDataEventType::Direct
-    )
 }
 
 /// What the response really changed. Servers repeat account data on
@@ -219,10 +261,10 @@ fn apply_room(
     batch: &RoomBatch,
     context: &ApplyContext<'_>,
     outcome: &mut ApplyOutcome,
-) -> Result<RowWork, StoreError> {
+) -> Result<(RowWork, Option<Carried>), StoreError> {
     let mut work = RowWork {
         details: apply_room_account_data(tx, room_id, batch)?,
-        ..RowWork::default()
+        ..RowWork::of_sync()
     };
     if apply_receipts(tx, room_id, batch, context.user_id)? {
         work.recount();
@@ -233,11 +275,13 @@ fn apply_room(
     // An entry from the extensions alone says nothing of the room itself: it
     // may well be one the user is not in.
     let Some(entry) = &batch.room else {
-        return Ok(work);
+        return Ok((work, None));
     };
     let stored = tx.room(room_id)?;
     let before = stored.as_ref().map(|room| room.membership.clone());
-    let mut room = stored.unwrap_or_else(|| new_room(room_id.to_owned()));
+    let mut room = stored
+        .clone()
+        .unwrap_or_else(|| new_room(room_id.to_owned()));
     room.sync_generation += 1;
 
     match &entry.invite_state {
@@ -278,6 +322,11 @@ fn apply_room(
                 && let Some(newest) = appended.fresh.last()
             {
                 room.notifies_after = Some(newest.event_id.clone());
+                // Whatever notified before the user's own member went
+                // missing lies before that event now, and is silent.
+                if room.notification_count > 0 || room.highlight_count > 0 {
+                    work.recount();
+                }
             }
             if first_history {
                 work.unread_floor = appended.fresh.first().map(|event| event.event_id.clone());
@@ -301,20 +350,22 @@ fn apply_room(
             .insert(room_id.to_owned(), room.membership.clone());
         work.reach_everything();
     }
-    tx.put_room(&room)?;
-    Ok(work)
+    // Stored with what the row adds up to, in one write.
+    Ok((work, Some(Carried { room, stored })))
 }
 
 /// A redaction takes back what was counted and a moved event what it was
-/// counted after, so neither can just add to the counts.
+/// counted after, so neither can just add to the counts, and an event that
+/// came after its redaction is stored as something else than what came.
 fn note_appended(work: &mut RowWork, appended: event_log::LiveAppend) {
     let event_log::LiveAppend {
         fresh,
         moved,
         redacted,
+        fresh_taken_back,
         gap_added,
     } = appended;
-    let rewritten = moved || !redacted.is_empty();
+    let rewritten = moved || !redacted.is_empty() || fresh_taken_back;
     work.preview |= !fresh.is_empty() || rewritten || gap_added;
     if rewritten || fresh.iter().any(|event| redaction_target(event).is_some()) {
         work.recount();
@@ -822,10 +873,7 @@ fn apply_required_state(
     if let Some(power_levels) = &power_levels
         && change.reaches_push_rules
     {
-        for mut member in tx.members(&room_id)? {
-            member.power = power_of(power_levels, &member.user_id);
-            tx.put_member(&member)?;
-        }
+        set_member_powers(tx, &room_id, power_levels)?;
     }
 
     if room.is_encrypted() {
@@ -844,6 +892,24 @@ fn apply_required_state(
             }));
     }
     Ok(change)
+}
+
+/// Gives every stored member the power `power_levels` gives them, in one
+/// statement however many they are: the levels name few of them.
+fn set_member_powers(
+    tx: &mut ReplayableTx<'_>,
+    room_id: &RoomId,
+    power_levels: &RoomPowerLevels,
+) -> Result<(), StoreError> {
+    let creators = power_levels.rules.privileged_creators.iter().flatten();
+    let named: BTreeMap<&UserId, i64> = power_levels
+        .users
+        .keys()
+        .chain(creators)
+        .map(|user_id| (user_id.as_ref(), power_of(power_levels, user_id)))
+        .collect();
+    let named = serde_json::to_string(&named).map_err(|error| StoreError::Io(error.into()))?;
+    tx.set_member_powers(room_id, &named, power_levels.users_default.into())
 }
 
 pub(crate) fn power_of(power_levels: &RoomPowerLevels, user_id: &UserId) -> i64 {

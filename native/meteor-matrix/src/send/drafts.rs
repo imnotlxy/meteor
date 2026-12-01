@@ -135,7 +135,10 @@ impl SendQueue {
     pub async fn save_drafts(&self, drafts: Vec<LeftDraft>) -> Result<(), HubError> {
         let shown = save_drafts(self.store(), drafts).await?;
         if !shown.is_empty() {
-            self.rooms().refresh(shown).await.map_err(hub_failure)?;
+            self.rooms()
+                .refresh_shown(shown)
+                .await
+                .map_err(hub_failure)?;
         }
         Ok(())
     }
@@ -213,7 +216,10 @@ impl SendQueue {
             .await
             .map_err(hub_failure)?;
         if !shown.is_empty() {
-            self.rooms().refresh(shown).await.map_err(hub_failure)?;
+            self.rooms()
+                .refresh_shown(shown)
+                .await
+                .map_err(hub_failure)?;
         }
         Ok(())
     }

@@ -490,7 +490,7 @@ impl Timelines {
             .store
             .read(move |tx| {
                 Ok(KnownBefore {
-                    ignored: AccountView::read(tx, &own_user_id)?.ignored,
+                    ignored: AccountView::read(tx, &own_user_id)?.ignored.clone(),
                     redacted: tx.redacted_thread_replies(&room_id, root.as_deref())?,
                 })
             })

@@ -1,6 +1,6 @@
 //! The user's own membership as it changes through commands, ahead of sync.
 
-use super::{RoomsModel, accepted::AcceptedWrite, row, upgrades};
+use super::{RoomsModel, accepted::AcceptedWrite, row};
 use meteor_store::{RoomEncryption, StoreError};
 use ruma::{OwnedRoomId, RoomId, UserId, events::room::member::MembershipState};
 use std::collections::BTreeSet;
@@ -12,6 +12,7 @@ impl RoomsModel {
     pub async fn mark_left(&self, room_id: &RoomId) -> Result<(), StoreError> {
         let room_id = room_id.to_owned();
         let writes = self.accepted.clone();
+        let refresh = self.row_refresh();
         let touched = self
             .store
             .write_durable(move |tx| {
@@ -27,9 +28,7 @@ impl RoomsModel {
                     tx.put_room(&room)?;
                     left.insert(room_id);
                 }
-                let dependents = upgrades::dependents(tx, &left)?;
-                left.extend(dependents);
-                Ok(left)
+                refresh.list_written(tx, &left)
             })
             .await?;
         self.publish_left(touched).await
@@ -40,6 +39,7 @@ impl RoomsModel {
     pub async fn mark_joined(&self, room_id: &RoomId) -> Result<(), StoreError> {
         let room_id = room_id.to_owned();
         let writes = self.accepted.clone();
+        let refresh = self.row_refresh();
         let touched = self
             .store
             .write_replayable(move |tx| {
@@ -55,10 +55,7 @@ impl RoomsModel {
                     row::entered_room(&mut room);
                 }
                 tx.put_room(&room)?;
-                let mut joined = BTreeSet::from([room_id]);
-                let dependents = upgrades::dependents(tx, &joined)?;
-                joined.extend(dependents);
-                Ok(joined)
+                refresh.list_written(tx, &BTreeSet::from([room_id]))
             })
             .await?;
         self.publish(touched.into_iter().collect()).await
@@ -72,6 +69,7 @@ impl RoomsModel {
         encrypted: bool,
     ) -> Result<(), StoreError> {
         let stored_room = room_id.to_owned();
+        let refresh = self.row_refresh();
         let settled = self
             .store
             .write_replayable(move |tx| {
@@ -90,6 +88,7 @@ impl RoomsModel {
                     room.encryption = RoomEncryption::NotEncrypted;
                 }
                 tx.put_room(&room)?;
+                refresh.list_written(tx, &BTreeSet::from([stored_room]))?;
                 Ok(true)
             })
             .await?;
@@ -103,17 +102,19 @@ impl RoomsModel {
     /// see until they are let in.
     pub async fn mark_knocked(&self, room_id: &RoomId) -> Result<(), StoreError> {
         let room_id = room_id.to_owned();
-        let knocked = room_id.clone();
-        self.store
+        let refresh = self.row_refresh();
+        let touched = self
+            .store
             .write_replayable(move |tx| {
                 let mut room = tx
                     .room(&room_id)?
                     .unwrap_or_else(|| row::new_room(room_id.clone()));
                 room.membership = MembershipState::Knock;
-                tx.put_room(&room)
+                tx.put_room(&room)?;
+                refresh.list_written(tx, &BTreeSet::from([room_id]))
             })
             .await?;
-        self.publish(vec![knocked]).await
+        self.publish(touched.into_iter().collect()).await
     }
 
     pub async fn members_complete(&self, room_id: &RoomId) -> Result<bool, StoreError> {

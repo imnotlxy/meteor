@@ -20,6 +20,9 @@ pub enum MetaKey {
     /// When the call log was first drawn: missed calls from before count as
     /// seen, see `meteor_matrix::ops::call_log`.
     CallLogSince,
+    /// The revisions and settings the stored list rows were made under, see
+    /// `meteor_matrix::rooms`: rows made under others are made anew.
+    ListedRowsStamp,
 }
 
 impl MetaKey {
@@ -33,6 +36,7 @@ impl MetaKey {
             Self::CallHandovers => "call_handovers",
             Self::ShareListWhole => "share_list_whole",
             Self::CallLogSince => "call_log_since",
+            Self::ListedRowsStamp => "listed_rows_stamp",
         }
     }
 }

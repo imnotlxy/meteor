@@ -177,11 +177,8 @@ async fn backfill_room(
                     .page(room_id, &token, PAGE_SIZE)
                     .await
                     .map_err(BackfillError::History)?;
-                let own_user = model.user_id.clone();
                 let filled = model
-                    .write_and_publish(room_id.to_owned(), move |tx| {
-                        event_log::fill_gap(tx, &gap, &page.events, page.end.as_deref(), &own_user)
-                    })
+                    .take_in_page(room_id, Some(gap), page.events, page.end)
                     .await?;
                 drop(turn);
                 FoundInHistory {

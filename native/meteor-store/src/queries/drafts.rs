@@ -84,6 +84,7 @@ impl ReadTx<'_> {
 
 impl DurableTx<'_> {
     pub fn put_draft(&mut self, draft: &DraftRow) -> Result<(), StoreError> {
+        self.wrote_beside(&draft.room_id);
         self.connection
             .prepare_cached(
                 "INSERT OR REPLACE INTO drafts(room_id, thread, kind, body)
@@ -104,6 +105,7 @@ impl DurableTx<'_> {
         thread: Option<&EventId>,
         kind: DraftKind,
     ) -> Result<(), StoreError> {
+        self.wrote_beside(room_id);
         self.connection
             .prepare_cached("DELETE FROM drafts WHERE room_id = ?1 AND thread = ?2 AND kind = ?3")?
             .execute(params![room_id.as_str(), thread_key(thread), kind])?;

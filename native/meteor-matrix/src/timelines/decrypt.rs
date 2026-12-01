@@ -4,7 +4,7 @@ use super::{Commit, Inner, RoomChange, Timelines, lock, pagination::ids_of};
 use crate::accounts::AccountEvent;
 use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest, KeysOnScreen, pause};
 use crate::rooms::{
-    RowHold,
+    RowHold, RowRefresh,
     event_log::{is_undecrypted, with_decrypted},
 };
 use futures_util::{StreamExt, future::BoxFuture};
@@ -14,7 +14,7 @@ use matrix_sdk_crypto::{
     store::types::RoomKeyInfo, types::events::room::encrypted::EncryptedEvent,
 };
 use meteor_dto::{HubResult, RoomKeyDownloadData};
-use meteor_store::{StoreError, StoredEvent};
+use meteor_store::{Staleness, StoreError, StoredEvent};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -312,12 +312,14 @@ impl Timelines {
         }
     }
 
-    /// The room list words its previews from what decrypting gave.
+    /// The room list words its previews from what decrypting gave, which
+    /// the write that stored it worked into the rows: they go out now, along
+    /// with the rows that waited for the attempt and got nothing.
     async fn refresh_rooms(&self, rooms: BTreeSet<OwnedRoomId>) {
         if rooms.is_empty() {
             return;
         }
-        if let Err(error) = self.inner.rooms.refresh(rooms).await {
+        if let Err(error) = self.inner.rooms.publish_refreshed(rooms).await {
             eprintln!("meteor: refreshing rooms after decrypting failed: {error}");
         }
     }
@@ -621,10 +623,11 @@ impl Timelines {
                 lacking_key,
             };
         }
+        let rows = self.inner.rooms.row_refresh();
         let written = self
             .inner
             .store
-            .write_replayable(move |tx| write_decrypted(tx, &decrypted))
+            .write_replayable(move |tx| write_decrypted(tx, &decrypted, &rows))
             .await;
         let decrypted = match written {
             Ok(stored) => stored,
@@ -649,10 +652,11 @@ impl Timelines {
         room_id: &RoomId,
         clear: StoredEvent,
     ) -> Result<(), StoreError> {
+        let rows = self.inner.rooms.row_refresh();
         let stored = self
             .inner
             .store
-            .write_replayable(move |tx| write_decrypted(tx, std::slice::from_ref(&clear)))
+            .write_replayable(move |tx| write_decrypted(tx, std::slice::from_ref(&clear), &rows))
             .await?;
         self.note_decrypted(room_id, stored.clone());
         self.show_decrypted(room_id, stored).await;
@@ -668,17 +672,37 @@ impl Timelines {
 }
 
 /// Stores the clear copies and returns the IDs of those it stored.
-fn write_decrypted(
+/// The rooms' rows take the clear copies in within the same write, as only
+/// then is it known what the events counted for until now. An event counted
+/// for what the store held of it before this write, so a second copy of one
+/// is left out: it would find the first in the store.
+pub(crate) fn write_decrypted(
     tx: &mut meteor_store::ReplayableTx<'_>,
     decrypted: &[StoredEvent],
+    rows: &RowRefresh,
 ) -> Result<Vec<OwnedEventId>, StoreError> {
     let mut stored = Vec::with_capacity(decrypted.len());
+    let mut counted = Vec::with_capacity(decrypted.len());
+    let mut seen = BTreeSet::new();
     for event in decrypted {
+        if !seen.insert((&event.room_id, &event.event_id)) {
+            continue;
+        }
         // A redaction may have overtaken the key.
         let current = tx.event(&event.room_id, &event.event_id)?;
-        if current.is_some_and(|current| !current.redacted) {
+        if let Some(current) = current.filter(|current| !current.redacted) {
             tx.put_event(event)?;
             stored.push(event.event_id.clone());
+            counted.push(current);
+        }
+    }
+    let rooms: BTreeSet<OwnedRoomId> = counted.iter().map(|event| event.room_id.clone()).collect();
+    if let Err(error) = tx.all_or_nothing(|tx| rows.run_decrypted(tx, counted)) {
+        // What was decrypted matters more than how the list shows it: the
+        // rows say they are behind, and the next to work them out starts over.
+        eprintln!("meteor: updating rooms after decrypting failed: {error}");
+        for room_id in &rooms {
+            tx.mark_room_stale(room_id, Staleness::Row)?;
         }
     }
     Ok(stored)

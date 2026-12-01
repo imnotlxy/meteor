@@ -2,9 +2,13 @@
 //! the same on every machine. Each test compares the same step under little
 //! and under a lot of data: what doesn't grow doesn't depend on it.
 
-use super::{BOB, Fixture, ME, ROOM, TestResult, joined_room, me, member, room_id, text, update};
+use super::{
+    BOB, Fixture, ME, ROOM, TestResult, encrypted, joined_room, me, member, room_id, state_event,
+    text, update,
+};
 use crate::rooms::event_log::place_history_page;
-use meteor_store::{ReceiptRow, query_stats};
+use crate::rooms::{AcceptedWrites, ApplyContext, apply_batch};
+use meteor_store::{DraftKind, DraftRow, ReceiptRow, Staleness, query_stats};
 use ruma::serde::Raw;
 use ruma::{
     UserId,
@@ -25,8 +29,15 @@ fn other_room(number: usize) -> String {
     format!("!room{number}:localhost")
 }
 
+/// A fixture that works as outside of tests, where no row is checked
+/// against what working it out the long way gives.
+async fn counted(name: &str) -> Result<Fixture, Box<dyn std::error::Error>> {
+    crate::rooms::row::checks::turn_off();
+    Fixture::new(name).await
+}
+
 async fn with_rooms(name: &str, rooms: usize) -> Result<Fixture, Box<dyn std::error::Error>> {
-    let fixture = Fixture::new(name).await?;
+    let fixture = counted(name).await?;
     let mut entries = Map::new();
     entries.insert(ROOM.to_owned(), joined_room(vec![text("$a", "one")]));
     for number in 0..rooms {
@@ -38,7 +49,7 @@ async fn with_rooms(name: &str, rooms: usize) -> Result<Fixture, Box<dyn std::er
 }
 
 async fn with_unread(name: &str, messages: usize) -> Result<Fixture, Box<dyn std::error::Error>> {
-    let fixture = Fixture::new(name).await?;
+    let fixture = counted(name).await?;
     let timeline = (0..messages)
         .map(|number| text(&format!("$m{number}"), "unread"))
         .collect();
@@ -200,7 +211,7 @@ async fn with_history_pages(
     name: &str,
     pages: usize,
 ) -> Result<Fixture, Box<dyn std::error::Error>> {
-    let fixture = Fixture::new(name).await?;
+    let fixture = counted(name).await?;
     let mut joined = joined_room(vec![text("$latest", "latest")]);
     joined["limited"] = json!(true);
     joined["prev_batch"] = json!("t0");
@@ -246,5 +257,189 @@ async fn a_page_of_history_costs_the_same_however_much_came_before() -> TestResu
         "the writer's statements are counted"
     );
     assert_eq!(after_few, after_many);
+    Ok(())
+}
+
+/// The row takes what decrypting gave in by judging that event again, not
+/// every unread one.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_decrypted_event_costs_the_same_behind_a_long_unread_stretch() -> TestResult {
+    let short = with_unread("decrypt-short", SHORT_UNREAD).await?;
+    let long = with_unread("decrypt-long", LONG_UNREAD).await?;
+    for fixture in [&short, &long] {
+        fixture
+            .sync_room(ROOM, update(vec![encrypted("$new")]))
+            .await?;
+    }
+    let mention =
+        || json!({ "msgtype": "m.text", "body": "hey", "m.mentions": { "user_ids": [ME] } });
+    let behind_short = cost_of!(
+        short
+            .decrypt(ROOM, "$new", "m.room.message", mention())
+            .await?
+    );
+    let behind_long = cost_of!(
+        long.decrypt(ROOM, "$new", "m.room.message", mention())
+            .await?
+    );
+    assert_eq!(behind_short, behind_long);
+    assert_eq!(long.counts(ROOM)?, (LONG_UNREAD as u64 + 1, 1));
+    Ok(())
+}
+
+/// What the send queue and drafts change shows next to what the row holds,
+/// so nothing is counted for it.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_draft_or_a_queued_message_costs_the_same_behind_a_long_unread_stretch() -> TestResult {
+    let short = with_unread("shown-short", SHORT_UNREAD).await?;
+    let long = with_unread("shown-long", LONG_UNREAD).await?;
+    for fixture in [&short, &long] {
+        fixture
+            .store
+            .write_durable(|tx| {
+                tx.put_draft(&DraftRow {
+                    room_id: room_id(ROOM),
+                    thread: None,
+                    kind: DraftKind::Message,
+                    body: b"a draft".to_vec(),
+                })
+            })
+            .await?;
+    }
+    let rooms = BTreeSet::from([room_id(ROOM)]);
+    let behind_short = cost_of!(short.model.refresh_shown(rooms.clone()).await?);
+    let behind_long = cost_of!(long.model.refresh_shown(rooms.clone()).await?);
+    assert_eq!(behind_short, behind_long);
+    assert_eq!(long.row(ROOM)?["draftPreview"], json!("a draft"));
+    assert_eq!(long.counts(ROOM)?.0, LONG_UNREAD as u64);
+    Ok(())
+}
+
+/// `m.direct` changes with every direct chat made.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_direct_chat_made_costs_the_same_among_many_rooms() -> TestResult {
+    let few = with_rooms("few-direct", 3).await?;
+    let many = with_rooms("many-direct", MANY_ROOMS).await?;
+    let direct = json!({ BOB: [ROOM] });
+    let in_few = cost_of!(few.global_data("m.direct", direct.clone()).await?);
+    let in_many = cost_of!(many.global_data("m.direct", direct.clone()).await?);
+    assert_eq!(in_few, in_many);
+    assert_eq!(many.row(ROOM)?["isDirect"], json!(true));
+    Ok(())
+}
+
+/// Servers write the rules back in their own words after a change made here.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn push_rules_in_other_words_cost_no_recount_of_every_room() -> TestResult {
+    let few = with_rooms("few-reworded", 3).await?;
+    let many = with_rooms("many-reworded", MANY_ROOMS).await?;
+    let rules = super::rules_with_display_name();
+    few.global_data("m.push_rules", rules.clone()).await?;
+    many.global_data("m.push_rules", rules.clone()).await?;
+    let mut reworded = rules;
+    reworded["device"] = json!({});
+    let in_few = cost_of!(few.global_data("m.push_rules", reworded.clone()).await?);
+    let in_many = cost_of!(many.global_data("m.push_rules", reworded.clone()).await?);
+    assert_eq!(in_few, in_many);
+    Ok(())
+}
+
+/// The write that takes new push rules in holds every other write up, so it
+/// leaves the rows to the writes after it and costs the same however many
+/// rooms there are.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_write_that_takes_new_push_rules_costs_the_same_among_many_rooms() -> TestResult {
+    let few = with_rooms("few-new-rules", 3).await?;
+    let many = with_rooms("many-new-rules", MANY_ROOMS).await?;
+    let mut costs = Vec::new();
+    for fixture in [&few, &many] {
+        let batch = fixture.next_batch(json!({ "extensions": { "account_data": {
+            "global": [{ "type": "m.push_rules", "content": super::rules_with_display_name() }],
+        } } }))?;
+        costs.push(cost_of!({
+            let outcome = fixture
+                .store
+                .write_replayable(move |tx| {
+                    let rules = super::rules();
+                    let context = ApplyContext {
+                        user_id: &me(),
+                        rules: &rules,
+                        received_at: super::received_at(),
+                        pack_revisions: &Default::default(),
+                        accepted: &AcceptedWrites::default(),
+                    };
+                    apply_batch(tx, &batch, &context)
+                })
+                .await?;
+            assert!(outcome.rows_left_stale);
+        }));
+    }
+    assert_eq!(costs[0], costs[1]);
+    let stale = many.store.read(|tx| tx.stale_rooms(Staleness::Row)).await?;
+    assert_eq!(stale.len(), MANY_ROOMS + 1);
+    Ok(())
+}
+
+async fn with_members(name: &str, members: usize) -> Result<Fixture, Box<dyn std::error::Error>> {
+    let fixture = counted(name).await?;
+    let mut room = joined_room(vec![text("$a", "one")]);
+    let state = room["required_state"].as_array_mut().ok_or("no state")?;
+    for number in 0..members {
+        state.push(member(&format!("@user{number}:localhost"), "join", None));
+    }
+    fixture.sync_room(ROOM, room).await?;
+    Ok(fixture)
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_change_of_power_levels_costs_the_same_however_many_members() -> TestResult {
+    let few = with_members("few-members", 3).await?;
+    let many = with_members("many-members", 500).await?;
+    let levels = || {
+        let levels = state_event("m.room.power_levels", "", json!({ "users": { BOB: 50 } }));
+        json!({ "required_state": [levels] })
+    };
+    let among_few = cost_of!(few.sync_room(ROOM, levels()).await?);
+    let among_many = cost_of!(many.sync_room(ROOM, levels()).await?);
+    assert_eq!(among_few.statements, among_many.statements);
+    Ok(())
+}
+
+/// The end of the timeline is read once per batch, so each further event
+/// takes what it takes to store it and nothing for finding its place.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn each_event_of_a_batch_costs_the_same() -> TestResult {
+    let fixture = with_rooms("batch-events", 0).await?;
+    let mut number = 0;
+    let mut batch = |events: usize| {
+        let timeline = (0..events).map(|_| {
+            number += 1;
+            text(&format!("$batch{number}"), "more")
+        });
+        update(timeline.collect())
+    };
+    let of_one = cost_of!(fixture.sync_room(ROOM, batch(1)).await?).statements;
+    let of_two = cost_of!(fixture.sync_room(ROOM, batch(2)).await?).statements;
+    let of_fifty = cost_of!(fixture.sync_room(ROOM, batch(50)).await?).statements;
+    let per_event = of_two - of_one;
+    assert_eq!(of_fifty - of_one, 49 * per_event);
+    assert!(per_event <= 4, "{per_event} statements for an event");
+    Ok(())
+}
+
+/// The rows are stored as the list shows them, so starting up reads them in
+/// one pass.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn starting_up_costs_the_same_however_many_rooms() -> TestResult {
+    let few = with_rooms("few-reopened", 3).await?;
+    let many = with_rooms("many-reopened", MANY_ROOMS).await?;
+    query_stats::take();
+    let few = few.reopened().await?;
+    let with_few = query_stats::take();
+    let many = many.reopened().await?;
+    let with_many = query_stats::take();
+    assert_eq!(with_few.statements, with_many.statements);
+    assert_eq!(few.model.snapshot().rows.len(), 4);
+    assert_eq!(many.model.snapshot().rows.len(), MANY_ROOMS + 1);
     Ok(())
 }

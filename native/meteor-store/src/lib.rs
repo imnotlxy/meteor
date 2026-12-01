@@ -39,7 +39,7 @@ pub use queries::{
     members::{MemberRow, RoomMate},
     meta::{MetaKey, SyncConnection},
     receipts::{PendingReadProgressRow, PendingReadRow, ReceiptRow},
-    rooms::{HeroRow, PreviewStatus, RoomEncryption, RoomRow},
+    rooms::{HeroRow, ListedRow, ListedSummary, PreviewStatus, RoomEncryption, RoomRow, Staleness},
     send_queue::{SendDependencyKind, SendKind, SendRow, SendStage},
     state::{StateRow, StrippedStateRow},
     sticky::StickyEventRow,

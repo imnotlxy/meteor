@@ -196,7 +196,7 @@ impl Timelines {
         let ignored = self
             .inner
             .store
-            .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ignored))
+            .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ignored.clone()))
             .await
             .map_err(store_error)?;
         Ok(HitLoader {

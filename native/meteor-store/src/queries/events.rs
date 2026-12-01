@@ -754,6 +754,7 @@ impl ReplayableTx<'_> {
     /// as it is, whatever is in flight for it, such as a decryption that
     /// began before the redaction arrived.
     pub fn put_event(&mut self, event: &StoredEvent) -> Result<(), StoreError> {
+        self.wrote_of(&event.room_id);
         write_event(self, REPLACE_UNLESS_REDACTED, event)?;
         Ok(())
     }
@@ -804,6 +805,7 @@ impl ReplayableTx<'_> {
     /// Stores `event` unless the room already has it, and tells whether it
     /// was new. A copy arriving again leaves what decryption stored intact.
     pub fn insert_event(&mut self, event: &StoredEvent) -> Result<bool, StoreError> {
+        self.wrote_of(&event.room_id);
         Ok(write_event(self, "DO NOTHING", event)? > 0)
     }
 
@@ -813,6 +815,7 @@ impl ReplayableTx<'_> {
     /// says that the event was an edit or part of a thread. `push_actions`
     /// of `copy` is what the rules said of the event before.
     pub fn redact_event(&mut self, copy: &StoredEvent) -> Result<bool, StoreError> {
+        self.redacted_in(&copy.room_id);
         let changed = self
             .connection
             .prepare_cached(
@@ -830,6 +833,7 @@ impl ReplayableTx<'_> {
     }
 
     pub fn remove_event(&mut self, room_id: &RoomId, event_id: &EventId) -> Result<(), StoreError> {
+        self.redacted_in(room_id);
         self.connection
             .prepare_cached("DELETE FROM events WHERE room_id = ?1 AND event_id = ?2")?
             .execute(params![room_id.as_str(), event_id.as_str()])?;
