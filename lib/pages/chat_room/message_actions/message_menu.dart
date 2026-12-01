@@ -21,24 +21,19 @@ extension _MessageMenu on ChatMessageActions {
           await Hub.discardUnsentMessage(transactionId);
       }
     } on HubException catch (error) {
-      if (context.mounted) {
-        showHubErrorSnackBar(context, switch (action) {
-          UnsentMessageAction.retry => context.l10n.messageResendFailed,
-          UnsentMessageAction.discard => context.l10n.messageDiscardFailed,
-        }, error);
+      if (!_isDisposed) {
+        _effects.reportFailure(switch (action) {
+          UnsentMessageAction.retry => RoomFailure.resendMessage,
+          UnsentMessageAction.discard => RoomFailure.discardMessage,
+        }, error: error);
       }
     }
   }
 
   Future<void> _forwardMessage(ChatMessage message) async {
-    final summary = await showForwardMessagePage(
-      context,
-      sourceRoomId: roomId,
-      messages: [message],
-    );
-    if (context.mounted && summary != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(summary)));
+    final summary = await _effects.forwardMessages([message]);
+    if (!_isDisposed && summary != null) {
+      _effects.showForwardSummary(summary);
     }
   }
 
@@ -49,8 +44,7 @@ extension _MessageMenu on ChatMessageActions {
     if (image == null) {
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
+    final reports = _effects.lastingReports;
     final session = AccountSession.current;
     final roomId = this.roomId;
     final description = packDescriptionOf(message, image);
@@ -70,16 +64,9 @@ extension _MessageMenu on ChatMessageActions {
         roomId: roomId,
       );
       ImagePackStore.instance.store(roomId, packs, requestedIn: session);
-      messenger.showSnackBar(
-        SnackBar(content: Text(l10n.messageAddedToStickers)),
-      );
+      reports.showNotice(RoomNotice.addedToStickers);
     } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.messageAddToStickersFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      reports.reportFailure(RoomFailure.addToStickers, error: error);
     }
   }
 
@@ -95,14 +82,10 @@ extension _MessageMenu on ChatMessageActions {
         await Hub.unpinMessage(roomId, eventId);
       }
     } on HubException catch (error) {
-      if (context.mounted) {
-        showHubErrorSnackBar(
-          context,
-          isPinned
-              ? context.l10n.messagePinFailed
-              : context.l10n.messageUnpinFailed,
-          error,
-          kind: ErrorVisibility.essential,
+      if (!_isDisposed) {
+        _effects.reportFailure(
+          isPinned ? RoomFailure.pinMessage : RoomFailure.unpinMessage,
+          error: error,
         );
       }
     }
@@ -110,9 +93,8 @@ extension _MessageMenu on ChatMessageActions {
 
   Future<void> _copyMessageBody(ChatMessage message) async {
     await Clipboard.setData(ClipboardData(text: message.body));
-    if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(context.l10n.messageCopied)));
+    if (!_isDisposed) {
+      _effects.showNotice(RoomNotice.messageCopied);
     }
   }
 
@@ -124,8 +106,8 @@ extension _MessageMenu on ChatMessageActions {
     if (image == null) {
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
+    final reports = _effects.lastingReports;
+    final saveLabel = _effects.saveLabel;
     final download = FileDownloads.instance.of(
       roomId: roomId,
       source: image.source,
@@ -137,15 +119,11 @@ extension _MessageMenu on ChatMessageActions {
       mimeType: image.mimeType,
       declaredSize: image.size,
     );
-    await download.start(confirmButtonText: l10n.save);
+    await download.start(confirmButtonText: saveLabel);
     if (download.stage
         case FileDownloadStage.locationFailed ||
             FileDownloadStage.startFailed) {
-      showErrorSnackBarOn(
-        messenger,
-        l10n.chatRoomSaveImageFailed,
-        kind: ErrorVisibility.essential,
-      );
+      reports.reportFailure(RoomFailure.saveImage);
     }
   }
 
@@ -157,8 +135,7 @@ extension _MessageMenu on ChatMessageActions {
       return;
     }
     final source = image.source;
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
+    final reports = _effects.lastingReports;
     final images = MessageImageRepository.instance;
     final key = images.buildKey(roomId, source);
     await images.request(
@@ -183,11 +160,7 @@ extension _MessageMenu on ChatMessageActions {
       }
     }
     if (!copied) {
-      showErrorSnackBarOn(
-        messenger,
-        l10n.messageImageCopyFailed,
-        kind: ErrorVisibility.essential,
-      );
+      reports.reportFailure(RoomFailure.copyImage);
     }
   }
 
@@ -199,13 +172,12 @@ extension _MessageMenu on ChatMessageActions {
     if (eventId == null) {
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
-    final header = l10n.messagePrivateReplyQuoteHeader(
+    final reports = _effects.lastingReports;
+    final header = _effects.privateReplyQuoteHeader(
       message.senderName,
       _roomName,
     );
-    final content = _quotableContentOf(message, l10n);
+    final content = _quotableContentOf(message);
     final String directRoomId;
     final MatrixRoomLink quotedEvent;
     try {
@@ -213,12 +185,7 @@ extension _MessageMenu on ChatMessageActions {
       quotedEvent = MatrixRoomLink.toEvent(target, eventId);
       directRoomId = await Hub.createDirectChat(message.senderId);
     } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.newDirectChatCreateFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      reports.reportFailure(RoomFailure.createDirectChat, error: error);
       return;
     }
     final quote = privateReplyQuote(
@@ -240,20 +207,14 @@ extension _MessageMenu on ChatMessageActions {
     if (eventId == null) {
       return;
     }
-    final messenger = ScaffoldMessenger.of(context);
-    final l10n = context.l10n;
+    final reports = _effects.lastingReports;
     try {
       final target = await Hub.roomPermalink(roomId);
       final link = MatrixRoomLink.toEvent(target, eventId).toMatrixToUrl();
       await Clipboard.setData(ClipboardData(text: link));
-      messenger.showSnackBar(SnackBar(content: Text(l10n.permalinkCopied)));
+      reports.showNotice(RoomNotice.permalinkCopied);
     } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.permalinkCopyFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      reports.reportFailure(RoomFailure.copyPermalink, error: error);
     }
   }
 
@@ -263,8 +224,8 @@ extension _MessageMenu on ChatMessageActions {
       return;
     }
 
-    final reason = await showReportMessageDialog(context);
-    if (reason == null || !context.mounted) {
+    final reason = await _effects.askReportReason();
+    if (reason == null || _isDisposed) {
       return;
     }
 
@@ -278,20 +239,14 @@ extension _MessageMenu on ChatMessageActions {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     if (error != null) {
-      showHubErrorSnackBar(
-        context,
-        context.l10n.messageReportFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      _effects.reportFailure(RoomFailure.reportMessage, error: error);
       return;
     }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(context.l10n.messageReported)));
+    _effects.showNotice(RoomNotice.messageReported);
   }
 
   Future<void> _showEditHistory(ChatMessage message) async {
@@ -299,18 +254,14 @@ extension _MessageMenu on ChatMessageActions {
     if (eventId == null) {
       return;
     }
-    await showMessageEditHistory(
-      context,
+    await _effects.showEditHistory(
       pendingEdit: message.hasPendingEdit ? message : null,
       load: () => Hub.messageEditHistory(
         roomId,
         eventId,
         shownEditEventId: message.latestEditEventId,
       ),
-      onMentionTap: (userId) {
-        Navigator.of(context).pop();
-        _openUserProfileByUserId(userId);
-      },
+      onOpenProfile: _openUserProfileByUserId,
     );
   }
 
@@ -319,127 +270,29 @@ extension _MessageMenu on ChatMessageActions {
     if (eventId == null) {
       return;
     }
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => EventSourcePage(roomId: roomId, eventId: eventId),
-      ),
-    );
+    await _effects.showEventSource(eventId);
   }
 
-  Future<void> _showTextSelectionSheet(ChatMessage message) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      constraints: const BoxConstraints(maxWidth: 640),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            0,
-            24,
-            20 + MediaQuery.viewInsetsOf(sheetContext).bottom,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        sheetContext.l10n.messageActionSelectText,
-                        style: Theme.of(sheetContext).textTheme.titleMedium,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: sheetContext.l10n.messageCopyEntire,
-                      onPressed: () async {
-                        Navigator.pop(sheetContext);
-                        await _copyMessageBody(message);
-                      },
-                      icon: const Icon(Icons.copy_all_outlined),
-                    ),
-                  ],
-                ),
-                Text(
-                  sheetContext.l10n.messageSelectTextHint,
-                  style: Theme.of(sheetContext).textTheme.bodySmall
-                      ?.copyWith(color: colorScheme.onSurfaceVariant),
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      message.body,
-                      style: Theme.of(sheetContext).textTheme.bodyLarge,
-                      contextMenuBuilder: (menuContext, editableTextState) =>
-                          _quotingSelectionToolbar(
-                            menuContext,
-                            editableTextState,
-                            onReply: message.eventId == null
-                                ? null
-                                : (selectedText) {
-                                    Navigator.pop(sheetContext);
-                                    _composer.replyTo(
-                                      message,
-                                      quotedText: selectedText,
-                                    );
-                                  },
-                          ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+  Future<void> _showTextSelectionSheet(ChatMessage message) =>
+      _effects.showTextSelection(
+        message,
+        onCopyAll: () => unawaited(_copyMessageBody(message)),
+        onReply: message.eventId == null
+            ? null
+            : (selectedText) =>
+                  _composer.replyTo(message, quotedText: selectedText),
+      );
 
-/// The selection toolbar of the "Select text" sheet, which can also reply
-/// with a quote of what is selected; mobile selects message text only there.
-Widget _quotingSelectionToolbar(
-  BuildContext context,
-  EditableTextState editableTextState, {
-  required ValueChanged<String>? onReply,
-}) {
-  final value = editableTextState.textEditingValue;
-  final selectedText = value.selection.isValid
-      ? value.selection.textInside(value.text)
-      : '';
-  return AdaptiveTextSelectionToolbar.buttonItems(
-    anchors: editableTextState.contextMenuAnchors,
-    buttonItems: [
-      if (onReply != null && selectedText.trim().isNotEmpty)
-        ContextMenuButtonItem(
-          label: context.l10n.messageActionReply,
-          onPressed: () {
-            editableTextState.hideToolbar();
-            onReply(selectedText);
-          },
-        ),
-      ...editableTextState.contextMenuButtonItems,
-    ],
-  );
-}
-
-/// What a quote of [message] shows: its text with the formatting the
-/// composer keeps, but without mention pills, which would notify everyone
-/// mentioned again; media without a caption is named by its kind.
-FormattedText _quotableContentOf(ChatMessage message, AppLocalizations l10n) {
-  if (message.body.trim().isEmpty) {
-    return FormattedText(message.previewText(l10n));
+  /// What a quote of [message] shows: its text with the formatting the
+  /// composer keeps, but without mention pills, which would notify everyone
+  /// mentioned again; media without a caption is named by its kind.
+  FormattedText _quotableContentOf(ChatMessage message) {
+    if (message.body.trim().isEmpty) {
+      return FormattedText(_effects.previewTextOf(message));
+    }
+    return importFormattedBody(message.formattedBody)?.text ??
+        FormattedText(message.body);
   }
-  return importFormattedBody(message.formattedBody)?.text ??
-      FormattedText(message.body);
 }
 
 /// What a pack says its copy of the picture of [message] shows, which the
@@ -469,17 +322,17 @@ class _ChatMessageRowActions implements MessageRowActions {
 
   _ChatMessageRowActions(this._actions);
 
-  bool get _live => _actions.context.mounted;
+  bool get _live => !_actions._isDisposed;
 
   @override
   bool get canOpenThreads => !_actions._isThread;
 
   @override
-  bool get canReplyPrivately => _actions._host.directUserId == null;
+  bool get canReplyPrivately => _actions._parts.directUserId == null;
 
   @override
   void openThread(String rootEventId) {
-    if (_live) _actions._host.openThread(rootEventId);
+    if (_live) _actions._effects.openThread(rootEventId);
   }
 
   @override
@@ -509,12 +362,12 @@ class _ChatMessageRowActions implements MessageRowActions {
 
   @override
   void jumpToEvent(String eventId) {
-    if (_live) _actions._host.jumpToEvent(eventId);
+    if (_live) _actions._timeline.jumpToEvent(eventId);
   }
 
   @override
   Future<bool> fetchReplyDetails(String replyEventId) async =>
-      _live && await _actions._host.fetchReplyDetails(replyEventId);
+      _live && await _actions._timeline.fetchReplyDetails(replyEventId);
 
   @override
   bool isReactionTogglePending(String eventId, String key) =>
@@ -575,7 +428,7 @@ class _ChatMessageRowActions implements MessageRowActions {
       case MessageMenuAction.replyInThread:
         final eventId = message.eventId;
         if (eventId != null && canOpenThreads) {
-          _actions._host.openThread(eventId, focusComposer: true);
+          _actions._effects.openThread(eventId, focusComposer: true);
         }
       case MessageMenuAction.edit:
         if (message.content is PollContent) {
@@ -604,11 +457,7 @@ class _ChatMessageRowActions implements MessageRowActions {
       case MessageMenuAction.delete:
         await _actions._confirmAndDeleteMessage(message);
       case MessageMenuAction.transcribeAudio:
-        await MessageAudioTranscriptionRepository.instance.transcribe(
-          roomId: _actions.roomId,
-          message: message,
-          settings: AppSettingsScope.maybeRead(_actions.context),
-        );
+        await _actions._effects.transcribeAudio(message);
       case MessageMenuAction.addToMyStickers:
         await _actions._addImageToUserPack(message);
       case MessageMenuAction.viewSource:
@@ -626,6 +475,6 @@ class _ChatMessageRowActions implements MessageRowActions {
 
   @override
   void finishDissolving(String messageId) {
-    if (_live) _actions._host.finishDissolving(messageId);
+    if (_live) _actions._timeline.finishDissolving(messageId);
   }
 }

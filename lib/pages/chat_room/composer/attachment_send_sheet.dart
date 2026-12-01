@@ -787,10 +787,28 @@ String _attachmentProblemText(
 
 /// Adding attachments that failed before the preview could open.
 class AttachmentFailure {
-  final String message;
+  /// What kept a pasted image from being taken off the clipboard.
+  final ClipboardImageError? clipboardError;
+
+  /// Whether a photo or video was asked for with no camera app to take it.
+  final bool isNoCameraApp;
   final VoidCallback retry;
 
-  const AttachmentFailure(this.message, {required this.retry});
+  const AttachmentFailure.pasting(
+    ClipboardImageError this.clipboardError, {
+    required this.retry,
+  }) : isNoCameraApp = false;
+
+  const AttachmentFailure.adding({
+    required this.isNoCameraApp,
+    required this.retry,
+  }) : clipboardError = null;
+
+  String message(AppLocalizations l10n) => switch (clipboardError) {
+    final error? => clipboardImageErrorText(l10n, error),
+    null when isNoCameraApp => l10n.composeNoCameraApp,
+    null => l10n.attachmentAddFailed,
+  };
 }
 
 String clipboardImageErrorText(

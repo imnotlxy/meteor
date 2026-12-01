@@ -1,17 +1,16 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:image_picker/image_picker.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/hub_errors.dart';
-import 'package:meteor/l10n/l10n.dart';
+import 'package:flutter/widgets.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/message_html_node.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_thread.dart';
+import 'package:meteor/pages/chat_room/chat_room_effects.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
@@ -31,34 +30,50 @@ import 'package:meteor/services/formatting/message_quote.dart';
 import 'package:meteor/services/formatting/shortcodes.dart';
 import 'package:meteor/services/formatting/slash_commands.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 
-/// What a [ChatComposer] needs from the page it composes for.
-abstract interface class ChatComposerHost {
-  VoiceRecorder get voiceRecorder;
-  void returnToLive();
-  bool editLastOwnMessage();
-  List<ChatMessage> get timelineMessages;
-  List<RoomMember> get roomMembers;
-  bool get roomMembersLoaded;
-  bool get canNotifyRoom;
-  Future<void> requestRoomMembers();
-  void takeSharedFilesAfterFrame();
+/// What a [ChatComposer] asks of the page.
+abstract interface class ChatComposerEffects implements RoomReports {
+  /// What Enter does under the user's settings as [event] arrives; null
+  /// when it is not an Enter to act on.
+  MessageEnterAction? enterActionFor(KeyEvent event);
+  bool get treatsMessagesAsMarkdown;
+  EmojiSkinTone get emojiSkinTone;
+
+  /// Applies [action] to the selection of [controller], asking for the
+  /// address of a link.
+  Future<void> applyFormat(
+    FormattingTextEditingController controller,
+    FormatAction action, {
+    required FocusNode focusNode,
+  });
+
+  /// Lets the user pick a sticker or an emoticon of the room's packs.
+  Future<ImagePackSelection?> pickFromImagePacks({
+    required bool Function() canSendStickers,
+  });
+
+  /// Who a message the composer cannot name yet is shown as sent by.
+  String get unknownSenderName;
+
+  /// What a message that is not loaded shows in place of its text.
+  String get messageNotLoadedText;
+  String describePreview(MessagePreview preview);
+
+  /// Why what the composer held could not be queued, for the line beside
+  /// it.
+  String sendFailureText(HubException error, {required bool isEdit});
 }
 
 /// The composer of a chat room: its text and drafts, mentions, emoticons,
 /// and the message it replies to or edits, and sending what it holds.
 class ChatComposer extends ChangeNotifier {
-  ChatComposer(
-    this._host, {
-    required this.context,
-    required this.roomId,
-    required this.threadRootEventId,
-  }) : _typingNotices = TypingNoticeSender(roomId) {
+  ChatComposer(this._parts)
+    : _typingNotices = TypingNoticeSender(_parts.roomId) {
     textController.addListener(_onTextChanged);
     EmojiPreferences.instance.recentEmoji.addListener(_refreshEmojiSuggestions);
     inputFocusNode = FocusNode(
@@ -67,7 +82,7 @@ class ChatComposer extends ChangeNotifier {
         onSend: submit,
         onFormatAction: (action) => unawaited(applyFormat(action)),
         onCancel: _cancelReplyOrEdit,
-        enterAction: (event) => messageEnterActionIn(context, event),
+        enterAction: (event) => _effects.enterActionFor(event),
         onUndo: _undoShortcodeConversion,
         suggestions: ComposerSuggestionKeys(
           isShown: () => _showsComposerSuggestions,
@@ -75,7 +90,7 @@ class ChatComposer extends ChangeNotifier {
           onPickHighlighted: _pickHighlightedSuggestion,
           onDismiss: _dismissComposerSuggestions,
         ),
-        onEditLastMessage: _host.editLastOwnMessage,
+        onEditLastMessage: () => _parts.messageKeys.editLastOwnMessage(),
       ).handle,
     );
     inputFocusNode.addListener(_prepareEmojiCompletion);
@@ -83,18 +98,20 @@ class ChatComposer extends ChangeNotifier {
     _drafts = _attachDrafts();
   }
 
-  final ChatComposerHost _host;
-  final BuildContext context;
-  final String roomId;
-  final String? threadRootEventId;
+  final ChatRoomParts _parts;
+  bool _isDisposed = false;
 
-  VoiceRecorder get _voiceRecorder => _host.voiceRecorder;
-  void _returnToLive() => _host.returnToLive();
-  List<ChatMessage> get _timelineMessages => _host.timelineMessages;
-  List<RoomMember> get _roomMembers => _host.roomMembers;
-  bool get _roomMembersLoaded => _host.roomMembersLoaded;
-  bool get _canNotifyRoom => _host.canNotifyRoom;
-  Future<void> _requestRoomMembers() => _host.requestRoomMembers();
+  ChatComposerEffects get _effects => _parts.effects;
+
+  String get roomId => _parts.roomId;
+  String? get threadRootEventId => _parts.threadRootEventId;
+  VoiceRecorder get _voiceRecorder => _parts.voiceRecorder;
+  void _returnToLive() => _parts.timeline.returnToLive();
+  List<ChatMessage> get _timelineMessages => _parts.timeline.timelineMessages;
+  List<RoomMember> get _roomMembers => _parts.members.members;
+  bool get _roomMembersLoaded => _parts.members.isLoaded;
+  bool get _canNotifyRoom => _parts.members.canNotifyRoom;
+  Future<void> _requestRoomMembers() => _parts.members.request();
 
   void _update(VoidCallback change) {
     change();
@@ -182,13 +199,10 @@ class ChatComposer extends ChangeNotifier {
   String? _declinedShortcodeText;
   bool _isUndoingShortcodeConversion = false;
 
-  final ImagePicker _imagePicker = ImagePicker();
-
   /// Follows the settings and shows the draft once the page's dependencies
   /// are there; showing a draft may resolve its target with localized text.
-  void didChangeDependencies() {
-    _typingNotices.isEnabled =
-        AppSettingsScope.maybeOf(context)?.sendTypingNotifications ?? true;
+  void didChangeDependencies({required bool sendsTypingNotifications}) {
+    _typingNotices.isEnabled = sendsTypingNotifications;
     if (!_hasShownInitialDraft) {
       _hasShownInitialDraft = true;
       _showDrafts();
@@ -197,6 +211,7 @@ class ChatComposer extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _detachDrafts();
     unawaited(_imagePackChanges.cancel());
     _typingNotices.stop();
@@ -277,7 +292,7 @@ class ChatComposer extends ChangeNotifier {
   /// Shows what the draft controller holds, unless the composer already does,
   /// so that typing is not interrupted by changes it caused itself.
   void _showDrafts() {
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     final drafts = _drafts.controller;
@@ -346,7 +361,7 @@ class ChatComposer extends ChangeNotifier {
       unawaited(_fetchDraftTargetPreview(eventId));
     }
     if (endsEdit) {
-      _host.takeSharedFilesAfterFrame();
+      _parts.attachments.takeSharedFilesAfterFrame();
     }
   }
 
@@ -384,13 +399,12 @@ class ChatComposer extends ChangeNotifier {
       }
     }
     _unresolvedDraftTargetEventId = eventId;
-    final l10n = context.l10n;
     return ChatMessage(
       id: eventId,
       eventId: eventId,
       senderId: '',
-      senderName: l10n.composeDraftTargetSender,
-      body: l10n.messageNotLoaded,
+      senderName: _effects.unknownSenderName,
+      body: _effects.messageNotLoadedText,
       timestamp: DateTime.fromMillisecondsSinceEpoch(0),
       isMe: false,
     );
@@ -403,19 +417,18 @@ class ChatComposer extends ChangeNotifier {
     } on HubException {
       return;
     }
-    if (!context.mounted ||
+    if (_isDisposed ||
         preview == null ||
         _unresolvedDraftTargetEventId != eventId) {
       return;
     }
-    final l10n = context.l10n;
     _replaceDraftTarget(
       ChatMessage(
         id: eventId,
         eventId: eventId,
         senderId: preview.senderId,
         senderName: preview.senderName,
-        body: preview.preview.describe(l10n),
+        body: _effects.describePreview(preview.preview),
         content: preview.preview.isEmote ? TextContent.emote : TextContent.text,
         timestamp: preview.timestamp,
         isMe: false,
@@ -496,9 +509,9 @@ class ChatComposer extends ChangeNotifier {
   /// reason stays next to the composer until the text changes or the next
   /// send. What fails after being queued shows on its own bubble instead.
   Future<void> _sendComposerContent(
-    Future<void> Function() command,
-    String failureMessage,
-  ) async {
+    Future<void> Function() command, {
+    required bool isEdit,
+  }) async {
     _reportComposerChange();
     _typingNotices.stop();
     _clearSendFailure();
@@ -507,8 +520,8 @@ class ChatComposer extends ChangeNotifier {
       await command();
     } on HubException catch (error) {
       send.failed();
-      if (!context.mounted) return;
-      final message = hubErrorMessage(context.l10n, failureMessage, error);
+      if (_isDisposed) return;
+      final message = _effects.sendFailureText(error, isEdit: isEdit);
       _update(() => _sendFailure = message);
       return;
     }
@@ -717,8 +730,7 @@ class ChatComposer extends ChangeNotifier {
     }
   }
 
-  bool get _treatsMessagesAsMarkdown =>
-      AppSettingsScope.of(context).treatMessagesAsMarkdown;
+  bool get _treatsMessagesAsMarkdown => _effects.treatsMessagesAsMarkdown;
 
   void _updateEmojiQuery() {
     if (textController.value.isImeComposing) {
@@ -769,7 +781,7 @@ class ChatComposer extends ChangeNotifier {
 
   /// Packs or recent emoji changed under an open list.
   void _refreshEmojiSuggestions() {
-    if (context.mounted && emoji.refresh()) {
+    if (!_isDisposed && emoji.refresh()) {
       notifyListeners();
     }
   }
@@ -808,7 +820,7 @@ class ChatComposer extends ChangeNotifier {
       return packs;
     }
     ImagePackStore.instance.store(roomId, packs, requestedIn: session);
-    if (!context.mounted || !session.isCurrent) {
+    if (_isDisposed || !session.isCurrent) {
       return packs;
     }
     _imagePacks = packs;
@@ -856,7 +868,7 @@ class ChatComposer extends ChangeNotifier {
   /// Registers emoticons the way the picker inserts them.
   String _emojiInsertion(EmojiSuggestion suggestion) => switch (suggestion) {
     StandardEmojiSuggestion(:final entry) => entry.withSkinTone(
-      AppSettingsScope.of(context).emojiSkinTone,
+      _effects.emojiSkinTone,
     ),
     CustomEmojiSuggestion(:final image) => _registerEmoticon(image),
   };
@@ -905,9 +917,7 @@ class ChatComposer extends ChangeNotifier {
     if (standard == null) {
       return false;
     }
-    final emoji = standard.withSkinTone(
-      AppSettingsScope.of(context).emojiSkinTone,
-    );
+    final emoji = standard.withSkinTone(_effects.emojiSkinTone);
     final convertedText = text.replaceRange(token.start, token.end, emoji);
     _lastShortcodeConversion = (before: value, afterText: convertedText);
     textController.value = TextEditingValue(
@@ -941,8 +951,7 @@ class ChatComposer extends ChangeNotifier {
   }
 
   Future<void> applyFormat(FormatAction action) {
-    return applyFormatAction(
-      context,
+    return _effects.applyFormat(
       textController,
       action,
       focusNode: inputFocusNode,
@@ -1018,7 +1027,7 @@ class ChatComposer extends ChangeNotifier {
           isEmote: command.isEmote,
         );
         EmojiPreferences.instance.recordMessage(rawText);
-      }, context.l10n.chatRoomSendMessageFailed),
+      }, isEdit: false),
     );
     inputFocusNode.requestFocus();
   }
@@ -1047,7 +1056,7 @@ class ChatComposer extends ChangeNotifier {
             mentions: processed.mentionUserIds,
             mentionsRoom: processed.mentionsRoom,
           );
-        }, context.l10n.chatRoomEditMessageFailed),
+        }, isEdit: true),
       );
     } else {
       _drafts.controller.closeEdit();
@@ -1113,7 +1122,7 @@ class ChatComposer extends ChangeNotifier {
   /// to [replyToEventId] once one went out; a reply picked meanwhile, e.g.
   /// in another room, is kept.
   void endReplyAfterSending(String? replyToEventId) {
-    if (!context.mounted ||
+    if (_isDisposed ||
         replyToEventId == null ||
         _replyingToMessage?.eventId != replyToEventId) {
       return;
@@ -1148,18 +1157,10 @@ class ChatComposer extends ChangeNotifier {
   }
 
   Future<void> openImagePackPicker() async {
-    final selection = await showModalBottomSheet<ImagePackSelection>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      useSafeArea: true,
-      builder: (context) => ImagePackPickerSheet(
-        roomId: roomId,
-        imagePicker: _imagePicker,
-        canSendStickers: _editingMessage == null,
-      ),
+    final selection = await _effects.pickFromImagePacks(
+      canSendStickers: () => _editingMessage == null,
     );
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     if (_imagePacksLoad != null) {
@@ -1181,15 +1182,15 @@ class ChatComposer extends ChangeNotifier {
     _returnToLive();
     unawaited(
       runRoomCommand(
-        context,
+        _effects,
         () => Hub.sendSticker(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           image: sticker,
           replyToEventId: replyToEventId,
         ),
-        context.l10n.chatRoomSendStickerFailed,
-        kind: ErrorVisibility.essential,
+        RoomFailure.sendSticker,
+        isGone: () => _isDisposed,
       ),
     );
     endReplyAfterSending(replyToEventId);

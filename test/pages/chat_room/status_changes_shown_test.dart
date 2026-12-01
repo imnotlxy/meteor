@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/bubble/link_preview_card.dart';
 import 'package:meteor/pages/chat_room/chat_room_header.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -43,13 +44,16 @@ Map<String, Object?> _room({
   unreadCount: unreadCount,
 );
 
-List<ChatMessage> _messages() => [
+List<ChatMessage> _messages({bool withThread = false}) => [
   for (var index = 0; index < 3; index++)
     chatMessage(
       id: 'm$index',
       eventId: '\$m$index',
       body: 'message $index',
       timestamp: DateTime(2026, 11, 20, 10, index),
+      threadSummary: withThread && index == 0
+          ? const ChatThreadSummary(replyCount: 2)
+          : null,
     ),
 ];
 
@@ -81,6 +85,7 @@ void main() {
   Future<void> openRoom(
     WidgetTester tester, {
     Size size = const Size(600, 900),
+    bool withThread = false,
   }) async {
     await pumpApp(
       tester,
@@ -89,7 +94,7 @@ void main() {
         roomName: 'Status',
         joinedMembersCount: _members,
         timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-            FakeTimeline(messages: _messages()),
+            FakeTimeline(messages: _messages(withThread: withThread)),
       ),
       viewSize: size,
       settings: testSettings(),
@@ -253,9 +258,8 @@ void main() {
   testWidgets('the thread beside the room shows the room\'s new name', (
     tester,
   ) async {
-    await openRoom(tester, size: const Size(1400, 900));
-    final page = tester.state(find.byType(ChatRoomPage));
-    (page as dynamic).openThread(r'$m0');
+    await openRoom(tester, size: const Size(1400, 900), withThread: true);
+    await tester.tap(find.textContaining('2 replies', findRichText: true));
     await tester.pumpAndSettle();
     expect(find.byType(ThreadHeader), findsOneWidget);
     Finder inThread(Finder finder) =>

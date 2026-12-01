@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_details_page.dart';
@@ -88,8 +89,31 @@ final _annMessage = chatMessage(
   isMe: false,
 );
 
-/// Opens the chat on its own. [directUserId] is whom the room list shows
+/// Shows the chat on its own, or tells the chat already shown what the
+/// room list knows of it by now. [directUserId] is whom the room list shows
 /// for it, also when it is with nobody alone.
+Future<void> _showRoom(
+  WidgetTester tester, {
+  required AppSettingsController settings,
+  required DirectPartner? partner,
+  String? directUserId,
+}) => pumpApp(
+  tester,
+  ChatRoomPage(
+    roomId: _roomId,
+    roomName: 'Ann',
+    directUserId: directUserId ?? partner?.userId,
+    directPartner: partner,
+    joinedMembersCount: 2,
+    timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
+        FakeTimeline(messages: [_annMessage]),
+  ),
+  settings: settings,
+  locale: const Locale('en'),
+  theme: ThemeData(platform: TargetPlatform.linux),
+);
+
+/// Opens the chat on its own, see [_showRoom].
 Future<FakeNative> _openRoom(
   WidgetTester tester, {
   required DirectPartner? partner,
@@ -100,21 +124,11 @@ Future<FakeNative> _openRoom(
   final native = _fakeNative(partner);
   prepare?.call(native);
   useViewSize(tester, size);
-  final settings = testSettings();
-  await pumpApp(
+  await _showRoom(
     tester,
-    ChatRoomPage(
-      roomId: _roomId,
-      roomName: 'Ann',
-      directUserId: directUserId ?? partner?.userId,
-      directPartner: partner,
-      joinedMembersCount: 2,
-      timelineFactory: (roomId, {threadRootEventId, focusedEventId}) =>
-          FakeTimeline(messages: [_annMessage]),
-    ),
-    settings: settings,
-    locale: const Locale('en'),
-    theme: ThemeData(platform: TargetPlatform.linux),
+    settings: testSettings(),
+    partner: partner,
+    directUserId: directUserId,
   );
   await tester.pumpAndSettle();
   return native;
@@ -293,6 +307,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(_shownProfile(tester).userId, _annId);
     expect(find.text('Message'), findsOneWidget);
+  });
+
+  testWidgets("a sender's profile that stays open follows the partner "
+      'leaving the chat and coming back to it', (tester) async {
+    const gone = DirectPartner(userId: _annId, isPresent: false);
+    _fakeNative(_withAnn);
+    useViewSize(tester, const Size(600, 900));
+    final settings = testSettings();
+    await _showRoom(tester, settings: settings, partner: _withAnn);
+    await tester.pumpAndSettle();
+    final chat = tester.state(find.byType(ChatRoomPage, skipOffstage: false));
+    State shownChat() =>
+        tester.state(find.byType(ChatRoomPage, skipOffstage: false));
+    State shownProfile() => tester.state(find.byType(UserProfilePage));
+
+    await tester.tap(_annAvatar);
+    await tester.pumpAndSettle();
+    final profile = shownProfile();
+    expect(find.text('Message'), findsNothing);
+
+    await _showRoom(tester, settings: settings, partner: gone);
+    await tester.pumpAndSettle();
+    expect(shownChat(), same(chat));
+    expect(shownProfile(), same(profile));
+    expect(find.text('Message'), findsOneWidget);
+
+    await _showRoom(tester, settings: settings, partner: _withAnn);
+    await tester.pumpAndSettle();
+    expect(shownChat(), same(chat));
+    expect(shownProfile(), same(profile));
+    expect(find.text('Message'), findsNothing);
   });
 
   testWidgets('a profile opened before the name and avatar are known shows '

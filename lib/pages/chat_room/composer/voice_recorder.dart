@@ -3,14 +3,15 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
+import 'package:flutter/widgets.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/audio/message_audio.dart';
+import 'package:meteor/pages/chat_room/chat_room_effects.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
+import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/services/attachments/voice_recording_merge.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
@@ -55,16 +56,6 @@ Future<R> Function<R>(FutureOr<R> Function() work)? runVoiceIsolateForTesting;
 @visibleForTesting
 Stopwatch Function()? voiceStopwatchForTesting;
 
-/// What a [VoiceRecorder] needs from the composer it records for.
-abstract interface class VoiceRecorderHost {
-  FormattingTextEditingController get textController;
-  FocusNode get inputFocusNode;
-  ChatMessage? get replyingToMessage;
-  ChatMessage? get editingMessage;
-  void returnToLive();
-  void endReplyAfterSending(String? replyToEventId);
-}
-
 /// Records a voice message in the composer and sends it once the user
 /// confirms it.
 ///
@@ -80,29 +71,28 @@ abstract interface class VoiceRecorderHost {
 /// [_requestVoiceRecordingEnd], so the files of a recording have one owner
 /// while the recorder starts and stops.
 class VoiceRecorder extends ChangeNotifier {
-  VoiceRecorder(
-    this._host, {
-    required this.context,
-    required this.roomId,
-    required this.threadRootEventId,
-  }) {
+  VoiceRecorder(this._parts) {
     _voiceLifecycle = AppLifecycleListener(
       onHide: _pauseVoiceRecordingOnPhones,
     );
   }
 
-  final VoiceRecorderHost _host;
-  final BuildContext context;
-  final String roomId;
-  final String? threadRootEventId;
+  final ChatRoomParts _parts;
+  bool _isDisposed = false;
 
-  FormattingTextEditingController get _textController => _host.textController;
-  FocusNode get _inputFocusNode => _host.inputFocusNode;
-  ChatMessage? get _replyingToMessage => _host.replyingToMessage;
-  ChatMessage? get _editingMessage => _host.editingMessage;
-  void _returnToLive() => _host.returnToLive();
+  RoomReports get _reports => _parts.effects;
+
+  String get roomId => _parts.roomId;
+  String? get threadRootEventId => _parts.threadRootEventId;
+  ChatComposer get _composer => _parts.composer;
+  FormattingTextEditingController get _textController =>
+      _composer.textController;
+  FocusNode get _inputFocusNode => _composer.inputFocusNode;
+  ChatMessage? get _replyingToMessage => _composer.replyingToMessage;
+  ChatMessage? get _editingMessage => _composer.editingMessage;
+  void _returnToLive() => _parts.timeline.returnToLive();
   void _endReplyAfterSending(String? replyToEventId) =>
-      _host.endReplyAfterSending(replyToEventId);
+      _composer.endReplyAfterSending(replyToEventId);
 
   void _update(VoidCallback change) {
     final wasRecording = isRecording;
@@ -233,33 +223,24 @@ class VoiceRecorder extends ChangeNotifier {
     var isRunning = false;
     try {
       final hasPermission = await _audioRecorder.hasPermission();
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       if (!hasPermission) {
-        showErrorSnackBar(
-          context,
-          context.l10n.chatRoomMicrophonePermissionRequired,
-          kind: ErrorVisibility.essential,
-        );
+        _reports.reportFailure(RoomFailure.microphonePermissionRequired);
       } else if (_voiceRecordingEnd == null) {
         // Answering the permission prompt takes the finger off the button,
         // which is why an ending may have been asked for by now.
         isRunning = await _startVoiceRecorder(stage);
-        if (!context.mounted) {
+        if (_isDisposed) {
           return;
         }
       }
     } catch (error) {
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomStartRecordingFailed,
-        details: '$error',
-        kind: ErrorVisibility.essential,
-      );
+      _reports.reportFailure(RoomFailure.startRecording, details: '$error');
     } finally {
       _isStartingVoiceRecording = false;
     }
@@ -292,7 +273,7 @@ class VoiceRecorder extends ChangeNotifier {
       ),
       path: path,
     );
-    if (!context.mounted) {
+    if (_isDisposed) {
       await _audioRecorder.stop();
       unawaited(_deleteFileIfExists(path));
       return false;
@@ -401,7 +382,7 @@ class VoiceRecorder extends ChangeNotifier {
         ? null
         : await _audioRecorder.stop();
     final path = recordedPath ?? startedPath;
-    if (!context.mounted) {
+    if (_isDisposed) {
       if (path != null) {
         unawaited(_deleteFileIfExists(path));
       }
@@ -418,21 +399,17 @@ class VoiceRecorder extends ChangeNotifier {
     final exists = await file.exists();
     final size = exists ? await file.length() : 0;
     final duration = stopwatch?.elapsed ?? Duration.zero;
-    if (!context.mounted) {
+    if (_isDisposed) {
       unawaited(_deleteFileIfExists(path));
       return;
     }
     final isTooShort = !exists || size == 0 || duration < _shortestVoiceSegment;
     if (isTooShort || _isDiscardingVoiceRecording) {
       if (continued == null && !_isDiscardingVoiceRecording) {
-        showErrorSnackBar(
-          context,
-          context.l10n.chatRoomRecordingTooShort,
-          kind: ErrorVisibility.essential,
-        );
+        _reports.reportFailure(RoomFailure.recordingTooShort);
       }
       await _deleteFileIfExists(path);
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       await _concludeVoiceRecording(continued);
@@ -447,7 +424,7 @@ class VoiceRecorder extends ChangeNotifier {
             duration: await _recordedDuration(path, clocked: duration),
           )
         : await _joinVoiceSegment(continued, path);
-    if (!context.mounted) {
+    if (_isDisposed) {
       unawaited(_deleteFileIfExists(finished.path));
       return;
     }
@@ -538,12 +515,10 @@ class VoiceRecorder extends ChangeNotifier {
         _deleteFileIfExists(output),
         _deleteFileIfExists(secondPath),
       ]);
-      if (context.mounted) {
-        showErrorSnackBar(
-          context,
-          context.l10n.chatRoomContinueRecordingFailed,
+      if (!_isDisposed) {
+        _reports.reportFailure(
+          RoomFailure.continueRecording,
           details: '$error',
-          kind: ErrorVisibility.essential,
         );
       }
       return continued;
@@ -585,7 +560,6 @@ class VoiceRecorder extends ChangeNotifier {
     }
 
     final replyToEventId = _replyingToMessage?.eventId;
-    final failureMessage = context.l10n.chatRoomSendRecordingFailed;
     _returnToLive();
     _queueingVoiceRecording = pending;
     try {
@@ -599,15 +573,15 @@ class VoiceRecorder extends ChangeNotifier {
         replyToEventId: replyToEventId,
       );
     } on HubException catch (error) {
-      if (context.mounted) {
-        showHubErrorSnackBar(context, failureMessage, error);
+      if (!_isDisposed) {
+        _reports.reportFailure(RoomFailure.sendRecording, error: error);
       }
       return;
     } finally {
       _queueingVoiceRecording = null;
     }
     unawaited(_deleteFileIfExists(pending.path));
-    if (!context.mounted || !identical(_pendingVoiceRecording, pending)) {
+    if (_isDisposed || !identical(_pendingVoiceRecording, pending)) {
       return;
     }
     _update(() => _pendingVoiceRecording = null);
@@ -626,6 +600,7 @@ class VoiceRecorder extends ChangeNotifier {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _voiceLifecycle.dispose();
     _voiceSlide.dispose();
     for (final recording in [

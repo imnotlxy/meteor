@@ -18,7 +18,8 @@ class _Jumps {
 
   final ChatTimeline _view;
 
-  BuildContext get context => _view.context;
+  bool get _isDisposed => _view._isDisposed;
+  ChatTimelineEffects get _effects => _view._effects;
 
   /// Whether the homeserver can find a room's event by date, per session,
   /// once asked; see [clearChatRoomCaches]. Asked on the first jump to a
@@ -118,7 +119,7 @@ class _Jumps {
     } finally {
       _isListingMentions = false;
     }
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     if (eventIds != null && generation == _mentionsRequestGeneration) {
@@ -143,7 +144,7 @@ class _Jumps {
       eventId,
       returnable: false,
       onShown: () {
-        if (context.mounted) {
+        if (!_isDisposed) {
           _view._update(() => _visitedMentionEventIds.add(eventId));
         }
       },
@@ -265,13 +266,8 @@ class _Jumps {
       if (identical(_jumpToDateSupport, probe)) {
         _jumpToDateSupport = null;
       }
-      if (context.mounted && session.isCurrent) {
-        showHubErrorSnackBar(
-          context,
-          context.l10n.chatRoomJumpToDateFailed,
-          error,
-          kind: ErrorVisibility.essential,
-        );
+      if (!_isDisposed && session.isCurrent) {
+        _effects.reportFailure(RoomFailure.jumpToDate, error: error);
       }
       return false;
     }
@@ -279,7 +275,7 @@ class _Jumps {
       return false;
     }
     _knownJumpToDateSupport = (session: session, isSupported: isSupported);
-    if (!isSupported && context.mounted) {
+    if (!isSupported && !_isDisposed) {
       _onJumpToDateUnsupported(session);
     }
     return isSupported;
@@ -291,23 +287,19 @@ class _Jumps {
     }
     _knownJumpToDateSupport = (session: session, isSupported: false);
     _view._update(() => _canJumpToDate = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.chatRoomJumpToDateUnsupported)),
-    );
+    _effects.showNotice(RoomNotice.jumpToDateUnsupported);
   }
 
   Future<void> _pickDateToJumpTo() async {
     final picked = await _datePicker.run(_pickDate);
-    if (picked == null || !context.mounted) {
+    if (picked == null || _isDisposed) {
       return;
     }
     await _jumpToDate(DateTime(picked.year, picked.month, picked.day));
   }
 
   Future<DateTime?> _pickDate() async {
-    if (!_canJumpToDate ||
-        !await _checkJumpToDateSupport() ||
-        !context.mounted) {
+    if (!_canJumpToDate || !await _checkJumpToDateSupport() || _isDisposed) {
       return null;
     }
     final now = DateTime.now();
@@ -320,14 +312,12 @@ class _Jumps {
         ?.timestamp
         .toLocal();
     final lastDate = DateTime(now.year, now.month, now.day);
-    return showDatePicker(
-      context: context,
+    return _effects.pickDate(
       initialDate: shownDate == null || shownDate.isAfter(lastDate)
           ? lastDate
           : shownDate,
       firstDate: DateTime.fromMillisecondsSinceEpoch(0),
       lastDate: lastDate,
-      confirmText: context.l10n.chatRoomJumpToDateConfirm,
     );
   }
 
@@ -360,7 +350,7 @@ class _Jumps {
     try {
       eventId = await Hub.roomEventAt(_view.roomId, day);
     } on HubException catch (error) {
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       if (error.code == HubErrorCode.unsupported) {
@@ -368,16 +358,11 @@ class _Jumps {
         return;
       }
       if (generation == _view._focusRequestGeneration) {
-        showHubErrorSnackBar(
-          context,
-          context.l10n.chatRoomJumpToDateFailed,
-          error,
-          kind: ErrorVisibility.essential,
-        );
+        _effects.reportFailure(RoomFailure.jumpToDate, error: error);
       }
       return;
     }
-    if (!context.mounted || generation != _view._focusRequestGeneration) {
+    if (_isDisposed || generation != _view._focusRequestGeneration) {
       return;
     }
     if (eventId == null) {

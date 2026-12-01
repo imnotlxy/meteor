@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
@@ -13,6 +11,8 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/link_preview_card.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_header.dart';
+import 'package:meteor/pages/chat_room/chat_room_page_effects.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/chat_room_region.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
@@ -24,7 +24,6 @@ import 'package:meteor/pages/chat_room/key_download_banner.dart';
 import 'package:meteor/pages/chat_room/message_actions/chat_message_actions.dart';
 import 'package:meteor/pages/chat_room/message_keys.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
-import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 import 'package:meteor/pages/chat_room/room_left_banner.dart';
@@ -52,9 +51,9 @@ import 'package:meteor/shortcuts/shortcuts_help_dialog.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/attachment_drop_region.dart';
 import 'package:meteor/widgets/chat_background.dart';
-import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/widgets/route_on_top.dart';
 import 'package:meteor/widgets/back_scope.dart';
 
 /// Forgets the media, previews and per-room state the chat room keeps across
@@ -190,18 +189,19 @@ abstract interface class ChatRoomLinkTarget {
 }
 
 class _ChatRoomPageState extends State<ChatRoomPage>
-    implements
-        ChatRoomShortcutTarget,
-        ChatRoomLinkTarget,
-        VoiceRecorderHost,
-        ComposerAttachmentsHost,
-        ChatComposerHost,
-        ChatMessageActionsHost,
-        ChatTimelineHost {
+    implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
   static const double _threadSidePaneMinRoomWidth = 820;
 
-  late final ChatRoomStatus _status;
-  late final ChatRoomMembers _members;
+  late final ChatRoomParts _parts;
+
+  ChatRoomStatus get _status => _parts.status;
+  ChatRoomMembers get _members => _parts.members;
+  VoiceRecorder get _voiceRecorder => _parts.voiceRecorder;
+  ComposerAttachments get _attachments => _parts.attachments;
+  ChatComposer get _composer => _parts.composer;
+  ChatTimeline get _timeline => _parts.timeline;
+  MessageKeys get _messageKeys => _parts.messageKeys;
+  ChatMessageActions get _messageActions => _parts.messageActions;
 
   String get _roomName => _status.roomName;
 
@@ -236,172 +236,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     readTimeline: () => _timeline.source,
   );
 
-  /// Bumped after every snapshot that changed the messages, for what follows
-  /// one message outside the list, like the open list of who reacted.
-  final ValueNotifier<int> _timelineChanges = ValueNotifier(0);
-
-  late final VoiceRecorder _voiceRecorder;
-  late final ChatComposer _composer;
-  late final ChatTimeline _timeline;
-  late final MessageKeys _messageKeys;
-
-  @override
-  VoiceRecorder get voiceRecorder => _voiceRecorder;
-
-  @override
-  List<ChatMessage> get timelineMessages => _timeline.timelineMessages;
-
-  @override
-  List<RoomMember> get roomMembers => _members.members;
-
-  @override
-  bool get roomMembersLoaded => _members.isLoaded;
-
-  @override
-  bool get canNotifyRoom => _members.canNotifyRoom;
-
-  @override
-  Future<void> requestRoomMembers() => _members.request();
-
-  @override
-  bool editLastOwnMessage() => _messageKeys.editLastOwnMessage();
-
-  late final ChatMessageActions _messageActions;
-
-  @override
-  ChatComposer get composer => _composer;
-
-  @override
-  List<ChatMessage> get messages => _timeline.messages;
-
-  @override
-  ValueNotifier<int> get timelineChanges => _timelineChanges;
-
-  @override
-  void handleTwoPaneTransition() => _handleTwoPaneTransition();
-
-  @override
-  String get roomName => _roomName;
-
-  @override
-  bool get isThread => _isThread;
-
-  @override
-  String? get directUserId => widget.directUserId;
-
-  @override
-  DirectPartner? get directPartner => widget.directPartner;
-
-  @override
-  void openThread(
-    String rootEventId, {
-    bool focusComposer = false,
-    String? jumpToEventId,
-  }) => _openThread(
-    rootEventId,
-    focusComposer: focusComposer,
-    jumpToEventId: jumpToEventId,
-  );
-
-  @override
-  void jumpToEvent(String eventId) => _timeline.jumpToEvent(eventId);
-
-  @override
-  Future<bool> fetchReplyDetails(String replyEventId) =>
-      _timeline.fetchReplyDetails(replyEventId);
-
-  @override
-  void finishDissolving(String messageId) =>
-      _timeline.finishDissolving(messageId);
-
-  @override
-  FormattingTextEditingController get textController =>
-      _composer.textController;
-
-  @override
-  FocusNode get inputFocusNode => _composer.inputFocusNode;
-
-  @override
-  ChatMessage? get replyingToMessage => _composer.replyingToMessage;
-
-  @override
-  ChatMessage? get editingMessage => _composer.editingMessage;
-
-  @override
-  void returnToLive() => _timeline.returnToLive();
-
-  @override
-  void endReplyAfterSending(String? replyToEventId) =>
-      _composer.endReplyAfterSending(replyToEventId);
-
-  late final ComposerAttachments _attachments;
-
-  @override
-  bool get isClosedToSending => _status.isClosedToSending;
-
-  @override
-  IncomingShares get shares => widget.shares ?? IncomingShares.instance;
-
-  @override
-  void setEditAside() => _composer.setEditAside();
-
-  @override
-  void takeSharedFilesAfterFrame() => _attachments.takeSharedFilesAfterFrame();
-
-  @override
-  MediaPicker get mediaPicker => widget.mediaPicker;
-
-  @override
-  VideoMetadataRead get readVideoMetadata => widget.readVideoMetadata;
-
-  @override
-  ChatTimelineFactory get timelineFactory => widget.timelineFactory;
-
-  @override
-  MessageSelectionController get selection => _messageActions.selection;
-
-  @override
-  OwnDeletions get ownDeletions => _messageActions.ownDeletions;
-
-  @override
-  void resolveDraftTargetFromTimeline() =>
-      _composer.resolveDraftTargetFromTimeline();
-
-  @override
-  void continueReplyMoveWith(List<ChatMessage> messages) =>
-      _messageKeys.continueReplyMoveWith(messages);
-
-  @override
-  void continueReplyMoveWithPagination() =>
-      _messageKeys.continueReplyMoveWithPagination();
-
-  /// Every part of the page. Each region looks at what it shows whenever
-  /// one of them changed, as they change each other.
-  late final Listenable _parts = Listenable.merge([
-    _voiceRecorder,
-    _attachments,
-    _composer,
-    _timeline,
-    _messageActions,
-    _status,
-    _members,
-  ]);
-
-  /// What the messages are built from besides the room's status.
-  late final Listenable _messageParts = Listenable.merge([
-    _timeline,
-    _members,
-    _messageActions,
-  ]);
-
-  /// What the compose bar is built from.
-  late final Listenable _composeParts = Listenable.merge([
-    _composer,
-    _attachments,
-    _voiceRecorder,
-  ]);
-
-  bool get _isSelecting => _messageActions.selection.isActive;
+  bool get _isSelecting => _parts.isSelecting;
 
   /// What of the parts the page itself hands on, to the thread beside the
   /// room; all else is shown by a [ChatRoomRegion] of its own.
@@ -424,7 +259,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     Widget? child,
     required TransitionBuilder builder,
   }) => ChatRoomRegion(
-    parts: _parts,
+    parts: _parts.all,
     shows: shows,
     follows: follows,
     builder: builder,
@@ -435,56 +270,29 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void initState() {
     super.initState();
     _chatSounds = ChatSoundsScope.maybeOf(context);
-    _voiceRecorder = VoiceRecorder(
-      this,
-      context: context,
-      roomId: widget.roomId,
-      threadRootEventId: widget.threadRootEventId,
-    )..addListener(_onVoiceRecorderChanged);
-    _attachments = ComposerAttachments(
-      this,
-      context: context,
-      roomId: widget.roomId,
-      threadRootEventId: widget.threadRootEventId,
-    );
     _voicePlayback.attachQueue(_voiceQueue);
-    _composer = ChatComposer(
-      this,
-      context: context,
+    _parts = ChatRoomParts(
+      effects: ChatRoomPageEffects(
+        context,
+        roomId: widget.roomId,
+        readVideoMetadata: widget.readVideoMetadata,
+        openThread: _openThread,
+        handleTwoPaneTransition: _handleTwoPaneTransition,
+        cueChatSound: (cue) =>
+            _chatSounds?.cue(cue, roomMode: _status.notificationMode),
+      ),
       roomId: widget.roomId,
       threadRootEventId: widget.threadRootEventId,
-    );
-    _timeline = ChatTimeline(
-      this,
-      context: context,
-      roomId: widget.roomId,
-      threadRootEventId: widget.threadRootEventId,
-    );
-    _messageKeys = MessageKeys(
-      context: context,
-      composer: _composer,
-      voiceRecorder: _voiceRecorder,
-      timeline: _timeline,
-      canFocusComposer: () => _canFocusComposer,
-    );
-    _messageActions = ChatMessageActions(
-      this,
-      context: context,
-      roomId: widget.roomId,
-      threadRootEventId: widget.threadRootEventId,
-    );
-    _status = ChatRoomStatus(
-      roomId: widget.roomId,
-      isThread: _isThread,
       opened: _openedRoom,
-      onUnreadMentionsCount: _timeline.onSyncedUnreadMentionCount,
+      directUserId: widget.directUserId,
+      directPartner: widget.directPartner,
+      timelineFactory: widget.timelineFactory,
+      mediaPicker: widget.mediaPicker,
+      shares: widget.shares ?? IncomingShares.instance,
+      onMessagesApplied: () => _voicePlayback.handleQueueChanged(_voiceQueue),
     );
-    _members = ChatRoomMembers(
-      roomId: widget.roomId,
-      isMentionListOpen: () => _composer.mentions.query != null,
-      onLoaded: _composer.refreshMentionSuggestions,
-    );
-    _parts.addListener(_onPartChanged);
+    _voiceRecorder.addListener(_onVoiceRecorderChanged);
+    _parts.all.addListener(_onPartChanged);
     _requestDirectPartnerProfile();
     _timeline.start(
       initialJumpEventId: widget.initialJumpEventId,
@@ -503,8 +311,15 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _timeline.didChangeDependencies();
-    _composer.didChangeDependencies();
+    final settings = AppSettingsScope.maybeOf(context);
+    _timeline.didChangeDependencies(
+      isOnTopRoute: isRouteOnTop(context),
+      showDeletedMessages: settings?.showDeletedMessages ?? true,
+      animateMessageDeletion: settings?.animateMessageDeletion ?? true,
+    );
+    _composer.didChangeDependencies(
+      sendsTypingNotifications: settings?.sendTypingNotifications ?? true,
+    );
   }
 
   OpenedRoom get _openedRoom => (
@@ -518,6 +333,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   void didUpdateWidget(covariant ChatRoomPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     _status.updateOpened(_openedRoom);
+    _parts
+      ..directUserId = widget.directUserId
+      ..directPartner = widget.directPartner;
     if (oldWidget.directPartner?.userId != widget.directPartner?.userId) {
       _requestDirectPartnerProfile();
     }
@@ -531,23 +349,10 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   @override
   void dispose() {
-    _parts.removeListener(_onPartChanged);
-    _members.dispose();
-    _timelineChanges.dispose();
-    final isTimelineKeptOpen = _voicePlayback.detachQueue(_voiceQueue);
-    _composer.dispose();
-    _timeline.dispose(keepShownOpen: isTimelineKeptOpen);
-    _messageActions.dispose();
-    _status.dispose();
-    _voiceRecorder.dispose();
+    _parts.all.removeListener(_onPartChanged);
+    _parts.dispose(keepTimelineOpen: _voicePlayback.detachQueue(_voiceQueue));
     _chatSounds?.setRecording(this, recording: false);
-    _attachments.dispose();
     super.dispose();
-  }
-
-  @override
-  void cueChatSound(ChatSoundCue cue) {
-    _chatSounds?.cue(cue, roomMode: _status.notificationMode);
   }
 
   /// Taken in [initState], as [dispose] still tells it of the recorder.
@@ -558,23 +363,9 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   }
 
   @override
-  void onMessagesApplied() {
-    _members.requestForReadReceipts(_timeline.messages);
-    _timelineChanges.value++;
-    _voicePlayback.handleQueueChanged(_voiceQueue);
-  }
+  void focusComposer() => _parts.focusComposer();
 
-  @override
-  void focusComposer() {
-    if (_canFocusComposer) {
-      _composer.inputFocusNode.requestFocus();
-    }
-  }
-
-  bool get _canFocusComposer =>
-      !_messageActions.selection.isActive &&
-      !_status.isClosedToSending &&
-      _composer.inputFocusNode.context != null;
+  bool get _canFocusComposer => _parts.canFocusComposer;
 
   @override
   void searchMessages() => unawaited(_timeline.openMessageSearch());
@@ -1140,7 +931,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
 
   Widget _buildMessageList(double chatFontScale) {
     return _region(
-      follows: _messageParts,
+      follows: _parts.messageParts,
       shows: () => (
         _status.typingUsers,
         _status.joinedMembersCount,
@@ -1258,7 +1049,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
         child: composeBar!,
       ),
       child: _region(
-        follows: _composeParts,
+        follows: _parts.composeParts,
         builder: (context, _) => ComposeBar(
           composer: _composer,
           attachments: _attachments,

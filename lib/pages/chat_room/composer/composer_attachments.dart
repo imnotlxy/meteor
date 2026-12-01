@@ -4,12 +4,13 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart' show DateFormat;
-import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/shared_content.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
+import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/attachments/file_transfer.dart';
 import 'package:meteor/services/attachments/image_size.dart';
@@ -20,41 +21,50 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor_files/meteor_files.dart';
 
-/// What [ComposerAttachments] needs from the composer it adds to.
-abstract interface class ComposerAttachmentsHost {
-  ChatMessage? get replyingToMessage;
-  ChatMessage? get editingMessage;
-  void returnToLive();
-  void endReplyAfterSending(String? replyToEventId);
-  bool get isClosedToSending;
-  bool get isThread;
-  IncomingShares get shares;
-  void setEditAside();
-  MediaPicker get mediaPicker;
-  VideoMetadataRead get readVideoMetadata;
+/// What [ComposerAttachments] ask of the page.
+abstract interface class ComposerAttachmentsEffects {
+  /// What the system's picker calls the photos and videos it offers.
+  String get mediaFilterLabel;
+
+  /// Shows [attachments] for the user to look through, edit and send with
+  /// [onSend]; returns once the preview has closed.
+  Future<void> previewAttachments(
+    List<PendingAttachment> attachments, {
+    required String? replyingToName,
+    required AttachmentSender onSend,
+    required AttachmentImageEditor onEditImage,
+  });
+
+  /// Opens the image editor over the preview; null when the user left it
+  /// without a result.
+  Future<ImageEditorResult?> editImage(Uint8List bytes);
 }
 
 /// Adds attachments to a chat room: picked, dropped or pasted ones are
 /// previewed in a sheet and sent from there, each as a message of its own.
 class ComposerAttachments extends ChangeNotifier {
   ComposerAttachments(
-    this._host, {
-    required this.context,
-    required this.roomId,
-    required this.threadRootEventId,
+    this._parts, {
+    required this._mediaPicker,
+    required this._shares,
   });
 
-  final ComposerAttachmentsHost _host;
-  final BuildContext context;
-  final String roomId;
-  final String? threadRootEventId;
+  final ChatRoomParts _parts;
+  final MediaPicker _mediaPicker;
+  final IncomingShares _shares;
+  bool _isDisposed = false;
 
-  ChatMessage? get _replyingToMessage => _host.replyingToMessage;
-  ChatMessage? get _editingMessage => _host.editingMessage;
-  void _returnToLive() => _host.returnToLive();
+  ComposerAttachmentsEffects get _effects => _parts.effects;
+
+  String get roomId => _parts.roomId;
+  String? get threadRootEventId => _parts.threadRootEventId;
+  ChatComposer get _composer => _parts.composer;
+  ChatMessage? get _replyingToMessage => _composer.replyingToMessage;
+  ChatMessage? get _editingMessage => _composer.editingMessage;
+  void _returnToLive() => _parts.timeline.returnToLive();
   void _endReplyAfterSending(String? replyToEventId) =>
-      _host.endReplyAfterSending(replyToEventId);
-  bool get _isClosedToSending => _host.isClosedToSending;
+      _composer.endReplyAfterSending(replyToEventId);
+  bool get _isClosedToSending => _parts.status.isClosedToSending;
 
   void _update(VoidCallback change) {
     change();
@@ -77,27 +87,25 @@ class ComposerAttachments extends ChangeNotifier {
       !_isPreviewingAttachments;
 
   Future<void> pickMedia() {
-    final filterLabel = context.l10n.composeAttachMedia;
+    final filterLabel = _effects.mediaFilterLabel;
     return _addAttachments(() async {
-      final picked = await _host.mediaPicker.pickMedia(
-        filterLabel: filterLabel,
-      );
+      final picked = await _mediaPicker.pickMedia(filterLabel: filterLabel);
       return [for (final media in picked) await _inspectMedia(media)];
     });
   }
 
   Future<void> captureMedia() => _addAttachments(() async {
-    final media = await _host.mediaPicker.captureMedia();
+    final media = await _mediaPicker.captureMedia();
     return [if (media != null) await _inspectMedia(media)];
   });
 
   Future<void> takePhoto() => _addAttachments(() async {
-    final photo = await _host.mediaPicker.takePhoto();
+    final photo = await _mediaPicker.takePhoto();
     return [if (photo != null) await _inspectMedia(photo)];
   });
 
   Future<void> recordVideo() => _addAttachments(() async {
-    final video = await _host.mediaPicker.recordVideo();
+    final video = await _mediaPicker.recordVideo();
     return [if (video != null) await _inspectMedia(video)];
   });
 
@@ -126,7 +134,7 @@ class ComposerAttachments extends ChangeNotifier {
       return false;
     }
     final clipboard = await AttachmentTransfer.instance.readClipboard();
-    if (!context.mounted) {
+    if (_isDisposed) {
       if (clipboard case ClipboardFiles(:final files)) {
         unawaited(files.discardCopies());
       }
@@ -142,8 +150,8 @@ class ComposerAttachments extends ChangeNotifier {
         return false;
       case ClipboardImageFailure(:final error):
         _update(() {
-          _attachmentFailure = AttachmentFailure(
-            clipboardImageErrorText(context.l10n, error),
+          _attachmentFailure = AttachmentFailure.pasting(
+            error,
             retry: () {
               dismissFailure();
               unawaited(paste());
@@ -198,16 +206,17 @@ class ComposerAttachments extends ChangeNotifier {
   }
 
   void watchSharedFiles() {
-    if (_host.isThread) {
+    if (_parts.isThread) {
       return;
     }
-    _host.shares.delivered.addListener(takeSharedFilesAfterFrame);
+    _shares.delivered.addListener(takeSharedFilesAfterFrame);
     takeSharedFilesAfterFrame();
   }
 
   @override
   void dispose() {
-    _host.shares.delivered.removeListener(takeSharedFilesAfterFrame);
+    _isDisposed = true;
+    _shares.delivered.removeListener(takeSharedFilesAfterFrame);
     super.dispose();
   }
 
@@ -219,28 +228,25 @@ class ComposerAttachments extends ChangeNotifier {
   // The sheet goes up once whatever opened this room has closed the routes
   // above it, which would otherwise close the sheet too.
   void takeSharedFilesAfterFrame() {
-    if (_host.isThread) {
+    if (_parts.isThread) {
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
-      if (_host.shares.peekDelivered(
-            accountId: Hub.accountId,
-            roomId: roomId,
-          ) ==
+      if (_shares.peekDelivered(accountId: Hub.accountId, roomId: roomId) ==
           null) {
         return;
       }
       if (_editingMessage != null) {
-        _host.setEditAside();
+        _composer.setEditAside();
         return;
       }
       if (!canAdd) {
         return;
       }
-      final content = _host.shares.takeDelivered(
+      final content = _shares.takeDelivered(
         accountId: Hub.accountId,
         roomId: roomId,
       );
@@ -265,7 +271,7 @@ class ComposerAttachments extends ChangeNotifier {
         ],
       );
     } finally {
-      await _host.shares.finish(content);
+      await _shares.finish(content);
     }
   }
 
@@ -295,7 +301,7 @@ class ComposerAttachments extends ChangeNotifier {
     try {
       await _collectAndPreviewAttachments(collect);
     } finally {
-      if (context.mounted) {
+      if (!_isDisposed) {
         takeSharedFilesAfterFrame();
       }
     }
@@ -312,25 +318,23 @@ class ComposerAttachments extends ChangeNotifier {
     try {
       attachments = await collect();
     } catch (error) {
-      if (context.mounted) {
+      if (!_isDisposed) {
         _update(() {
-          _attachmentFailure = AttachmentFailure(
-            error is NoCameraAppException
-                ? context.l10n.composeNoCameraApp
-                : context.l10n.attachmentAddFailed,
+          _attachmentFailure = AttachmentFailure.adding(
+            isNoCameraApp: error is NoCameraAppException,
             retry: () => unawaited(_addAttachments(collect)),
           );
         });
       }
       return;
     } finally {
-      if (context.mounted) {
+      if (!_isDisposed) {
         _update(() {
           _isPreparingAttachments = false;
         });
       }
     }
-    if (!context.mounted || attachments.isEmpty || _editingMessage != null) {
+    if (_isDisposed || attachments.isEmpty || _editingMessage != null) {
       return;
     }
     await _previewAttachments(attachments);
@@ -344,41 +348,37 @@ class ComposerAttachments extends ChangeNotifier {
       _isPreviewingAttachments = true;
     });
     try {
-      await showAttachmentSheet(
-        context,
-        AttachmentSendSheet(
-          attachments: attachments,
-          replyingToName: replyingTo?.senderName,
-          onSend:
-              (
-                attachment, {
-                required caption,
-                required isSpoiler,
-                required sendOriginal,
-                required video,
-              }) async {
-                await _sendAttachment(
-                  attachment,
-                  caption: caption,
-                  isSpoiler: isSpoiler,
-                  sendOriginal: sendOriginal,
-                  replyToEventId: replyToEventId,
-                  video: video,
-                );
-                sentAny = true;
-              },
-          onEditImage: _editAttachmentImage,
-          readVideoMetadata: _host.readVideoMetadata,
-        ),
+      await _effects.previewAttachments(
+        attachments,
+        replyingToName: replyingTo?.senderName,
+        onSend:
+            (
+              attachment, {
+              required caption,
+              required isSpoiler,
+              required sendOriginal,
+              required video,
+            }) async {
+              await _sendAttachment(
+                attachment,
+                caption: caption,
+                isSpoiler: isSpoiler,
+                sendOriginal: sendOriginal,
+                replyToEventId: replyToEventId,
+                video: video,
+              );
+              sentAny = true;
+            },
+        onEditImage: _editAttachmentImage,
       );
     } finally {
-      if (context.mounted) {
+      if (!_isDisposed) {
         _update(() {
           _isPreviewingAttachments = false;
         });
       }
     }
-    if (!context.mounted || !sentAny) {
+    if (_isDisposed || !sentAny) {
       return;
     }
     _returnToLive();
@@ -479,19 +479,10 @@ class ComposerAttachments extends ChangeNotifier {
     } on FileSystemException {
       return null;
     }
-    if (!context.mounted || !isStillWanted()) {
+    if (_isDisposed || !isStillWanted()) {
       return null;
     }
-    // The preview is a dialog on the root navigator; the editor goes above it.
-    final result = await Navigator.of(context, rootNavigator: true)
-        .push<ImageEditorResult>(
-          MaterialPageRoute(
-            builder: (context) => ImageEditorPage(
-              bytes: bytes,
-              entryPoint: ImageEditorEntryPoint.attachment,
-            ),
-          ),
-        );
+    final result = await _effects.editImage(bytes);
     if (result == null || result.action != ImageEditorAction.apply) {
       return null;
     }

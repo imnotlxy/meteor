@@ -621,7 +621,7 @@ class _AttachmentFailureBanner extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                failure.message,
+                failure.message(l10n),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: colorScheme.onErrorContainer),
               ),

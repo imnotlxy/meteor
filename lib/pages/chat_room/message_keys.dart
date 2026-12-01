@@ -1,12 +1,17 @@
 import 'dart:async';
 
-import 'package:flutter/semantics.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:meteor/l10n/l10n.dart';
+import 'package:flutter/widgets.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
+
+/// What [MessageKeys] ask of the page.
+abstract interface class MessageKeysEffects {
+  /// Tells who cannot see the row flash which message the reply moved to.
+  void announceReplyTarget(ChatMessage message);
+}
 
 /// Keyboard access to the timeline from the composer: ↑ in an empty composer
 /// edits the user's last message, and Ctrl+↑/↓ (⌘ on Apple platforms) reply
@@ -16,19 +21,16 @@ import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 /// move scrolls the new reply target into view and flashes its row with the
 /// jump highlight; focus stays in the composer throughout.
 class MessageKeys {
-  MessageKeys({
-    required this.context,
-    required this._composer,
-    required this._voiceRecorder,
-    required this._timeline,
-    required this._canFocusComposer,
-  });
+  MessageKeys(this._parts);
 
-  final BuildContext context;
-  final ChatComposer _composer;
-  final VoiceRecorder _voiceRecorder;
-  final ChatTimeline _timeline;
-  final bool Function() _canFocusComposer;
+  final ChatRoomParts _parts;
+  bool _isDisposed = false;
+
+  MessageKeysEffects get _effects => _parts.effects;
+
+  ChatComposer get _composer => _parts.composer;
+  VoiceRecorder get _voiceRecorder => _parts.voiceRecorder;
+  ChatTimeline get _timeline => _parts.timeline;
 
   /// The reply target that Ctrl+↑ moved past the oldest loaded message, to
   /// move on from once older messages arrive.
@@ -38,7 +40,7 @@ class MessageKeys {
       !message.isSystem && message.eventId != null;
 
   bool get canMoveReplyTarget =>
-      _canFocusComposer() &&
+      _parts.canFocusComposer &&
       !_timeline.isLoading &&
       _composer.editingMessage == null &&
       !_composer.isShowingPendingEdit &&
@@ -123,7 +125,7 @@ class MessageKeys {
     _timeline.messageListKey.currentState?.flashMessage(message.id);
     // Scrolled once the reply preview took its room above the composer.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted) {
+      if (!_isDisposed) {
         unawaited(
           _timeline.messageListKey.currentState?.bringMessageIntoView(
             message.id,
@@ -131,17 +133,7 @@ class MessageKeys {
         );
       }
     });
-    final l10n = context.l10n;
-    unawaited(
-      SemanticsService.sendAnnouncement(
-        View.of(context),
-        l10n.chatRoomReplyTargetAnnouncement(
-          message.senderName,
-          message.previewText(l10n),
-        ),
-        Directionality.of(context),
-      ),
-    );
+    _effects.announceReplyTarget(message);
   }
 
   /// Follows a new list of messages: older messages that a move past the
@@ -166,7 +158,7 @@ class MessageKeys {
     _replyMoveAwaitsOlderThan = null;
     // Moved once the list shows the new rows, so it can scroll to it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted &&
+      if (!_isDisposed &&
           _composer.replyingToMessage?.eventId == anchorEventId) {
         _moveReplyTo(older);
       }
@@ -184,4 +176,6 @@ class MessageKeys {
       _replyMoveAwaitsOlderThan = null;
     }
   }
+
+  void dispose() => _isDisposed = true;
 }

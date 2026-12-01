@@ -23,7 +23,7 @@ class _ReadingPosition {
 
   final ChatTimeline _view;
 
-  BuildContext get context => _view.context;
+  bool get _isDisposed => _view._isDisposed;
 
   _ReadingStart _readingStart = _ReadingStart.awaitingSnapshot;
 
@@ -100,7 +100,7 @@ class _ReadingPosition {
     final unreadCount = room.unreadCount + room.unreadMentionsCount;
     final hasMoreUnread = unreadCount > _unreadCount;
     _unreadCount = unreadCount;
-    if (context.mounted && hasMoreUnread) {
+    if (!_isDisposed && hasMoreUnread) {
       _hasUnreadPastEnd = true;
       _reportOnceInView();
     }
@@ -196,12 +196,12 @@ class _ReadingPosition {
     try {
       eventId = await Hub.timelineUnloadedOldestUnreadEvent(roomId);
     } on HubException {
-      if (context.mounted && _readingStart == _ReadingStart.checkingUnloaded) {
+      if (!_isDisposed && _readingStart == _ReadingStart.checkingUnloaded) {
         _settleReadingStart();
       }
       return;
     }
-    if (!context.mounted || _readingStart != _ReadingStart.checkingUnloaded) {
+    if (_isDisposed || _readingStart != _ReadingStart.checkingUnloaded) {
       return;
     }
     if (eventId == null) {
@@ -211,29 +211,26 @@ class _ReadingPosition {
     _readingStart = _ReadingStart.awaitingFocusedUnread;
     _unreadFocusEventId = eventId;
     final generation = ++_view._focusRequestGeneration;
-    final timeline = _view._host.timelineFactory(
-      roomId,
-      focusedEventId: eventId,
-    );
+    final timeline = _view._timelineFactory(roomId, focusedEventId: eventId);
     final FocusedTimelineOpening opening;
     try {
       opening = await timeline.open();
     } on HubException {
       timeline.dispose();
-      if (context.mounted &&
+      if (!_isDisposed &&
           _readingStart == _ReadingStart.awaitingFocusedUnread) {
         _settleReadingStart();
       }
       return;
     }
     final isWanted =
-        context.mounted &&
+        !_isDisposed &&
         generation == _view._focusRequestGeneration &&
         _readingStart == _ReadingStart.awaitingFocusedUnread &&
         opening.threadRootEventId == null;
     if (!isWanted) {
       timeline.dispose();
-      if (context.mounted &&
+      if (!_isDisposed &&
           _readingStart == _ReadingStart.awaitingFocusedUnread) {
         _settleReadingStart();
       }
@@ -265,7 +262,7 @@ class _ReadingPosition {
       _unreadFocusEventId = null;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (context.mounted) {
+      if (!_isDisposed) {
         _updateNewMessageCount();
         _reportReadingProgress();
       }
@@ -398,9 +395,9 @@ class _ReadingPosition {
     return -1;
   }
 
-  void didChangeDependencies() {
+  void _noteOnTopRoute(bool isOnTopRoute) {
     final wasOnTopRoute = _isOnTopRoute;
-    _isOnTopRoute = isRouteOnTop(context);
+    _isOnTopRoute = isOnTopRoute;
     if (_isOnTopRoute && !wasOnTopRoute) {
       _reportOnceInView();
     }
@@ -421,7 +418,7 @@ class _ReadingPosition {
   void _reportOnceInView() {
     WidgetsBinding.instance
       ..addPostFrameCallback((_) {
-        if (context.mounted) {
+        if (!_isDisposed) {
           _reportReadingProgressUnlessScrolling();
         }
       })
@@ -518,7 +515,7 @@ class _ReadingPosition {
         reachedLatest: report.reachedLatest,
         showsDeletedMessages: _view._showDeletedMessages,
       );
-      if (context.mounted && roomId == _view.roomId) {
+      if (!_isDisposed && roomId == _view.roomId) {
         _confirmedRead = report;
         // What the room counted while this was on its way may have come
         // after the hub took it.
@@ -527,13 +524,8 @@ class _ReadingPosition {
         }
       }
     } on HubException catch (error) {
-      if (context.mounted && roomId == _view.roomId) {
-        showHubErrorSnackBar(
-          context,
-          context.l10n.chatRoomMarkAsReadFailed,
-          error,
-          kind: ErrorVisibility.background,
-        );
+      if (!_isDisposed && roomId == _view.roomId) {
+        _view._effects.reportFailure(RoomFailure.markAsRead, error: error);
       }
     } finally {
       if (identical(_sendingRead, report)) {

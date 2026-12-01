@@ -3,21 +3,18 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/trimmed_text.dart';
-import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
+import 'package:meteor/pages/chat_room/chat_room_effects.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
-import 'package:meteor/pages/chat_room/event_source_page.dart';
-import 'package:meteor/pages/chat_room/gallery/gallery_route.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
@@ -26,8 +23,7 @@ import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/room_command.dart';
-import 'package:meteor/pages/forward_message_page.dart';
-import 'package:meteor/pages/user_profile_page.dart';
+import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/emoji_preferences.dart';
@@ -40,69 +36,115 @@ import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/theme/motion.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
-import 'package:meteor/widgets/report_message_dialog.dart';
-import 'package:meteor/widgets/route_on_top.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 part 'message_menu.dart';
 
-/// What [ChatMessageActions] need from the page whose messages they act on.
-abstract interface class ChatMessageActionsHost {
-  ChatComposer get composer;
-  List<ChatMessage> get messages;
-  List<RoomMember> get roomMembers;
-  ValueNotifier<int> get timelineChanges;
-  void returnToLive();
-  void handleTwoPaneTransition();
-  String get roomName;
-  bool get isThread;
+/// What [ChatMessageActions] ask of the page.
+abstract interface class ChatMessageActionsEffects implements RoomReports {
+  /// Reports that still reach the user once the page has gone, for what
+  /// goes on after the menu that started it closed.
+  RoomReports get lastingReports;
 
-  /// The other member of a direct chat.
-  String? get directUserId;
+  /// Whether nothing covers the page, so that keys are meant for it.
+  bool get isOnTopRoute;
 
-  /// The other member while the chat is with them alone.
-  DirectPartner? get directPartner;
+  /// What the button that confirms where a file is saved says.
+  String get saveLabel;
+
+  /// The line that starts the quote of a message answered in private.
+  String privateReplyQuoteHeader(String senderName, String roomName);
+
+  /// What stands for [message] where its text is empty.
+  String previewTextOf(ChatMessage message);
+
   void openThread(String rootEventId, {bool focusComposer});
-  void jumpToEvent(String eventId);
-  Future<bool> fetchReplyDetails(String replyEventId);
-  void finishDissolving(String messageId);
+
+  /// Opens the profile of [userId]. [isFromDirectChat] is asked whenever
+  /// the profile builds, as the other member of a direct chat may leave or
+  /// come back while their profile is open.
+  void openUserProfile({
+    required String userId,
+    required String displayName,
+    required String? avatarUrl,
+    required bool Function() isFromDirectChat,
+  });
+
+  /// Opens the gallery at [images]' [initialIndex] out of [thumbnails].
+  void openImageGallery(
+    List<GalleryImageItem> images, {
+    required int initialIndex,
+    required GalleryThumbnails thumbnails,
+  });
+  Future<bool> confirmEndPoll();
+
+  /// Asks for a poll that [onSend] sends; null when cancelled.
+  Future<PollDraft?> createPoll({
+    required Future<void> Function(PollDraft draft) onSend,
+  });
+  Future<void> editPoll({
+    required ValueListenable<ChatPoll?> poll,
+    required Future<PollEditOutcome> Function(PollDraft draft) onSave,
+  });
+
+  /// Lets the user pick where [messages] go; returns what to tell them
+  /// once they went, null when nothing was forwarded.
+  Future<String?> forwardMessages(List<ChatMessage> messages);
+  void showForwardSummary(String summary);
+  Future<bool> confirmDeletion({int count = 1});
+
+  /// Of [total] messages the user deleted at once, [failed] are still there.
+  void reportDeletionFailures({required int total, required int failed});
+
+  /// Null when cancelled, empty when reported without a reason.
+  Future<String?> askReportReason();
+  Future<void> showEditHistory({
+    required ChatMessage? pendingEdit,
+    required Future<MessageEditHistory> Function() load,
+    required ValueChanged<String> onOpenProfile,
+  });
+  Future<void> showEventSource(String eventId);
+
+  /// Shows the text of [message] for selecting parts of it; [onReply]
+  /// replies with a quote of the selected part.
+  Future<void> showTextSelection(
+    ChatMessage message, {
+    required VoidCallback onCopyAll,
+    required ValueChanged<String>? onReply,
+  });
+  Future<void> transcribeAudio(ChatMessage message);
 }
 
 /// What the user can do with the messages a chat room shows: react, vote in
 /// and end polls, act on a selection of messages, and open a sender's
 /// profile or the images.
 class ChatMessageActions extends ChangeNotifier {
-  ChatMessageActions(
-    this._host, {
-    required this.context,
-    required this.roomId,
-    required this.threadRootEventId,
-  }) {
+  ChatMessageActions(this._parts) {
     selection.addListener(_handleSelectionChanged);
     HardwareKeyboard.instance.addHandler(_handleSelectionEscape);
   }
 
-  final ChatMessageActionsHost _host;
-  final BuildContext context;
-  final String roomId;
-  final String? threadRootEventId;
+  final ChatRoomParts _parts;
+  bool _isDisposed = false;
 
-  ChatComposer get _composer => _host.composer;
-  List<ChatMessage> get _messages => _host.messages;
-  List<RoomMember> get _roomMembers => _host.roomMembers;
-  ValueNotifier<int> get _timelineChanges => _host.timelineChanges;
-  void _returnToLive() => _host.returnToLive();
-  void _handleTwoPaneTransition() => _host.handleTwoPaneTransition();
-  String get _roomName => _host.roomName;
-  bool get _isThread => _host.isThread;
+  String get roomId => _parts.roomId;
+  String? get threadRootEventId => _parts.threadRootEventId;
+  ChatMessageActionsEffects get _effects => _parts.effects;
+  ChatComposer get _composer => _parts.composer;
+  ChatTimeline get _timeline => _parts.timeline;
+  List<ChatMessage> get _messages => _timeline.messages;
+  List<RoomMember> get _roomMembers => _parts.members.members;
+  ValueNotifier<int> get _timelineChanges => _parts.timelineChanges;
+  void _returnToLive() => _timeline.returnToLive();
+  String get _roomName => _parts.status.roomName;
+  bool get _isThread => _parts.isThread;
 
   /// What message rows ask of the page; see [_ChatMessageRowActions].
   late final MessageRowActions rowActions = _ChatMessageRowActions(this);
 
   @override
   void dispose() {
+    _isDisposed = true;
     HardwareKeyboard.instance.removeHandler(_handleSelectionEscape);
     selection.dispose();
     super.dispose();
@@ -184,14 +226,14 @@ class ChatMessageActions extends ChangeNotifier {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!context.mounted) return;
+    if (_isDisposed) return;
     if (_removePendingReactionToggle(eventId, reactionKey)) {
       _update(() {
         _interactionRevision++;
       });
     }
     if (error != null) {
-      showHubErrorSnackBar(context, context.l10n.chatRoomReactionFailed, error);
+      _effects.reportFailure(RoomFailure.reaction, error: error);
     }
   }
 
@@ -210,59 +252,45 @@ class ChatMessageActions extends ChangeNotifier {
 
   void _votePoll(String pollEventId, String answerId) {
     unawaited(
-      runRoomCommand(
-        context,
+      _runCommand(
         () => Hub.togglePollAnswer(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           pollEventId: pollEventId,
           answerId: answerId,
         ),
-        context.l10n.chatRoomVoteFailed,
+        RoomFailure.vote,
       ),
     );
   }
 
   Future<void> _confirmEndPoll(String pollEventId) async {
-    final shouldEnd = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(context.l10n.chatRoomEndPollTitle),
-        content: Text(context.l10n.chatRoomEndPollMessage),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(context.l10n.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(context.l10n.chatRoomEndPoll),
-          ),
-        ],
-      ),
-    );
-    if (!context.mounted || shouldEnd != true) {
+    final shouldEnd = await _effects.confirmEndPoll();
+    if (_isDisposed || !shouldEnd) {
       return;
     }
 
     unawaited(
-      runRoomCommand(
-        context,
+      _runCommand(
         () => Hub.endPoll(
           roomId,
           pollEventId,
           threadRootEventId: threadRootEventId,
         ),
-        context.l10n.chatRoomEndPollFailed,
+        RoomFailure.endPoll,
       ),
     );
   }
 
+  Future<void> _runCommand(
+    Future<void> Function() command,
+    RoomFailure failure,
+  ) => runRoomCommand(_effects, command, failure, isGone: () => _isDisposed);
+
   /// The dialog itself sends the poll, so what was filled in survives a
   /// failure.
   Future<void> createPoll() async {
-    final poll = await showCreatePollDialog(
-      context,
+    final poll = await _effects.createPoll(
       onSend: (poll) => Hub.sendPoll(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
@@ -272,7 +300,7 @@ class ChatMessageActions extends ChangeNotifier {
         maxSelections: poll.maxSelections,
       ),
     );
-    if (context.mounted && poll != null) {
+    if (!_isDisposed && poll != null) {
       _returnToLive();
     }
   }
@@ -284,8 +312,7 @@ class ChatMessageActions extends ChangeNotifier {
     if (pollEventId == null) {
       return;
     }
-    await showEditPollDialog(
-      context,
+    await _effects.editPoll(
       poll: LiveMessagePart(
         _timelineChanges,
         () => _messages,
@@ -305,7 +332,7 @@ class ChatMessageActions extends ChangeNotifier {
   }
 
   void _handleSelectionChanged() {
-    if (context.mounted) {
+    if (!_isDisposed) {
       notifyListeners();
     }
   }
@@ -322,8 +349,8 @@ class ChatMessageActions extends ChangeNotifier {
     if (event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.escape ||
         !selection.isActive ||
-        !context.mounted ||
-        !isRouteOnTop(context)) {
+        _isDisposed ||
+        !_effects.isOnTopRoute) {
       return false;
     }
     selection.clear();
@@ -336,12 +363,8 @@ class ChatMessageActions extends ChangeNotifier {
       ClipboardData(text: selectionClipboardText(messages)),
     );
     selection.clear();
-    if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n.chatRoomMessagesCopied(messages.length)),
-        ),
-      );
+    if (!_isDisposed) {
+      _effects.showNotice(RoomNotice.messagesCopied, count: messages.length);
     }
   }
 
@@ -350,17 +373,12 @@ class ChatMessageActions extends ChangeNotifier {
     if (messages.isEmpty || !selection.canForwardAll) {
       return;
     }
-    final summary = await showForwardMessagePage(
-      context,
-      sourceRoomId: roomId,
-      messages: messages,
-    );
-    if (!context.mounted || summary == null) {
+    final summary = await _effects.forwardMessages(messages);
+    if (_isDisposed || summary == null) {
       return;
     }
     selection.clear();
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(summary)));
+    _effects.showForwardSummary(summary);
   }
 
   Future<void> _deleteMessage(String eventId) {
@@ -373,18 +391,15 @@ class ChatMessageActions extends ChangeNotifier {
     if (eventId == null) {
       return;
     }
-    final shouldDelete = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => const DeleteMessageDialog(),
-    );
-    if (shouldDelete != true || !context.mounted) {
+    final shouldDelete = await _effects.confirmDeletion();
+    if (!shouldDelete || _isDisposed) {
       return;
     }
     try {
       await _deleteMessage(eventId);
     } on HubException catch (error) {
-      if (context.mounted) {
-        showHubErrorSnackBar(context, context.l10n.messageDeleteFailed, error);
+      if (!_isDisposed) {
+        _effects.reportFailure(RoomFailure.deleteMessage, error: error);
       }
     }
   }
@@ -407,63 +422,44 @@ class ChatMessageActions extends ChangeNotifier {
     if (messages.isEmpty || !selection.canDeleteAll) {
       return;
     }
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => DeleteMessageDialog(count: messages.length),
-    );
-    if (confirmed != true || !context.mounted) {
+    final confirmed = await _effects.confirmDeletion(count: messages.length);
+    if (!confirmed || _isDisposed) {
       return;
     }
     selection.clear();
     final eventIds = [for (final message in messages) message.eventId!];
     ownDeletions.begin(eventIds);
     final failures = await countFailures(eventIds, _requestDeletion);
-    if (!context.mounted) {
+    if (_isDisposed) {
       return;
     }
     final total = messages.length;
     if (failures > 0) {
-      showErrorSnackBar(
-        context,
-        context.l10n.chatRoomMessagesDeleteFailed(total, failures),
-        kind: ErrorVisibility.essential,
-      );
+      _effects.reportDeletionFailures(total: total, failed: failures);
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.chatRoomMessagesDeleted(total))),
-    );
+    _effects.showNotice(RoomNotice.messagesDeleted, count: total);
   }
 
   bool _isReachedHere(String userId) =>
-      _host.directPartner?.reaches(userId) ?? false;
+      _parts.directPartner?.reaches(userId) ?? false;
 
   void _openUserProfile(ChatMessage message) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => UserProfilePage(
-          userId: message.senderId,
-          displayName: message.senderName,
-          avatarUrl: message.senderAvatarUrl,
-          sourceRoomId: roomId,
-          fromDirectChat: _isReachedHere(message.senderId),
-        ),
-      ),
+    _effects.openUserProfile(
+      userId: message.senderId,
+      displayName: message.senderName,
+      avatarUrl: message.senderAvatarUrl,
+      isFromDirectChat: () => _isReachedHere(message.senderId),
     );
   }
 
   void _openUserProfileByUserId(String userId) {
     final member = _roomMembers.where((m) => m.userId == userId).firstOrNull;
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (context) => UserProfilePage(
-          userId: userId,
-          displayName: member?.displayName ?? userId,
-          avatarUrl: member?.avatarUrl,
-          sourceRoomId: roomId,
-          fromDirectChat: _isReachedHere(userId),
-        ),
-      ),
+    _effects.openUserProfile(
+      userId: userId,
+      displayName: member?.displayName ?? userId,
+      avatarUrl: member?.avatarUrl,
+      isFromDirectChat: () => _isReachedHere(userId),
     );
   }
 
@@ -491,27 +487,10 @@ class ChatMessageActions extends ChangeNotifier {
     final initialIndex = images.indexWhere(
       (image) => image.messageId == message.id,
     );
-    unawaited(
-      // Media fills the window, not the detail pane the room may be in.
-      Navigator.of(context, rootNavigator: true)
-          .push(
-            GalleryRoute<void>(
-              motion: Motion.of(context),
-              thumbnails: galleryThumbnails,
-              builder: (context) => ImageGalleryPage(
-                roomId: roomId,
-                images: images,
-                initialIndex: initialIndex < 0 ? 0 : initialIndex,
-                onSaveEditedImage: (bytes) =>
-                    saveEditedGalleryImage(context, bytes),
-              ),
-            ),
-          )
-          .then((_) {
-            if (context.mounted) {
-              _handleTwoPaneTransition();
-            }
-          }),
+    _effects.openImageGallery(
+      images,
+      initialIndex: initialIndex < 0 ? 0 : initialIndex,
+      thumbnails: galleryThumbnails,
     );
   }
 }

@@ -1,24 +1,23 @@
 /// Runs commands on a room that the user started, reporting their failure.
 library;
 
-import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/chat_room/chat_room_effects.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
 
-/// Runs a fire-and-forget hub command. By default its failure is only
-/// reported when the user asked for more error messages, as votes and ended
-/// polls visibly stay as they were. What fails to be queued leaves no local
-/// echo though, so such a command passes [ErrorVisibility.essential].
+/// Runs a fire-and-forget hub command and reports its [failure] unless
+/// whoever ran it [isGone] by then. How much the failure needs telling is
+/// the failure's own matter: votes and ended polls visibly stay as they
+/// were, while what fails to be queued leaves no local echo.
 Future<void> runRoomCommand(
-  BuildContext context,
+  RoomReports reports,
   Future<void> Function() command,
-  String failureMessage, {
-  ErrorVisibility kind = ErrorVisibility.visible,
+  RoomFailure failure, {
+  required bool Function() isGone,
 }) async {
   try {
     await command();
   } on HubException catch (error) {
-    if (!context.mounted) return;
-    showHubErrorSnackBar(context, failureMessage, error, kind: kind);
+    if (isGone()) return;
+    reports.reportFailure(failure, error: error);
   }
 }

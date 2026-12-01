@@ -6,19 +6,17 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:meteor/app_settings.dart';
+import 'package:flutter/widgets.dart';
 import 'package:meteor/l10n/hub_errors.dart';
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/pages/chat_room/chat_room_effects.dart';
+import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/deleted_runs.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
-import 'package:meteor/pages/chat_room/message_search.dart';
-import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 import 'package:meteor/pages/chat_room/timeline/jump_buttons.dart';
@@ -29,8 +27,6 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/theme/motion.dart';
-import 'package:meteor/widgets/error_snack_bar.dart';
-import 'package:meteor/widgets/route_on_top.dart';
 
 part 'reading_position.dart';
 part 'jumps.dart';
@@ -157,55 +153,51 @@ class _PreparedFocus {
   const _PreparedFocus(this.eventId, this.timeline, this.opening);
 }
 
-/// What a [ChatTimeline] needs from the page that shows it.
-abstract interface class ChatTimelineHost {
-  ChatTimelineFactory get timelineFactory;
+/// What a [ChatTimeline] asks of the page.
+abstract interface class ChatTimelineEffects implements RoomReports {
+  /// Whether the user asked for less motion.
+  bool get reducesMotion;
 
-  /// The page's selection of messages, which follows the shown ones.
-  MessageSelectionController get selection;
-
-  /// The user's own deletions, which buzz as their messages crumble away.
-  OwnDeletions get ownDeletions;
-  void focusComposer();
-
-  /// A restored draft may reply to or edit a message just loaded.
-  void resolveDraftTargetFromTimeline();
+  /// How long the list takes to scroll to its newest message.
+  Duration get scrollToBottomDuration;
+  double get devicePixelRatio;
   void openThread(String rootEventId, {String? jumpToEventId});
-
-  /// See the page's reply moves by keyboard.
-  void continueReplyMoveWith(List<ChatMessage> messages);
-  void continueReplyMoveWithPagination();
-
-  /// After a timeline snapshot changed the shown messages.
-  void onMessagesApplied();
 
   /// The live timeline changed in a way [ChatSounds] may want heard, whether
   /// it is shown or a focused one is.
   void cueChatSound(ChatSoundCue cue);
+
+  /// Lets the user search the room's messages and returns the result they
+  /// chose. [prepareResult] tells while the search is still open whether a
+  /// result can be shown, and [discardPreparedResult] drops what it holds.
+  Future<ChatMessage?> searchMessages({
+    required Future<bool> Function(ChatMessage message) prepareResult,
+    required VoidCallback discardPreparedResult,
+  });
+
+  /// Shows all of [pinned] and returns the event the user chose to see.
+  Future<String?> openPinnedMessages(PinnedMessages pinned);
+  Future<DateTime?> pickDate({
+    required DateTime initialDate,
+    required DateTime firstDate,
+    required DateTime lastDate,
+  });
 }
 
 /// Shows a chat room's timeline: the live one, or a focused one loaded
 /// around a message the user jumped to, and keeps the message list, its
 /// scroll position and pagination in step with it.
 class ChatTimeline extends ChangeNotifier {
-  ChatTimeline(
-    this._host, {
-    required this.context,
-    required this.roomId,
-    required this.threadRootEventId,
-  });
+  ChatTimeline(this._parts, {required this._timelineFactory});
 
-  final ChatTimelineHost _host;
-  final BuildContext context;
-  final String roomId;
-  final String? threadRootEventId;
+  final ChatRoomParts _parts;
+  bool _isDisposed = false;
+  final ChatTimelineFactory _timelineFactory;
 
+  String get roomId => _parts.roomId;
+  String? get threadRootEventId => _parts.threadRootEventId;
+  ChatTimelineEffects get _effects => _parts.effects;
   bool get _isThread => threadRootEventId != null;
-  void _continueReplyMoveWith(List<ChatMessage> messages) =>
-      _host.continueReplyMoveWith(messages);
-  void _continueReplyMoveWithPagination() =>
-      _host.continueReplyMoveWithPagination();
-  void _onMessagesApplied() => _host.onMessagesApplied();
 
   late final _ReadingPosition _reading = _ReadingPosition(this);
   late final _Jumps _jumps = _Jumps(this);
@@ -226,7 +218,7 @@ class ChatTimeline extends ChangeNotifier {
   }) {
     _scrollController.addListener(_onScroll);
     _pinnedMessagesSubscription = HubEvents.pinnedMessages.listen((pinned) {
-      if (context.mounted && !_isThread && pinned.roomId == roomId) {
+      if (!_isDisposed && !_isThread && pinned.roomId == roomId) {
         _applyPinnedMessages(pinned);
       }
     });
@@ -239,19 +231,22 @@ class ChatTimeline extends ChangeNotifier {
     }
   }
 
-  void didChangeDependencies() {
-    _reading.didChangeDependencies();
-    final showDeletedMessages =
-        AppSettingsScope.maybeOf(context)?.showDeletedMessages ?? true;
-    _animateMessageDeletion =
-        AppSettingsScope.maybeOf(context)?.animateMessageDeletion ?? true;
+  /// Follows what the page depends on: whether the user sees it on top,
+  /// and their settings for deleted messages.
+  void didChangeDependencies({
+    required bool isOnTopRoute,
+    required bool showDeletedMessages,
+    required bool animateMessageDeletion,
+  }) {
+    _reading._noteOnTopRoute(isOnTopRoute);
+    _animateMessageDeletion = animateMessageDeletion;
     if (showDeletedMessages != _showDeletedMessages) {
       _showDeletedMessages = showDeletedMessages;
       // Not applied right away: it notifies the selection's listeners, which
       // must not rebuild while this page is building.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         // A timeline still loading is filtered once its messages arrive.
-        if (context.mounted && !_isLoading) {
+        if (!_isDisposed && !_isLoading) {
           _applyMessagesSnapshot(_timelineMessages);
         }
       });
@@ -262,6 +257,7 @@ class ChatTimeline extends ChangeNotifier {
   /// disposes it.
   @override
   void dispose({bool keepShownOpen = false}) {
+    _isDisposed = true;
     _reading._dispose();
     _detachTimeline(keepShownOpen: keepShownOpen);
     _discardDissolves();
@@ -432,7 +428,7 @@ class ChatTimeline extends ChangeNotifier {
 
   /// Shows the list again unless it is held back for another jump by now.
   void _releasePlacing(_PendingJump jump) {
-    if (identical(_placingJump, jump) && context.mounted) {
+    if (identical(_placingJump, jump) && !_isDisposed) {
       _update(() => _placingJump = null);
     }
   }
@@ -444,17 +440,13 @@ class ChatTimeline extends ChangeNotifier {
   late final TimelinePaginationController _pagination =
       TimelinePaginationController(
         readViewport: _paginationViewport,
-        onPreviousPageFailed: (error) => showHubErrorSnackBar(
-          context,
-          context.l10n.chatRoomLoadPreviousFailed,
-          asHubException(error),
-          kind: ErrorVisibility.background,
+        onPreviousPageFailed: (error) => _effects.reportFailure(
+          RoomFailure.loadPreviousMessages,
+          error: asHubException(error),
         ),
-        onNewerPageFailed: (error) => showHubErrorSnackBar(
-          context,
-          context.l10n.chatRoomLoadNewerFailed,
-          asHubException(error),
-          kind: ErrorVisibility.background,
+        onNewerPageFailed: (error) => _effects.reportFailure(
+          RoomFailure.loadNewerMessages,
+          error: asHubException(error),
         ),
         onCaughtUpWithLive: _returnToLive,
       )..addListener(_handlePaginationChanged);
@@ -470,28 +462,19 @@ class ChatTimeline extends ChangeNotifier {
   int _timelineGeneration = 0;
 
   Future<void> _openMessageSearch() async {
-    final message = await Navigator.of(context).push<ChatMessage>(
-      MaterialPageRoute(
-        builder: (context) => RoomMessageSearchPage(
-          roomId: roomId,
-          isRoomEncrypted: (roomId) async =>
-              (await Hub.roomDetails(roomId)).isEncrypted,
-          loadIndexCoverage: Hub.searchIndexCoverage,
-          indexCoverageChanges: HubEvents.searchIndexCoverage,
-          prepareResult: _prepareSearchResult,
-          discardPreparedResult: _discardPreparedSearchFocus,
-        ),
-      ),
+    final message = await _effects.searchMessages(
+      prepareResult: _prepareSearchResult,
+      discardPreparedResult: _discardPreparedSearchFocus,
     );
     final preparedFocus = _preparedSearchFocus;
     _preparedSearchFocus = null;
     _searchFocusGeneration++;
-    if (!context.mounted) {
+    if (_isDisposed) {
       preparedFocus?.timeline.dispose();
       return;
     }
     if (message != null) {
-      _host.focusComposer();
+      _parts.focusComposer();
     }
     final eventId = message?.eventId;
     if (preparedFocus != null && preparedFocus.eventId == eventId) {
@@ -541,7 +524,7 @@ class ChatTimeline extends ChangeNotifier {
       return true;
     }
 
-    final timeline = _host.timelineFactory(
+    final timeline = _timelineFactory(
       roomId,
       threadRootEventId: threadRootEventId,
       focusedEventId: eventId,
@@ -558,7 +541,7 @@ class ChatTimeline extends ChangeNotifier {
         opening.threadRootEventId != null ||
         loaded == null ||
         loaded.any((message) => message.eventId == eventId);
-    if (!context.mounted || generation != _searchFocusGeneration || !isShown) {
+    if (_isDisposed || generation != _searchFocusGeneration || !isShown) {
       timeline.dispose();
       return false;
     }
@@ -651,7 +634,7 @@ class ChatTimeline extends ChangeNotifier {
     VoidCallback? onShown,
   }) async {
     final generation = _focusRequestGeneration;
-    final timeline = _host.timelineFactory(
+    final timeline = _timelineFactory(
       roomId,
       threadRootEventId: threadRootEventId,
       focusedEventId: eventId,
@@ -664,18 +647,14 @@ class ChatTimeline extends ChangeNotifier {
       if (jump != null) {
         _releasePlacing(jump);
       }
-      if (context.mounted && generation == _focusRequestGeneration) {
+      if (!_isDisposed && generation == _focusRequestGeneration) {
         // A deliberate tap that did nothing needs an answer, but the cause
         // (offline, no access, deleted) is not actionable here.
-        showErrorSnackBar(
-          context,
-          context.l10n.chatRoomJumpTargetUnavailable,
-          kind: ErrorVisibility.essential,
-        );
+        _effects.reportFailure(RoomFailure.jumpTargetUnavailable);
       }
       return;
     }
-    if (!context.mounted || generation != _focusRequestGeneration) {
+    if (_isDisposed || generation != _focusRequestGeneration) {
       timeline.dispose();
       if (jump != null) {
         _releasePlacing(jump);
@@ -706,7 +685,7 @@ class ChatTimeline extends ChangeNotifier {
       if (jump != null) {
         _releasePlacing(jump);
       }
-      _host.openThread(threadRootEventId, jumpToEventId: eventId);
+      _effects.openThread(threadRootEventId, jumpToEventId: eventId);
       return;
     }
     _showFocusedTimeline(
@@ -743,7 +722,7 @@ class ChatTimeline extends ChangeNotifier {
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       if (_pendingJump != jump) {
@@ -763,7 +742,7 @@ class ChatTimeline extends ChangeNotifier {
         };
         unawaited(
           placed.then((_) {
-            if (context.mounted) {
+            if (!_isDisposed) {
               _reading._onReadingStartPlaced();
             }
           }),
@@ -810,13 +789,13 @@ class ChatTimeline extends ChangeNotifier {
   }
 
   void _attachTimeline() {
-    final timeline = _host.timelineFactory(
+    final timeline = _timelineFactory(
       roomId,
       threadRootEventId: threadRootEventId,
     );
     _liveTimeline = timeline;
     _liveTimelineChangesSubscription = timeline.changes.listen((_) {
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       if (identical(timeline, _timeline)) {
@@ -828,7 +807,7 @@ class ChatTimeline extends ChangeNotifier {
       }
     });
     _liveTimelineLifecycleSubscription = timeline.lifecycle.listen((event) {
-      if (context.mounted && identical(timeline, _timeline)) {
+      if (!_isDisposed && identical(timeline, _timeline)) {
         switch (event) {
           case TimelineHistoryGap():
             _onHistoryGap(event);
@@ -846,24 +825,19 @@ class ChatTimeline extends ChangeNotifier {
     unawaited(
       timeline.open().then(
         (_) {
-          if (context.mounted && identical(timeline, _timeline)) {
+          if (!_isDisposed && identical(timeline, _timeline)) {
             _refreshMessagesFromSnapshot();
           }
-          if (context.mounted && identical(timeline, _liveTimeline)) {
+          if (!_isDisposed && identical(timeline, _liveTimeline)) {
             _reading._onLiveTimelineOpened();
             _cueSoundOfLiveChange();
           }
         },
         onError: (Object error) {
-          if (context.mounted && identical(timeline, _liveTimeline)) {
+          if (!_isDisposed && identical(timeline, _liveTimeline)) {
             _reading._onLiveTimelineOpenFailed();
             _update(() => _hasTimelineOpenFailed = true);
-            showErrorSnackBar(
-              context,
-              context.l10n.chatRoomOpenTimelineFailed,
-              details: '$error',
-              kind: ErrorVisibility.background,
-            );
+            _effects.reportFailure(RoomFailure.openTimeline, details: '$error');
           }
         },
       ),
@@ -885,7 +859,7 @@ class ChatTimeline extends ChangeNotifier {
     if (cue != null &&
         _reading._isOnTopRoute &&
         _reading._isRoomTimelineShown) {
-      _host.cueChatSound(cue);
+      _effects.cueChatSound(cue);
     }
   }
 
@@ -924,7 +898,7 @@ class ChatTimeline extends ChangeNotifier {
     _detachFocusedTimeline();
     _focusedTimeline = timeline;
     _focusedTimelineChangesSubscription = timeline.changes.listen((_) {
-      if (context.mounted && identical(timeline, _timeline)) {
+      if (!_isDisposed && identical(timeline, _timeline)) {
         _refreshMessagesFromSnapshot();
       }
     });
@@ -984,7 +958,7 @@ class ChatTimeline extends ChangeNotifier {
     final recovered =
         status.state == SyncState.idle && _lastSyncState != SyncState.idle;
     _lastSyncState = status.state;
-    if (!recovered || !context.mounted) {
+    if (!recovered || _isDisposed) {
       return;
     }
     if (_hasTimelineOpenFailed) {
@@ -997,7 +971,7 @@ class ChatTimeline extends ChangeNotifier {
     try {
       final pinned = await Hub.pinnedMessages(roomId);
       // A live update may already have delivered a newer list.
-      if (context.mounted && _pinnedMessages == null) {
+      if (!_isDisposed && _pinnedMessages == null) {
         _applyPinnedMessages(pinned);
       }
     } on HubException {
@@ -1030,13 +1004,8 @@ class ChatTimeline extends ChangeNotifier {
     if (pinned == null) {
       return;
     }
-    final eventId = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (context) =>
-            PinnedMessagesPage(roomId: roomId, initialPinnedMessages: pinned),
-      ),
-    );
-    if (!context.mounted || eventId == null) {
+    final eventId = await _effects.openPinnedMessages(pinned);
+    if (_isDisposed || eventId == null) {
       return;
     }
     final index = _pinnedBannerSelection.eventIds.indexOf(eventId);
@@ -1130,7 +1099,7 @@ class ChatTimeline extends ChangeNotifier {
       // point at them.
       if (!_isSameMessageList(previousTimelineMessages, timelineMessages)) {
         _update(() => _messageDataRevision++);
-        _host.resolveDraftTargetFromTimeline();
+        _parts.composer.resolveDraftTargetFromTimeline();
       }
       _reading._updateNewMessageCount();
       // Messages that came in place of the same ones still settle the jump
@@ -1174,10 +1143,10 @@ class ChatTimeline extends ChangeNotifier {
     if (readingStartJump != null) {
       _pendingJump = readingStartJump;
     }
-    _host.selection.syncWith(messages);
-    _continueReplyMoveWith(messages);
-    _host.resolveDraftTargetFromTimeline();
-    _onMessagesApplied();
+    _parts.messageActions.selection.syncWith(messages);
+    _parts.messageKeys.continueReplyMoveWith(messages);
+    _parts.composer.resolveDraftTargetFromTimeline();
+    _parts.noteMessagesApplied();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Its row was built in this frame, or not at all.
       if (_enteringMessageId == entering) {
@@ -1186,7 +1155,7 @@ class ChatTimeline extends ChangeNotifier {
       if (identical(_revealedMessageIds, revealed)) {
         _revealedMessageIds = const {};
       }
-      if (!context.mounted) {
+      if (_isDisposed) {
         return;
       }
       if (shouldJumpToBottom && readingStartJump == null) {
@@ -1219,10 +1188,9 @@ class ChatTimeline extends ChangeNotifier {
       return;
     }
     Set<String>? shownEventIds;
-    final animate =
-        _animateMessageDeletion && !MediaQuery.disableAnimationsOf(context);
+    final animate = _animateMessageDeletion && !_effects.reducesMotion;
     final list = _messageListKey.currentState;
-    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    final pixelRatio = _effects.devicePixelRatio;
     Map<String, MessageDissolve>? started;
     final ownDissolves = <OwnDeletionBatch, List<MessageDissolve>>{};
     Map<String, DeletedRun>? foldedRunByMemberId;
@@ -1238,7 +1206,7 @@ class ChatTimeline extends ChangeNotifier {
       if (!shownEventIds.contains(eventId)) {
         continue;
       }
-      final ownBatch = _host.ownDeletions.settle(eventId);
+      final ownBatch = _parts.messageActions.ownDeletions.settle(eventId);
       foldedRunByMemberId ??= foldedRunsByMemberId(
         settledRuns,
         _expandedDeletedKeys,
@@ -1285,7 +1253,7 @@ class ChatTimeline extends ChangeNotifier {
       if (batch.hasBuzzed || !await dissolve.rasterizes()) {
         continue;
       }
-      if (batch.hasBuzzed || !context.mounted || dissolve.isDisposed) {
+      if (batch.hasBuzzed || _isDisposed || dissolve.isDisposed) {
         continue;
       }
       batch.hasBuzzed = true;
@@ -1298,7 +1266,7 @@ class ChatTimeline extends ChangeNotifier {
   /// e.g. by a burst of new messages, never plays its dissolve, which would
   /// otherwise hold on to its picture and play once scrolled back to.
   void _settleUnmountedDissolves(int generation) {
-    if (!context.mounted || generation != _timelineGeneration) {
+    if (_isDisposed || generation != _timelineGeneration) {
       return;
     }
     final unmounted = [
@@ -1313,7 +1281,7 @@ class ChatTimeline extends ChangeNotifier {
 
   void _finishDissolving(String messageId) {
     final dissolve = _dissolvingMessages[messageId];
-    if (!context.mounted || dissolve == null) {
+    if (_isDisposed || dissolve == null) {
       return;
     }
     _update(() {
@@ -1467,8 +1435,8 @@ class ChatTimeline extends ChangeNotifier {
   }
 
   void _handlePaginationChanged() {
-    _continueReplyMoveWithPagination();
-    if (context.mounted) {
+    _parts.messageKeys.continueReplyMoveWithPagination();
+    if (!_isDisposed) {
       notifyListeners();
     }
   }
@@ -1555,7 +1523,7 @@ class ChatTimeline extends ChangeNotifier {
     if (!_scrollController.hasClients) {
       return;
     }
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (_effects.reducesMotion) {
       _jumpToBottom();
       return;
     }
@@ -1563,7 +1531,7 @@ class ChatTimeline extends ChangeNotifier {
     unawaited(
       _scrollController.animateTo(
         _scrollController.position.minScrollExtent,
-        duration: Motion.of(context).short4,
+        duration: _effects.scrollToBottomDuration,
         curve: Motion.inPlace,
       ),
     );
