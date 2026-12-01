@@ -19,6 +19,7 @@ import 'package:meteor/widgets/mxc_image.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
+import '../support/message_documents.dart';
 
 Map<String, Object?> _profile(String matrixId, String displayName) => {
   'matrixId': matrixId,
@@ -44,6 +45,7 @@ Map<String, Object?> _account(
 };
 
 void main() {
+  readHtmlWithoutDocuments();
   late FakeNative native;
   late List<String> calls;
   late SignOutController controller;

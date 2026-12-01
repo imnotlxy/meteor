@@ -23,6 +23,7 @@ import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/media_previews.dart';
 import '../../support/test_settings.dart';
+import '../../support/message_documents.dart';
 
 const _roomId = '!links:localhost';
 const _page = 'https://example.org/rocket';
@@ -107,6 +108,7 @@ const _failure = NativeCommandResult(
 );
 
 void main() {
+  readHtmlWithoutDocuments();
   showMediaPreviews();
   late List<String> asked;
   late List<({String roomId, bool inEncryptedRooms})> askedIn;

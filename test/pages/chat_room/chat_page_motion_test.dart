@@ -21,6 +21,7 @@ import 'package:meteor/widgets/veil_transition.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/message_documents.dart';
 
 const _roomId = '!page-motion:localhost';
 
@@ -161,6 +162,7 @@ Future<void> _expectShownOnlyAt(
 }
 
 void main() {
+  readHtmlWithoutDocuments();
   setUp(() {
     MeteorNative.instanceForTesting = FakeNative(responses: chatRoomResponses);
   });

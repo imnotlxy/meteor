@@ -1,6 +1,10 @@
-use super::{CallIntentData, LinkPreviewData, MessagePreviewData, RoomEventData};
+use super::{
+    CallIntentData, LinkPreviewData, MessageDocumentData, MessageEmoteDocumentData,
+    MessagePreviewData, RoomEventData,
+};
 use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// A local copy of a message's media, kept in the cache until `lease` is
 /// released.
@@ -214,6 +218,14 @@ pub struct ChatMessageData {
     pub body: String,
     /// The HTML of `body`, for text and media captions.
     pub formatted_body: Option<String>,
+    /// What a bubble lays out of `formatted_body`, which Dart never reads as
+    /// HTML: the document is there whenever the HTML is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<Arc<MessageDocumentData>>,
+    /// What a bubble lays out of the `formatted_body` of an emote, whose
+    /// sender Dart writes in front of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emote_document: Option<Arc<MessageEmoteDocumentData>>,
     pub content: MessageContent,
     /// What speaks against the authenticity of this message. Tools read it;
     /// the app does not show it yet.
@@ -773,6 +785,8 @@ pub fn plain_chat_message(
         sender_avatar_url: None,
         body,
         formatted_body: None,
+        document: None,
+        emote_document: None,
         content: MessageContent::Text,
         shield: None,
         timestamp_millis: 0,

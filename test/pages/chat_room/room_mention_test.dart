@@ -11,6 +11,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/message_documents.dart';
 
 const _roomId = '!everyone:localhost';
 
@@ -95,6 +96,7 @@ Future<void> _send(WidgetTester tester) async {
 final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 
 void main() {
+  readHtmlWithoutDocuments();
   tearDown(() {
     MeteorNative.instanceForTesting = null;
     ComposerDraftRegistry.instance.clear();

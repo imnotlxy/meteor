@@ -481,6 +481,87 @@ pub unsafe extern "C" fn meteor_parse_gateway_push(body: *const u8, len: usize) 
         .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+/// The most bytes of message HTML that is read at all, for Dart to turn
+/// longer HTML down before it copies any of it.
+#[unsafe(no_mangle)]
+pub extern "C" fn meteor_message_html_max_bytes() -> usize {
+    meteor_rules::html_budget::MAX_BYTES
+}
+
+/// The elements and text of a message's HTML and the images it shows, for
+/// Dart to turn the message back into what its composer edits, as a
+/// NUL-terminated JSON `MessageHtmlContentsData` released with
+/// `meteor_string_free`. Null for HTML over the budget of
+/// `meteor_rules::html_budget`. Needs no runtime.
+///
+/// The HTML is a draft the composer wrote, or what a timeline message came
+/// with, which is sanitized. It need not be: none of it is shown as HTML,
+/// and Dart keeps only what its composer could have written.
+///
+/// # Safety
+/// `html` must point to `len` readable bytes, or be null with `len` 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_message_html_contents(html: *const u8, len: usize) -> *mut c_char {
+    unsafe {
+        read_message_html(html, len, |html| {
+            serde_json::to_string(&meteor_rules::document::contents_of_html(html)?).ok()
+        })
+    }
+}
+
+/// The document of message HTML that came with no message, for the tests of
+/// Dart, which lay out HTML they wrote themselves: as a NUL-terminated JSON
+/// `MessageDocumentData` released with `meteor_string_free`. The app calls
+/// this nowhere, as the HTML of a message comes with its document. Null for
+/// HTML over the budget of `meteor_rules::html_budget`. Needs no runtime.
+///
+/// The HTML is laid out as it is, so it has to be sanitized already.
+///
+/// # Safety
+/// `html` must point to `len` readable bytes, or be null with `len` 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_message_document(html: *const u8, len: usize) -> *mut c_char {
+    unsafe {
+        read_message_html(html, len, |html| {
+            serde_json::to_string(&meteor_rules::document::document_of_shown_html(html)?).ok()
+        })
+    }
+}
+
+/// What `read` makes of the `len` bytes of message HTML at `html`, as a
+/// NUL-terminated string released with `meteor_string_free`, or null where
+/// it makes nothing of them. HTML too long to be read is turned down by its
+/// length alone, and the rest is read where it lies. Dart calls this on its
+/// UI thread, where a panic that left through `extern "C"` would end the
+/// app, so one is null as well.
+///
+/// # Safety
+/// `html` must point to `len` readable bytes, or be null with `len` 0.
+unsafe fn read_message_html(
+    html: *const u8,
+    len: usize,
+    read: impl FnOnce(&str) -> Option<String>,
+) -> *mut c_char {
+    if len > meteor_rules::html_budget::MAX_BYTES || (html.is_null() && len > 0) {
+        return std::ptr::null_mut();
+    }
+    let bytes = if len == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(html, len) }
+    };
+    let Ok(html) = std::str::from_utf8(bytes) else {
+        return std::ptr::null_mut();
+    };
+    // Nothing `read` could leave half done is looked at again: it has the
+    // HTML and its own answer, and both are gone after a panic.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read(html)))
+        .ok()
+        .flatten()
+        .and_then(|answer| CString::new(answer).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
 /// Resolves an `event_id_only` push into a NUL-terminated JSON
 /// `PushNotificationData` document, released with `meteor_string_free`. Null
 /// means a push that could not be resolved. Blocks; must not be called on a
@@ -712,7 +793,7 @@ pub unsafe extern "C" fn meteor_decline_call(
 }
 
 /// # Safety
-/// `s` must come from `meteor_fetch_notification` and be freed exactly once.
+/// `s` must come from a function here that says so and be freed exactly once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_string_free(s: *mut c_char) {
     if !s.is_null() {

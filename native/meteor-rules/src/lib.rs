@@ -6,6 +6,7 @@ pub mod animation;
 pub mod blurhash;
 pub mod calls;
 pub mod content;
+pub mod document;
 pub mod edits;
 pub mod emoticons;
 pub mod highlights;

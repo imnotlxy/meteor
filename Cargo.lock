@@ -1750,6 +1750,7 @@ dependencies = [
  "meteor-matrix",
  "meteor-net",
  "meteor-qr",
+ "meteor-rules",
  "meteor-timeline",
  "proc-macro2",
  "ruma",

@@ -31,18 +31,6 @@ int? _decodeBase83(String hash, int start, int end) {
   return value;
 }
 
-/// Checks the structure without decoding: every character is base83 and the
-/// length matches the component counts encoded in the first character.
-bool isValidBlurhash(String hash) {
-  if (hash.length < 6 || _decodeBase83(hash, 0, hash.length) == null) {
-    return false;
-  }
-  final sizeFlag = _decodeBase83(hash, 0, 1)!;
-  final componentsX = sizeFlag % 9 + 1;
-  final componentsY = sizeFlag ~/ 9 + 1;
-  return componentsY <= 9 && hash.length == 4 + 2 * componentsX * componentsY;
-}
-
 double _srgbToLinear(int value) {
   final normalized = value / 255;
   return normalized <= 0.04045
@@ -61,41 +49,53 @@ int _linearToSrgb(double value) {
 double _signedSquare(double value) =>
     value < 0 ? -value * value : value * value;
 
-/// Decodes [hash] into `width * height` RGBA pixels, or `null` if the hash is
-/// malformed. [punch] scales the contrast of the colour components.
+/// Decodes [hash] into `width * height` RGBA pixels. [punch] scales the
+/// contrast of the colour components.
+///
+/// Rust hands out only hashes it found well-formed
+/// (`native/meteor-rules/src/blurhash.rs`), so nothing checks one before
+/// decoding it; what is no hash after all ends the decoding with `null`.
 Uint8List? decodeBlurhash(
   String hash,
   int width,
   int height, {
   double punch = 1,
 }) {
-  if (width <= 0 || height <= 0 || !isValidBlurhash(hash)) {
+  if (width <= 0 || height <= 0 || hash.length < 6) {
     return null;
   }
 
-  final sizeFlag = _decodeBase83(hash, 0, 1)!;
+  final sizeFlag = _decodeBase83(hash, 0, 1);
+  final quantizedMaximum = _decodeBase83(hash, 1, 2);
+  final average = _decodeBase83(hash, 2, 6);
+  if (sizeFlag == null || quantizedMaximum == null || average == null) {
+    return null;
+  }
   final componentsX = sizeFlag % 9 + 1;
   final componentsY = sizeFlag ~/ 9 + 1;
-  final maximumValue = (_decodeBase83(hash, 1, 2)! + 1) / 166 * punch;
+  if (componentsY > 9 || hash.length != 4 + 2 * componentsX * componentsY) {
+    return null;
+  }
+  final maximumValue = (quantizedMaximum + 1) / 166 * punch;
 
-  final colors = List<List<double>>.generate(componentsX * componentsY, (
-    index,
-  ) {
-    if (index == 0) {
-      final value = _decodeBase83(hash, 2, 6)!;
-      return [
-        _srgbToLinear(value >> 16),
-        _srgbToLinear((value >> 8) & 255),
-        _srgbToLinear(value & 255),
-      ];
+  final colors = <List<double>>[
+    [
+      _srgbToLinear(average >> 16),
+      _srgbToLinear((average >> 8) & 255),
+      _srgbToLinear(average & 255),
+    ],
+  ];
+  for (var index = 1; index < componentsX * componentsY; index++) {
+    final value = _decodeBase83(hash, 4 + index * 2, 6 + index * 2);
+    if (value == null) {
+      return null;
     }
-    final value = _decodeBase83(hash, 4 + index * 2, 6 + index * 2)!;
-    return [
+    colors.add([
       _signedSquare((value ~/ (19 * 19) - 9) / 9) * maximumValue,
       _signedSquare((value ~/ 19 % 19 - 9) / 9) * maximumValue,
       _signedSquare((value % 19 - 9) / 9) * maximumValue,
-    ];
-  });
+    ]);
+  }
 
   final cosX = Float64List(width * componentsX);
   for (var x = 0; x < width; x++) {
@@ -162,8 +162,8 @@ class BlurhashImageCache {
   /// its first frame instead of flashing the fallback.
   ui.Image? decodedImageFor(String hash) => _touch(hash)?.image;
 
-  /// Resolves to `null` for malformed hashes so callers fall back to their
-  /// default placeholder.
+  /// Resolves to `null` for what does not decode, so callers fall back to
+  /// their default placeholder.
   Future<ui.Image?> imageFor(String hash) {
     final cached = _touch(hash);
     if (cached != null) {
@@ -171,12 +171,10 @@ class BlurhashImageCache {
     }
 
     final entry = _BlurhashCacheEntry();
-    entry.future = isValidBlurhash(hash)
-        ? _decode(hash).then<ui.Image?>((image) {
-            entry.image = image;
-            return image;
-          }, onError: (_) => null)
-        : Future<ui.Image?>.value();
+    entry.future = _decode(hash).then<ui.Image?>((image) {
+      entry.image = image;
+      return image;
+    }, onError: (_) => null);
     _entries[hash] = entry;
     while (_entries.length > capacity) {
       _entries.remove(_entries.keys.first);

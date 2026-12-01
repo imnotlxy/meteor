@@ -12,6 +12,8 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/inline_code_background.dart';
 
+import '../support/message_documents.dart';
+
 /// System fonts whose differing ascents and descents made the seams; the
 /// pixel checks are skipped where they are not installed.
 const _fontFiles = {
@@ -217,6 +219,7 @@ const _cases = {
 };
 
 void main() {
+  readHtmlWithoutDocuments();
   group('lineRects', () {
     test('merges the boxes of a line into one rect', () {
       final lines = InlineCodeBackground.lineRects([

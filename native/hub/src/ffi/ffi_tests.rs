@@ -2,7 +2,8 @@
 
 use super::{
     acquire_room_list, acquire_snapshot, cancellation_of, issued_command,
-    meteor_account_timeline_snapshot, meteor_call_media_guard_swap, meteor_room_list_snapshot,
+    meteor_account_timeline_snapshot, meteor_call_media_guard_swap, meteor_message_document,
+    meteor_message_html_contents, meteor_message_html_max_bytes, meteor_room_list_snapshot,
     meteor_room_list_snapshot_changed_index, meteor_room_list_snapshot_changed_len,
     meteor_room_list_snapshot_is_whole, meteor_room_list_snapshot_len,
     meteor_room_list_snapshot_release, meteor_room_list_snapshot_removed_id,
@@ -10,7 +11,8 @@ use super::{
     meteor_room_list_snapshot_row_bytes, meteor_room_list_snapshot_row_revision,
     meteor_snapshot_item_bytes, meteor_snapshot_item_revision, meteor_snapshot_len,
     meteor_snapshot_read_marker_index, meteor_snapshot_release, meteor_snapshot_revision,
-    meteor_work_cancel, meteor_work_free, meteor_work_new, test_fixture::two_accounts,
+    meteor_string_free, meteor_work_cancel, meteor_work_free, meteor_work_new, read_message_html,
+    test_fixture::two_accounts,
 };
 use futures_util::FutureExt;
 use meteor_dto::{AccountId, ErrorCode, plain_chat_message};
@@ -373,4 +375,115 @@ fn the_call_media_guard_word_hands_back_what_was_stored_before() {
     assert_eq!(meteor_call_media_guard_swap(0x1000), 0);
     assert_eq!(meteor_call_media_guard_swap(0x2000), 0x1000);
     assert_eq!(meteor_call_media_guard_swap(0), 0x2000);
+}
+
+/// The JSON `answer` points at, read and released, or `None` for null.
+fn json_answer(answer: *mut std::ffi::c_char) -> Option<serde_json::Value> {
+    if answer.is_null() {
+        return None;
+    }
+    let json = unsafe { std::ffi::CStr::from_ptr(answer) }
+        .to_str()
+        .map(serde_json::from_str::<serde_json::Value>);
+    let read = match json {
+        Ok(Ok(read)) => read,
+        other => panic!("the answer is unreadable: {other:?}"),
+    };
+    unsafe { meteor_string_free(answer) };
+    Some(read)
+}
+
+fn message_document(html: &str) -> Option<serde_json::Value> {
+    json_answer(unsafe { meteor_message_document(html.as_ptr(), html.len()) })
+}
+
+fn message_html_contents(html: &str) -> Option<serde_json::Value> {
+    json_answer(unsafe { meteor_message_html_contents(html.as_ptr(), html.len()) })
+}
+
+#[test]
+fn html_dart_put_together_reads_as_its_document() {
+    assert_eq!(
+        message_document("* Alice <b>waves</b> 😀"),
+        Some(serde_json::json!({
+            "blocks": [{"text": {"text": "* Alice waves 😀", "runs": [[8, 13, 0]]}}],
+            "styles": [{"bold": true}],
+        }))
+    );
+    assert_eq!(
+        message_document(""),
+        Some(serde_json::json!({"blocks": [{"text": {"text": ""}}]}))
+    );
+}
+
+#[test]
+fn html_over_the_budget_reads_as_no_document() {
+    assert_eq!(message_document(&"<b>".repeat(101)), None);
+    assert!(unsafe { meteor_message_document(std::ptr::null(), 3) }.is_null());
+}
+
+#[test]
+fn html_reads_as_its_nodes_and_the_images_it_shows() {
+    assert_eq!(
+        message_html_contents("<b>a</b><img src=\"mxc://example.org/a\" alt=\":a:\">"),
+        Some(serde_json::json!({
+            "nodes": [
+                {"name": "b", "children": ["a"]},
+                {"name": "img", "attributes": {"src": "mxc://example.org/a", "alt": ":a:"}},
+            ],
+            "images": [{"url": "mxc://example.org/a", "alt": ":a:", "isEmoticon": true}],
+        }))
+    );
+    assert_eq!(
+        message_html_contents(""),
+        Some(serde_json::json!({"nodes": []}))
+    );
+    assert_eq!(message_html_contents(&"<b>".repeat(101)), None);
+}
+
+#[test]
+fn html_too_long_to_be_read_is_turned_down_before_any_of_it_is_looked_at() {
+    let longest = meteor_message_html_max_bytes();
+    assert_eq!(longest, meteor_rules::html_budget::MAX_BYTES);
+    let as_long_as_allowed = "a".repeat(longest);
+    // Nothing is there to read: only the length can turn these down.
+    let nowhere = std::ptr::NonNull::<u8>::dangling().as_ptr();
+
+    assert!(message_document(&as_long_as_allowed).is_some());
+    assert!(message_html_contents(&as_long_as_allowed).is_some());
+    assert!(unsafe { meteor_message_document(nowhere, longest + 1) }.is_null());
+    assert!(unsafe { meteor_message_html_contents(nowhere, longest + 1) }.is_null());
+    assert!(unsafe { meteor_message_html_contents(nowhere, usize::MAX) }.is_null());
+}
+
+#[test]
+fn html_that_is_no_text_reads_as_nothing() {
+    let not_utf8 = [b'a', 0xff, b'b'];
+
+    assert!(unsafe { meteor_message_document(not_utf8.as_ptr(), not_utf8.len()) }.is_null());
+    assert!(unsafe { meteor_message_html_contents(not_utf8.as_ptr(), not_utf8.len()) }.is_null());
+    assert!(unsafe { meteor_message_html_contents(std::ptr::null(), 3) }.is_null());
+}
+
+#[test]
+fn a_panic_while_html_is_read_does_not_leave_through_the_c_abi() {
+    let html = "<b>a</b>";
+    let read = |html: &str| Some(html.to_uppercase());
+
+    let answered = unsafe { read_message_html(html.as_ptr(), html.len(), read) };
+    let panicked = unsafe {
+        read_message_html(html.as_ptr(), html.len(), |html| {
+            panic!("reading {html} failed");
+        })
+    };
+
+    assert!(panicked.is_null());
+    assert!(!answered.is_null());
+    assert_eq!(
+        unsafe { std::ffi::CStr::from_ptr(answered) }.to_str(),
+        Ok("<B>A</B>")
+    );
+    unsafe { meteor_string_free(answered) };
+    // What reads HTML after a panic reads it as before.
+    assert!(message_document(html).is_some());
 }

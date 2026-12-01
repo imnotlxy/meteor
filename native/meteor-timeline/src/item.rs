@@ -2,14 +2,14 @@
 //! worded for Dart.
 
 use crate::calls::{CallOutcome, CallSession};
-use meteor_dto::ChatSendFailureData;
+use meteor_dto::{ChatSendFailureData, MessageDocumentData, MessageEmoteDocumentData};
 use meteor_rules::{polls::ResolvedPoll, redactions::Redaction, room_events::RoomEventDraft};
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId,
     events::{AnySyncTimelineEvent, room::message::MessageType, sticker::StickerEventContent},
     serde::Raw,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// An item of the timeline: an event, or a send queue row not yet back as
 /// one.
@@ -88,6 +88,11 @@ pub struct ItemModel {
     pub sender: OwnedUserId,
     pub timestamp: MilliSecondsSinceUnixEpoch,
     pub content: ItemContent,
+    /// The document of the HTML a message in `content` is left with, read
+    /// when that was sanitized.
+    pub document: Option<Arc<MessageDocumentData>>,
+    /// The document an emote with HTML also has, with room for its sender.
+    pub emote_document: Option<Arc<MessageEmoteDocumentData>>,
     pub original: Raw<AnySyncTimelineEvent>,
     /// The edit `content` shows. A local edit has no event yet, so it only
     /// sets `is_edited`.

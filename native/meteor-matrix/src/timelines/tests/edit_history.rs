@@ -144,6 +144,7 @@ async fn versions_are_newest_first_across_pages_with_the_original_last() {
             timestamp_millis: 4_000,
             body: "third".to_owned(),
             formatted_body: None,
+            document: None,
             is_unable_to_decrypt: false,
             is_current: false,
         })
@@ -198,6 +199,7 @@ async fn undecryptable_edits_are_kept_as_placeholders() {
             timestamp_millis: 3_000,
             body: String::new(),
             formatted_body: None,
+            document: None,
             is_unable_to_decrypt: true,
             is_current: false,
         })

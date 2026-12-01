@@ -21,10 +21,15 @@ void openMessageLink(String url, {ValueChanged<String>? onMentionTap}) {
 /// of: the first one it links to in its own words. Links in quotes, code
 /// and spoilers are passed over, as the sender did not put them up to be
 /// seen at a glance, and so are links into Matrix, which the app opens.
-String? previewableLinkOf(String text, String? formattedText) {
+/// [formattedDocument] is the document [formattedText] came with.
+String? previewableLinkOf(
+  String text,
+  String? formattedText, {
+  MessageDocumentData? formattedDocument,
+}) {
   final document = formattedText == null
       ? null
-      : MessageDocumentCache.instance._obtain(formattedText);
+      : MessageDocumentCache.instance._obtain(formattedText, formattedDocument);
   if (document == null) {
     return _detectPlainTextLinks(text)
         .map((link) => _previewableUrl(link.url))

@@ -7,13 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/widgets/line_selection_highlight.dart';
 
+import '../../support/message_documents.dart';
+
 void main() {
+  readHtmlWithoutDocuments();
   richHtmlTests();
 
   testWidgets('every selectable paragraph of a message highlights its '
@@ -1257,7 +1261,7 @@ void richHtmlTests() {
       expect(cache.estimatedText(overBudget), isNull);
       expect(cache.hasBlocks(overBudget), isFalse);
       expect(cache.additionalEstimatedHeight(overBudget), 0);
-      expect(inlineImagesOf(overBudget), isEmpty);
+      expect(importHtml(overBudget).images, isEmpty);
 
       const withinBudget =
           '<table><tr><td>cell</table>'
@@ -1265,7 +1269,7 @@ void richHtmlTests() {
       expect(cache.estimatedText(withinBudget), isNotNull);
       expect(cache.hasBlocks(withinBudget), isTrue);
       expect(cache.additionalEstimatedHeight(withinBudget), greaterThan(0));
-      expect(inlineImagesOf('<p>$withinBudget</p>'), hasLength(1));
+      expect(importHtml('<p>$withinBudget</p>').images, hasLength(1));
     });
 
     test('ignore quotes inside the reply fallback', () {

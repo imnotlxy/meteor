@@ -9,6 +9,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
 import '../../support/test_settings.dart';
+import '../../support/message_documents.dart';
 
 const _roomId = '!room:localhost';
 
@@ -52,6 +53,7 @@ TextStyle? _styleOf(WidgetTester tester, String text) {
 }
 
 void main() {
+  readHtmlWithoutDocuments();
   setUp(
     () => MeteorNative.instanceForTesting = FakeNative(
       responses: chatRoomResponses,

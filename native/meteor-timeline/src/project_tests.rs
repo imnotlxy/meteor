@@ -371,6 +371,216 @@ fn messages_of_unknown_types_show_their_body_and_html() {
     assert_eq!(message.content_kind, Some(MessageContentKind::Text));
 }
 
+/// The document a message comes with, as Dart reads it.
+fn document_of(message: &ChatMessageData) -> Value {
+    json!(message.document)
+}
+
+fn html_text(html: &str) -> Value {
+    json!({
+        "msgtype": "m.text",
+        "body": "plain",
+        "format": "org.matrix.custom.html",
+        "formatted_body": html,
+    })
+}
+
+#[test]
+fn a_message_with_html_comes_with_the_document_of_what_is_shown() {
+    let message = shown(html_text("<b>Sunny</b><script>alert(1)</script> day"));
+
+    assert_eq!(message.formatted_body.as_deref(), Some("<b>Sunny</b> day"));
+    assert_eq!(
+        document_of(&message),
+        json!({
+            "blocks": [{"text": {"text": "Sunny day", "runs": [[0, 5, 0]]}}],
+            "styles": [{"bold": true}],
+        })
+    );
+}
+
+#[test]
+fn the_document_of_a_reply_leaves_out_the_fallback() {
+    let message = shown(json!({
+        "msgtype": "m.text",
+        "body": "> <@bob:localhost> rain?\n\nSunny",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "<mx-reply><blockquote>rain?</blockquote></mx-reply><i>Sunny</i>",
+        "m.relates_to": { "m.in_reply_to": { "event_id": "$asked" } },
+    }));
+
+    assert_eq!(
+        document_of(&message),
+        json!({
+            "blocks": [{"text": {"text": "Sunny", "runs": [[0, 5, 0]]}}],
+            "styles": [{"italic": true}],
+        })
+    );
+}
+
+#[test]
+fn a_message_of_an_unknown_type_comes_with_its_document() {
+    let message = shown(json!({
+        "msgtype": "org.example.weather",
+        "body": "Sunny",
+        "format": "org.matrix.custom.html",
+        "formatted_body": "<b>Sunny</b><script>alert(1)</script>",
+    }));
+
+    assert_eq!(
+        document_of(&message),
+        json!({
+            "blocks": [{"text": {"text": "Sunny", "runs": [[0, 5, 0]]}}],
+            "styles": [{"bold": true}],
+        })
+    );
+}
+
+#[test]
+fn a_caption_comes_with_its_document_and_a_bare_file_name_with_none() {
+    let image = |filename: Option<&str>| {
+        let mut content = json!({
+            "msgtype": "m.image",
+            "body": "look",
+            "url": "mxc://localhost/cat",
+            "format": "org.matrix.custom.html",
+            "formatted_body": "<b>look</b>",
+        });
+        if let Some(filename) = filename {
+            content["filename"] = json!(filename);
+        }
+        shown(content)
+    };
+
+    let captioned = image(Some("cat.png"));
+    let bare = image(None);
+
+    assert_eq!(captioned.formatted_body.as_deref(), Some("<b>look</b>"));
+    assert_eq!(
+        document_of(&captioned)["blocks"][0]["text"]["text"],
+        json!("look")
+    );
+    assert_eq!(bare.formatted_body, None);
+    assert_eq!(bare.document, None);
+}
+
+#[test]
+fn messages_without_html_shown_come_without_a_document() {
+    let plain = shown(json!({ "msgtype": "m.text", "body": "plain" }));
+    let too_deep = shown(html_text(&html_nested_as_deep_as_an_event_holds()));
+    let unknown_too_deep = shown(json!({
+        "msgtype": "org.example.weather",
+        "body": "plain",
+        "format": "org.matrix.custom.html",
+        "formatted_body": html_nested_as_deep_as_an_event_holds(),
+    }));
+    let found = found(html_text("<b>Sunny</b>"));
+
+    for message in [plain, too_deep, unknown_too_deep, found] {
+        assert_eq!(message.formatted_body, None);
+        assert_eq!(message.document, None);
+        assert_eq!(message.emote_document, None);
+    }
+}
+
+fn html_emote(html: &str) -> Value {
+    json!({
+        "msgtype": "m.emote",
+        "body": "plain",
+        "format": "org.matrix.custom.html",
+        "formatted_body": html,
+    })
+}
+
+#[test]
+fn an_emote_with_html_also_comes_with_a_document_that_has_room_for_its_sender() {
+    let emote = shown(html_emote("<p><b>waves</b><script>alert(1)</script></p>"));
+
+    assert_eq!(emote.formatted_body.as_deref(), Some("<p><b>waves</b></p>"));
+    assert_eq!(
+        document_of(&emote),
+        json!({
+            "blocks": [{"text": {"text": "waves", "runs": [[0, 5, 0]]}}],
+            "styles": [{"bold": true}],
+        })
+    );
+    assert_eq!(
+        json!(emote.emote_document),
+        json!({"document": {
+            "blocks": [{"text": {"text": "\u{fffc}waves", "runs": [[1, 6, 0]]}}],
+            "styles": [{"bold": true}],
+        }})
+    );
+}
+
+#[test]
+fn only_an_emote_with_html_shown_has_a_document_with_room_for_its_sender() {
+    let text = shown(html_text("<b>Sunny</b>"));
+    let plain_emote = shown(json!({ "msgtype": "m.emote", "body": "waves" }));
+    let too_deep = shown(html_emote(&html_nested_as_deep_as_an_event_holds()));
+    let found = found(html_emote("<b>waves</b>"));
+
+    for message in [text, plain_emote, too_deep, found] {
+        assert_eq!(message.emote_document, None);
+    }
+}
+
+#[test]
+fn an_emote_edited_to_plain_text_leaves_no_document_of_the_original() {
+    let room = Room::with(&[
+        message("$m", ALICE, 1, html_emote("<b>first</b>")),
+        edit("$e", ALICE, 2, "$m", "second"),
+    ]);
+    let plain = room.message("$m");
+
+    assert_eq!(plain.formatted_body, None);
+    assert_eq!(plain.emote_document, None);
+}
+
+/// A message is a few times as large as its HTML however that is written,
+/// since Dart decodes every item of a timeline it shows: see
+/// `document_size_tests.rs` of `meteor-rules` for what is tried there.
+#[test]
+fn an_item_stays_in_proportion_to_the_html_of_its_message() {
+    let url = format!("https://example.org/{}", "u".repeat(8_000));
+    let around_runs = format!("<a href=\"{url}\">{}</a>", "<b>a</b>b".repeat(1_000));
+    let opened_anew = format!(
+        "<p><a href=\"{url}\"><object><p>x</p>{}</object></a></p>",
+        "<p>x</p>".repeat(1_000)
+    );
+    for html in [around_runs, opened_anew] {
+        for content in [html_text(&html), html_emote(&html)] {
+            let message = shown(content);
+            let shown_html = message.formatted_body.as_deref().unwrap_or_default();
+            let encoded = serde_json::to_string(&message).unwrap_or_default();
+
+            assert!(!shown_html.is_empty());
+            assert!(
+                encoded.len() <= 8 * shown_html.len(),
+                "an item of {} bytes for {} bytes of HTML",
+                encoded.len(),
+                shown_html.len()
+            );
+            assert!(
+                encoded.matches(&url).count() <= 3,
+                "the HTML and each document"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_edit_to_plain_text_leaves_no_document_of_the_original() {
+    let room = Room::with(&[
+        message("$m", ALICE, 1, html_text("<b>first</b>")),
+        edit("$e", ALICE, 2, "$m", "second"),
+    ]);
+    let plain = room.message("$m");
+    assert_eq!(plain.body, "second");
+    assert_eq!(plain.formatted_body, None);
+    assert_eq!(plain.document, None);
+}
+
 /// 13 000 levels of nesting fit into an event, and each is a level of
 /// recursion for whoever sanitizes, reads or drops the tree.
 fn html_nested_as_deep_as_an_event_holds() -> String {

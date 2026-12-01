@@ -4,30 +4,56 @@
 /// Only the markup the composer can produce is understood. Custom emoticons
 /// come back as their `:shortcode:` alt text. Anything else (lists,
 /// headings, other images, …) makes the import fail, as does HTML over the
-/// budget of `html_budget.dart`, and the caller falls back to the plain-text
+/// budget Rust reads it within, and the caller falls back to the plain-text
 /// body.
 library;
 
-import 'package:html/dom.dart' as dom;
 import 'package:meta/meta.dart';
+import 'package:meteor/models/message_html_node.dart';
+import 'package:meteor/services/native/message_document_reader.dart';
 
 import 'formatted_text.dart';
-import 'html_budget.dart';
 import 'message_html.dart';
 
 @immutable
 class ImportedMessage {
-  const ImportedMessage({required this.text, required this.mentions});
+  const ImportedMessage({
+    required this.text,
+    required this.mentions,
+    this.images = const [],
+  });
 
   /// The editable text; mentions appear as `@displayName`.
   final FormattedText text;
   final List<MentionTarget> mentions;
+
+  /// The images the HTML shows, which Rust reads along with its markup so
+  /// that the composer knows the emoticons of what it edits without having
+  /// the HTML read a second time.
+  final List<MessageHtmlImage> images;
 }
 
+/// What was read of a formatted body: the [message] its composer can edit,
+/// or none when it uses markup the composer cannot write, and the [images]
+/// it shows either way.
+typedef ImportedHtml = ({
+  ImportedMessage? message,
+  List<MessageHtmlImage> images,
+});
+
 /// Parses [html], or returns null when it uses unsupported markup.
-ImportedMessage? importFormattedBody(String? html) {
-  if (html == null || html.trim().isEmpty) return null;
-  return _HtmlImporter(html).run();
+ImportedMessage? importFormattedBody(String? html) => importHtml(html).message;
+
+/// Has Rust read [html], once, and makes of it what the composer edits.
+ImportedHtml importHtml(String? html) {
+  if (html == null || html.trim().isEmpty) {
+    return (message: null, images: const []);
+  }
+  final contents = readMessageHtmlContents(html);
+  if (contents == null) {
+    return (message: null, images: const []);
+  }
+  return (message: _HtmlImporter(contents).run(), images: contents.images);
 }
 
 final RegExp _matrixToPattern = RegExp(
@@ -63,9 +89,9 @@ class _OpenElement {
 }
 
 class _HtmlImporter {
-  _HtmlImporter(this.html);
+  _HtmlImporter(this.contents);
 
-  final String html;
+  final MessageHtmlContents contents;
   String _text = '';
   final List<_OpenElement> _stack = [];
   final List<FormatSpan> _spans = [];
@@ -75,8 +101,7 @@ class _HtmlImporter {
   int _preDepth = 0;
 
   ImportedMessage? run() {
-    final nodes = parseHtmlWithinBudget(html);
-    if (nodes == null || !_visitAll(nodes)) return null;
+    if (!_visitAll(contents.nodes)) return null;
 
     var end = _text.length;
     while (end > 0 && _text.codeUnitAt(end - 1) == 0x0a) {
@@ -85,27 +110,31 @@ class _HtmlImporter {
     return ImportedMessage(
       text: FormattedText(_text.substring(0, end), _spans),
       mentions: List.unmodifiable(_mentions),
+      images: contents.images,
     );
   }
 
   /// Returns false for markup that cannot be represented.
-  bool _visitAll(List<dom.Node> nodes) => nodes.every(_visit);
+  bool _visitAll(List<MessageHtmlNode> nodes) => nodes.every(_visit);
 
-  bool _visit(dom.Node node) {
-    if (node is dom.Text) {
-      _appendText(node.data);
-      return true;
+  bool _visit(MessageHtmlNode node) {
+    switch (node) {
+      case MessageHtmlText(:final text):
+        _appendText(text);
+        return true;
+      case MessageHtmlElement(name: 'mx-reply'):
+        return true;
+      case MessageHtmlElement(:final name, :final attributes, :final children):
+        final depth = _stack.length;
+        if (!_open(name, attributes) || !_visitAll(children)) {
+          return false;
+        }
+        if (_stack.length > depth) _finish(_stack.removeLast());
+        return true;
     }
-    if (node is! dom.Element || node.localName == 'mx-reply') return true;
-    final depth = _stack.length;
-    if (!_open(node.localName!, node.attributes) || !_visitAll(node.nodes)) {
-      return false;
-    }
-    if (_stack.length > depth) _finish(_stack.removeLast());
-    return true;
   }
 
-  bool _open(String name, Map<Object, String> attributes) {
+  bool _open(String name, Map<String, String> attributes) {
     switch (name) {
       case 'br':
         _flushPendingNewlines();

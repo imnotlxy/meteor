@@ -7,8 +7,8 @@
 //! the tree is measured while it grows, and parsing stops once it is over
 //! budget. Such HTML is not shown at all, the message keeps its plain body.
 //!
-//! `lib/services/formatting/html_budget.dart` holds the same budget for what
-//! Dart parses.
+//! Dart parses no message HTML: it lays out the document of
+//! [`crate::document`], which is read off a tree parsed here.
 
 use html5ever::{
     Attribute, ExpandedName, ParseOpts, Parser, QualName, local_name, ns, parse_fragment,
@@ -353,6 +353,46 @@ mod tests {
     fn html_longer_than_an_event_is_refused() {
         assert!(parse(&"x".repeat(MAX_BYTES)).is_some());
         assert!(parse(&"x".repeat(MAX_BYTES + 1)).is_none());
+    }
+
+    #[test]
+    fn the_length_of_html_is_counted_in_utf8_bytes() {
+        for (character, bytes) in [("é", 2), ("汉", 3), ("😀", 4)] {
+            assert_eq!(character.len(), bytes);
+            let fitting = character.repeat(MAX_BYTES / bytes);
+            let filled = format!("{fitting}{}", "a".repeat(MAX_BYTES % bytes));
+            assert_eq!(filled.len(), MAX_BYTES);
+
+            assert!(parse(&filled).is_some(), "{character}");
+            assert!(parse(&format!("{filled}a")).is_none(), "{character}");
+            assert!(parse(&format!("a{filled}")).is_none(), "{character}");
+        }
+    }
+
+    #[test]
+    fn elements_the_parser_clones_while_closing_misnested_formatting_count() {
+        // Each </b> leaves a second <b> inside the paragraph: three elements
+        // from two start tags.
+        let repaired = "<b><p></b></p>";
+        let Some(html) = parse(repaired) else {
+            panic!("{repaired} is within the budget");
+        };
+        assert_eq!(html.to_string(), "<b></b><p><b></b></p>");
+
+        assert!(parse(&repaired.repeat(MAX_ELEMENTS / 3)).is_some());
+        let too_many = repaired.repeat(MAX_ELEMENTS * 2 / 5);
+        assert!(too_many.matches('<').count() / 2 < MAX_ELEMENTS);
+        assert!(parse(&too_many).is_none());
+    }
+
+    #[test]
+    fn a_message_whose_formatting_the_parser_clones_shows_its_plain_body() {
+        let too_many = "<b><p></b></p>".repeat(MAX_ELEMENTS * 2 / 5);
+
+        assert_eq!(
+            crate::html::sanitized_message_html(&too_many, ruma::html::RemoveReplyFallback::No),
+            None
+        );
     }
 
     #[test]

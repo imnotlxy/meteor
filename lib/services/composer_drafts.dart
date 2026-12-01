@@ -50,11 +50,12 @@ ComposerDraft composerDraftOf(
 /// The editable content of [draft]; falls back to the plain text when its
 /// HTML cannot be imported.
 ImportedMessage composerContentOf(ComposerDraft draft) {
-  final imported = importFormattedBody(draft.htmlText);
+  final (message: imported, :images) = importHtml(draft.htmlText);
   if (imported == null) {
     return ImportedMessage(
       text: FormattedText(draft.plainText),
       mentions: const [],
+      images: images,
     );
   }
   // HTML has no trailing line breaks, but the empty line below a quote is
@@ -73,6 +74,7 @@ ImportedMessage composerContentOf(ComposerDraft draft) {
       imported.text.spans,
     ),
     mentions: imported.mentions,
+    images: imported.images,
   );
 }
 

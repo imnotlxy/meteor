@@ -12,13 +12,12 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:html/dom.dart' as dom;
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/message_list/history_viewport.dart';
-import 'package:meteor/services/formatting/html_budget.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/code_highlight.dart';
+import 'package:meteor/models/message_document.dart';
 import 'package:meteor/services/highlight/code_highlighter.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
@@ -35,6 +34,7 @@ import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
 part 'message_document.dart';
+part 'message_document_data.dart';
 part 'message_markup.dart';
 part 'message_spoiler.dart';
 part 'message_large_emoji.dart';
@@ -47,7 +47,13 @@ part 'message_links.dart';
 /// "Select text" sheet instead.
 class MessageText extends StatelessWidget {
   final String text;
+
+  /// The HTML of [text], which Rust reads and this lays out.
   final String? formattedText;
+
+  /// What Rust read out of [formattedText] already, as it did for a
+  /// timeline message.
+  final MessageDocumentData? document;
   final TextStyle style;
   final TextAlign textAlign;
   final ValueChanged<String>? onMentionTap;
@@ -80,6 +86,7 @@ class MessageText extends StatelessWidget {
     super.key,
     required this.text,
     this.formattedText,
+    this.document,
     required this.style,
     this.textAlign = TextAlign.start,
     this.onMentionTap,
@@ -97,7 +104,7 @@ class MessageText extends StatelessWidget {
     final html = formattedText;
     final document = html == null
         ? null
-        : MessageDocumentCache.instance._obtain(html);
+        : MessageDocumentCache.instance._obtain(html, this.document);
     final content = document == null || !document.hasBlocks
         ? _MessageParagraph(
             text: text,

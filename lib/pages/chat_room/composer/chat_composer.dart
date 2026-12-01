@@ -9,6 +9,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/models/image_pack.dart';
+import 'package:meteor/models/message_html_node.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
@@ -18,7 +19,6 @@ import 'package:meteor/pages/chat_room/composer_completion.dart';
 import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/emoji_completion.dart';
 import 'package:meteor/pages/chat_room/mention_suggestion.dart';
-import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/room_command.dart';
 import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/composer_drafts.dart';
@@ -325,7 +325,7 @@ class ChatComposer extends ChangeNotifier {
   }
 
   void _applyDraft(ComposerDraft draft, {ChatMessage? targetMessage}) {
-    _loadComposerContent(composerContentOf(draft), draft.htmlText);
+    _loadComposerContent(composerContentOf(draft));
     final target = draft.target;
     _unresolvedDraftTargetEventId = null;
     final resolvedTarget = target == null
@@ -354,7 +354,7 @@ class ChatComposer extends ChangeNotifier {
   }
 
   /// Fills the composer the same way for drafts and for message edits.
-  void _loadComposerContent(ImportedMessage content, String? formattedBody) {
+  void _loadComposerContent(ImportedMessage content) {
     _mentionEntries.clear();
     for (final mention in content.mentions) {
       _addMentionEntry(mention.userId, mention.displayName);
@@ -366,7 +366,7 @@ class ChatComposer extends ChangeNotifier {
       _addMentionTarget(room);
     }
     _emoticonsByShortcode.clear();
-    _rememberEmoticonsIn(formattedBody);
+    _rememberEmoticons(content.images);
     _lastShortcodeConversion = null;
     _declinedShortcodeText = null;
     textController.formattedText = content.text;
@@ -1138,12 +1138,9 @@ class ChatComposer extends ChangeNotifier {
 
   /// Edits and restored drafts come back as HTML, so emoticons already in it
   /// must be known again or they would degrade to plain shortcodes.
-  void _rememberEmoticonsIn(String? formattedBody) {
-    if (formattedBody == null) {
-      return;
-    }
+  void _rememberEmoticons(List<MessageHtmlImage> images) {
     final shortcodePattern = RegExp(r'^:([^:\s]+):$');
-    for (final image in inlineImagesOf(formattedBody)) {
+    for (final image in images) {
       final shortcode = shortcodePattern.firstMatch(image.alt)?.group(1);
       if (image.isEmoticon && shortcode != null) {
         _emoticonsByShortcode[shortcode] = ImagePackImage(

@@ -6,6 +6,8 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 
+import '../../support/message_documents.dart';
+
 /// The message text estimate as it was before text units were cached, kept
 /// verbatim so the cached estimate can be checked against it bit for bit.
 class _LegacyEstimate {
@@ -157,6 +159,7 @@ ChatMessage _message(
 });
 
 void main() {
+  readHtmlWithoutDocuments();
   late BuildContext context;
 
   Future<void> pumpContext(

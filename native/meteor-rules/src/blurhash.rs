@@ -8,7 +8,8 @@ const BASE83_ALPHABET: &[u8] =
     b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~";
 
 /// Checks the structure without decoding: every character is base83 and the
-/// length matches the component counts encoded in the first character.
+/// length matches the component counts encoded in the first character. Dart
+/// decodes what passes here without checking it again.
 pub fn is_valid_blurhash(hash: &str) -> bool {
     let bytes = hash.as_bytes();
     if bytes.len() < 6 || !bytes.iter().all(|byte| BASE83_ALPHABET.contains(byte)) {
@@ -108,6 +109,8 @@ mod tests {
     #[test]
     fn validates_known_hash_and_rejects_malformed_ones() {
         assert!(is_valid_blurhash(SAMPLE_HASH));
+        assert!(is_valid_blurhash("00TI:j"));
+        assert!(!is_valid_blurhash(&format!("{SAMPLE_HASH}0")));
         assert!(!is_valid_blurhash(""));
         assert!(!is_valid_blurhash("LEHV6"));
         assert!(!is_valid_blurhash(&SAMPLE_HASH[..SAMPLE_HASH.len() - 1]));

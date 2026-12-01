@@ -7,6 +7,8 @@ import 'package:meteor/services/highlight/code_highlighter.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/theme/code_colors.dart';
 
+import '../../support/message_documents.dart';
+
 const _code = 'let s = "中😀"; // 完\nlet n = 7;';
 const _html =
     '<p>see</p>\n'
@@ -25,6 +27,7 @@ ChatMessage _message(String html) => ChatMessage(
 );
 
 void main() {
+  readHtmlWithoutDocuments();
   Future<void> pump(
     WidgetTester tester, {
     String html = _html,

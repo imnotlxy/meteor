@@ -33,6 +33,7 @@ meteor-matrix = { path = "../meteor-matrix" }
 ruma = { workspace = true }
 meteor-net = { path = "../meteor-net" }
 meteor-qr = { path = "../meteor-qr" }
+meteor-rules = { path = "../meteor-rules" }
 meteor-timeline = { path = "../meteor-timeline" }
 url = "2.5.9"
 tokio-util = { version = "0.7.20", features = ["rt"] }

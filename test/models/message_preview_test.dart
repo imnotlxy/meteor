@@ -6,6 +6,8 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 
+import '../support/message_documents.dart';
+
 final en = lookupAppLocalizations(const Locale('en'));
 final zh = lookupAppLocalizations(
   const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
@@ -50,6 +52,7 @@ RoomEvent _event(
 );
 
 void main() {
+  readHtmlWithoutDocuments();
   group('RoomEvent.describe', () {
     test('words membership changes after the member', () {
       final left = _event('memberLeft', targetName: 'Alice');

@@ -161,6 +161,7 @@ class ImageMessageContent extends StatelessWidget {
           MessageText(
             text: message.body,
             formattedText: message.formattedBody,
+            document: message.document,
             style: bodyStyle,
             onMentionTap: onMentionTap,
             mentionColors: mentionColors,
@@ -344,6 +345,7 @@ class VideoMessageContent extends StatelessWidget {
           MessageText(
             text: message.body,
             formattedText: message.formattedBody,
+            document: message.document,
             style: bodyStyle,
             onMentionTap: onMentionTap,
             mentionColors: mentionColors,

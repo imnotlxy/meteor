@@ -1,4 +1,5 @@
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/message_document.dart';
 
 /// One version of an edited message: the original or one of its edits.
 class MessageVersion {
@@ -8,6 +9,9 @@ class MessageVersion {
   /// The body, or a media message's caption; empty when [isUnableToDecrypt].
   final String body;
   final String? formattedBody;
+
+  /// What Rust read out of [formattedBody].
+  final MessageDocumentData? document;
   final bool isUnableToDecrypt;
 
   /// The version the bubble shows.
@@ -18,6 +22,7 @@ class MessageVersion {
     required this.timestamp,
     required this.body,
     this.formattedBody,
+    this.document,
     this.isUnableToDecrypt = false,
     this.isCurrent = false,
   });
@@ -30,6 +35,10 @@ class MessageVersion {
       ),
       body: json.string('body'),
       formattedBody: json.stringOrNull('formattedBody'),
+      document: switch (json.mapOrNull('document')) {
+        final document? => MessageDocumentData.fromJson(document),
+        null => null,
+      },
       isUnableToDecrypt: json.boolean('isUnableToDecrypt'),
       isCurrent: json.boolean('isCurrent'),
     );

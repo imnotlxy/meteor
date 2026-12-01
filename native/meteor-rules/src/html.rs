@@ -6,9 +6,11 @@
 
 use crate::reply_quote::without_plain_reply_quote;
 use crate::{
+    document::{emote_document_of_shown_html, message_document},
     html_budget,
     spoilers::{may_hide_spoiler, spoiler_fallback},
 };
+use meteor_dto::{MessageDocumentData, MessageEmoteDocumentData};
 use ruma::{
     events::room::message::{FormattedBody, MessageFormat, MessageType},
     html::{
@@ -16,6 +18,7 @@ use ruma::{
         SanitizerConfig, StrTendril,
     },
 };
+use std::sync::Arc;
 
 /// Elements whose content is code or metadata rather than message text.
 const CONTENT_FREE_ELEMENTS: [&str; 10] = [
@@ -57,9 +60,30 @@ pub fn is_plain_text_html(html: &str, body: &str) -> bool {
     html.replace("<br>", "<br/>").replace("&nbsp;", "\u{a0}") == plain_text_html(body)
 }
 
+/// HTML as a message bubble shows it, with the document Dart lays out.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownHtml {
+    pub html: String,
+    pub document: MessageDocumentData,
+}
+
 /// [raw] as a message bubble shows it, or `None` when it is over the
 /// [`html_budget`] and the plain body is shown instead.
 pub fn sanitized_message_html(raw: &str, reply_fallback: RemoveReplyFallback) -> Option<String> {
+    sanitized(raw, reply_fallback).map(|(html, _)| html)
+}
+
+/// [`sanitized_message_html`] with its document, which is read off the tree
+/// that says whether the HTML is within the budget.
+pub fn shown_message_html(raw: &str, reply_fallback: RemoveReplyFallback) -> Option<ShownHtml> {
+    sanitized(raw, reply_fallback).map(|(html, shown)| ShownHtml {
+        html,
+        document: message_document(&shown),
+    })
+}
+
+/// The sanitized HTML and the tree it parses to.
+fn sanitized(raw: &str, reply_fallback: RemoveReplyFallback) -> Option<(String, Html)> {
     let mut config = SanitizerConfig::with_mode(SANITIZER_MODE)
         .remove_elements(CONTENT_FREE_ELEMENTS)
         .allow_attributes(TABLE_CELL_ATTRIBUTES, ListBehavior::Add);
@@ -72,7 +96,9 @@ pub fn sanitized_message_html(raw: &str, reply_fallback: RemoveReplyFallback) ->
     // What is shown is parsed again, and is not the HTML that was measured:
     // serializing escapes and closes what was left open, and an element that
     // is gone no longer keeps the formatting around it out of what it held.
-    Some(html.to_string()).filter(|html| html_budget::parse(html).is_some())
+    let html = html.to_string();
+    let shown = html_budget::parse(&html)?;
+    Some((html, shown))
 }
 
 /// Leaves the `align` of table cells only when it is one a Markdown table
@@ -115,17 +141,48 @@ pub fn shown_body_and_html(
     raw_html: &str,
     reply_fallback: RemoveReplyFallback,
 ) -> (String, Option<String>) {
-    match sanitized_message_html(raw_html, reply_fallback) {
-        Some(html) => (body.to_owned(), Some(html)),
-        None if may_hide_spoiler(raw_html) => (spoiler_fallback(None), None),
-        None => (body.to_owned(), None),
+    let shown = sanitized_message_html(raw_html, reply_fallback);
+    (shown_body(body, raw_html, shown.is_some()), shown)
+}
+
+/// [`shown_body_and_html`] with the document of the HTML.
+pub fn shown_body_and_document(
+    body: &str,
+    raw_html: &str,
+    reply_fallback: RemoveReplyFallback,
+) -> (String, Option<ShownHtml>) {
+    let shown = shown_message_html(raw_html, reply_fallback);
+    (shown_body(body, raw_html, shown.is_some()), shown)
+}
+
+fn shown_body(body: &str, raw_html: &str, html_is_shown: bool) -> String {
+    if !html_is_shown && may_hide_spoiler(raw_html) {
+        spoiler_fallback(None)
+    } else {
+        body.to_owned()
     }
+}
+
+/// The documents of the HTML a message is left with, shared by every
+/// projection of its item.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShownDocuments {
+    /// None without HTML.
+    pub document: Option<Arc<MessageDocumentData>>,
+    /// The document of an emote with room for its sender, which Dart words:
+    /// what puts text in front of HTML has to read the HTML again, and Dart
+    /// reads none.
+    pub emote: Option<Arc<MessageEmoteDocumentData>>,
 }
 
 /// Makes `msgtype` what a bubble shows: its HTML sanitized, or gone when it
 /// is over the [`html_budget`], and without the reply fallback of a message
-/// that is a reply.
-pub fn sanitize_msgtype(msgtype: &mut MessageType, reply_fallback: RemoveReplyFallback) {
+/// that is a reply. Returns the documents of the HTML it is left with.
+pub fn sanitize_msgtype(
+    msgtype: &mut MessageType,
+    reply_fallback: RemoveReplyFallback,
+) -> ShownDocuments {
+    let is_emote = matches!(msgtype, MessageType::Emote(_));
     // The spec has reply fallbacks in the body of these alone.
     let (formatted, body, body_has_reply_fallback) = match msgtype {
         MessageType::Text(text) => (&mut text.formatted, &mut text.body, true),
@@ -135,19 +192,28 @@ pub fn sanitize_msgtype(msgtype: &mut MessageType, reply_fallback: RemoveReplyFa
         MessageType::Video(video) => (&mut video.formatted, &mut video.body, false),
         MessageType::Audio(audio) => (&mut audio.formatted, &mut audio.body, false),
         MessageType::File(file) => (&mut file.formatted, &mut file.body, false),
-        _ => return,
+        _ => return ShownDocuments::default(),
     };
+    let mut documents = ShownDocuments::default();
     if let Some(html) = formatted
         .as_ref()
         .filter(|formatted| formatted.format == MessageFormat::Html)
     {
-        let (shown_body, shown_html) = shown_body_and_html(body, &html.body, reply_fallback);
+        let (shown_body, shown) = shown_body_and_document(body, &html.body, reply_fallback);
         *body = shown_body;
-        *formatted = shown_html.map(FormattedBody::html);
+        *formatted = shown.map(|shown| {
+            documents.emote = is_emote
+                .then(|| emote_document_of_shown_html(&shown.html))
+                .flatten()
+                .map(Arc::new);
+            documents.document = Some(Arc::new(shown.document));
+            FormattedBody::html(shown.html)
+        });
     }
     if body_has_reply_fallback && reply_fallback == RemoveReplyFallback::Yes {
         *body = without_plain_reply_quote(body).to_owned();
     }
+    documents
 }
 
 #[cfg(test)]

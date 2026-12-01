@@ -4,6 +4,7 @@ import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/chat_call.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/link_preview.dart';
+import 'package:meteor/models/message_document.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_thread.dart';
 
@@ -682,6 +683,15 @@ class ChatMessage {
 
   /// The HTML of [body], for text and media captions.
   final String? formattedBody;
+
+  /// What a bubble lays out of [formattedBody], which Rust read when it
+  /// sanitized the HTML: there whenever the message came from Rust with
+  /// HTML.
+  final MessageDocumentData? document;
+
+  /// What a bubble lays out of the [formattedBody] of an emote, in front
+  /// of which it names the sender: see [bubbleDocument].
+  final MessageEmoteDocumentData? emoteDocument;
   final MessageContent content;
   final DateTime timestamp;
   final bool isMe;
@@ -842,7 +852,8 @@ class ChatMessage {
     }
     const escape = HtmlEscape(HtmlEscapeMode.element);
     // The action joins the first paragraph rather than standing apart
-    // from it.
+    // from it. Rust leaves room for the sender in the same place, see
+    // `emote_document_of_shown_html`.
     final openingParagraph = _openingParagraph.firstMatch(html);
     if (openingParagraph == null) {
       return l10n.messageEmote(escape.convert(senderName), html);
@@ -855,6 +866,13 @@ class ChatMessage {
   }
 
   static final _openingParagraph = RegExp(r'^\s*<p(\s[^>]*)?>');
+
+  /// The document of [bubbleFormattedBody]: for an emote, the one Rust
+  /// left room in for the sender, with the sender written there.
+  MessageDocumentData? bubbleDocument(AppLocalizations l10n) =>
+      textKind == ChatTextKind.emote
+      ? emoteDocument?.withSender(l10n.messageEmote(senderName, ''))
+      : document;
 
   /// Text that follows this message's picture in a preview: only the
   /// caption, or a sticker's description, since the picture already says
@@ -904,6 +922,8 @@ class ChatMessage {
     this.senderAvatarUrl,
     required this.body,
     this.formattedBody,
+    this.document,
+    this.emoteDocument,
     this.content = TextContent.text,
     required this.timestamp,
     this.isMe = false,
@@ -940,6 +960,14 @@ class ChatMessage {
       senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
       body: json.string('body'),
       formattedBody: json.stringOrNull('formattedBody'),
+      document: switch (json.mapOrNull('document')) {
+        final document? => MessageDocumentData.fromJson(document),
+        null => null,
+      },
+      emoteDocument: switch (json.mapOrNull('emoteDocument')) {
+        final emote? => MessageEmoteDocumentData.fromJson(emote),
+        null => null,
+      },
       content: MessageContent.fromJson(json.mapOrNull('content')!),
       timestamp: DateTime.fromMillisecondsSinceEpoch(
         json.integer('timestampMillis'),

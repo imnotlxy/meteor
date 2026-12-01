@@ -358,6 +358,7 @@ class _HistoryExtentEstimator {
         ? 0.0
         : MessageDocumentCache.instance.additionalEstimatedHeight(
             formattedBody,
+            document: message.document,
           );
     final footerInlinesWithBody = MessageBubbleFooter.canInlineWithBody(
       message,
@@ -504,7 +505,10 @@ class _HistoryExtentEstimator {
     final formattedBody = message.bubbleFormattedBody(_l10n);
     final formattedText = formattedBody == null
         ? null
-        : MessageDocumentCache.instance.estimatedText(formattedBody);
+        : MessageDocumentCache.instance.estimatedText(
+            formattedBody,
+            document: message.bubbleDocument(_l10n),
+          );
     return formattedText ?? message.bubbleBody(_l10n);
   }
 

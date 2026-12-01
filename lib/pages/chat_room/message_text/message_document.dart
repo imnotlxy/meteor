@@ -31,26 +31,40 @@ class _MessageDocument {
         details.summaryMarkup?.text ?? '',
   ].join('\n\n');
 
-  Iterable<_CodeBlockHighlight> get _codeBlockHighlights sync* {
+  /// Every markup of the document, those of the blocks inside it too.
+  Iterable<_MessageMarkup> get _markups sync* {
     for (final block in blocks) {
-      final markups = [
+      yield* [
         ?block.markup,
         ?block.details?.summaryMarkup,
         for (final row in block.table?.rows ?? const <_MessageTableRow>[])
           for (final cell in row.cells) cell.markup,
       ];
-      for (final markup in markups) {
-        for (final range in markup.codeBlockRanges) {
-          if (range.highlight case final highlight?) {
-            yield highlight;
-          }
-        }
-      }
       for (final nested in [?block.quote, ?block.details?.body]) {
-        yield* nested._codeBlockHighlights;
+        yield* nested._markups;
       }
     }
   }
+
+  /// All of the text, with an empty line between blocks.
+  String get _text => [
+    for (final block in blocks)
+      if (block.markup case final markup?)
+        markup.text
+      else if (block.quote case final quote?)
+        quote._text
+      else if (block.details case final details?) ...[
+        ?details.summaryMarkup?.text,
+        details.body._text,
+      ] else if (block.table case final table?)
+        for (final row in table.rows)
+          for (final cell in row.cells) cell.markup.text,
+  ].join('\n\n');
+
+  Iterable<_CodeBlockHighlight> get _codeBlockHighlights => _markups
+      .expand((markup) => markup.codeBlockRanges)
+      .map((range) => range.highlight)
+      .nonNulls;
 
   double get additionalEstimatedHeight {
     if (!hasBlocks) {
@@ -152,28 +166,26 @@ class _MessageTableCell {
     required this.isHeader,
     this.textAlign = TextAlign.start,
   });
-
-  static TextAlign alignOf(dom.Element cell) =>
-      switch (cell.attributes['align']?.trim().toLowerCase()) {
-        'left' => TextAlign.left,
-        'center' => TextAlign.center,
-        'right' => TextAlign.right,
-        _ => TextAlign.start,
-      };
 }
 
-/// The parsed documents of message HTML that the bubbles, the history
-/// estimates and the code highlighting share, most recently used first.
+/// The documents of message HTML that the bubbles, the history estimates
+/// and the code highlighting share, most recently used first. Rust reads the
+/// HTML, and a message brings its document along: nothing here reads HTML,
+/// as all of this is asked for while a frame is built. HTML that comes
+/// without a document is shown as the plain text of its message.
 class MessageDocumentCache {
   static const int _maxEntries = 512;
   static final MessageDocumentCache instance = MessageDocumentCache._();
 
-  /// Holds null for HTML over the parsing budget, so that it is not parsed
-  /// up to the budget again each time it is asked for.
+  /// Holds null for HTML that came without a document.
   final LinkedHashMap<String, _MessageDocument?> _documents =
       LinkedHashMap<String, _MessageDocument?>();
 
   MessageDocumentCache._();
+
+  /// Reads the HTML that tests lay out without a message it came with.
+  @visibleForTesting
+  MessageDocumentData? Function(String html)? readerForTesting;
 
   /// Forgets the documents of the messages read so far, which hold their
   /// text, so that none of it outlives the account it was shown for.
@@ -183,20 +195,24 @@ class MessageDocumentCache {
   bool holds(String html) => _documents.containsKey(html);
 
   /// Whether the message [html] has tables, quotes or details, which are
-  /// laid out apart from its text.
-  bool hasBlocks(String html) => _obtain(html)?.hasBlocks ?? false;
+  /// laid out apart from its text. [document] is the one [html] came with.
+  bool hasBlocks(String html, {MessageDocumentData? document}) =>
+      _obtain(html, document)?.hasBlocks ?? false;
 
-  /// See [_MessageDocument.estimatedText]. Null when [html] is over the
-  /// parsing budget and the plain body is shown instead.
-  String? estimatedText(String html) => _obtain(html)?.estimatedText;
+  /// See [_MessageDocument.estimatedText]. Null when [html] came without a
+  /// document and the plain body is shown instead.
+  String? estimatedText(String html, {MessageDocumentData? document}) =>
+      _obtain(html, document)?.estimatedText;
 
   /// See [_MessageDocument.additionalEstimatedHeight].
-  double additionalEstimatedHeight(String html) =>
-      _obtain(html)?.additionalEstimatedHeight ?? 0;
+  double additionalEstimatedHeight(
+    String html, {
+    MessageDocumentData? document,
+  }) => _obtain(html, document)?.additionalEstimatedHeight ?? 0;
 
-  /// Parses and highlights the code blocks of [messages] that name their
-  /// language. Called where messages arrive, and never from a `build()`,
-  /// this leaves nothing of that for the frame that first shows them.
+  /// Highlights the code blocks of [messages] that name their language.
+  /// Called where messages arrive, and never from a `build()`, this leaves
+  /// nothing of that for the frame that first shows them.
   void prepare(Iterable<ChatMessage> messages) {
     for (final message in messages) {
       final html = message.formattedBody;
@@ -205,215 +221,28 @@ class MessageDocumentCache {
         continue;
       }
       for (final highlight
-          in _obtain(html)?._codeBlockHighlights ??
+          in _obtain(html, message.document)?._codeBlockHighlights ??
               const <_CodeBlockHighlight>[]) {
         highlight.read();
       }
     }
   }
 
-  /// The document of [html], or null when it is over the parsing budget and
-  /// its message shows its plain body.
-  _MessageDocument? _obtain(String html) {
+  /// What is laid out for [html], which is read from [document], the one it
+  /// came with. Null without one: its message shows its plain body.
+  _MessageDocument? _obtain(String html, [MessageDocumentData? document]) {
     if (_documents.containsKey(html)) {
       final cached = _documents.remove(html);
       _documents[html] = cached;
       return cached;
     }
 
-    final document = _MessageDocumentBuilder().build(html);
-    _documents[html] = document;
+    final data = document ?? readerForTesting?.call(html);
+    final laidOut = data == null ? null : _documentOfData(data);
+    _documents[html] = laidOut;
     while (_documents.length > _maxEntries) {
       _documents.remove(_documents.keys.first);
     }
-    return document;
-  }
-}
-
-/// Splits the DOM of message HTML into the blocks of a [_MessageDocument].
-/// The formatting of the elements around a block carries into it, most
-/// importantly a spoiler wrapping a quote or `<details>`.
-class _MessageDocumentBuilder {
-  /// How often each `<details>` content was seen so far, which tells apart
-  /// identical `<details>` in one message.
-  final Map<String, int> _detailsOccurrences = {};
-
-  _MessageDocument? build(String html) {
-    final nodes = parseHtmlWithinBudget(html);
-    if (nodes == null) {
-      return null;
-    }
-    final markup = (_MessageMarkupBuilder()..visitAll(nodes)).takeMarkup();
-    if (_needsBlocks(nodes) || _hasTextBesideQuotes(markup)) {
-      final blocks = _blocks(nodes, const _MessageMarkupStyle());
-      if (blocks.any((block) => block.markup == null)) {
-        return _MessageDocument(List.unmodifiable(blocks));
-      }
-    }
-    return _MessageDocument([_MessageDocumentBlock.text(markup)]);
-  }
-
-  /// A paragraph with a quote is indented as a whole to make room for the
-  /// quote bar, so the text around a quote would be indented with it.
-  static bool _hasTextBesideQuotes(_MessageMarkup markup) {
-    if (markup.quoteRanges.isEmpty) {
-      return false;
-    }
-    final quotes = [...markup.quoteRanges]
-      ..sort((a, b) => a.start.compareTo(b.start));
-    var cursor = 0;
-    for (final quote in quotes) {
-      if (quote.start > cursor &&
-          markup.text.substring(cursor, quote.start).trim().isNotEmpty) {
-        return true;
-      }
-      cursor = math.max(cursor, quote.end);
-    }
-    return markup.text.substring(cursor).trim().isNotEmpty;
-  }
-
-  /// A single paragraph paints quote bars beside its lines but cannot indent
-  /// them, so nested quotes need blocks just like tables and `<details>`.
-  static bool _needsBlocks(List<dom.Node> nodes, {bool inQuote = false}) {
-    for (final element in nodes.whereType<dom.Element>()) {
-      final name = element.localName;
-      if (_MessageMarkupBuilder.droppedElements.contains(name)) {
-        continue;
-      }
-      if (name == 'table' ||
-          name == 'details' ||
-          name == 'blockquote' && inQuote ||
-          _needsBlocks(
-            element.nodes,
-            inQuote: inQuote || name == 'blockquote',
-          )) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  List<_MessageDocumentBlock> _blocks(
-    List<dom.Node> nodes,
-    _MessageMarkupStyle style,
-  ) {
-    final blocks = <_MessageDocumentBlock>[];
-    late final _MessageMarkupBuilder text;
-    void addText() => _addTextBlock(blocks, text.takeMarkup());
-    text = _MessageMarkupBuilder(
-      style: style,
-      onBlock: (element, style) {
-        addText();
-        switch (element.localName) {
-          case 'table':
-            final table = _table(element, style);
-            if (table == null) {
-              _addTextBlock(blocks, _markup([element], style));
-            } else {
-              blocks.add(_MessageDocumentBlock.table(table));
-            }
-          case 'blockquote':
-            final body = _blocks(element.nodes, style);
-            if (body.isNotEmpty) {
-              blocks.add(
-                _MessageDocumentBlock.quote(
-                  _MessageDocument(List.unmodifiable(body)),
-                ),
-              );
-            }
-          case 'details':
-            blocks.add(_MessageDocumentBlock.details(_details(element, style)));
-        }
-      },
-    );
-    text.visitAll(nodes);
-    addText();
-    return blocks;
-  }
-
-  static void _addTextBlock(
-    List<_MessageDocumentBlock> blocks,
-    _MessageMarkup markup,
-  ) {
-    if (markup.text.trim().isNotEmpty || markup.horizontalRules.isNotEmpty) {
-      blocks.add(_MessageDocumentBlock.text(markup));
-    }
-  }
-
-  static _MessageMarkup _markup(
-    List<dom.Node> nodes,
-    _MessageMarkupStyle style,
-  ) => (_MessageMarkupBuilder(style: style)..visitAll(nodes)).takeMarkup();
-
-  _MessageDetailsData _details(dom.Element details, _MessageMarkupStyle style) {
-    final content = details.innerHtml;
-    final occurrence = _detailsOccurrences[content] ?? 0;
-    _detailsOccurrences[content] = occurrence + 1;
-    final summary = _summaryOf(details)?..remove();
-    final summaryMarkup = summary == null
-        ? null
-        : _markup(summary.nodes, style);
-    return _MessageDetailsData(
-      identity: '${content.length}:${content.hashCode}:$occurrence',
-      summaryMarkup:
-          summaryMarkup != null && summaryMarkup.text.trim().isNotEmpty
-          ? summaryMarkup
-          : null,
-      body: _MessageDocument(List.unmodifiable(_blocks(details.nodes, style))),
-    );
-  }
-
-  /// The first `<summary>` in [element] outside nested `<details>`.
-  static dom.Element? _summaryOf(dom.Element element) {
-    for (final child in element.children) {
-      final name = child.localName;
-      if (name == 'summary') {
-        return child;
-      }
-      if (name == 'details' ||
-          _MessageMarkupBuilder.droppedElements.contains(name)) {
-        continue;
-      }
-      if (_summaryOf(child) case final summary?) {
-        return summary;
-      }
-    }
-    return null;
-  }
-
-  static _MessageTableData? _table(
-    dom.Element table,
-    _MessageMarkupStyle style,
-  ) {
-    final rows = <_MessageTableRow>[];
-    var columnCount = 0;
-    for (final section in table.children) {
-      final isHeaderRow = section.localName == 'thead';
-      for (final row in section.children) {
-        if (row.localName != 'tr') {
-          continue;
-        }
-        final cells = [
-          for (final cell in row.children)
-            if (cell.localName case 'th' || 'td')
-              _MessageTableCell(
-                markup: _markup(cell.nodes, style),
-                isHeader: isHeaderRow || cell.localName == 'th',
-                textAlign: _MessageTableCell.alignOf(cell),
-              ),
-        ];
-        if (cells.isNotEmpty) {
-          columnCount = math.max(columnCount, cells.length);
-          rows.add(_MessageTableRow(List.unmodifiable(cells)));
-        }
-      }
-    }
-    if (rows.isEmpty) {
-      return null;
-    }
-    return _MessageTableData(
-      rows: List.unmodifiable(rows),
-      columnCount: columnCount,
-    );
+    return laidOut;
   }
 }

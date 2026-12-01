@@ -17,22 +17,6 @@ void _expectPixelsNear(List<int> actual, List<int> expected) {
 }
 
 void main() {
-  group('isValidBlurhash', () {
-    test('accepts a well-formed hash', () {
-      expect(isValidBlurhash(_sampleHash), isTrue);
-      expect(isValidBlurhash('00TI:j'), isTrue);
-    });
-
-    test('rejects truncated, padded and non-base83 hashes', () {
-      expect(isValidBlurhash(''), isFalse);
-      expect(isValidBlurhash('LEHV6'), isFalse);
-      expect(isValidBlurhash(_sampleHash.substring(0, 27)), isFalse);
-      expect(isValidBlurhash('${_sampleHash}0'), isFalse);
-      expect(isValidBlurhash('LEHV6nWB2yk8pyo0adR*.7kCMdn"'), isFalse);
-      expect(isValidBlurhash('LEHV6nWB2yk8pyo0adR*.7kCMdné'), isFalse);
-    });
-  });
-
   group('decodeBlurhash', () {
     // Reference pixels from the Rust `blurhash` crate used to encode on send.
     test('matches the reference decoder', () {
@@ -48,9 +32,22 @@ void main() {
       ]);
     });
 
+    test('decodes the smallest hash', () {
+      expect(decodeBlurhash('00TI:j', 1, 1), hasLength(4));
+    });
+
     test('returns null for malformed input', () {
       expect(decodeBlurhash('not a hash', 4, 4), isNull);
       expect(decodeBlurhash(_sampleHash, 0, 4), isNull);
+    });
+
+    test('returns null for truncated, padded and non-base83 hashes', () {
+      expect(decodeBlurhash('', 4, 4), isNull);
+      expect(decodeBlurhash('LEHV6', 4, 4), isNull);
+      expect(decodeBlurhash(_sampleHash.substring(0, 27), 4, 4), isNull);
+      expect(decodeBlurhash('${_sampleHash}0', 4, 4), isNull);
+      expect(decodeBlurhash('LEHV6nWB2yk8pyo0adR*.7kCMdn"', 4, 4), isNull);
+      expect(decodeBlurhash('LEHV6nWB2yk8pyo0adR*.7kCMdné', 4, 4), isNull);
     });
   });
 
@@ -105,11 +102,11 @@ void main() {
       expect(cache.contains('00TI:k'), isTrue);
     });
 
-    test('resolves malformed hashes to null without decoding', () async {
-      final cache = BlurhashImageCache(capacity: 2, decode: fakeDecode);
+    test('resolves malformed hashes to null', () async {
+      final cache = BlurhashImageCache(capacity: 2);
 
       expect(await cache.imageFor('nope'), isNull);
-      expect(decodedHashes, isEmpty);
+      expect(cache.decodedImageFor('nope'), isNull);
     });
 
     test('resolves decoder failures to null', () async {

@@ -527,10 +527,15 @@ class MessageBubble extends StatelessWidget {
     final imageSize = MediaPreviewSize.image(message, imageMaxWidth);
     final bubbleBody = message.bubbleBody(context.l10n);
     final bubbleFormattedBody = message.bubbleFormattedBody(context.l10n);
+    final bubbleDocument = message.bubbleDocument(context.l10n);
     final isText = message.content is TextContent;
     final bundledPreviews = isText ? message.linkPreviews : null;
     final previewedUrl = isText
-        ? previewableLinkOf(bubbleBody, bubbleFormattedBody)
+        ? previewableLinkOf(
+            bubbleBody,
+            bubbleFormattedBody,
+            formattedDocument: bubbleDocument,
+          )
         : null;
     const textInset = EdgeInsets.symmetric(
       horizontal: LinkPreviewCard.bubbleInset,
@@ -634,6 +639,7 @@ class MessageBubble extends StatelessWidget {
         UndecryptableContent() => MessageText(
           text: bubbleBody,
           formattedText: bubbleFormattedBody,
+          document: bubbleDocument,
           style: bodyStyle,
           onMentionTap: actions.openUserProfileByUserId,
           mentionColors: mentionColors,

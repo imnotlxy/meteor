@@ -26,7 +26,7 @@ use meteor_dto::ChatSendFailureData;
 use meteor_rules::{
     edits::{EditCandidate, EditEvent, check_replacement, valid_edits_latest_first},
     highlights::{PushEvaluator, current_event},
-    html::sanitize_msgtype,
+    html::{ShownDocuments, sanitize_msgtype},
     polls::{PollEdit, PollRelations, PollResponse, may_end_poll, resolve_poll},
     reactions::{is_image_reaction_key, shortcode_from_reaction_content},
     redactions::{Redaction, redaction_from_event_json},
@@ -735,6 +735,8 @@ impl Aggregator {
             timestamp: entry.header.timestamp,
             reply_to: resolved.reply_to,
             content: resolved.content,
+            document: resolved.documents.document,
+            emote_document: resolved.documents.emote,
             original: entry.raw.clone(),
             latest_edit: resolved.latest_edit,
             is_edited: resolved.is_edited,
@@ -887,11 +889,12 @@ impl Aggregator {
             None if reply_to.is_some() => (original.clone(), RemoveReplyFallback::Yes),
             None => (original.clone(), RemoveReplyFallback::No),
         };
-        sanitize_msgtype(&mut msgtype, fallback);
+        let documents = sanitize_msgtype(&mut msgtype, fallback);
         Some(Resolved {
             latest_edit,
             is_edited,
             reply_to,
+            documents,
             ..Resolved::new(ItemContent::Message(Box::new(msgtype)))
         })
     }
@@ -1139,6 +1142,7 @@ struct Resolved {
     latest_edit: Option<Raw<AnySyncTimelineEvent>>,
     is_edited: bool,
     reply_to: Option<String>,
+    documents: ShownDocuments,
 }
 
 impl Resolved {
@@ -1148,6 +1152,7 @@ impl Resolved {
             latest_edit: None,
             is_edited: false,
             reply_to: None,
+            documents: ShownDocuments::default(),
         }
     }
 }

@@ -39,7 +39,10 @@ class MessageBubbleFooter extends StatelessWidget {
     }
     final formattedBody = message.formattedBody;
     return formattedBody == null ||
-        !MessageDocumentCache.instance.hasBlocks(formattedBody);
+        !MessageDocumentCache.instance.hasBlocks(
+          formattedBody,
+          document: message.document,
+        );
   }
 
   static double _iconSize(TextStyle style) => (style.fontSize ?? 11) + 1;

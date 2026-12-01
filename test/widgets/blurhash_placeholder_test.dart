@@ -49,6 +49,8 @@ void main() {
         ),
       ),
     );
+    // Decoding finds out that it is none, on the turn after the build.
+    await tester.pump(Duration.zero);
     await tester.pump();
 
     expect(find.text('fallback'), findsOneWidget);

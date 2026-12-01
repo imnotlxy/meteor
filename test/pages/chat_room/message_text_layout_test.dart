@@ -6,9 +6,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 
+import '../../support/message_documents.dart';
+
 /// How long Markdown messages lay out: tables, the space beside quotes and
 /// between blocks, the width of wrapped text and the underlines.
 void main() {
+  readHtmlWithoutDocuments();
   Future<void> pump(
     WidgetTester tester,
     String html, {

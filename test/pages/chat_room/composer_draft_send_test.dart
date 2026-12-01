@@ -10,6 +10,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/services/composer_drafts.dart';
+import 'package:meteor/services/native/message_document_reader.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor_files/meteor_files.dart';
@@ -539,6 +540,57 @@ void main() {
     expect(_composerText(tester), 'half written');
     expect(find.text('Replying to bob'), findsOneWidget);
     expect(native.draftIn('edit'), isNull);
+  });
+
+  testWidgets('a restored draft has its HTML read once, with the emoticons '
+      'in it', (tester) async {
+    final native = _FakeNative()
+      ..drafts['message'] = {
+        'plainText': 'so bold :party:',
+        'htmlText':
+            'so <strong>bold</strong> <img data-mx-emoticon '
+            'src="mxc://localhost/party" alt=":party:" title=":party:" '
+            'height="32" />',
+        'target': null,
+      };
+    final reads = messageHtmlReads;
+    await _openRoom(tester, native);
+
+    expect(_composerText(tester), 'so bold :party:');
+    expect(messageHtmlReads, reads + 1);
+
+    // No pack of the room has the emoticon: it is known from the draft.
+    await _submit(tester);
+    final sent = native.lastArgs['send_message']?['formattedBody'];
+    expect(sent, contains('<strong>bold</strong>'));
+    expect(sent, contains('src="mxc://localhost/party"'));
+    native.sendCalls.single.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a restored draft the composer cannot edit as written keeps '
+      'its emoticons', (tester) async {
+    final native = _FakeNative()
+      ..drafts['message'] = {
+        'plainText': ':party: list',
+        // A list is nothing the composer writes, so the plain text is
+        // restored.
+        'htmlText': '<img src="mxc://localhost/party" alt=":party:"><ul><li>list</li></ul>',
+        'target': null,
+      };
+    final reads = messageHtmlReads;
+    await _openRoom(tester, native);
+
+    expect(_composerText(tester), ':party: list');
+    expect(messageHtmlReads, reads + 1);
+
+    await _submit(tester);
+    expect(
+      native.lastArgs['send_message']?['formattedBody'],
+      contains('src="mxc://localhost/party"'),
+    );
+    native.sendCalls.single.complete();
+    await tester.pumpAndSettle();
   });
 
   testWidgets('a message whose send fails while the reopened room is still '

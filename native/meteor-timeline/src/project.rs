@@ -25,7 +25,7 @@ use meteor_rules::{
         media_source_json, message_type_is_forwardable, message_type_supports_edit,
         room_preview_from_msgtype, visual_media,
     },
-    html::{is_plain_text_html, shown_body_and_html},
+    html::{is_plain_text_html, shown_body_and_document},
     link_previews::bundled_link_previews,
     names::name_without_profile,
     polls::ResolvedPoll,
@@ -52,7 +52,10 @@ use ruma::{
     html::RemoveReplyFallback,
     serde::Raw,
 };
-use std::collections::{BTreeSet, HashSet};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 /// What the user may do with messages of the room.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -270,6 +273,15 @@ fn fill_message(
         .formatted_body
         .take()
         .filter(|html| !(item.is_edited && is_plain_text_html(html, &data.body)));
+    // A custom message type is sanitized here and has its document already.
+    data.document = match &data.formatted_body {
+        Some(_) => data.document.take().or_else(|| item.document.clone()),
+        None => None,
+    };
+    data.emote_document = data
+        .formatted_body
+        .as_ref()
+        .and_then(|_| item.emote_document.clone());
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     let events_newest_first = || item.latest_edit.iter().chain([&item.original]);
     let media = fill_media(
@@ -600,12 +612,17 @@ fn fill_msgtype(data: &mut ChatMessageData, msgtype: &MessageType, is_reply: boo
             } else {
                 other.body()
             };
-            (data.body, data.formatted_body) = match custom_formatted_body(other)
+            let shown = match custom_formatted_body(other)
                 .as_ref()
                 .and_then(html_formatted_body)
             {
-                Some(html) => shown_body_and_html(body, &html, reply_fallback),
+                Some(html) => shown_body_and_document(body, &html, reply_fallback),
                 None => (body.to_owned(), None),
+            };
+            data.body = shown.0;
+            (data.formatted_body, data.document) = match shown.1 {
+                Some(shown) => (Some(shown.html), Some(Arc::new(shown.document))),
+                None => (None, None),
             };
             return;
         }
@@ -665,6 +682,8 @@ pub fn search_result_to_chat_message(
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     // Search results show plain text only.
     data.formatted_body = None;
+    data.document = None;
+    data.emote_document = None;
     let media = fill_media(&mut data.content, msgtype, raw, || std::iter::once(raw));
     data.preview = room_preview_from_msgtype(
         msgtype,

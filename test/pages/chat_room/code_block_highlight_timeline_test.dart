@@ -10,6 +10,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
+import '../../support/message_documents.dart';
 
 const _roomId = '!code:localhost';
 
@@ -24,6 +25,7 @@ ChatMessage _codeMessage(String id, String code) => ChatMessage(
 );
 
 void main() {
+  readHtmlWithoutDocuments();
   late Directory dataDir;
 
   setUp(() async {

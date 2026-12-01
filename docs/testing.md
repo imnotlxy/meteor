@@ -40,6 +40,7 @@ A room's stored row is updated in narrow ways (a message added to its counts, on
 
 - It puts back what it replaced on a singleton or a platform: fetchers, `UrlLauncherPlatform.instance` and the like, mock method call handlers, and `MeteorNative.instanceForTesting`, which it sets to `null` again.
 - Nothing holds a future from one test to the next. A future schedules its callbacks in the zone it was made in, and those of a test's fake clock never run once the test ended, so whoever awaits it later waits forever. `rootBundle` keeps what it loaded as such a future, so a test that loads an asset under the fake clock evicts it afterwards.
+- The app lays out no HTML that came without the document Rust read it into, and shows the plain body instead. A file whose tests lay out HTML they wrote themselves calls `readHtmlWithoutDocuments()` (`test/support/message_documents.dart`) first, which has Rust read it for them and puts that back when the file is done.
 - Account-scoped state belongs to one `AccountSession`. Setting `MeteorNative.instanceForTesting` ends the session, since a stand-in is a Rust of its own; what the app keeps per stand-in rather than per session, like the sync indicator and the list of signed-in accounts, goes with the `MeteorNative` instance it came from.
 
 ## Package tests

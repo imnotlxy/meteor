@@ -144,6 +144,7 @@ class _MessageEditHistoryViewState extends State<_MessageEditHistoryView> {
           timestamp: pendingEdit.timestamp,
           body: pendingEdit.body,
           formattedBody: pendingEdit.formattedBody,
+          document: pendingEdit.document,
           isCurrent: true,
         ),
       ...history.versions,
@@ -237,6 +238,7 @@ class _MessageVersionTile extends StatelessWidget {
               MessageText(
                 text: version.body,
                 formattedText: version.formattedBody,
+                document: version.document,
                 style: bodyStyle,
                 onMentionTap: onMentionTap,
                 mentionColors: MentionColors.regular(colorScheme),

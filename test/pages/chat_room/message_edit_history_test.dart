@@ -13,6 +13,7 @@ import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_timeline.dart';
+import '../../support/message_documents.dart';
 
 const _roomId = '!history:localhost';
 
@@ -133,6 +134,7 @@ final _threeVersions = {
 };
 
 void main() {
+  readHtmlWithoutDocuments();
   late Directory dataDir;
   late _HistoryNative native;
 

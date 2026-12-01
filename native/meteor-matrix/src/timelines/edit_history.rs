@@ -4,7 +4,7 @@
 
 use super::{Timelines, pagination::store_error};
 use meteor_dto::{HubError, HubResult, MessageEditHistoryData, MessageVersionData};
-use meteor_rules::html::{is_plain_text_html, shown_body_and_html};
+use meteor_rules::html::{is_plain_text_html, shown_body_and_document};
 use meteor_rules::reply_quote::without_plain_reply_quote;
 use meteor_store::StoredEvent;
 use meteor_timeline::event::read_event;
@@ -158,6 +158,7 @@ fn undecryptable_version(event: &StoredEvent) -> MessageVersionData {
         timestamp_millis: timestamp_millis(event),
         body: String::new(),
         formatted_body: None,
+        document: None,
         is_unable_to_decrypt: true,
         is_current: false,
     }
@@ -273,15 +274,22 @@ fn version(
     } else {
         body
     };
-    let (body, formatted_body) =
+    let (body, shown) =
         match formatted.filter(|formatted| formatted.format.as_str() == "org.matrix.custom.html") {
-            Some(formatted) => shown_body_and_html(body, &formatted.body, reply_fallback),
+            Some(formatted) => shown_body_and_document(body, &formatted.body, reply_fallback),
             None => (body.to_owned(), None),
         };
+    let (formatted_body, document) = match shown {
+        Some(shown) if !is_plain_text_html(&shown.html, &body) => {
+            (Some(shown.html), Some(shown.document))
+        }
+        _ => (None, None),
+    };
     MessageVersionData {
         event_id: event_id.to_string(),
         timestamp_millis,
-        formatted_body: formatted_body.filter(|html| !is_plain_text_html(html, &body)),
+        formatted_body,
+        document,
         body,
         is_unable_to_decrypt: false,
         is_current: false,
