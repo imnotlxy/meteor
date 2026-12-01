@@ -4,7 +4,7 @@
 
 use crate::{
     clock::{Clock, SystemClock},
-    connections::Connections,
+    connections::{Commit, Connections},
     error::{Result, StoreError},
     fence::{Fence, LOCK_KEY},
     hold::{HOLD_KEY, HoldSpan, LeaseHold},
@@ -61,6 +61,32 @@ const NEXT_BATCH_KEY: &str = "next_batch_token";
 const RECOVERY_KEY: &str = "recovery_key_v1";
 const BACKUP_VERSION_KEY: &str = "backup_version_v1";
 const DEHYDRATED_PICKLE_KEY: &str = "dehydrated_device_pickle_key";
+
+/// Has to name `backed_up = FALSE` the way [`ROOM_KEYS_TO_BACK_UP_INDEX`]
+/// does, which is what lets SQLite read that index instead of every room key.
+pub(crate) const ROOM_KEYS_TO_BACK_UP: &str =
+    "SELECT room_id, data FROM inbound_group_session WHERE backed_up = FALSE";
+
+/// The room keys that are yet to be backed up, which are none most of the
+/// time and are found by reading every room key without it.
+pub(crate) const ROOM_KEYS_TO_BACK_UP_INDEX: &str = "inbound_group_session_not_backed_up_idx";
+
+const INDEX_ROOM_KEYS_TO_BACK_UP: &str = "
+    CREATE INDEX \"inbound_group_session_not_backed_up_idx\"
+        ON \"inbound_group_session\" (\"backed_up\")
+        WHERE \"backed_up\" = FALSE;
+";
+
+fn room_keys_to_back_up_are_indexed(connection: &Connection) -> Result<bool> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sqlite_master
+                 WHERE type = 'index' AND name = ?1 AND tbl_name = 'inbound_group_session'
+             )",
+        )?
+        .query_row([ROOM_KEYS_TO_BACK_UP_INDEX], |row| row.get(0))?)
+}
 
 pub(crate) fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     Ok(rmp_serde::to_vec_named(value)?)
@@ -815,6 +841,12 @@ impl OlmStore {
         LeaseHold::new(self.clone(), self.0.fence.holder())
     }
 
+    /// What this open store wrote so far.
+    #[cfg(any(test, feature = "test-scope"))]
+    pub fn write_cost(&self) -> crate::WriteCost {
+        self.0.connections.write_cost()
+    }
+
     pub(crate) fn clock(&self) -> &dyn Clock {
         &*self.0.clock
     }
@@ -956,7 +988,7 @@ impl OlmStore {
         pause::before_write().await;
         self.0
             .connections
-            .write(move |transaction| {
+            .write(Commit::Synced, move |transaction| {
                 let changes_before = transaction.total_changes();
                 let value = work(transaction)?;
                 let changed = transaction.total_changes() != changes_before;
@@ -993,7 +1025,51 @@ impl OlmStore {
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.0.connections.write(work).await
+        self.0.connections.write(Commit::Synced, work).await
+    }
+
+    /// For a transaction that changes nothing but the row of a lease, see
+    /// [`CryptoStore::try_take_leased_lock`] for why it needs no sync.
+    pub(crate) async fn write_lease<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.0.connections.write(Commit::Unsynced, work).await
+    }
+
+    /// Makes the index that [`CryptoStore::inbound_group_sessions_for_backup`]
+    /// finds its room keys by, unless the file has it. Without it that reads
+    /// every room key, and works all the same.
+    ///
+    /// It is not a step of opening the store, for three reasons. The version
+    /// in the file is the SDK's to count, see [`crate::migrations`]. Making
+    /// it reads every room key in one transaction, which on a large store
+    /// takes longer than a lease lasts, and opening waits for nothing like
+    /// that. And a step of opening runs in whatever process opens the file,
+    /// while this is for the one that has the lease and backs room keys up:
+    /// the fence is asked as for any other write, so without the lease it is
+    /// [`StoreError::LeaseNotTaken`], and [`StoreError::LeaseLost`] after it.
+    ///
+    /// Going by whether the index is there also brings it back after a step
+    /// of the SDK that makes the table anew, which drops it.
+    pub async fn index_room_keys_to_back_up(&self) -> Result<()> {
+        if self.read(room_keys_to_back_up_are_indexed).await? {
+            return Ok(());
+        }
+        let fence = self.0.fence.clone();
+        self.0
+            .connections
+            .write(Commit::Synced, move |transaction| {
+                if room_keys_to_back_up_are_indexed(transaction)? {
+                    return Ok(());
+                }
+                // Asked here and not by `write`, which only asks for what
+                // changed rows, and before the work rather than after it:
+                // nobody takes the lease while this transaction is open.
+                fence.check_commit(transaction)?;
+                Ok(transaction.execute_batch(INDEX_ROOM_KEYS_TO_BACK_UP)?)
+            })
+            .await
     }
 
     /// The custom values of `keys`, in their order.
@@ -1257,9 +1333,7 @@ impl CryptoStore for OlmStore {
         limit: usize,
     ) -> Result<Vec<InboundGroupSession>> {
         self.read(move |connection| {
-            let mut statement = connection.prepare_cached(
-                "SELECT room_id, data FROM inbound_group_session WHERE backed_up = FALSE",
-            )?;
+            let mut statement = connection.prepare_cached(ROOM_KEYS_TO_BACK_UP)?;
             let mut rows = statement.query(())?;
             let mut sessions = Vec::new();
             while sessions.len() < limit
@@ -1648,6 +1722,56 @@ impl CryptoStore for OlmStore {
     /// A lease is over at its expiration, not a millisecond after: a holder
     /// gives its lease up by taking it for no time, and nobody is to wait for
     /// the clock to move on after that.
+    ///
+    /// The time it counts from, and asks whether another's lease or hold is
+    /// over at, is the time its transaction got the write lock. So a lease
+    /// that was taken lasts its whole time from when it was written, however
+    /// long the write waited for its turn, and the times of two leases are in
+    /// the order of their commits wherever the clock did not go back.
+    ///
+    /// # Why this commit is not synced
+    ///
+    /// A holder renews its lease several times a second, and a sync of the
+    /// log per renewal is most of what the store cost in writing. So this
+    /// transaction, which changes the row of a lease and nothing else,
+    /// commits with `synchronous = NORMAL`, and so does giving a lease up.
+    /// Everything else stays `FULL`.
+    ///
+    /// What SQLite says of that in WAL mode
+    /// (<https://sqlite.org/pragma.html#pragma_synchronous>): "WAL mode is
+    /// always consistent with synchronous=NORMAL, but WAL mode does lose
+    /// durability. A transaction committed in WAL mode with
+    /// synchronous=NORMAL might roll back following a power loss or system
+    /// crash. Transactions are durable across application crashes regardless
+    /// of the synchronous setting or journal mode." And: "With
+    /// synchronous=FULL in WAL mode, an additional sync operation of the WAL
+    /// file happens after each transaction commit." The level is the
+    /// connection's and is set between transactions, which SQLite refuses
+    /// within one; each commit syncs or not by the level it is made at.
+    ///
+    /// So only a power cut or a crash of the system takes such a commit back,
+    /// and then:
+    ///
+    /// - No process lives through it. The turn a [`Fence`] remembers, the
+    ///   machine and every guard are gone with their process, and whatever
+    ///   starts afterwards takes the lease anew and loads its machine under
+    ///   it. Nothing in memory can disagree with a lease the file forgot.
+    ///   A process that is killed or suspended loses no commit at all.
+    /// - No write of anything else is lost with it. The sync of a `FULL`
+    ///   commit is of the whole log, so it carries every commit before it,
+    ///   and the log is read back up to its first frame that is not as
+    ///   written. What is lost is therefore the newest commits only, all of
+    ///   them leases, and none that anything was written under: that write
+    ///   came later and synced. A generation the file forgot was never
+    ///   written under, so handing it out again names no other turn.
+    /// - The row left behind is one the lease had at some moment: free, or
+    ///   someone's until a time at most a lease away from when it was
+    ///   written. Others wait that long at most, as they do for a holder that
+    ///   was killed, and its own holder by name does not wait at all.
+    ///
+    /// A hold is no lease in this sense: it outlasts its holder for
+    /// minutes, and a hold whose end was lost would keep the others out for
+    /// that long. Keeping and ending one stay synced.
     async fn try_take_leased_lock(
         &self,
         lease_duration_ms: u32,
@@ -1656,10 +1780,14 @@ impl CryptoStore for OlmStore {
     ) -> Result<Option<CrossProcessLockGeneration>> {
         let key = key.to_owned();
         let holder = holder.to_owned();
-        let now = self.clock().wall();
-        let expiration = now + u64::from(lease_duration_ms);
-        let hold_until = HoldSpan::at(self.clock());
-        self.write_unfenced(move |transaction| {
+        let clock = self.0.clock.clone();
+        self.write_lease(move |transaction| {
+            // Read with the write lock held: this may have waited for it
+            // longer than a lease lasts, and a lease counted from before
+            // the wait could be over by the time it is written.
+            let now = clock.wall();
+            let expiration = now + u64::from(lease_duration_ms);
+            let hold_until = HoldSpan::at(&*clock);
             Ok(transaction
                 .prepare_cached(
                     "INSERT INTO lease_locks (key, holder, expiration)

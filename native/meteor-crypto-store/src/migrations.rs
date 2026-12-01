@@ -1,10 +1,18 @@
 //! Brings a file up to the version of `matrix-sdk-sqlite` 0.19, the last one
 //! that wrote it. The steps and their SQL are that crate's (Apache-2.0,
 //! The Matrix.org Foundation C.I.C.), since files of every earlier version are
-//! out there. Later steps are this crate's own and go on from version 19.
+//! out there.
+//!
+//! The version in the file is the SDK's to count, and a step of this crate's
+//! own under the next number would be skipped by the SDK's step of that
+//! number, and the other way around. So what this crate adds to a file goes
+//! by whether it is there, see [`OlmStore::index_room_keys_to_back_up`], and
+//! leaves the version alone.
+//!
+//! [`OlmStore::index_room_keys_to_back_up`]: crate::OlmStore::index_room_keys_to_back_up
 
 use crate::{
-    connections::Connections,
+    connections::{Commit, Connections},
     error::{Result, StoreError},
     store::{decode, decode_json, encode_json, gossip_request, set_kv},
 };
@@ -101,7 +109,7 @@ async fn step(
     work: impl FnOnce(&Transaction<'_>) -> Result<()> + Send + 'static,
 ) -> Result<()> {
     connections
-        .write(move |transaction| {
+        .write(Commit::Synced, move |transaction| {
             if version(transaction)? < version_after {
                 work(transaction)?;
                 set_kv(transaction, VERSION_KEY, &[version_after])?;

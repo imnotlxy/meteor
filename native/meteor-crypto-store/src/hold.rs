@@ -137,10 +137,13 @@ impl LeaseHold {
     /// done with the store. Taking the lease for no time would do as well,
     /// but it also takes a lease that is free, and has the holder before
     /// load its machine anew over nothing.
+    ///
+    /// Not synced, like taking it: a power cut that takes this back leaves a
+    /// lease that runs out by itself, of a holder that is no more.
     pub async fn give_up_lease(&self, key: &str) -> Result<()> {
         let (key, holder) = (key.to_owned(), self.holder.clone());
         self.store
-            .write_unfenced(move |transaction| {
+            .write_lease(move |transaction| {
                 transaction
                     .prepare_cached(
                         "UPDATE lease_locks SET expiration = 0 WHERE key = ?1 AND holder = ?2",
@@ -153,7 +156,8 @@ impl LeaseHold {
 
     /// Outside of the fence like taking a lease: it takes nothing from
     /// anyone, and a holder that lost its turn has all the more reason to let
-    /// the others in.
+    /// the others in. Synced, unlike giving up a lease: a hold that came back
+    /// with a power cut would be in the way for what is left of its lifetime.
     pub async fn end(&self) -> Result<()> {
         let holder = self.holder.clone();
         self.store

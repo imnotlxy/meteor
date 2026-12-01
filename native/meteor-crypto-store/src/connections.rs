@@ -51,7 +51,8 @@ const WRITER_STATEMENT_CACHE: usize = 64;
 const READER_STATEMENT_CACHE: usize = 32;
 
 /// `FULL`, as Olm state exists nowhere else and reusing it is what breaks a
-/// session. Two megabytes of cache, as with the SDK.
+/// session: every commit is synced but those of [`Commit::Unsynced`]. Two
+/// megabytes of cache, as with the SDK.
 const WRITER_PRAGMAS: &str = "
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = FULL;
@@ -94,11 +95,47 @@ impl WriteLock {
     }
 }
 
+/// What a power cut may take back of a commit. Killing the process takes
+/// back nothing of either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Commit {
+    /// The log is synced before the commit returns, and with it every commit
+    /// before, as the sync is of the whole file.
+    Synced,
+    /// The commit is in the log and synced with the next [`Commit::Synced`]
+    /// or the next checkpoint. Until then a power cut may take it back, along
+    /// with every commit after it and none before it.
+    Unsynced,
+}
+
+impl Commit {
+    fn level(self) -> &'static str {
+        match self {
+            Self::Synced => "FULL",
+            Self::Unsynced => "NORMAL",
+        }
+    }
+}
+
 /// `None` in the connection's place is a store that closed while this was
 /// waiting for it, which is not to reach the file any more.
 struct Writer {
     connection: Option<Connection>,
     lock: Arc<WriteLock>,
+    /// The `synchronous` level the connection was last set to, which SQLite
+    /// only lets change between transactions.
+    commits: Commit,
+}
+
+/// Has the commits of `connection` be `commits` from the next transaction on.
+/// The level only counts as set once SQLite took it, so a transaction never
+/// starts at another level than its own.
+fn set_commits(connection: &Connection, set: &mut Commit, commits: Commit) -> Result<()> {
+    if *set != commits {
+        connection.pragma_update(None, "synchronous", commits.level())?;
+        *set = commits;
+    }
+    Ok(())
 }
 
 impl Writer {
@@ -108,6 +145,7 @@ impl Writer {
     fn close(&mut self) {
         if let Some(connection) = self.connection.take() {
             let held = self.lock.hold();
+            let _ = set_commits(&connection, &mut self.commits, Commit::Synced);
             let _ = connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
             drop(connection);
             drop(held);
@@ -196,6 +234,8 @@ pub(crate) struct Connections {
     live: Mutex<Option<Live>>,
     #[cfg(feature = "test-scope")]
     open_stores: Arc<meteor_net::testing::OpenStores>,
+    #[cfg(any(test, feature = "test-scope"))]
+    write_counts: Arc<crate::write_counts::WriteCounts>,
 }
 
 impl Connections {
@@ -206,9 +246,16 @@ impl Connections {
             live: Mutex::new(Some(live)),
             #[cfg(feature = "test-scope")]
             open_stores: meteor_net::testing::OpenStores::of_this_scope(),
+            #[cfg(any(test, feature = "test-scope"))]
+            write_counts: Arc::default(),
         };
         connections.note_opened();
         Ok(connections)
+    }
+
+    #[cfg(any(test, feature = "test-scope"))]
+    pub(crate) fn write_cost(&self) -> crate::WriteCost {
+        self.write_counts.so_far()
     }
 
     fn note_opened(&self) {
@@ -226,6 +273,7 @@ impl Connections {
             Ok(Writer {
                 connection: Some(connection),
                 lock,
+                commits: Commit::Synced,
             })
         }))
         .await?;
@@ -266,17 +314,31 @@ impl Connections {
     /// first statement to its commit, which no process gets past.
     pub(crate) async fn write<T: Send + 'static>(
         &self,
+        commits: Commit,
         work: impl FnOnce(&Transaction<'_>) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let mut writer = self.live()?.writer.lock_owned().await;
+        #[cfg(any(test, feature = "test-scope"))]
+        let counts = self.write_counts.clone();
         finished(task::spawn_blocking(move || {
-            let Writer { connection, lock } = &mut *writer;
+            let Writer {
+                connection,
+                lock,
+                commits: set,
+            } = &mut *writer;
             let connection = connection.as_mut().ok_or(StoreError::Closed)?;
             let _held = lock.hold()?;
+            set_commits(connection, set, commits)?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            #[cfg(any(test, feature = "test-scope"))]
+            let changes_before = transaction.total_changes();
             let value = work(&transaction)?;
+            #[cfg(any(test, feature = "test-scope"))]
+            let committing = crate::write_counts::Committing::of(&transaction, changes_before)?;
             transaction.commit()?;
+            #[cfg(any(test, feature = "test-scope"))]
+            counts.committed(commits, committing);
             Ok(value)
         }))
         .await
@@ -287,10 +349,16 @@ impl Connections {
         &self,
         work: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let writer = self.live()?.writer.lock_owned().await;
+        let mut writer = self.live()?.writer.lock_owned().await;
         finished(task::spawn_blocking(move || {
-            let connection = writer.connection.as_ref().ok_or(StoreError::Closed)?;
-            let _held = writer.lock.hold()?;
+            let Writer {
+                connection,
+                lock,
+                commits: set,
+            } = &mut *writer;
+            let connection = connection.as_ref().ok_or(StoreError::Closed)?;
+            let _held = lock.hold()?;
+            set_commits(connection, set, Commit::Synced)?;
             work(connection)
         }))
         .await

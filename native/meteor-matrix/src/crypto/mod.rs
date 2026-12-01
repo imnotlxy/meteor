@@ -21,6 +21,7 @@ mod identity_warnings;
 mod kept_identities;
 mod key_downloads;
 mod key_queries;
+mod lease_lock;
 mod outgoing;
 mod parked;
 pub(crate) mod pause;
@@ -32,6 +33,7 @@ mod secret_storage;
 mod security;
 mod security_error;
 mod store;
+mod store_forwarding;
 mod sync;
 #[cfg(test)]
 pub(crate) mod test_server;
@@ -83,9 +85,13 @@ mod driver_tests;
 #[cfg(test)]
 mod identity_reset_tests;
 #[cfg(test)]
+mod lease_lock_tests;
+#[cfg(test)]
 mod live_tests;
 #[cfg(test)]
 mod outgoing_tests;
+#[cfg(test)]
+mod power_cut_tests;
 #[cfg(test)]
 mod processes_tests;
 #[cfg(test)]
@@ -106,3 +112,5 @@ mod verification_processes_tests;
 mod verification_qr_tests;
 #[cfg(test)]
 mod verification_sas_tests;
+#[cfg(test)]
+mod write_cost_tests;

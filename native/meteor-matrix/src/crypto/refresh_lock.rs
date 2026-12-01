@@ -1,10 +1,10 @@
 //! The token refresh lock for platforms where a file lock can't work.
 
-use super::driver::{
-    CryptoDriver, Holder, LeaseGate, LeaseStore, REFRESH_LOCK_KEY, wait_for_lease,
+use super::{
+    driver::{CryptoDriver, Holder, LeaseGate, LeaseStore, REFRESH_LOCK_KEY, wait_for_lease},
+    lease_lock::{LeaseGuard, LeaseLock},
 };
-use matrix_sdk_common::cross_process_lock::{CrossProcessLock, CrossProcessLockConfig};
-use matrix_sdk_common::cross_process_lock::{CrossProcessLockGeneration, CrossProcessLockGuard};
+use matrix_sdk_common::cross_process_lock::CrossProcessLockGeneration;
 use matrix_sdk_crypto::store::DynCryptoStore;
 use meteor_crypto_store::Fence;
 use meteor_net::{HeldRefreshLock, RefreshLease, RefreshLock, refresh::Acquiring};
@@ -47,7 +47,7 @@ impl RefreshTurn {
 }
 
 struct RefreshHold {
-    _lease: CrossProcessLockGuard,
+    _lease: LeaseGuard,
     turn: Arc<RefreshTurn>,
 }
 
@@ -64,7 +64,7 @@ impl HeldRefreshLock for RefreshHold {
 /// because a sync round holds that one while it runs into an expired token.
 #[derive(Debug)]
 pub struct LeaseRefreshLock {
-    lock: CrossProcessLock<LeaseStore>,
+    lock: LeaseLock,
     gate: LeaseGate,
     turn: Arc<RefreshTurn>,
 }
@@ -93,15 +93,15 @@ impl LeaseRefreshLock {
         holder: Holder,
     ) -> Self {
         let turn = Arc::new(RefreshTurn::default());
-        let lock = CrossProcessLock::new(
+        let lock = LeaseLock::new(
             LeaseStore {
                 store,
                 gate: gate.clone(),
                 fence,
                 refresh_turn: Some(turn.clone()),
             },
-            REFRESH_LOCK_KEY.to_owned(),
-            CrossProcessLockConfig::multi_process(holder.name()),
+            REFRESH_LOCK_KEY,
+            holder.name(),
         );
         Self { lock, gate, turn }
     }

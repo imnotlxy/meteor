@@ -32,6 +32,7 @@ use matrix_sdk_crypto::{
 };
 use matrix_sdk_sqlite::SqliteCryptoStore;
 use meteor_crypto_store::{DATABASE_NAME, OlmStore, StoreError};
+use meteor_net::testing::scratch_dir;
 use ruma::{
     DeviceId, MilliSecondsSinceUnixEpoch, RoomId, TransactionId, UserId, device_id,
     events::{
@@ -451,6 +452,39 @@ fn assert_same_files(ours: &Path, theirs: &Path) {
     }
 }
 
+fn integrity(dir: &Path) -> String {
+    let connection = Connection::open(dir.join(DATABASE_NAME)).unwrap();
+    connection
+        .query_row("PRAGMA integrity_check", (), |row| row.get(0))
+        .unwrap()
+}
+
+/// The room keys the file has as not backed up, read without any index.
+fn not_backed_up_in(dir: &Path) -> usize {
+    let connection = Connection::open(dir.join(DATABASE_NAME)).unwrap();
+    connection
+        .query_row(
+            "SELECT count(*) FROM inbound_group_session NOT INDEXED WHERE backed_up = FALSE",
+            (),
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// What this crate adds to a file on its own, which the SDK's never has.
+const OWN_INDEX: &str = "inbound_group_session_not_backed_up_idx";
+
+fn has_own_index(dir: &Path) -> bool {
+    let connection = Connection::open(dir.join(DATABASE_NAME)).unwrap();
+    connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+            [OWN_INDEX],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
 async fn sdk_store(dir: &Path) -> SqliteCryptoStore {
     SqliteCryptoStore::open(dir, None).await.unwrap()
 }
@@ -467,6 +501,11 @@ fn fixture_0_18() -> PathBuf {
 
 fn copy_of_store(from: &Path) -> TempDir {
     let dir = tempdir().unwrap();
+    copy_store(from, dir.path());
+    dir
+}
+
+fn copy_store(from: &Path, to: &Path) {
     for entry in fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
         if entry
@@ -474,10 +513,9 @@ fn copy_of_store(from: &Path) -> TempDir {
             .to_string_lossy()
             .starts_with(DATABASE_NAME)
         {
-            fs::copy(entry.path(), dir.path().join(entry.file_name())).unwrap();
+            fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
         }
     }
-    dir
 }
 
 #[tokio::test]
@@ -752,4 +790,72 @@ async fn the_sliding_sync_position_goes_at_version_19() {
     own.close().await.unwrap();
     sdk.close().await.unwrap();
     assert_same_files(ours.path(), theirs.path());
+}
+
+/// The SDK knows nothing of this crate's index, and SQLite keeps it up for
+/// whoever writes the table. The version of the file stays the SDK's own, so
+/// the SDK goes on from it as from a file it wrote.
+#[tokio::test]
+async fn the_sdk_writes_a_file_with_this_crates_index() {
+    let content = Content::new().await;
+    let (dir, theirs) = (scratch_dir("sdk-writes-own-index"), tempdir().unwrap());
+    let own = own_store(&dir).await;
+    own.index_room_keys_to_back_up().await.unwrap();
+    own.close().await.unwrap();
+    assert!(has_own_index(&dir));
+
+    for dir in [&*dir, theirs.path()] {
+        let sdk = sdk_store(dir).await;
+        content.write_to(&sdk).await;
+        sdk.reset_backup_state().await.unwrap();
+        sdk.mark_inbound_group_sessions_as_backed_up(
+            "7",
+            &[(room(), content.inbound.session_id())],
+        )
+        .await
+        .unwrap();
+        sdk.close().await.unwrap();
+    }
+
+    assert_eq!(integrity(&dir), "ok");
+    assert_eq!(not_backed_up_in(&dir), 1);
+    let (mut ours, theirs) = (dump(&dir), dump(theirs.path()));
+    let schema = ours.get_mut("schema").unwrap();
+    schema.retain(|object| object[0] != Value::Text(OWN_INDEX.to_owned()));
+    assert_eq!(ours, theirs);
+    let own = own_store(&dir).await;
+    let to_back_up = own
+        .inbound_group_sessions_for_backup("7", 10)
+        .await
+        .unwrap();
+    assert_eq!(to_back_up.len(), 1);
+    assert_eq!(
+        to_back_up[0].session_id(),
+        content.backed_up_inbound.session_id()
+    );
+}
+
+/// The index of a file that had room keys before it got one holds them all.
+#[tokio::test]
+async fn a_file_of_sdk_0_18_gets_its_room_keys_indexed() {
+    let dir = scratch_dir("sdk-0-18-room-keys-indexed");
+    copy_store(&fixture_0_18(), &dir);
+    let own = own_store(&dir).await;
+    own.load_account().await.unwrap().unwrap();
+    assert!(!has_own_index(&dir));
+
+    own.index_room_keys_to_back_up().await.unwrap();
+    own.reset_backup_state().await.unwrap();
+    let counts = own.inbound_group_session_counts(None).await.unwrap();
+    let to_back_up = own
+        .inbound_group_sessions_for_backup("1", usize::MAX)
+        .await
+        .unwrap();
+    own.close().await.unwrap();
+
+    assert!(has_own_index(&dir));
+    assert!(counts.total > 0);
+    assert_eq!(to_back_up.len(), counts.total);
+    assert_eq!(not_backed_up_in(&dir), counts.total);
+    assert_eq!(integrity(&dir), "ok");
 }

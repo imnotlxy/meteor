@@ -911,3 +911,72 @@ async fn a_rate_limited_key_share_leaves_the_store_to_other_processes() {
     assert_eq!(push.ask("release"), OK);
     assert!(matches!(must(share.await), Err(CryptoError::Net(_))));
 }
+
+/// A holder that was killed renews nothing any more. It is in the way until
+/// the lease it last took or renewed runs out, to the millisecond, and that
+/// is no later than a lease after it died.
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+async fn a_killed_holder_is_in_the_way_until_its_last_lease_ran_out_and_no_longer() {
+    use super::{
+        CryptoStoreAccess,
+        driver_tests::{MovedClock, NEVER},
+        lease_lock::LEASE_MS,
+    };
+    use meteor_crypto_store::{Clock, DATABASE_NAME, LOCK_KEY, SystemClock};
+
+    let lease_in = |dir: &Path| -> (String, u64, u64) {
+        let connection = must(rusqlite::Connection::open(dir.join(DATABASE_NAME)));
+        must(connection.query_row(
+            "SELECT holder, generation, expiration FROM lease_locks WHERE key = ?1",
+            [LOCK_KEY],
+            |row| {
+                let expiration: f64 = row.get(2)?;
+                Ok((row.get(0)?, row.get(1)?, expiration as u64))
+            },
+        ))
+    };
+    let dir = scratch_dir("killed-holder-lease");
+    let mut main = StoreProcess::start(&dir, "main");
+    assert_eq!(main.ask("hold"), HELD);
+
+    main.kill();
+    let dead_by = SystemClock.wall();
+    let (holder, generation, expiration) = lease_in(&dir);
+    assert_eq!(holder, "main");
+    assert!(
+        expiration <= dead_by + u64::from(LEASE_MS),
+        "{expiration} is more than a lease after {dead_by}"
+    );
+
+    let clock = MovedClock::set(NEVER);
+    clock.day_is_set_ahead_by(Duration::from_millis(expiration - 1 - clock.wall()));
+    let push = must(
+        CryptoStoreAccess::open(
+            &dir,
+            owned_user_id!("@alice:localhost"),
+            owned_device_id!("ALICE"),
+            Holder::Push,
+        )
+        .await,
+    );
+    assert!(must(push.lease_is_with_another().await));
+    assert!(must(push.free_driver().await).is_none());
+    clock.day_is_set_ahead_by(Duration::from_millis(1));
+
+    assert!(!must(push.lease_is_with_another().await));
+    let Some(taken) = must(push.free_driver().await) else {
+        panic!("the lease of the killed holder ran out and push did not get it");
+    };
+    let guard = must(taken.guard().await);
+    must(
+        guard
+            .store()
+            .set_custom_value(PROBE, b"push".to_vec())
+            .await,
+    );
+    let (holder, taken_generation, _) = lease_in(&dir);
+    assert_eq!(
+        (holder.as_str(), taken_generation),
+        ("push", generation + 1)
+    );
+}

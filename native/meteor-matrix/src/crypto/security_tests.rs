@@ -1866,3 +1866,47 @@ async fn every_room_and_user_changed_before_the_reader_comes_by_reaches_it() {
     assert!(security.take_identity_warning_changes().is_empty());
     assert_eq!(security.take_identity_changes(), None);
 }
+
+fn room_keys_to_back_up_are_indexed(account: &Account) -> bool {
+    let database = account.device.dir.join(meteor_crypto_store::DATABASE_NAME);
+    let indexed = rusqlite::Connection::open(database).and_then(|connection| {
+        connection.query_row(
+            "SELECT EXISTS (
+                 SELECT 1 FROM sqlite_master
+                 WHERE type = 'index' AND name = 'inbound_group_session_not_backed_up_idx'
+             )",
+            (),
+            |row| row.get(0),
+        )
+    });
+    match indexed {
+        Ok(indexed) => indexed,
+        Err(error) => panic!("{error}"),
+    }
+}
+
+/// The index is made by the one that looks for room keys to back up, which
+/// without a backup nobody does.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_room_keys_to_back_up_get_their_index_with_the_first_look_for_them() {
+    let server = TestServer::start().await;
+    let alice = Account::new(&server, ALICE, "FIRST").await;
+    let uploaded = alice.security.upload_room_keys().await;
+    assert!(uploaded.is_ok(), "{uploaded:?}");
+    assert!(!room_keys_to_back_up_are_indexed(&alice));
+
+    let created = alice.security.create_backup().await;
+    assert!(created.is_ok(), "{created:?}");
+    alice.device.send_room_key(ALICE, room()).await;
+    answer_room_keys(&server, Route::ok(json!({ "count": 1, "etag": "1" })));
+    let uploaded = alice.security.upload_room_keys().await;
+    assert!(uploaded.is_ok(), "{uploaded:?}");
+
+    assert!(room_keys_to_back_up_are_indexed(&alice));
+    let machine = alice.device.driver.machine();
+    let counts = machine.store().inbound_group_session_counts(None).await;
+    assert!(
+        matches!(&counts, Ok(counts) if counts.total > 0 && counts.backed_up == counts.total),
+        "{counts:?}"
+    );
+}

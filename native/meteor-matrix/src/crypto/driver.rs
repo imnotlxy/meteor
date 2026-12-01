@@ -10,6 +10,7 @@ use super::{
     early_dones::EarlyDones,
     handover::{self, HANDED_OVER, SENT_TO_THE_APP, is_verification},
     key_queries::KeyQueries,
+    lease_lock::{LEASE_MS, LeaseGuard, LeaseLock},
     outgoing, pause,
     reader_store::{ReaderStore, Unsaved},
     refresh_lock::{LeaseRefreshLock, RefreshTurn},
@@ -17,8 +18,7 @@ use super::{
 };
 use crate::uninterrupted::{AccountLease, uninterrupted};
 use matrix_sdk_common::cross_process_lock::{
-    CrossProcessLock, CrossProcessLockConfig, CrossProcessLockGeneration, CrossProcessLockGuard,
-    FIRST_CROSS_PROCESS_LOCK_GENERATION, LEASE_DURATION_MS, TryLock,
+    CrossProcessLockGeneration, FIRST_CROSS_PROCESS_LOCK_GENERATION,
 };
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
 use matrix_sdk_crypto::{
@@ -58,9 +58,24 @@ pub(super) const REFRESH_LOCK_KEY: &str = "oidc_session_refresh_lock";
 /// Where a holder took a lease or renewed it, for the lease that
 /// [`lease_of`] names.
 pub(super) const LEASE_TAKEN: &str = "crypto.lease.taken";
-/// Where the renewal task of a lease gave it up, which it does once the last
-/// guard under it ended, for the lease that [`lease_of`] names.
+/// Where the task that renews a lease gave it up, which it does once the
+/// last guard under it ended, for the lease that [`lease_of`] names.
 pub(super) const LEASE_GIVEN_UP: &str = "crypto.lease.given_up";
+/// Where the task that renews a lease finds its last guard gone, before it
+/// looks whether the lease is still its own to give up, for the lease that
+/// [`lease_of`] names.
+pub(super) const LEASE_UNUSED: &str = "crypto.lease.unused";
+/// Where the task that renews a lease ended without giving it up, as the
+/// lease was taken again before it got to, for the lease that [`lease_of`]
+/// names.
+pub(super) const LEASE_LEFT_TAKEN: &str = "crypto.lease.left_taken";
+/// Where the task that renews a lease found it in use and is about to write
+/// it again, for the lease that [`lease_of`] names.
+pub(super) const LEASE_RENEWING: &str = "crypto.lease.renewing";
+/// Where someone who wants a lease waits for the task that renews it, or for
+/// another who wants it, to be done deciding and writing, for the lease that
+/// [`lease_of`] names.
+pub(super) const LEASE_DECISION_AWAITED: &str = "crypto.lease.decision_awaited";
 /// Where `OlmMachine` keeps the counter of [`CryptoDriver::machine_is_current`].
 const GENERATION_KEY: &str = "generation-counter";
 
@@ -70,7 +85,7 @@ const GENERATION_KEY: &str = "generation-counter";
 const HOLD_RENEWAL: Duration = Duration::from_secs(LeaseHold::LIFETIME.as_secs() / 10);
 
 const FIRST_LEASE_WAIT: Duration = Duration::from_millis(10);
-const LONGEST_LEASE_WAIT: Duration = Duration::from_millis(LEASE_DURATION_MS as u64);
+const LONGEST_LEASE_WAIT: Duration = Duration::from_millis(LEASE_MS as u64);
 
 /// The kinds of process that share an account's crypto store. Two processes
 /// holding a lease under one name would both believe to be alone, so each
@@ -196,10 +211,11 @@ pub(super) struct LeaseStore {
     pub(super) refresh_turn: Option<Arc<RefreshTurn>>,
 }
 
-impl TryLock for LeaseStore {
-    type LockError = CryptoStoreError;
-
-    async fn try_lock(
+impl LeaseStore {
+    /// Takes the lease on `key` for `lease_duration_ms` from now if it is
+    /// free or `holder`'s already, and tells the turn what came of it. No
+    /// time gives a lease up.
+    pub(super) async fn try_lock(
         &self,
         lease_duration_ms: u32,
         key: &str,
@@ -207,9 +223,8 @@ impl TryLock for LeaseStore {
     ) -> Result<Option<CrossProcessLockGeneration>, CryptoStoreError> {
         let closed = self.gate.0.lock().await;
         if *closed {
-            // All that still asks is a renewal task on its way out, which
-            // only logs an error if told no. Those who want the lease are
-            // turned away by `wait_for_lease`.
+            // All that still asks is the task of a lease on its way out.
+            // Those who want the lease are turned away by `wait_for_lease`.
             return Ok(Some(FIRST_CROSS_PROCESS_LOCK_GENERATION));
         }
         let taken = self
@@ -234,14 +249,14 @@ impl TryLock for LeaseStore {
 
 /// Names the lease `key` taken through the open store behind `fence`, for
 /// the pauses of a test: each open store has a fence of its own.
-fn lease_of(fence: &Arc<Fence>, key: &str) -> String {
+pub(super) fn lease_of(fence: &Arc<Fence>, key: &str) -> String {
     format!("{:p} {key}", Arc::as_ptr(fence))
 }
 
 /// The lease and the machine it covers, shared by all guards of the moment.
 struct Held {
     machine: OlmMachine,
-    _lease: CrossProcessLockGuard,
+    _lease: LeaseGuard,
     ended: Arc<Notify>,
 }
 
@@ -464,7 +479,7 @@ pub(super) struct Inner {
     user_id: OwnedUserId,
     device_id: OwnedDeviceId,
     holder: Holder,
-    lock: CrossProcessLock<LeaseStore>,
+    lock: LeaseLock,
     pub(super) lease_gate: LeaseGate,
     pub(super) fence: Arc<Fence>,
     holding: Arc<Holding>,
@@ -597,32 +612,32 @@ impl CryptoStoreAccess {
     /// to wait for.
     pub async fn free_driver(&self) -> Result<Option<CryptoDriver>, CryptoError> {
         let lock = self.lease_lock();
-        let Ok(state) = lock.try_lock_once().await? else {
+        let Some(lease) = lock.try_take().await? else {
             return Ok(None);
         };
         if self.gate.is_closed().await {
             return Err(CryptoError::Closed);
         }
-        self.driver_under(lock, state.into_guard()).await.map(Some)
+        self.driver_under(lock, lease).await.map(Some)
     }
 
-    fn lease_lock(&self) -> CrossProcessLock<LeaseStore> {
-        CrossProcessLock::new(
+    fn lease_lock(&self) -> LeaseLock {
+        LeaseLock::new(
             LeaseStore {
                 store: self.store.clone(),
                 gate: self.gate.clone(),
                 fence: self.fence.clone(),
                 refresh_turn: None,
             },
-            LOCK_KEY.to_owned(),
-            CrossProcessLockConfig::multi_process(self.holder.name()),
+            LOCK_KEY,
+            self.holder.name(),
         )
     }
 
     async fn driver_under(
         &self,
-        lock: CrossProcessLock<LeaseStore>,
-        lease: CrossProcessLockGuard,
+        lock: LeaseLock,
+        lease: LeaseGuard,
     ) -> Result<CryptoDriver, CryptoError> {
         self.fence.begin_turn();
         // A hold left by an earlier run of this holder was for a machine
@@ -853,6 +868,14 @@ impl CryptoDriver {
         lease_of(&self.inner.fence, LOCK_KEY)
     }
 
+    /// Returns once everything this driver's lease had written for it is
+    /// written, which with no guard left is some time after the last one
+    /// ended: see [`LeaseLock::settled`].
+    #[cfg(test)]
+    pub(super) async fn lease_settled(&self) {
+        self.inner.lock.settled().await;
+    }
+
     pub fn catch_up(&self) -> &CatchUp {
         &self.inner.catch_up
     }
@@ -861,12 +884,12 @@ impl CryptoDriver {
     /// next, this process included. Everything that used the driver has ended
     /// by now.
     ///
-    /// A lease's renewal task lives on for up to one renewal after its last
-    /// guard, and then ends the lease of its holder name. That name is the
-    /// same for the next [`Self::open`] of the store in this process, so left
-    /// alone the task would end a lease that is no longer its own, and another
-    /// process could take the store from under the new driver. Hence the gate:
-    /// the task only finds it closed.
+    /// The task that renews a lease lives on past its last guard until it
+    /// ended the lease of its holder name. That name is the same for the next
+    /// [`Self::open`] of the store in this process, so left alone the task
+    /// could end a lease that is no longer its own, and another process could
+    /// take the store from under the new driver. Hence the gate: the task
+    /// only finds it closed.
     pub async fn close(&self) {
         let inner = &self.inner;
         close_leases(&inner.lease_gate, &inner.fence, &inner.holding.lease_hold).await;
@@ -1361,19 +1384,17 @@ async fn build_machine(
 /// it died with a hold for a verification, which is in the way for
 /// [`LeaseHold::LIFETIME`].
 ///
-/// This isn't `CrossProcessLock::spin_lock`, which gives up after about a
-/// second, and from then on after every first attempt.
 pub(super) async fn wait_for_lease(
-    lock: &CrossProcessLock<LeaseStore>,
+    lock: &LeaseLock,
     gate: &LeaseGate,
     refused: impl Fn(),
-) -> Result<CrossProcessLockGuard, CryptoError> {
+) -> Result<LeaseGuard, CryptoError> {
     let mut looks = LeaseLooks::default();
     loop {
-        if let Ok(state) = lock.try_lock_once().await? {
+        if let Some(lease) = lock.try_take().await? {
             return match gate.is_closed().await {
                 true => Err(CryptoError::Closed),
-                false => Ok(state.into_guard()),
+                false => Ok(lease),
             };
         }
         refused();

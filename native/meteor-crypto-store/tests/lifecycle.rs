@@ -11,6 +11,7 @@ use matrix_sdk_crypto::{
 use meteor_crypto_store::{
     Clock, CustomEdit, DATABASE_NAME, LOCK_KEY, LeaseHold, OlmStore, StoreError,
 };
+use meteor_net::testing::scratch_dir;
 use ruma::{device_id, room_id, user_id};
 use rusqlite::Connection;
 use std::{
@@ -1114,5 +1115,33 @@ async fn a_room_key_held_with_the_token_can_be_read_before_the_commit() -> TestR
             .await?
             .is_some()
     );
+    Ok(())
+}
+
+/// A renewal that waited for its turn to write longer than a lease lasts
+/// would otherwise write one that is over already, for anyone to take from a
+/// holder that is running and just renewed it.
+#[tokio::test]
+async fn a_lease_lasts_from_when_it_is_written_however_long_that_waited() -> TestResult {
+    let dir = scratch_dir("lease-written-late");
+    let clock = MovedClock::new();
+    let main = OlmStore::open_with_clock(&dir, "main", clock.clone()).await?;
+    let push = OlmStore::open_with_clock(&dir, "push", clock.clone()).await?;
+    taken_by(&main, 500, "main").await?;
+    let another_writer = Connection::open(dir.join(DATABASE_NAME))?;
+    another_writer.execute_batch("BEGIN IMMEDIATE")?;
+
+    let mut renewing = std::pin::pin!(taken_by(&main, 500, "main"));
+    let waits = std::future::poll_fn(|context| Poll::Ready(renewing.as_mut().poll(context)));
+    assert!(waits.await.is_pending());
+    clock.day_goes_on_by(Duration::from_secs(2));
+    another_writer.execute_batch("COMMIT")?;
+    renewing.await?;
+
+    assert!(is_refused(&push).await?);
+    clock.day_goes_on_by(Duration::from_millis(499));
+    assert!(is_refused(&push).await?);
+    clock.day_goes_on_by(Duration::from_millis(1));
+    assert!(!is_refused(&push).await?);
     Ok(())
 }

@@ -33,6 +33,7 @@ use matrix_sdk_crypto::{
     },
     types::{RoomKeyBackupInfo, requests::KeysBackupRequest},
 };
+use meteor_crypto_store::StoreError as OlmStoreError;
 use meteor_dto::KeyBackupStateData;
 use meteor_net::{NetError, Retry};
 use ruma::{
@@ -49,7 +50,10 @@ use ruma::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex as StdMutex, PoisonError},
+    sync::{
+        Arc, Mutex as StdMutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::{Mutex, Notify, mpsc, watch};
 use url::Url;
@@ -107,6 +111,9 @@ pub(super) struct BackupSide {
     check_due: Mutex<bool>,
     upload_wake: Notify,
     uploading: Mutex<()>,
+    /// Whether the store was asked for its index of the room keys to back up
+    /// and needs no asking again, see [`Security::index_room_keys_to_back_up`].
+    room_keys_indexed: AtomicBool,
     /// The version a new backup key last made the room keys worth fetching for.
     announced_version: StdMutex<Option<String>>,
 }
@@ -142,6 +149,7 @@ impl Default for BackupSide {
             check_due: Mutex::default(),
             upload_wake: Notify::new(),
             uploading: Mutex::default(),
+            room_keys_indexed: AtomicBool::default(),
             announced_version: StdMutex::default(),
         }
     }
@@ -408,6 +416,7 @@ impl Security {
     /// comes with every round of the e2ee connection.
     pub async fn upload_room_keys(&self) -> Result<(), SecurityError> {
         let _uploading = self.backup.uploading.lock().await;
+        self.index_room_keys_to_back_up().await;
         loop {
             let guard = self.driver.guard().await?;
             let Some((request_id, request)) = guard.backup_machine().backup().await? else {
@@ -417,6 +426,34 @@ impl Security {
             self.send_backup_request(&request_id, request).await?;
         }
         Ok(())
+    }
+
+    /// Every look for room keys to back up reads all the room keys there are
+    /// unless the store has its index of them, which a store from before
+    /// that index lacks, and one that the SDK made a table anew in.
+    ///
+    /// Making it reads all of them once more, in one transaction that keeps
+    /// every other write waiting, for about a second per million room keys.
+    /// So it happens here: on the task of the one that gains from it, under
+    /// the lease, with nobody waiting for the upload, and only with a backup
+    /// in use. A turn that ended leaves it to the next wake, and anything
+    /// else that fails to the next start, as the upload works without.
+    async fn index_room_keys_to_back_up(&self) {
+        let indexed = &self.backup.room_keys_indexed;
+        if indexed.load(Ordering::Relaxed) || !self.backup_is_enabled().await {
+            return;
+        }
+        let Ok(_guard) = self.driver.guard().await else {
+            return;
+        };
+        match self.driver.olm_store().index_room_keys_to_back_up().await {
+            Ok(()) => indexed.store(true, Ordering::Relaxed),
+            Err(OlmStoreError::LeaseLost | OlmStoreError::LeaseNotTaken) => {}
+            Err(error) => {
+                eprintln!("meteor: indexing the room keys to back up failed: {error}");
+                indexed.store(true, Ordering::Relaxed);
+            }
+        }
     }
 
     async fn send_backup_request(
