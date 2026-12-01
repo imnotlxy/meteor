@@ -1,22 +1,26 @@
-//! What an account and the app tell their user interface. Event names and
-//! payload shapes are mirrored by `HubEvents` in
-//! `lib/services/native/hub.dart`, and listed in `native/headless/PROTOCOL.md`.
+//! What an account and the app tell their user interface. The streams of
+//! `HubEvents` in Dart are generated from the lists here (`just ffi-gen`),
+//! which `native/headless/PROTOCOL.md` lists as well.
 //!
 //! An event knows its wire name and JSON itself, so that every [`EventSink`]
 //! sends the same thing.
 
-use crate::error::OpResult;
 use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
-    AccountId, AccountUnreadData, CallLogChangedData, CallMediaKeyData, CallSessionData, ErrorCode,
+    AccountId, AccountUnreadData, CallLogChangedData, CallMediaKeyData, CallSessionData,
     IncomingCallData, KnockRequestsData, MediaPreviewConfigData, NotificationDefaultsData,
     NotificationNewsData, OwnMembershipData, PinnedMessagesData, QrLoginProgress,
-    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
-    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
-    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SpaceRoomData,
+    SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData, UserIdentitiesChangedData,
+    UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
+
+pub use meteor_dto::{
+    AccountSwitching, LoginCompleted, MediaFileProgress, SearchIndexCoverage, TimelineChanged,
+    TimelineHistoryGap,
+};
 
 /// Where events leave the account runtime.
 pub trait EventSink: Send + Sync {
@@ -41,7 +45,7 @@ pub struct RoomListNews {
 }
 
 /// What goes out as an event's JSON.
-trait Payload {
+pub trait Payload {
     fn to_json(&self) -> serde_json::Result<String>;
 }
 
@@ -57,9 +61,14 @@ impl Payload for RoomListNews {
     }
 }
 
+/// Lists events: an enum of them, each variant with what it carries and the
+/// name it goes out under. Its doc comments reach Dart, whose streams
+/// `native/meteor-dart-gen` writes from these lists.
+#[macro_export]
 macro_rules! events {
     ($(#[$meta:meta])* $name:ident { $($(#[$variant_meta:meta])* $variant:ident($payload:ty) = $wire:literal,)* }) => {
         $(#[$meta])*
+        #[derive(meteor_dto::Dart)]
         pub enum $name {
             $($(#[$variant_meta])* $variant($payload),)*
         }
@@ -78,7 +87,7 @@ macro_rules! events {
             /// The JSON of the payload.
             pub fn to_json(&self) -> serde_json::Result<String> {
                 match self {
-                    $(Self::$variant(payload) => Payload::to_json(payload),)*
+                    $(Self::$variant(payload) => $crate::accounts::events::Payload::to_json(payload),)*
                 }
             }
         }
@@ -89,8 +98,10 @@ events! {
     /// An event of one account.
     AccountEvent {
         SyncState(SyncStatusData) = "sync_state",
+        #[dart(name = "searchIndexCoverageEvent")]
         SearchIndexCoverage(SearchIndexCoverage) = "search_index_coverage",
         /// The room list has a new revision; see `meteor_room_list_snapshot`.
+        #[dart(manual)]
         RoomListChanged(RoomListNews) = "room_list_changed",
         /// Sync changed the state of the room with this ID; its details are
         /// worth reloading.
@@ -106,16 +117,19 @@ events! {
         /// A batch of users whose presence changed, coalesced so a sync
         /// carrying many presence updates reaches Dart as one event.
         PresenceChanged(Vec<UserPresenceData>) = "presence_changed",
+        #[dart(unmodifiable)]
         IgnoredUsers(Vec<String>) = "ignored_users",
         /// The account's notification defaults, after a change of its push
         /// rules from here or elsewhere.
         NotificationDefaults(NotificationDefaultsData) = "notification_defaults",
         /// The account's recently used emoji, most used first.
+        #[dart(unmodifiable)]
         RecentEmoji(Vec<String>) = "recent_emoji",
         /// The account's MSC4278 settings changed, here or elsewhere.
         MediaPreviewConfig(MediaPreviewConfigData) = "media_preview_config",
         VerificationStatus(VerificationStatusResponse) = "verification_status",
         TimelineChanged(TimelineChanged) = "timeline_changed",
+        #[dart(manual)]
         TimelineHistoryGap(TimelineHistoryGap) = "timeline_history_gap",
         /// Who is typing in a room whose live timeline is open; an empty list
         /// clears the indicator.
@@ -135,9 +149,11 @@ events! {
         CallSession(CallSessionData) = "call_session",
         /// The calls ringing for the account across its rooms, all of them,
         /// each time that changes.
+        #[dart(unmodifiable)]
         IncomingCalls(Vec<IncomingCallData>) = "incoming_calls",
         /// The call log reads differently, or a call may have started or
         /// ended somewhere.
+        #[dart(name = "callLogChangedEvent")]
         CallLogChanged(CallLogChangedData) = "call_log_changed",
         /// A key to decrypt a call participant's media with, or this
         /// device's own key to encrypt with from now on.
@@ -157,9 +173,11 @@ events! {
         /// upload of the same file, or dropped with its account.
         TransferRemoved(String) = "transfer_removed",
         /// The account's total changed, also while it is not in front.
+        #[dart(manual)]
         AccountUnread(AccountUnreadData) = "account_unread",
         /// An event sync brought is to be told of, with all that shows of it,
         /// or one told of before is to read differently or be taken back.
+        #[dart(name = "notifications")]
         Notification(Box<NotificationNewsData>) = "notification",
     }
 }
@@ -171,6 +189,7 @@ events! {
         /// The account now in front, if any. Sent before anything else about
         /// the change, and before the first command that needs it, so that
         /// Dart can tell in the order of the events which of them to show.
+        #[dart(manual)]
         ForegroundAccount(Option<AccountId>) = "foreground_account",
         SessionRestored(bool) = "session_restored",
         /// Sent for every login attempt that reached the network. A successful
@@ -187,83 +206,13 @@ events! {
         /// The foreground account changes, announced next by
         /// `session_restored` or `login_completed`. Everything Dart holds of
         /// the account that was in front must go now.
+        #[dart(name = "accountSwitchingEvent")]
         AccountSwitching(AccountSwitching) = "account_switching",
         /// An account other than the one in front started, ended or lost its
         /// session, so what `list_accounts` said no longer holds.
         AccountsChanged(()) = "accounts_changed",
         MediaFileProgress(MediaFileProgress) = "media_file_progress",
     }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SearchIndexCoverage {
-    pub room_id: String,
-    #[serde(flatten)]
-    pub coverage: SearchIndexCoverageData,
-}
-
-/// `timeline_key` is the room ID for a room's main timeline, or the key of a
-/// thread timeline.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TimelineChanged {
-    pub timeline_key: String,
-    pub revision: u64,
-}
-
-/// Loading back the history a rebuilt timeline carries failed (`filled` is
-/// false), leaving a gap below it, or it is loaded now.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TimelineHistoryGap {
-    pub timeline_key: String,
-    pub filled: bool,
-    pub reached_start: bool,
-}
-
-/// The fields are private so that only [`LoginCompleted::new`] fills them,
-/// which keeps `success` and the error from contradicting each other.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LoginCompleted {
-    /// The browser login this finishes; `None` for a password login.
-    attempt: Option<u64>,
-    success: bool,
-    error: Option<String>,
-    error_code: Option<ErrorCode>,
-}
-
-impl LoginCompleted {
-    pub fn new(result: OpResult<()>, attempt: Option<u64>) -> Self {
-        let (error, error_code) = match result {
-            Ok(()) => (None, None),
-            Err(error) => (Some(error.message), Some(error.code)),
-        };
-        Self {
-            attempt,
-            success: error_code.is_none(),
-            error,
-            error_code,
-        }
-    }
-}
-
-/// `signed_out` tells a sign-out that left other accounts from a switch.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AccountSwitching {
-    pub signed_out: bool,
-}
-
-/// How far fetching a message's video or audio for playback got. Keyed by
-/// the media source as Dart sent it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MediaFileProgress {
-    pub source: String,
-    pub transferred: u64,
-    pub total: Option<u64>,
 }
 
 #[cfg(test)]
@@ -349,7 +298,7 @@ mod tests {
 
     #[test]
     fn a_failed_login_tells_why_in_words_and_as_a_code() {
-        let result = Err(OpError::new(ErrorCode::IncorrectPassword, "No"));
+        let result = Err(OpError::new(ErrorCode::IncorrectPassword, "No").into());
         let event = AppEvent::LoginCompleted(LoginCompleted::new(result, Some(4)));
         assert_eq!(
             payload(event.to_json()),

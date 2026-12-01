@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_switcher.dart';

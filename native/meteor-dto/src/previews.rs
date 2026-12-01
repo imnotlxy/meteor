@@ -1,11 +1,14 @@
 //! Locale-independent descriptions of events. Rust only says what happened;
 //! Dart words it in the current locale (`lib/models/message_preview.dart`).
 
+use crate::Dart;
 use serde::Serialize;
 
 /// What a membership, profile or room state event did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(external = "models/message_preview.dart")]
 pub enum RoomEventKind {
     MemberJoined,
     MemberLeft,
@@ -40,8 +43,10 @@ pub enum RoomEventKind {
 
 /// A state event shown as a system line. The sender is whoever sent the
 /// event; the target is the member a membership change applies to.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(external = "models/message_preview.dart")]
 pub struct RoomEventData {
     pub kind: RoomEventKind,
     pub sender_name: String,
@@ -58,8 +63,10 @@ pub struct RoomEventData {
 }
 
 /// Media drawn as a small thumbnail in front of a preview.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub struct PreviewThumbnailData {
     /// `MediaSource` JSON, loaded like `ChatMessageData::image_source`.
     pub source: String,
@@ -67,12 +74,15 @@ pub struct PreviewThumbnailData {
     /// Already validated, so Dart can decode it without further checks.
     pub blurhash: Option<String>,
     /// MSC4193: the thumbnail must not show the media in the clear.
+    #[dart(default = "false")]
     pub is_spoiler: bool,
 }
 
 /// A run of a text preview whose formatted body has custom emoticons.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[dart(external = "models/message_preview.dart")]
 pub enum PreviewTextSpanData {
     Text {
         text: String,
@@ -86,8 +96,10 @@ pub enum PreviewTextSpanData {
 
 /// Single-line summary of an event for the room list, thread previews and
 /// notifications.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[dart(external = "models/message_preview.dart")]
 pub enum MessagePreviewData {
     Text {
         /// Plain text, with emoticons written as their shortcode.

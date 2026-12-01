@@ -34,8 +34,8 @@ void main() {
     });
 
     test('send state', () {
-      expect(ChatMessageSendState.fromJson(unheardOf), isNull);
-      expect(ChatMessageSendState.fromJson(null), isNull);
+      expect(ChatMessageSendState.fromJsonOrNull(unheardOf), isNull);
+      expect(ChatMessageSendState.fromJsonOrNull(null), isNull);
     });
 
     test('reply status', () {
@@ -45,17 +45,17 @@ void main() {
     });
 
     test('hub error code', () {
-      expect(HubErrorCode.fromWire(unheardOf), HubErrorCode.unknown);
-      expect(HubErrorCode.fromWire(null), HubErrorCode.unknown);
+      expect(HubErrorCode.fromJson(unheardOf), HubErrorCode.unknown);
+      expect(HubErrorCode.fromJson(null), HubErrorCode.unknown);
     });
 
     test('room key download status', () {
       expect(
-        RoomKeyDownloadStatus.fromWire(unheardOf),
+        RoomKeyDownloadStatus.fromJson(unheardOf),
         RoomKeyDownloadStatus.failed,
       );
       expect(
-        RoomKeyDownloadStatus.fromWire(null),
+        RoomKeyDownloadStatus.fromJson(null),
         RoomKeyDownloadStatus.failed,
       );
     });
@@ -100,6 +100,6 @@ void main() {
       ChatReplyDetails.fromJson({'status': 'awaitingTimeline'}).status,
       ChatReplyStatus.awaitingTimeline,
     );
-    expect(HubErrorCode.fromWire('notFound'), HubErrorCode.notFound);
+    expect(HubErrorCode.fromJson('notFound'), HubErrorCode.notFound);
   });
 }

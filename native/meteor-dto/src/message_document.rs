@@ -1,3 +1,4 @@
+use crate::Dart;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -11,8 +12,13 @@ use std::collections::BTreeMap;
 /// element to many, is in the tables of the document once, and the runs
 /// point into them.
 /// Mirrored by `MessageDocumentData` in `lib/models/message_document.dart`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(
+    name = "MessageDocumentData",
+    external = "models/message_document.dart"
+)]
 pub struct MessageDocumentData {
     /// A single text block unless the message has tables, `<details>` or
     /// quotes that need a widget of their own.
@@ -33,8 +39,13 @@ pub struct MessageDocumentData {
 /// U+FFFC, and what Dart writes over it reads as if it had been in the HTML.
 /// Mirrored by `MessageEmoteDocumentData` in
 /// `lib/models/message_document.dart`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(
+    name = "MessageEmoteDocumentData",
+    external = "models/message_document.dart"
+)]
 pub struct MessageEmoteDocumentData {
     pub document: MessageDocumentData,
     /// Whether the message's own text goes on right behind the sender, in
@@ -44,6 +55,7 @@ pub struct MessageEmoteDocumentData {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum MessageBlockData {
     Text(MessageMarkupData),
@@ -54,6 +66,7 @@ pub enum MessageBlockData {
 
 /// Text drawn as one paragraph, with what applies to which part of it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageMarkupData {
     pub text: String,
@@ -75,6 +88,7 @@ pub struct MessageMarkupData {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageRangeData {
     pub start: u32,
@@ -84,7 +98,8 @@ pub struct MessageRangeData {
 /// Text with one formatting throughout, written as `[start, end, style]`
 /// since a message has more of these than of anything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(into = "(u32, u32, u32)")]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[serde(into = "(u32, u32, u32)", from = "(u32, u32, u32)")]
 pub struct MessageRunData {
     pub start: u32,
     pub end: u32,
@@ -98,8 +113,15 @@ impl From<MessageRunData> for (u32, u32, u32) {
     }
 }
 
+impl From<(u32, u32, u32)> for MessageRunData {
+    fn from((start, end, style): (u32, u32, u32)) -> Self {
+        Self { start, end, style }
+    }
+}
+
 /// The formatting of a run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageStyleData {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -141,6 +163,7 @@ pub struct MessageStyleData {
 
 /// An `<a>` with the one it is in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageAnchorData {
     /// The index of its `href` in the document's `strings`; none without.
@@ -153,6 +176,7 @@ pub struct MessageAnchorData {
 
 /// A `<pre>` block.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageCodeBlockData {
     pub start: u32,
@@ -166,6 +190,7 @@ pub struct MessageCodeBlockData {
 
 /// An `<img>` with an `mxc://` source, which takes one U+FFFC in the text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageInlineImageData {
     pub offset: u32,
@@ -179,6 +204,7 @@ pub struct MessageInlineImageData {
 
 /// The extent of a `data-mx-spoiler` span within its block.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSpoilerData {
     pub index: u32,
@@ -191,6 +217,7 @@ pub struct MessageSpoilerData {
 
 /// The text of a `<sup>` or `<sub>`, laid out as one raised or lowered piece.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageScriptData {
     pub index: u32,
@@ -201,6 +228,7 @@ pub struct MessageScriptData {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageTableData {
     pub rows: Vec<Vec<MessageTableCellData>>,
@@ -208,6 +236,7 @@ pub struct MessageTableData {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageTableCellData {
     pub markup: MessageMarkupData,
@@ -219,6 +248,7 @@ pub struct MessageTableCellData {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum MessageCellAlignment {
     Left,
@@ -227,6 +257,7 @@ pub enum MessageCellAlignment {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageDetailsData {
     /// Tells this `<details>` from the others of its message by its content,

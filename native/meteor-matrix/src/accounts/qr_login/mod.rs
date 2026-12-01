@@ -27,7 +27,6 @@ use meteor_net::auth::{
     device_grant,
     rendezvous::{RendezvousKind, RendezvousSupport},
 };
-use serde::Serialize;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -52,16 +51,7 @@ fn preferred_kind(support: RendezvousSupport) -> Option<RendezvousKind> {
     }
 }
 
-/// What an account can do to let another device in.
-#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct QrGrantSupport {
-    /// Its homeserver keeps sessions, so a new device may have a code for
-    /// it to scan.
-    pub can_scan: bool,
-    /// Its homeserver lets it open a session, so it can show a code itself.
-    pub can_show: bool,
-}
+pub use meteor_dto::QrGrantSupport;
 
 struct Running {
     attempt: u64,

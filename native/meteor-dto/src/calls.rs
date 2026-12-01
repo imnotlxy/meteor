@@ -1,9 +1,10 @@
 use super::ErrorCode;
+use crate::Dart;
 use serde::{Deserialize, Serialize};
 
 /// The call of one room as this account sees it: who is in it, whether this
 /// device is, and whether it may be started or joined.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct CallSessionData {
     pub room_id: String,
@@ -28,12 +29,13 @@ pub struct CallSessionData {
 }
 
 /// What became of the notification this device rang the others with.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct OutgoingRingData {
     pub event_id: String,
     pub state: OutgoingRingStateData,
     /// When it stops ringing by its own lifetime.
+    #[dart(name = "expiresAt", reads_as = "DateTime")]
     pub expires_at_millis: u64,
 }
 
@@ -63,7 +65,7 @@ pub struct CallMembershipData {
 }
 
 /// What `open_call_slot` did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct CallSlotOpenedData {
     /// Every member may write call memberships now. `false` when the user
@@ -71,7 +73,7 @@ pub struct CallSlotOpenedData {
     pub members_may_publish: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum CallSlotStatusData {
     /// The room was never opened for calls. One that is going on anyway can
@@ -88,6 +90,7 @@ pub enum CallSlotStatusData {
     UnknownEncryption,
 }
 
+/// Whether the room is open for calls, and whether the user may open it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallSlotData {
@@ -97,14 +100,14 @@ pub struct CallSlotData {
     pub can_open: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum CallIntentData {
     Audio,
     Video,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct CallParticipantData {
     pub user_id: String,
@@ -116,6 +119,7 @@ pub struct CallParticipantData {
     /// transport derives first.
     pub livekit_identities: Vec<String>,
     pub is_own_device: bool,
+    #[dart(name = "joinedAt", reads_as = "DateTime")]
     pub joined_at_millis: u64,
 }
 
@@ -153,7 +157,10 @@ pub struct OwnCallData {
     /// The member this device is in the call, which its LiveKit identity is
     /// derived from.
     pub member_id: Option<String>,
+    /// Why the last join failed, or why joining again after the membership was
+    /// lost keeps failing.
     pub error_code: Option<ErrorCode>,
+    /// Set while [state] is [OwnCallState.ended].
     pub end_reason: Option<CallEndReasonData>,
 }
 
@@ -170,7 +177,7 @@ pub struct CallCapabilitiesData {
 }
 
 /// A token for the SFU of this device's membership.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct CallTokenData {
     pub url: String,
@@ -183,6 +190,7 @@ pub struct CallTokenData {
 
 /// How an incoming call asks to be told of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum IncomingCallKindData {
     /// Audibly, as in a direct chat.
@@ -193,7 +201,8 @@ pub enum IncomingCallKindData {
 
 /// A call someone started and rang this account into: its caller is in the
 /// call, and none of the account's devices answered or declined it yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct IncomingCallData {
     pub room_id: String,
@@ -205,13 +214,15 @@ pub struct IncomingCallData {
     /// itself.
     pub intent: Option<CallIntentData>,
     /// When it stops ringing unless something stops it first.
+    #[dart(name = "expiresAt", reads_as = "DateTime")]
     pub expires_at_millis: u64,
 }
 
 /// A key to decrypt a call participant's media with, or to encrypt this
 /// device's own with. The key stays out of `Debug`.
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(with = "CallMediaKeyText@models/call_session.dart")]
 pub struct CallMediaKeyData {
     pub room_id: String,
     /// The LiveKit identity of the participant whose media the key is for,
@@ -223,6 +234,7 @@ pub struct CallMediaKeyData {
     pub key: String,
     /// The key came from a device nobody can vouch for: its user has no
     /// cross-signing identity. Never so for this device's own key.
+    #[dart(default = "false")]
     pub unverified_device: bool,
 }
 
@@ -250,7 +262,7 @@ pub struct CallLogEntryData {
 }
 
 /// A page of the call log, the newest call first.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct CallLogPageData {
     pub entries: Vec<CallLogEntryData>,
@@ -260,7 +272,7 @@ pub struct CallLogPageData {
 
 /// The entry a page of the call log goes on after.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CallLogPositionData {
     pub room_id: String,
     pub event_id: String,

@@ -2,58 +2,42 @@
 //! and notification buttons run on.
 
 use super::super::{accounts::manager, runtime};
-use super::support::parse;
-use super::{Call, Routed};
-use crate::ffi::runtime::CommandOutput;
+use super::Call;
 use meteor_dto::AccountId;
+use meteor_dto::{
+    DiscoverPushGatewayArgs, HubResult, NotificationAvatarArgs, PushGatewayData,
+    PushNotificationData, RoomEventArgs,
+};
 use meteor_matrix::{
     accounts::{Account, layout::AccountDir},
     notify::{self, ActionOutcome, Mark, NotificationScope, Resolving, Silence},
     ops,
 };
-use serde::Deserialize;
 use std::{future::Future, path::PathBuf, sync::Arc};
 use tokio::runtime::Builder;
 use tokio_util::sync::CancellationToken;
 
-pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
-    match call.name {
-        "discover_push_gateway" => Ok(Box::pin(async move {
-            let a: DiscoverPushGatewayArgs = parse(call.args)?;
-            let found = meteor_net::discover_push_gateway(&a.endpoint).await?;
-            CommandOutput::json(&found)
-        })),
-        "standing_notification" => Ok(Box::pin(async move {
-            let a: EventArgs = parse(call.args)?;
-            let account = call.account()?;
-            let standing = ops::standing_notification(account, &a.room_id, &a.event_id).await?;
-            CommandOutput::json(&standing)
-        })),
-        "notification_avatar" => Ok(Box::pin(async move {
-            let a: NotificationAvatarArgs = parse(call.args)?;
-            let path = ops::notification_avatar(call.account()?, &a.avatar_url).await?;
-            CommandOutput::json(&path)
-        })),
-        _ => Err(call),
-    }
+pub(super) async fn discover_push_gateway(
+    _call: Call<'_>,
+    a: DiscoverPushGatewayArgs,
+) -> HubResult<PushGatewayData> {
+    let found = meteor_net::discover_push_gateway(&a.endpoint).await?;
+    Ok(found)
 }
 
-#[derive(Deserialize)]
-struct DiscoverPushGatewayArgs {
-    endpoint: String,
+pub(super) async fn standing_notification(
+    call: Call<'_>,
+    a: RoomEventArgs,
+) -> HubResult<PushNotificationData> {
+    let account = call.account()?;
+    Ok(ops::standing_notification(account, &a.room_id, &a.event_id).await?)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EventArgs {
-    room_id: String,
-    event_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NotificationAvatarArgs {
-    avatar_url: String,
+pub(super) async fn notification_avatar(
+    call: Call<'_>,
+    a: NotificationAvatarArgs,
+) -> HubResult<Option<String>> {
+    Ok(ops::notification_avatar(call.account()?, &a.avatar_url).await?)
 }
 
 /// Taking in to-device events goes deeper than the threads callers come on

@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart' show Icons;
 import 'package:meteor/main.dart' as app;
+import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';

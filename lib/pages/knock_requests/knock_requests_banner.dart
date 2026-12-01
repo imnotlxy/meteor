@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/widgets/avatar.dart';

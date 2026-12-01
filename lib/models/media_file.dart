@@ -1,18 +1,11 @@
-import 'package:meteor/models/json.dart';
+import 'package:meteor/models/generated/events.g.dart';
 
-/// How far `Hub.mediaFile` got fetching a message's media. Mirrors
-/// `media_file_progress` in `native/hub/src/ffi/events.rs`.
-class MediaFileProgress {
-  final String source;
-  final int transferred;
-  final int? total;
+export 'package:meteor/models/generated/commands_messages.g.dart'
+    show VideoThumbnailFile;
+export 'package:meteor/models/generated/events.g.dart' show MediaFileProgress;
 
-  const MediaFileProgress({
-    required this.source,
-    required this.transferred,
-    this.total,
-  });
-
+/// What the user interface asks of a [MediaFileProgress].
+extension MediaFileProgressReading on MediaFileProgress {
   double? get fraction {
     final total = this.total;
     if (total == null || total <= 0) {
@@ -20,12 +13,6 @@ class MediaFileProgress {
     }
     return (transferred / total).clamp(0, 1).toDouble();
   }
-
-  factory MediaFileProgress.fromJson(JsonMap json) => MediaFileProgress(
-    source: json.string('source'),
-    transferred: json.integer('transferred'),
-    total: json.integerOrNull('total'),
-  );
 }
 
 /// A local copy of a message's media, which Rust's cache keeps until it is
@@ -45,27 +32,4 @@ class MediaFileLease {
     _released = true;
     _onRelease();
   }
-}
-
-/// A still frame taken from a video about to be sent, as `send_video`
-/// expects it.
-class VideoThumbnailFile {
-  final String path;
-  final String mimeType;
-  final int width;
-  final int height;
-
-  const VideoThumbnailFile({
-    required this.path,
-    required this.mimeType,
-    required this.width,
-    required this.height,
-  });
-
-  JsonMap toJson() => {
-    'path': path,
-    'mimeType': mimeType,
-    'width': width,
-    'height': height,
-  };
 }

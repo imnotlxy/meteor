@@ -53,7 +53,7 @@ A line from the process is a response if it has an `id` key and an event if it h
 | `args` | object | no | The command's camelCase arguments, `{}` if absent. |
 | `payload` | string | no | Standard padded base64 of the byte payload, for commands that upload bytes. |
 
-Command names and arguments are those of the app, defined by the typed wrappers in `lib/services/native/hub.dart` and the argument structs in `native/hub/src/ffi/commands/`. Commands that exist only in this protocol are listed under [Process commands](#process-commands), and two commands differ from the app's, see [Differences from the app](#differences-from-the-app).
+Command names and arguments are those of the app, defined by the table in `native/hub/src/ffi/commands/table.rs` and the argument structs in `native/meteor-dto/src/commands/`. Commands that exist only in this protocol are listed under [Process commands](#process-commands), and two commands differ from the app's, see [Differences from the app](#differences-from-the-app).
 
 ### Response
 
@@ -93,7 +93,7 @@ A line that is not valid JSON, or lacks a valid `id` or `cmd`, gets `{"id":null,
 
 Events reach stdout in the order they were emitted. They are not ordered against responses: the event a command caused can come before or after its response, so a tool waits for the condition it needs rather than for a position in the stream.
 
-Event names and payloads are those of `native/hub/src/ffi/events.rs`, decoded in `HubEvents` in `lib/services/native/hub.dart`:
+Event names and payloads are those of the `events!` lists in `native/meteor-matrix/src/accounts/events.rs`:
 
 | Scope | Events |
 |---|---|

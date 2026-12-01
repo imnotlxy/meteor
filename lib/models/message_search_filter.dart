@@ -1,20 +1,9 @@
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/models/generated/messages.g.dart';
 
-/// What a message carries, as message search filters it. Mirrors
-/// `MessageContentKind` in `native/meteor-dto/src/messages.rs`.
-enum MessageContentKind {
-  /// Text, notices and emotes.
-  text,
-  image,
-  video,
-
-  /// Files, and audio that is not a voice message.
-  file,
-
-  /// MSC3245 voice messages.
-  voice,
-}
+export 'package:meteor/models/generated/messages.g.dart'
+    show MessageContentKind;
 
 /// Narrows a message search to some senders, days and kinds of
 /// message. Unset parts match everything; with any part set, a search needs

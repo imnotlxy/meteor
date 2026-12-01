@@ -79,7 +79,7 @@ class EmojiPreferences {
     if (emoji.isEmpty) {
       return;
     }
-    Hub.recordRecentEmoji(emoji).catchError((Object _) {}).ignore();
+    Hub.recordRecentEmoji(emoji.toList()).catchError((Object _) {}).ignore();
   }
 }
 

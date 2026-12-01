@@ -1,5 +1,8 @@
 import 'package:meteor/l10n/app_localizations.dart';
 import 'package:meteor/models/json.dart';
+import 'package:meteor/models/generated/previews.g.dart';
+
+export 'package:meteor/models/generated/previews.g.dart' show PreviewThumbnail;
 
 /// Mirrors `RoomEventKind` in `native/meteor-dto/src/previews.rs`. [unknown]
 /// covers kinds added on the Rust side that this build cannot word yet.
@@ -245,32 +248,6 @@ enum MessagePreviewType {
   roomEvent,
   reaction,
   unknown,
-}
-
-/// Media drawn as a small thumbnail in front of a preview, decoded from
-/// `PreviewThumbnailData`.
-class PreviewThumbnail {
-  /// `MediaSource` JSON, loaded like `ChatMessage.imageSource`.
-  final String source;
-  final String? thumbnailSource;
-  final String? blurhash;
-
-  /// The media is behind a spoiler and must not be shown in the clear.
-  final bool isSpoiler;
-
-  const PreviewThumbnail({
-    required this.source,
-    this.thumbnailSource,
-    this.blurhash,
-    this.isSpoiler = false,
-  });
-
-  factory PreviewThumbnail.fromJson(JsonMap json) => PreviewThumbnail(
-    source: json.string('source'),
-    thumbnailSource: json.stringOrNull('thumbnailSource'),
-    blurhash: json.stringOrNull('blurhash'),
-    isSpoiler: json.boolean('isSpoiler'),
-  );
 }
 
 /// A run of a text preview, decoded from `PreviewTextSpanData`: plain text

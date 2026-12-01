@@ -1,13 +1,17 @@
+use crate::Dart;
 use crate::error::ErrorCode;
 use serde::Serialize;
 
-#[derive(Serialize)]
+/// Snapshot of the encryption verification state pushed by the Rust hub.
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "VerificationStatus")]
 pub struct VerificationStatusResponse {
     pub own_device_status: OwnDeviceVerificationStatusData,
     pub recovery_state: RecoveryStateData,
     pub key_backup_state: KeyBackupStateData,
     pub devices: Vec<VerificationDeviceData>,
+    #[dart(default = "const []")]
     pub flows: Vec<VerificationFlowData>,
     pub error: Option<String>,
 }
@@ -29,7 +33,6 @@ pub enum RecoveryStateData {
     Incomplete,
 }
 
-/// Mirrored by `KeyBackupState` in `lib/models/verification.dart`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KeyBackupStateData {
@@ -53,14 +56,17 @@ pub struct VerificationDeviceData {
     pub is_cross_signed: bool,
 }
 
-#[derive(Serialize)]
+/// Result of `user_verification_status` for a single user.
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "UserVerificationStatusResult")]
 pub struct UserVerificationStatusResponse {
     pub user_id: String,
     pub status: UserVerificationStatusData,
     pub error: Option<String>,
 }
 
+/// How far the signed-in user trusts another user's encryption identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UserVerificationStatusData {
@@ -76,7 +82,7 @@ pub enum UserVerificationStatusData {
 
 /// The members of a room whose identity changed without the user having
 /// accepted the change yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomIdentityWarningsData {
     pub room_id: String,
@@ -92,8 +98,10 @@ pub struct IdentityWarningData {
 }
 
 /// Users whose stored identity, or the user's trust in it, changed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(external = "models/identity_warning.dart")]
 pub struct UserIdentitiesChangedData {
     pub user_ids: Vec<String>,
     /// The user's own identity changed, which can change whether any other
@@ -101,6 +109,7 @@ pub struct UserIdentitiesChangedData {
     pub own_identity_changed: bool,
 }
 
+/// How a room member's encryption identity changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IdentityWarningKindData {
@@ -110,7 +119,7 @@ pub enum IdentityWarningKindData {
 
 /// One verification with another device or user, from the request until the
 /// UI dismisses its outcome. Keyed by `(user_id, flow_id)`.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct VerificationFlowData {
     pub user_id: String,
@@ -125,12 +134,15 @@ pub struct VerificationFlowData {
     /// Whether the user can start the emoji comparison: we accepted the
     /// request and the other side has not started it, or we show a QR code
     /// and the other side can compare emoji as well.
+    #[dart(default = "false")]
     pub can_start: bool,
     /// Whether the user can scan the other device's QR code: this device
     /// said it can scan, the other one that it can show one, and nothing
     /// was scanned or compared yet.
+    #[dart(default = "false")]
     pub can_scan_qr_code: bool,
     /// Set from `ready_to_compare` on.
+    #[dart(default = "const []")]
     pub emojis: Vec<VerificationEmojiData>,
     /// Set while `showing_qr_code`.
     pub qr_code: Option<VerificationQrCodeData>,
@@ -138,6 +150,10 @@ pub struct VerificationFlowData {
     pub cancellation: Option<VerificationCancellationData>,
 }
 
+/// [ready] lasts until both sides exchanged keys, including while the side
+/// that did not start waits for the other one to begin the comparison.
+/// [showingQrCode] replaces it while this device shows a QR code, and
+/// [qrScanned] waits for the user to confirm what the scanning device shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VerificationFlowStateData {
@@ -166,6 +182,8 @@ pub struct VerificationCancellationData {
     pub is_self_verification: bool,
     pub cancelled_by_us: bool,
     pub code: VerificationCancelCodeData,
+    /// The crypto library's English reason, or the error message for
+    /// [VerificationCancelCode.failed].
     pub reason: String,
 }
 
@@ -192,10 +210,10 @@ pub enum VerificationCancelCodeData {
     ScanNotConfirmed,
 }
 
-/// What came of the user scanning the other device's QR code. Mirrored by
-/// `QrScanResult` in `lib/models/verification.dart`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// What came of the user scanning the other device's QR code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "QrScanResult")]
 pub enum VerificationScanResultData {
     /// The code is the other device's: the flow goes on, waiting for it to
     /// confirm.
@@ -219,8 +237,10 @@ pub struct VerificationEmojiData {
 }
 
 /// The modules of a QR code, without the quiet zone around it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(external = "models/verification.dart")]
 pub struct VerificationQrCodeData {
     /// Modules per side.
     pub size: usize,
@@ -229,9 +249,10 @@ pub struct VerificationQrCodeData {
 }
 
 /// Outcome of downloading the keys of a room's undecryptable messages from key
-/// backup. Mirrored by `RoomKeyDownload` in `lib/services/native/hub.dart`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+/// backup.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(unknown = "Failed")]
 pub enum RoomKeyDownloadStatus {
     #[default]
     Complete,
@@ -254,8 +275,9 @@ pub struct RoomKeyDownloadData {
 }
 
 /// Where an encryption identity reset stands after a command drove it.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase", tag = "kind")]
+#[dart(prefix = "IdentityReset")]
 pub enum IdentityResetStep {
     Done,
     /// `password_rejected` once the homeserver turned a password down.
@@ -265,6 +287,7 @@ pub enum IdentityResetStep {
     },
     /// The user approves the reset at `approval_url`, then the UI waits for it.
     #[serde(rename = "oauthApprovalRequired", rename_all = "camelCase")]
+    #[dart(name = "IdentityResetApprovalRequired")]
     OAuthApprovalRequired {
         approval_url: String,
     },

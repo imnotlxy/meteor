@@ -1,82 +1,20 @@
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/models/generated/spaces.g.dart';
 
-enum SpaceRoomMembership { joined, invited, knocked, left, banned, none }
+export 'package:meteor/models/generated/spaces.g.dart'
+    show
+        JoinSpaceRoomOutcome,
+        LeaveSpaceRoom,
+        SpaceJoinAction,
+        SpaceJoinRule,
+        SpaceRoom,
+        SpaceRoomListSnapshot,
+        SpaceRoomMembership;
 
-enum SpaceJoinRule {
-  public,
-  invite,
-  knock,
-  restricted,
-  knockRestricted,
-  private,
-  unknown,
-}
-
-/// How the current user can enter a room they are not a member of yet.
-enum SpaceJoinAction { join, knock, joinOrKnock, unavailable }
-
-enum JoinSpaceRoomOutcome { joined, knocked }
-
-/// A space, or a room or subspace inside one, as listed by the space service
-/// or a space's `/hierarchy`. Mirrors `SpaceRoomData` in
-/// `native/meteor-dto/src/spaces.rs`.
-class SpaceRoom {
-  final String roomId;
-  final String name;
-  final String? canonicalAlias;
-  final String? topic;
-  final String? avatarUrl;
-  final bool isSpace;
-  final int joinedMembersCount;
-  final int childrenCount;
-  final SpaceRoomMembership membership;
-  final SpaceJoinRule joinRule;
-  final SpaceJoinAction joinAction;
-  final bool suggested;
-  final List<String> via;
-
-  const SpaceRoom({
-    required this.roomId,
-    required this.name,
-    this.canonicalAlias,
-    this.topic,
-    this.avatarUrl,
-    this.isSpace = false,
-    this.joinedMembersCount = 0,
-    this.childrenCount = 0,
-    this.membership = SpaceRoomMembership.none,
-    this.joinRule = SpaceJoinRule.unknown,
-    this.joinAction = SpaceJoinAction.join,
-    this.suggested = false,
-    this.via = const [],
-  });
-
-  factory SpaceRoom.fromJson(JsonMap json) {
-    return SpaceRoom(
-      roomId: json.string('roomId'),
-      name: json.string('name'),
-      canonicalAlias: json.stringOrNull('canonicalAlias'),
-      topic: json.stringOrNull('topic'),
-      avatarUrl: json.stringOrNull('avatarUrl'),
-      isSpace: json.boolean('isSpace'),
-      joinedMembersCount: json.integer('joinedMembersCount'),
-      childrenCount: json.integer('childrenCount'),
-      membership: enumFromJson(
-        SpaceRoomMembership.values,
-        json.string('membership'),
-      ),
-      joinRule: enumFromJson(SpaceJoinRule.values, json.string('joinRule')),
-      joinAction: enumFromJson(
-        SpaceJoinAction.values,
-        json.string('joinAction'),
-      ),
-      suggested: json.boolean('suggested'),
-      via: json.stringList('via'),
-    );
-  }
-
+/// What the user interface asks of a [SpaceRoom].
+extension SpaceRoomReading on SpaceRoom {
   SpaceRoom withMembership(SpaceRoomMembership membership) {
     return SpaceRoom(
       roomId: roomId,
@@ -110,39 +48,6 @@ class SpaceRoom {
       l10n.spaceRoomCount(childrenCount);
 }
 
-/// A snapshot of an opened space room list (`SpaceRoomListData`).
-class SpaceRoomListSnapshot {
-  final String spaceId;
-  final SpaceRoom? space;
-  final List<SpaceRoom> rooms;
-  final bool isLoading;
-  final bool endReached;
-
-  /// Whether the user may add rooms to the space.
-  final bool canManageChildren;
-
-  const SpaceRoomListSnapshot({
-    required this.spaceId,
-    this.space,
-    this.rooms = const [],
-    this.isLoading = false,
-    this.endReached = false,
-    this.canManageChildren = false,
-  });
-
-  factory SpaceRoomListSnapshot.fromJson(JsonMap json) {
-    final space = json.mapOrNull('space');
-    return SpaceRoomListSnapshot(
-      spaceId: json.string('spaceId'),
-      space: space == null ? null : SpaceRoom.fromJson(space),
-      rooms: json.list('rooms', SpaceRoom.fromJson),
-      isLoading: json.boolean('isLoading'),
-      endReached: json.boolean('endReached'),
-      canManageChildren: json.boolean('canManageChildren'),
-    );
-  }
-}
-
 /// A joined room that can be left together with a space (`LeaveSpaceRoomData`).
 /// What adding rooms to a space did, mirrored from `AddRoomsToSpaceData`:
 /// each room is added on its own, so some may be listed while others failed.
@@ -168,24 +73,8 @@ class AddRoomsToSpaceResult {
           ? null
           : HubException(
               json.stringOrNull('errorDetails') ?? 'Adding rooms failed',
-              code: HubErrorCode.fromWire(json.stringOrNull('errorCode')),
+              code: HubErrorCode.fromJson(json.stringOrNull('errorCode')),
             ),
-    );
-  }
-}
-
-class LeaveSpaceRoom {
-  final SpaceRoom room;
-
-  /// Leaving would leave the room without any joined administrator.
-  final bool isLastOwner;
-
-  const LeaveSpaceRoom({required this.room, required this.isLastOwner});
-
-  factory LeaveSpaceRoom.fromJson(JsonMap json) {
-    return LeaveSpaceRoom(
-      room: SpaceRoom.fromJson(json.mapOrNull('room')!),
-      isLastOwner: json.boolean('isLastOwner'),
     );
   }
 }

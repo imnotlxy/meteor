@@ -5,6 +5,7 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/room_member.dart';
+import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/pages/invite_users_page.dart';
 import 'package:meteor/pages/member_moderation_dialogs.dart';

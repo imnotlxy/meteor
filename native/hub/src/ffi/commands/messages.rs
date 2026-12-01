@@ -1,327 +1,62 @@
 //! The commands of the messages domain.
 
 use super::{
-    Call, CommandResult, Routed,
-    support::{UnitResultExt, non_blank, parse, unit},
+    Call,
+    support::{event_id, non_blank, optional_event_id, room_id},
 };
-use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{
-    ComposerDraftData, ComposerDraftSlotData, ErrorCode, HubError, ImagePackImageData,
+    AcceptedMessage, ComposerDraftData, DraftArgs, EditMessageArgs, EditPollArgs, ErrorCode,
+    ForwardMessagesArgs, ForwardMessagesResultData, HubError, HubResult, PollAnswerArgs, PollArgs,
+    PollEditOutcome, PollFields, ReportMessageArgs, RoomEventArgs, RoomOrThreadArgs,
+    RoomOrThreadEventArgs, SaveDraftArgs, SendAudioArgs, SendFileArgs, SendImageArgs,
+    SendMessageArgs, SendPollArgs, SendStickerArgs, SendVideoArgs, ThreadEventPreviewData,
+    ToggleReactionArgs, TransactionArgs,
 };
-use meteor_matrix::error::Reported;
 use meteor_matrix::{
+    error::Reported,
     media::{
         AttachmentBytes, FileAttachment, ImageAttachment, KeepMetadata, VideoAttachment,
         VideoThumbnailFile, VoiceAttachment,
     },
     send::{OutgoingMentions, OutgoingText, PollDraft, RoomMessages, SendOutcome, SendTarget},
 };
-use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId, TransactionId};
-use serde::Deserialize;
-use serde_json::json;
+use ruma::TransactionId;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TimelineArgs {
-    room_id: String,
-    #[serde(default)]
-    thread_root_event_id: Option<String>,
-}
-
-impl TimelineArgs {
-    fn target(&self) -> Result<SendTarget, HubError> {
-        Ok(SendTarget {
-            room_id: room_id(&self.room_id)?,
-            thread_root: optional_event_id(self.thread_root_event_id.as_deref())?,
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendMessageArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    body: String,
-    formatted_body: Option<String>,
-    mentions: Vec<String>,
-    /// Mentions everyone in the room, as `@room` does.
-    #[serde(default)]
-    mentions_room: bool,
-    reply_to_event_id: Option<String>,
-    /// Sends an `m.emote`, which the composer's `/me` asks for.
-    #[serde(default)]
-    is_emote: bool,
-}
-
-impl SendMessageArgs {
-    fn text(self) -> OutgoingText {
-        OutgoingText {
-            body: self.body,
-            formatted_body: self.formatted_body,
-            mentions: OutgoingMentions {
-                user_ids: self.mentions,
-                room: self.mentions_room,
-            },
-            is_emote: self.is_emote,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendImageArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    file_name: String,
-    mime_type: String,
-    /// Absent for images that only exist in memory, which come as the payload.
-    source_path: Option<String>,
-    width: u32,
-    height: u32,
-    reply_to_event_id: Option<String>,
-    #[serde(default)]
-    is_spoiler: bool,
-    spoiler_reason: Option<String>,
-    caption: Option<String>,
-    #[serde(default)]
-    send_original: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendAudioArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    file_name: String,
-    mime_type: String,
-    source_path: String,
-    duration_millis: u32,
-    reply_to_event_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendFileArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    file_name: String,
-    mime_type: String,
-    source_path: String,
-    file_size: u64,
-    caption: Option<String>,
-    reply_to_event_id: Option<String>,
-    #[serde(default)]
-    is_temporary: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct VideoThumbnailArgs {
-    path: String,
-    mime_type: String,
-    width: u32,
-    height: u32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendVideoArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    file_name: String,
-    mime_type: String,
-    source_path: String,
-    file_size: u64,
-    width: u32,
-    height: u32,
-    duration_millis: Option<u64>,
-    thumbnail: Option<VideoThumbnailArgs>,
-    caption: Option<String>,
-    reply_to_event_id: Option<String>,
-    #[serde(default)]
-    is_temporary: bool,
-    #[serde(default)]
-    send_original: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendStickerArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    image: ImagePackImageData,
-    reply_to_event_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EditMessageArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    event_id: String,
-    body: String,
-    formatted_body: Option<String>,
-    mentions: Vec<String>,
-    #[serde(default)]
-    mentions_room: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomEventArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    event_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomTransactionArgs {
-    transaction_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReportMessageArgs {
-    room_id: String,
-    event_id: String,
-    reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ForwardMessagesArgs {
-    source_room_id: String,
-    source_event_ids: Vec<String>,
-    target_room_ids: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ToggleReactionArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    event_id: String,
-    key: String,
-    /// Sent along when adding an image reaction (MSC4027).
-    #[serde(default)]
-    shortcode: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SendPollArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    #[serde(flatten)]
-    poll: PollFields,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PollFields {
-    question: String,
-    answers: Vec<String>,
-    hide_results_until_closed: bool,
-    max_selections: u32,
-}
-
-impl From<PollFields> for PollDraft {
-    fn from(poll: PollFields) -> Self {
-        Self {
-            question: poll.question,
-            answers: poll.answers,
-            hide_results_until_closed: poll.hide_results_until_closed,
-            max_selections: poll.max_selections,
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EditPollArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    poll_event_id: String,
-    #[serde(flatten)]
-    poll: PollFields,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PollArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    poll_event_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PollAnswerArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    poll_event_id: String,
-    answer_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DraftArgs {
-    room_id: String,
-    #[serde(default)]
-    thread_root_event_id: Option<String>,
-    #[serde(default)]
-    slot: ComposerDraftSlotData,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SaveDraftArgs {
-    #[serde(flatten)]
-    location: DraftArgs,
-    draft: ComposerDraftData,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomEventPreviewArgs {
-    room_id: String,
-    event_id: String,
-}
-
-fn room_id(room_id: &str) -> Result<OwnedRoomId, HubError> {
-    RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
-}
-
-fn event_id(event_id: &str) -> Result<OwnedEventId, HubError> {
-    EventId::parse(event_id)
-        .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))
-}
-
-fn optional_event_id(id: Option<&str>) -> Result<Option<OwnedEventId>, HubError> {
-    id.map(event_id).transpose()
-}
-
-/// Bound to the account the command was issued for: a write sent just before
-/// the account changed must not land in the next one.
-fn messages_of(call: &Call<'_>) -> Result<RoomMessages, HubError> {
-    let session = call.account()?.session();
-    session.map(RoomMessages::new).ok_or_else(|| {
-        HubError::new(
-            ErrorCode::SessionEnded,
-            "The account has no running session",
-        )
+fn send_target(timeline: &RoomOrThreadArgs) -> HubResult<SendTarget> {
+    Ok(SendTarget {
+        room_id: room_id(&timeline.room_id)?,
+        thread_root: optional_event_id(timeline.thread_root_event_id.as_deref())?,
     })
 }
 
-async fn send_image(messages: RoomMessages, args: &str, payload: Vec<u8>) -> CommandResult {
-    let args: SendImageArgs = parse(args)?;
-    let target = args.timeline.target()?;
+fn outgoing_text(args: SendMessageArgs) -> OutgoingText {
+    OutgoingText {
+        body: args.body,
+        formatted_body: args.formatted_body,
+        mentions: OutgoingMentions {
+            user_ids: args.mentions,
+            room: args.mentions_room,
+        },
+        is_emote: args.is_emote,
+    }
+}
+
+fn poll_draft(poll: PollFields) -> PollDraft {
+    PollDraft {
+        question: poll.question,
+        answers: poll.answers,
+        hide_results_until_closed: poll.hide_results_until_closed,
+        max_selections: poll.max_selections,
+    }
+}
+
+pub(super) async fn send_image(call: Call<'_>, args: SendImageArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let target = send_target(&args.timeline)?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
     let source = match args.source_path {
         Some(path) => AttachmentBytes::File(path.into()),
-        None => AttachmentBytes::Memory(payload),
+        None => AttachmentBytes::Memory(call.payload),
     };
     let image = ImageAttachment {
         file_name: args.file_name,
@@ -332,16 +67,15 @@ async fn send_image(messages: RoomMessages, args: &str, payload: Vec<u8>) -> Com
         send_original: args.send_original,
         spoiler: args.is_spoiler.then(|| non_blank(args.spoiler_reason)),
     };
-    messages
+    Ok(messages
         .send_image(&target, image, source, reply_to.as_deref())
         .await
-        .map(|_| ())
-        .unit()
+        .map(|_| ())?)
 }
 
-async fn send_audio(messages: RoomMessages, args: &str) -> CommandResult {
-    let args: SendAudioArgs = parse(args)?;
-    let target = args.timeline.target()?;
+pub(super) async fn send_audio(call: Call<'_>, args: SendAudioArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let target = send_target(&args.timeline)?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
     let voice = VoiceAttachment {
         file_name: args.file_name,
@@ -349,16 +83,15 @@ async fn send_audio(messages: RoomMessages, args: &str) -> CommandResult {
         path: args.source_path.into(),
         duration_millis: args.duration_millis,
     };
-    messages
+    Ok(messages
         .send_voice(&target, voice, reply_to.as_deref())
         .await
-        .map(|_| ())
-        .unit()
+        .map(|_| ())?)
 }
 
-async fn send_file(messages: RoomMessages, args: &str) -> CommandResult {
-    let args: SendFileArgs = parse(args)?;
-    let target = args.timeline.target()?;
+pub(super) async fn send_file(call: Call<'_>, args: SendFileArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let target = send_target(&args.timeline)?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
     let file = FileAttachment {
         file_name: args.file_name,
@@ -368,16 +101,15 @@ async fn send_file(messages: RoomMessages, args: &str) -> CommandResult {
         caption: non_blank(args.caption),
         is_temporary: args.is_temporary,
     };
-    messages
+    Ok(messages
         .send_file(&target, file, reply_to.as_deref())
         .await
-        .map(|_| ())
-        .unit()
+        .map(|_| ())?)
 }
 
-async fn send_video(messages: RoomMessages, args: &str) -> CommandResult {
-    let args: SendVideoArgs = parse(args)?;
-    let target = args.timeline.target()?;
+pub(super) async fn send_video(call: Call<'_>, args: SendVideoArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let target = send_target(&args.timeline)?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
     let video = VideoAttachment {
         file: FileAttachment {
@@ -403,36 +135,39 @@ async fn send_video(messages: RoomMessages, args: &str) -> CommandResult {
             KeepMetadata::Never
         },
     };
-    messages
+    Ok(messages
         .send_video(&target, video, reply_to.as_deref())
         .await
-        .map(|_| ())
-        .unit()
+        .map(|_| ())?)
 }
 
-async fn send_message(messages: RoomMessages, args: &str) -> CommandResult {
-    let args: SendMessageArgs = parse(args)?;
-    let target = args.timeline.target()?;
+pub(super) async fn send_message(call: Call<'_>, args: SendMessageArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let target = send_target(&args.timeline)?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
     messages.follow_room(&target);
-    messages
-        .send_text(&target, args.text(), reply_to.as_deref())
+    Ok(messages
+        .send_text(&target, outgoing_text(args), reply_to.as_deref())
         .await
-        .map(|_| ())
-        .unit()
+        .map(|_| ())?)
 }
 
 /// `send_message` of the headless protocol, whose caller wants the event.
-async fn send_message_accepted(messages: RoomMessages, args: &str) -> CommandResult {
-    let args: SendMessageArgs = parse(args)?;
-    let target = args.timeline.target()?;
+pub(super) async fn send_message_accepted(
+    call: Call<'_>,
+    args: SendMessageArgs,
+) -> HubResult<AcceptedMessage> {
+    let messages = RoomMessages::new(call.session()?);
+    let target = send_target(&args.timeline)?;
     let reply_to = optional_event_id(args.reply_to_event_id.as_deref())?;
     messages.follow_room(&target);
     match messages
-        .send_text_and_wait(&target, args.text(), reply_to.as_deref())
+        .send_text_and_wait(&target, outgoing_text(args), reply_to.as_deref())
         .await?
     {
-        SendOutcome::Sent(event_id) => CommandOutput::json(&json!({ "eventId": event_id })),
+        SendOutcome::Sent(event_id) => Ok(AcceptedMessage {
+            event_id: event_id.to_string(),
+        }),
         SendOutcome::Failed(failure) => Err(failure.failed("Failed to send message").into()),
         SendOutcome::Gone | SendOutcome::Waiting => Err(HubError::new(
             ErrorCode::Unknown,
@@ -441,188 +176,266 @@ async fn send_message_accepted(messages: RoomMessages, args: &str) -> CommandRes
     }
 }
 
-async fn run(messages: RoomMessages, name: &str, args: &str, payload: Vec<u8>) -> CommandResult {
-    match name {
-        "send_message" => send_message(messages, args).await,
-        "send_image" => send_image(messages, args, payload).await,
-        "send_audio" => send_audio(messages, args).await,
-        "send_file" => send_file(messages, args).await,
-        "send_video" => send_video(messages, args).await,
-        "send_message_accepted" => send_message_accepted(messages, args).await,
-        "send_sticker" => {
-            let a: SendStickerArgs = parse(args)?;
-            let reply_to = optional_event_id(a.reply_to_event_id.as_deref())?;
-            messages
-                .send_sticker(&a.timeline.target()?, &a.image, reply_to.as_deref())
-                .await
-                .unit()
-        }
-        "edit_message" => {
-            let a: EditMessageArgs = parse(args)?;
-            let text = OutgoingText {
-                body: a.body,
-                formatted_body: a.formatted_body,
-                mentions: OutgoingMentions {
-                    user_ids: a.mentions,
-                    room: a.mentions_room,
-                },
-                is_emote: false,
-            };
-            messages
-                .edit_message(&a.timeline.target()?, &event_id(&a.event_id)?, text)
-                .await
-                .unit()
-        }
-        "delete_message" => {
-            let a: RoomEventArgs = parse(args)?;
-            messages
-                .delete_message(&a.timeline.target()?, &event_id(&a.event_id)?)
-                .await
-                .unit()
-        }
-        "retry_message" => {
-            let a: RoomTransactionArgs = parse(args)?;
-            messages
-                .retry(<&TransactionId>::from(a.transaction_id.as_str()))
-                .await
-                .unit()
-        }
-        "discard_unsent_message" => {
-            let a: RoomTransactionArgs = parse(args)?;
-            messages
-                .discard(<&TransactionId>::from(a.transaction_id.as_str()))
-                .await
-                .unit()
-        }
-        "report_message" => {
-            let a: ReportMessageArgs = parse(args)?;
-            messages
-                .report_message(&room_id(&a.room_id)?, &event_id(&a.event_id)?, a.reason)
-                .await
-                .unit()
-        }
-        "forward_messages" => {
-            let a: ForwardMessagesArgs = parse(args)?;
-            let source = room_id(&a.source_room_id)?;
-            let forwarded = messages
-                .forward_messages(&source, &a.source_event_ids, &a.target_room_ids)
-                .await?;
-            CommandOutput::json(&forwarded)
-        }
-        "toggle_reaction" => {
-            let a: ToggleReactionArgs = parse(args)?;
-            let added = messages
-                .toggle_reaction(
-                    &a.timeline.target()?,
-                    &event_id(&a.event_id)?,
-                    &a.key,
-                    a.shortcode.as_deref(),
-                )
-                .await?;
-            CommandOutput::json(&added)
-        }
-        "send_poll" => {
-            let a: SendPollArgs = parse(args)?;
-            messages
-                .send_poll(&a.timeline.target()?, a.poll.into())
-                .await
-                .unit()
-        }
-        "edit_poll" => {
-            let a: EditPollArgs = parse(args)?;
-            let outcome = messages
-                .edit_poll(
-                    &a.timeline.target()?,
-                    &event_id(&a.poll_event_id)?,
-                    a.poll.into(),
-                )
-                .await?;
-            CommandOutput::json(&outcome)
-        }
-        "end_poll" => {
-            let a: PollArgs = parse(args)?;
-            messages
-                .end_poll(&a.timeline.target()?, &event_id(&a.poll_event_id)?)
-                .await
-                .unit()
-        }
-        "toggle_poll_answer" => {
-            let a: PollAnswerArgs = parse(args)?;
-            messages
-                .toggle_poll_answer(
-                    &a.timeline.target()?,
-                    &event_id(&a.poll_event_id)?,
-                    a.answer_id,
-                )
-                .await
-                .map(|_| ())
-                .unit()
-        }
-        "load_composer_draft" => {
-            let a: DraftArgs = parse(args)?;
-            let thread = optional_event_id(a.thread_root_event_id.as_deref())?;
-            let draft = messages
-                .queue()
-                .load_draft(&room_id(&a.room_id)?, thread.as_deref(), a.slot)
-                .await?;
-            CommandOutput::json(&draft)
-        }
-        "save_composer_draft" => {
-            let a: SaveDraftArgs = parse(args)?;
-            let location = a.location;
-            let thread = optional_event_id(location.thread_root_event_id.as_deref())?;
-            messages
-                .queue()
-                .save_draft(
-                    &room_id(&location.room_id)?,
-                    thread.as_deref(),
-                    location.slot,
-                    a.draft,
-                )
-                .await
-                .unit()
-        }
-        "room_event_preview" => {
-            let a: RoomEventPreviewArgs = parse(args)?;
-            let preview = messages
-                .event_preview(&room_id(&a.room_id)?, &event_id(&a.event_id)?)
-                .await?;
-            CommandOutput::json(&preview)
-        }
-        _ => unit(),
-    }
+pub(super) async fn send_sticker(call: Call<'_>, a: SendStickerArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let reply_to = optional_event_id(a.reply_to_event_id.as_deref())?;
+    Ok(messages
+        .send_sticker(&send_target(&a.timeline)?, &a.image, reply_to.as_deref())
+        .await?)
 }
 
-const COMMANDS: &[&str] = &[
-    "send_message",
-    "send_message_accepted",
-    "send_image",
-    "send_audio",
-    "send_file",
-    "send_video",
-    "send_sticker",
-    "edit_message",
-    "delete_message",
-    "retry_message",
-    "discard_unsent_message",
-    "report_message",
-    "forward_messages",
-    "toggle_reaction",
-    "send_poll",
-    "edit_poll",
-    "end_poll",
-    "toggle_poll_answer",
-    "load_composer_draft",
-    "save_composer_draft",
-    "room_event_preview",
-];
+pub(super) async fn edit_message(call: Call<'_>, a: EditMessageArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let text = OutgoingText {
+        body: a.body,
+        formatted_body: a.formatted_body,
+        mentions: OutgoingMentions {
+            user_ids: a.mentions,
+            room: a.mentions_room,
+        },
+        is_emote: false,
+    };
+    Ok(messages
+        .edit_message(&send_target(&a.timeline)?, &event_id(&a.event_id)?, text)
+        .await?)
+}
 
-pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
-    if !COMMANDS.contains(&call.name) {
-        return Err(call);
+pub(super) async fn delete_message(call: Call<'_>, a: RoomOrThreadEventArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .delete_message(&send_target(&a.timeline)?, &event_id(&a.event_id)?)
+        .await?)
+}
+
+pub(super) async fn retry_message(call: Call<'_>, a: TransactionArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .retry(<&TransactionId>::from(a.transaction_id.as_str()))
+        .await?)
+}
+
+pub(super) async fn discard_unsent_message(call: Call<'_>, a: TransactionArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .discard(<&TransactionId>::from(a.transaction_id.as_str()))
+        .await?)
+}
+
+pub(super) async fn report_message(call: Call<'_>, a: ReportMessageArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .report_message(&room_id(&a.room_id)?, &event_id(&a.event_id)?, a.reason)
+        .await?)
+}
+
+pub(super) async fn forward_messages(
+    call: Call<'_>,
+    a: ForwardMessagesArgs,
+) -> HubResult<ForwardMessagesResultData> {
+    let messages = RoomMessages::new(call.session()?);
+    let source = room_id(&a.source_room_id)?;
+    Ok(messages
+        .forward_messages(&source, &a.source_event_ids, &a.target_room_ids)
+        .await?)
+}
+
+pub(super) async fn toggle_reaction(call: Call<'_>, a: ToggleReactionArgs) -> HubResult<bool> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .toggle_reaction(
+            &send_target(&a.timeline)?,
+            &event_id(&a.event_id)?,
+            &a.key,
+            a.shortcode.as_deref(),
+        )
+        .await?)
+}
+
+pub(super) async fn send_poll(call: Call<'_>, a: SendPollArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .send_poll(&send_target(&a.timeline)?, poll_draft(a.poll))
+        .await?)
+}
+
+pub(super) async fn edit_poll(call: Call<'_>, a: EditPollArgs) -> HubResult<PollEditOutcome> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .edit_poll(
+            &send_target(&a.timeline)?,
+            &event_id(&a.poll_event_id)?,
+            poll_draft(a.poll),
+        )
+        .await?)
+}
+
+pub(super) async fn end_poll(call: Call<'_>, a: PollArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .end_poll(&send_target(&a.timeline)?, &event_id(&a.poll_event_id)?)
+        .await?)
+}
+
+pub(super) async fn toggle_poll_answer(call: Call<'_>, a: PollAnswerArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .toggle_poll_answer(
+            &send_target(&a.timeline)?,
+            &event_id(&a.poll_event_id)?,
+            a.answer_id,
+        )
+        .await
+        .map(|_| ())?)
+}
+
+pub(super) async fn load_composer_draft(
+    call: Call<'_>,
+    a: DraftArgs,
+) -> HubResult<Option<ComposerDraftData>> {
+    let messages = RoomMessages::new(call.session()?);
+    let thread = optional_event_id(a.thread_root_event_id.as_deref())?;
+    Ok(messages
+        .queue()
+        .load_draft(&room_id(&a.room_id)?, thread.as_deref(), a.slot)
+        .await?)
+}
+
+pub(super) async fn save_composer_draft(call: Call<'_>, a: SaveDraftArgs) -> HubResult<()> {
+    let messages = RoomMessages::new(call.session()?);
+    let location = a.location;
+    let thread = optional_event_id(location.thread_root_event_id.as_deref())?;
+    Ok(messages
+        .queue()
+        .save_draft(
+            &room_id(&location.room_id)?,
+            thread.as_deref(),
+            location.slot,
+            a.draft,
+        )
+        .await?)
+}
+
+pub(super) async fn room_event_preview(
+    call: Call<'_>,
+    a: RoomEventArgs,
+) -> HubResult<Option<ThreadEventPreviewData>> {
+    let messages = RoomMessages::new(call.session()?);
+    Ok(messages
+        .event_preview(&room_id(&a.room_id)?, &event_id(&a.event_id)?)
+        .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        EditMessageArgs, EditPollArgs, ForwardMessagesArgs, PollAnswerArgs, PollArgs,
+        RoomOrThreadEventArgs, SendMessageArgs, ToggleReactionArgs, TransactionArgs,
+    };
+    use crate::ffi::commands::support::parse;
+    use meteor_dto::ErrorCode;
+    use serde::de::DeserializeOwned;
+    use serde_json::{Value, json};
+
+    fn refusal<T: DeserializeOwned>(args: Value) -> Option<ErrorCode> {
+        parse::<T>(&args.to_string()).err().map(|error| error.code)
     }
-    Ok(Box::pin(async move {
-        let messages = messages_of(&call)?;
-        run(messages, call.name, call.args, call.payload).await
-    }))
+
+    fn with(mut args: Value, key: &str) -> Value {
+        args[key] = json!("$other");
+        args
+    }
+
+    /// Actions find their event in the room's store, whichever timeline
+    /// shows it, so none of them takes the focused one.
+    #[test]
+    fn an_action_on_a_message_takes_no_focused_timeline() {
+        let timeline = json!({"roomId": "!r:x", "threadRootEventId": "$root"});
+        let on_event = with(timeline.clone(), "eventId");
+        let on_poll = with(timeline, "pollEventId");
+        let edit = json!({"roomId": "!r:x", "eventId": "$e", "body": "b", "mentions": []});
+        let reaction = json!({"roomId": "!r:x", "eventId": "$e", "key": "k"});
+        let poll = json!({
+            "question": "q",
+            "answers": [],
+            "hideResultsUntilClosed": false,
+            "maxSelections": 1,
+        });
+        let mut edited_poll = on_poll.clone();
+        if let (Some(edited), Some(poll)) = (edited_poll.as_object_mut(), poll.as_object()) {
+            edited.extend(poll.clone());
+        }
+        let answer = with(on_poll.clone(), "answerId");
+
+        assert_eq!(refusal::<RoomOrThreadEventArgs>(on_event.clone()), None);
+        assert_eq!(refusal::<EditMessageArgs>(edit.clone()), None);
+        assert_eq!(refusal::<ToggleReactionArgs>(reaction.clone()), None);
+        assert_eq!(refusal::<EditPollArgs>(edited_poll.clone()), None);
+        assert_eq!(refusal::<PollArgs>(on_poll.clone()), None);
+        assert_eq!(refusal::<PollAnswerArgs>(answer.clone()), None);
+
+        let invalid = Some(ErrorCode::Invalid);
+        let focused = "focusedEventId";
+        assert_eq!(
+            refusal::<RoomOrThreadEventArgs>(with(on_event, focused)),
+            invalid
+        );
+        assert_eq!(refusal::<EditMessageArgs>(with(edit, focused)), invalid);
+        assert_eq!(
+            refusal::<ToggleReactionArgs>(with(reaction, focused)),
+            invalid
+        );
+        assert_eq!(refusal::<EditPollArgs>(with(edited_poll, focused)), invalid);
+        assert_eq!(refusal::<PollArgs>(with(on_poll, focused)), invalid);
+        assert_eq!(refusal::<PollAnswerArgs>(with(answer, focused)), invalid);
+    }
+
+    /// A transaction is one of the account's queue, whatever its room.
+    #[test]
+    fn a_queued_message_is_named_by_its_transaction_alone() {
+        let transaction = json!({"transactionId": "t"});
+        assert_eq!(refusal::<TransactionArgs>(transaction.clone()), None);
+        for key in ["roomId", "threadRootEventId"] {
+            assert_eq!(
+                refusal::<TransactionArgs>(with(transaction.clone(), key)),
+                Some(ErrorCode::Invalid),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn forwarding_names_its_messages_by_room_and_event_alone() {
+        let forward = json!({
+            "sourceRoomId": "!r:x",
+            "sourceEventIds": ["$e"],
+            "targetRoomIds": ["!t:x"],
+        });
+        assert_eq!(refusal::<ForwardMessagesArgs>(forward.clone()), None);
+        for key in ["sourceThreadRootEventId", "sourceFocusedEventId"] {
+            assert_eq!(
+                refusal::<ForwardMessagesArgs>(with(forward.clone(), key)),
+                Some(ErrorCode::Invalid),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flattened_timeline_still_reads_its_own_fields_and_refuses_others() {
+        let message = json!({
+            "roomId": "!r:x",
+            "threadRootEventId": "$root",
+            "body": "b",
+            "mentions": [],
+        });
+        let read = parse::<SendMessageArgs>(&message.to_string()).ok();
+        assert_eq!(
+            read.and_then(|args| args.timeline.thread_root_event_id),
+            Some("$root".to_owned())
+        );
+        assert_eq!(
+            refusal::<SendMessageArgs>(with(message, "noSuchArgument")),
+            Some(ErrorCode::Invalid)
+        );
+    }
 }

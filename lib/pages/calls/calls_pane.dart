@@ -60,7 +60,7 @@ class HubCallLogSource implements CallLogSource {
     bool missedOnly = false,
     String? query,
   }) => Hub.callLog(
-    before: before,
+    before: before?.position,
     limit: limit,
     missedOnly: missedOnly,
     query: query,

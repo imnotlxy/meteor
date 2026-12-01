@@ -1,5 +1,6 @@
 //! The cards that show what a web page a message links to is about.
 
+use crate::Dart;
 use serde::Serialize;
 
 /// What a card shows of one web page: what the homeserver read of it, or
@@ -20,12 +21,13 @@ pub struct LinkPreviewData {
 }
 
 /// What the homeserver answered about a page, and how long the answer holds.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkPreviewAnswerData {
     pub preview: Option<LinkPreviewData>,
     /// When the page is to be asked about again, in milliseconds since the
     /// Unix epoch; `None` where the answer is not to be kept, as from a
     /// server without previews, which may gain them.
+    #[dart(reads_as = "DateTime")]
     pub fresh_until: Option<u64>,
 }

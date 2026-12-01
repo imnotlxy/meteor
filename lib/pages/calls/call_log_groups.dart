@@ -1,6 +1,7 @@
 // How the call log reads on the calls page: calls in a row that only repeat
 // each other stand as one row with their count, under the day they started.
 import 'package:meteor/models/call_log.dart';
+import 'package:meteor/models/chat_call.dart';
 
 /// Calls in a row of the same room, way and outcome on one day, the newest
 /// first, shown as one row.

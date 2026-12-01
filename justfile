@@ -43,6 +43,11 @@ rust-licenses:
 rust-licenses-check:
     dart tool/rust_licenses.dart --check
 
+# Rewrite the Dart that is generated from Rust: the models of meteor-dto, a method per command and a stream per event; see docs/ffi.md
+ffi-gen:
+    cargo run --quiet --package meteor-dart-gen
+    dart format lib/models/generated lib/services/native/generated
+
 # Download what builds would, checked against their pins, into the caches they read, e.g. `just prefetch flatpak`; see docs/mirrors.md
 prefetch *args:
     tool/prefetch.py {{ args }}

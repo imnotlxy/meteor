@@ -252,9 +252,6 @@ class _ChatRoomPageState extends State<ChatRoomPage>
   List<ChatMessage> get timelineMessages => _timeline.timelineMessages;
 
   @override
-  ChatTimelineSource? get focusedTimeline => _timeline.focusedTimeline;
-
-  @override
   List<RoomMember> get roomMembers => _members.members;
 
   @override

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/services/native/generated/event_names.g.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 /// What the room list of an account changed since the listeners last heard
@@ -50,9 +51,9 @@ class RoomListReader {
 
   /// The app events after which an account may have no room list any more.
   static const _accountEvents = {
-    'logged_out',
-    'account_switching',
-    'accounts_changed',
+    HubEventNames.loggedOut,
+    HubEventNames.accountSwitching,
+    HubEventNames.accountsChanged,
   };
 
   static Map<String?, RoomListReader> get _byAccount {

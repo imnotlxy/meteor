@@ -1,41 +1,11 @@
 import 'package:characters/characters.dart';
-import 'package:meteor/models/json.dart';
+import 'package:meteor/models/generated/link_previews.g.dart';
 
-/// What a card under a message shows of the web page it links to. Mirrors
-/// `LinkPreviewData` in `native/meteor-dto/src/link_previews.rs`.
-class LinkPreview {
-  /// The address in the message, which the card opens.
-  final String url;
-  final String? title;
-  final String? description;
-  final String? siteName;
+export 'package:meteor/models/generated/link_previews.g.dart'
+    show LinkPreview, LinkPreviewAnswer;
 
-  /// The page's picture as the JSON of a media source, like
-  /// `ChatImage.source`.
-  final String? imageSource;
-  final int? imageWidth;
-  final int? imageHeight;
-
-  const LinkPreview({
-    required this.url,
-    this.title,
-    this.description,
-    this.siteName,
-    this.imageSource,
-    this.imageWidth,
-    this.imageHeight,
-  });
-
-  factory LinkPreview.fromJson(JsonMap json) => LinkPreview(
-    url: json.string('url'),
-    title: json.stringOrNull('title'),
-    description: json.stringOrNull('description'),
-    siteName: json.stringOrNull('siteName'),
-    imageSource: json.stringOrNull('imageSource'),
-    imageWidth: json.integerOrNull('imageWidth'),
-    imageHeight: json.integerOrNull('imageHeight'),
-  );
-
+/// What the user interface asks of a [LinkPreview].
+extension LinkPreviewReading on LinkPreview {
   /// The host the page is on.
   String get host => Uri.tryParse(url)?.host ?? url;
 
@@ -55,29 +25,5 @@ class LinkPreview {
         .take(1)
         .toUpperCase()
         .toString();
-  }
-}
-
-/// What the homeserver answered about a page, and until when the answer
-/// holds. Mirrors `LinkPreviewAnswerData` in
-/// `native/meteor-dto/src/link_previews.rs`.
-class LinkPreviewAnswer {
-  final LinkPreview? preview;
-
-  /// When the page is to be asked about again; null where the answer is not
-  /// to be kept at all.
-  final DateTime? freshUntil;
-
-  const LinkPreviewAnswer({this.preview, this.freshUntil});
-
-  factory LinkPreviewAnswer.fromJson(JsonMap json) {
-    final preview = json.mapOrNull('preview');
-    final freshUntil = json.integerOrNull('freshUntil');
-    return LinkPreviewAnswer(
-      preview: preview == null ? null : LinkPreview.fromJson(preview),
-      freshUntil: freshUntil == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(freshUntil),
-    );
   }
 }

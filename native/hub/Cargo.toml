@@ -44,6 +44,7 @@ image = { version = "0.25.10", default-features = false, features = ["png", "jpe
 jni = "0.22.4"
 
 [dev-dependencies]
+meteor-dart-gen = { path = "../meteor-dart-gen" }
 meteor-net = { path = "../meteor-net", features = ["testing"] }
 proc-macro2 = "1.0.107"
 syn = { version = "2.0.119", features = ["full", "visit"] }

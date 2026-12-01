@@ -1,7 +1,8 @@
+use crate::Dart;
 use serde::Serialize;
 
 /// Who is currently typing in a room, excluding the signed-in user.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct TypingUsersData {
     pub room_id: String,

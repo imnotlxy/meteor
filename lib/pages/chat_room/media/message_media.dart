@@ -7,6 +7,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/chat_message.dart';

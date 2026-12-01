@@ -1,127 +1,77 @@
 //! The commands of the search domain.
 
-use super::support::{parse, unit};
-use super::{Call, Routed};
-use crate::ffi::runtime::CommandOutput;
-use meteor_dto::{ErrorCode, HubError, HubResult, MessageSearchFilterData};
-use meteor_matrix::runtime::Session;
+use super::Call;
+use super::support::room_of;
+use meteor_dto::{
+    GlobalMessageSearchArgs, GlobalMessageSearchPage, HubResult, MessageSearchArgs,
+    MessageSearchPage, RoomArgs, SearchIndexCoverageData,
+};
 use meteor_matrix::search::{GlobalMessageSearchRequest, MessageSearchRequest};
-use ruma::{OwnedRoomId, RoomId};
-use serde::Deserialize;
-use std::sync::Arc;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomArgs {
-    room_id: String,
-}
-
-impl RoomArgs {
-    fn room(&self) -> HubResult<OwnedRoomId> {
-        RoomId::parse(&self.room_id)
-            .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
+fn search_request(args: MessageSearchArgs) -> MessageSearchRequest {
+    MessageSearchRequest {
+        room_id: args.room_id,
+        query: args.query,
+        filter: args.filter,
+        anchor_message_id: args.anchor_message_id,
+        limit: args.limit,
+        search_backwards_limit: args.search_backwards_limit,
+        use_server_search: args.use_server_search,
+        use_local_index: args.use_local_index,
+        server_next_batch: args.server_next_batch,
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MessageSearchArgs {
-    room_id: String,
-    query: String,
-    #[serde(default)]
-    filter: MessageSearchFilterData,
-    anchor_message_id: Option<String>,
-    limit: u32,
-    search_backwards_limit: u32,
-    /// Searches unencrypted rooms on the homeserver.
-    #[serde(default)]
-    use_server_search: bool,
-    /// Searches the local index of encrypted rooms.
-    #[serde(default)]
-    use_local_index: bool,
-    /// Continues a server or index search; set, it takes the place of the
-    /// anchor.
-    server_next_batch: Option<String>,
-}
-
-impl From<MessageSearchArgs> for MessageSearchRequest {
-    fn from(args: MessageSearchArgs) -> Self {
-        Self {
-            room_id: args.room_id,
-            query: args.query,
-            filter: args.filter,
-            anchor_message_id: args.anchor_message_id,
-            limit: args.limit,
-            search_backwards_limit: args.search_backwards_limit,
-            use_server_search: args.use_server_search,
-            use_local_index: args.use_local_index,
-            server_next_batch: args.server_next_batch,
-        }
+fn global_search_request(args: GlobalMessageSearchArgs) -> GlobalMessageSearchRequest {
+    GlobalMessageSearchRequest {
+        query: args.query,
+        filter: args.filter,
+        limit: args.limit,
+        use_server_search: args.use_server_search,
+        cursor: args.cursor,
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GlobalMessageSearchArgs {
-    query: String,
-    #[serde(default)]
-    filter: MessageSearchFilterData,
-    limit: u32,
-    /// Searches unencrypted rooms on the homeserver.
-    #[serde(default)]
-    use_server_search: bool,
-    /// Of the page before, to get the next.
-    cursor: Option<String>,
+pub(super) async fn message_search(
+    call: Call<'_>,
+    args: MessageSearchArgs,
+) -> HubResult<MessageSearchPage> {
+    let page = call
+        .session()?
+        .search_messages(search_request(args))
+        .await?;
+    // What it found is of an account that may have ended meanwhile.
+    call.account()?;
+    Ok(page)
 }
 
-impl From<GlobalMessageSearchArgs> for GlobalMessageSearchRequest {
-    fn from(args: GlobalMessageSearchArgs) -> Self {
-        Self {
-            query: args.query,
-            filter: args.filter,
-            limit: args.limit,
-            use_server_search: args.use_server_search,
-            cursor: args.cursor,
-        }
-    }
+pub(super) async fn message_search_cancel(call: Call<'_>, args: RoomArgs) -> HubResult<()> {
+    call.session()?.search.cancel(&room_of(&args)?);
+    Ok(())
 }
 
-fn session_of(call: &Call<'_>) -> HubResult<Arc<Session>> {
-    call.account()?
-        .session()
-        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
+pub(super) async fn global_message_search(
+    call: Call<'_>,
+    args: GlobalMessageSearchArgs,
+) -> HubResult<GlobalMessageSearchPage> {
+    let page = call
+        .session()?
+        .search_all_messages(global_search_request(args))
+        .await?;
+    // What it found is of an account that may have ended meanwhile.
+    call.account()?;
+    Ok(page)
 }
 
-pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
-    match call.name {
-        "message_search" => Ok(Box::pin(async move {
-            let args: MessageSearchArgs = parse(call.args)?;
-            let page = session_of(&call)?.search_messages(args.into()).await?;
-            // What it found is of an account that may have ended meanwhile.
-            call.account()?;
-            CommandOutput::json(&page)
-        })),
-        "message_search_cancel" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            session_of(&call)?.search.cancel(&args.room()?);
-            unit()
-        })),
-        "global_message_search" => Ok(Box::pin(async move {
-            let args: GlobalMessageSearchArgs = parse(call.args)?;
-            let page = session_of(&call)?.search_all_messages(args.into()).await?;
-            // What it found is of an account that may have ended meanwhile.
-            call.account()?;
-            CommandOutput::json(&page)
-        })),
-        "global_message_search_cancel" => Ok(Box::pin(async move {
-            session_of(&call)?.search.cancel_global();
-            unit()
-        })),
-        "search_index_coverage" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            let coverage = session_of(&call)?.search.coverage(&args.room()?).await;
-            CommandOutput::json(&coverage)
-        })),
-        _ => Err(call),
-    }
+pub(super) async fn global_message_search_cancel(call: Call<'_>) -> HubResult<()> {
+    call.session()?.search.cancel_global();
+    Ok(())
+}
+
+pub(super) async fn search_index_coverage(
+    call: Call<'_>,
+    args: RoomArgs,
+) -> HubResult<SearchIndexCoverageData> {
+    let coverage = call.session()?.search.coverage(&room_of(&args)?).await;
+    Ok(coverage)
 }

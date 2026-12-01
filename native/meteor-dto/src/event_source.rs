@@ -1,13 +1,14 @@
+use crate::Dart;
 use serde::Serialize;
 
 /// An event as the store holds it, for the developer options' "View source".
-/// Mirrored by `EventSource` in `lib/models/event_source.dart`.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct EventSourceData {
     pub event_id: String,
     pub room_id: String,
     pub sender: String,
+    #[dart(name = "timestamp", reads_as = "DateTime")]
     pub timestamp_millis: u64,
     /// The event as it came from the server, indented; `m.room.encrypted`
     /// for an encrypted one.
@@ -19,12 +20,14 @@ pub struct EventSourceData {
 }
 
 /// Why an encrypted event could not be decrypted.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
     tag = "kind"
 )]
+#[dart(external = "models/event_source.dart")]
 pub enum DecryptionFailureData {
     /// The key of its session has not reached this device.
     MissingKey {

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
 import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/native/generated/event_names.g.dart';
 
 /// Low-level FFI bindings to the `hub` Rust crate (`native/hub/src/ffi`).
 ///
@@ -75,7 +76,7 @@ class MeteorNative {
   static const int _tagCommandResult = 0;
   static const int _tagEvent = 1;
 
-  static const _foregroundAccountEvent = 'foreground_account';
+  static const _foregroundAccountEvent = HubEventNames.foregroundAccount;
 
   final bool _isStandIn;
   final ReceivePort _port = ReceivePort('meteor_native');

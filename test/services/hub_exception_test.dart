@@ -46,11 +46,11 @@ void main() {
     });
   });
 
-  test('HubErrorCode.fromWire maps unknown names to unknown', () {
-    expect(HubErrorCode.fromWire('notFound'), HubErrorCode.notFound);
-    expect(HubErrorCode.fromWire('tooLarge'), HubErrorCode.tooLarge);
-    expect(HubErrorCode.fromWire('somethingNew'), HubErrorCode.unknown);
-    expect(HubErrorCode.fromWire(null), HubErrorCode.unknown);
+  test('HubErrorCode.fromJson maps unknown names to unknown', () {
+    expect(HubErrorCode.fromJson('notFound'), HubErrorCode.notFound);
+    expect(HubErrorCode.fromJson('tooLarge'), HubErrorCode.tooLarge);
+    expect(HubErrorCode.fromJson('somethingNew'), HubErrorCode.unknown);
+    expect(HubErrorCode.fromJson(null), HubErrorCode.unknown);
   });
 
   group('RoomKeyDownload.fromJson', () {

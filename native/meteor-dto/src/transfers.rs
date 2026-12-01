@@ -1,3 +1,4 @@
+use crate::Dart;
 use crate::ErrorCode;
 use serde::Serialize;
 
@@ -40,8 +41,9 @@ impl TransferPhase {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(unknown = "Unknown")]
 pub enum TransferFailure {
     Network,
     Timeout,
@@ -66,7 +68,7 @@ pub enum TransferFailure {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct TransferData {
     pub id: String,
@@ -78,6 +80,7 @@ pub struct TransferData {
     pub media_source: Option<String>,
     pub file_name: String,
     pub phase: TransferPhase,
+    #[dart(default = "0")]
     pub transferred_bytes: u64,
     /// `None` while the size is unknown.
     pub total_bytes: Option<u64>,
@@ -85,8 +88,11 @@ pub struct TransferData {
     /// The raw error, only shown when verbose errors are enabled.
     pub error_message: Option<String>,
     /// A failed upload the send queue resumes on its own.
+    #[dart(default = "false")]
     pub retries_automatically: bool,
+    #[dart(default = "false")]
     pub can_cancel: bool,
+    #[dart(default = "false")]
     pub can_retry: bool,
 }
 

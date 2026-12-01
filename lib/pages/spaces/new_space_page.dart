@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/trimmed_text.dart';
 import 'package:meteor/services/avatar_image_picker.dart';

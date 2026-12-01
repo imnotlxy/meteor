@@ -1,19 +1,15 @@
-//! Holds Rust to what Dart asks of it: `dart_surface.json` lists every command
-//! and event of `lib`, read off its syntax tree and kept equal to it by
-//! `test/services/native/dart_surface_test.dart`.
+//! Holds the event lists to what Rust does: an event Dart has a stream for
+//! but nothing produces would never arrive. The lists are those of
+//! `events!`, which the streams of Dart are generated from.
 //!
-//! This says something is there to answer, not that it answers well: what a
-//! command does is for the tests of its domain. A route is all that can go
-//! missing here, as no route's handler stands in for one that isn't ported.
+//! That a command of Dart has a handler needs no check: both come from the
+//! table in `table.rs`.
 
-use super::{Call, route};
-use crate::ffi::accounts::manager;
+use crate::ffi::events::ShellEvent;
 use meteor_matrix::accounts::{AccountEvent, AppEvent};
-use meteor_net::RetryWatch;
 use proc_macro2::{TokenStream, TokenTree};
-use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     error::Error,
     fs,
     path::{Path, PathBuf},
@@ -23,39 +19,12 @@ use syn::{
     visit::{self, Visit},
 };
 
-const MANIFEST: &str = include_str!("../dart_surface.json");
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DartSurface {
-    commands: Vec<String>,
-    events: Vec<String>,
-    /// Those of `events` nothing has to produce, with the reason.
-    events_without_producer: BTreeMap<String, String>,
-}
-
-fn dart_surface() -> Result<DartSurface, serde_json::Error> {
-    serde_json::from_str(MANIFEST)
-}
-
-fn without_a_route(commands: &[String]) -> Vec<&str> {
-    let has_no_route = |name: &&str| {
-        let call = Call {
-            name,
-            args: "{}",
-            payload: Vec::new(),
-            manager: manager(),
-            issued: manager().issue(None),
-            retries: RetryWatch::default(),
-            push_rule_turn: None,
-        };
-        route(call).is_err()
-    };
-    commands
+fn listed_events() -> Vec<String> {
+    let names = AccountEvent::NAMES
         .iter()
-        .map(String::as_str)
-        .filter(has_no_route)
-        .collect()
+        .chain(AppEvent::NAMES)
+        .chain(ShellEvent::NAMES);
+    names.map(|name| (*name).to_owned()).collect()
 }
 
 fn without_a_producer<'a>(events: &'a [String], produced: &BTreeSet<String>) -> Vec<&'a str> {
@@ -94,6 +63,7 @@ fn wire_name_of(event_enum: &str, variant: &str) -> Option<&'static str> {
     let variants = match event_enum {
         "AccountEvent" => AccountEvent::VARIANTS,
         "AppEvent" => AppEvent::VARIANTS,
+        "ShellEvent" => ShellEvent::VARIANTS,
         _ => return None,
     };
     let found = variants.iter().find(|(name, _)| *name == variant);
@@ -195,26 +165,11 @@ fn produced_by_the_app() -> Result<BTreeSet<String>, Box<dyn Error>> {
 }
 
 #[test]
-fn every_command_of_dart_has_a_route() -> Result<(), serde_json::Error> {
-    let surface = dart_surface()?;
-    assert_eq!(without_a_route(&surface.commands), Vec::<&str>::new());
-    Ok(())
-}
-
-#[test]
-fn a_command_without_a_route_is_reported() {
-    let commands = ["logout".to_owned(), "no_such_command".to_owned()];
-    assert_eq!(without_a_route(&commands), ["no_such_command"]);
-}
-
-#[test]
-fn every_event_of_dart_has_a_producer() -> Result<(), Box<dyn Error>> {
-    let surface = dart_surface()?;
+fn every_listed_event_has_a_producer() -> Result<(), Box<dyn Error>> {
     let produced = produced_by_the_app()?;
-    let excused = surface.events_without_producer.keys();
     assert_eq!(
-        without_a_producer(&surface.events, &produced),
-        excused.map(String::as_str).collect::<Vec<_>>()
+        without_a_producer(&listed_events(), &produced),
+        Vec::<&str>::new()
     );
     Ok(())
 }

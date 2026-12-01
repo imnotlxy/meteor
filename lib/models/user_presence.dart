@@ -1,49 +1,12 @@
 import 'package:meteor/l10n/app_localizations.dart';
-import 'package:meteor/models/json.dart';
+import 'package:meteor/models/generated/presence.g.dart';
 
-/// A user's Matrix presence. [unknown] means the server does not share
-/// presence (or has not told us yet), so the UI shows nothing at all.
-enum PresenceState { online, unavailable, offline, unknown }
+export 'package:meteor/models/generated/presence.g.dart' show UserPresence;
 
-/// Presence of one Matrix user, decoded from `UserPresenceData` in
-/// `native/meteor-dto/src/presence.rs`.
-class UserPresence {
-  final String userId;
-  final PresenceState state;
+export 'package:meteor/models/generated/presence.g.dart' show PresenceState;
 
-  /// When the user was last active, if the server told us recently enough
-  /// for the time to be accurate.
-  final DateTime? lastActive;
-  final bool currentlyActive;
-  final String? statusMessage;
-
-  const UserPresence({
-    required this.userId,
-    required this.state,
-    this.lastActive,
-    this.currentlyActive = false,
-    this.statusMessage,
-  });
-
-  const UserPresence.unknown(this.userId)
-    : state = PresenceState.unknown,
-      lastActive = null,
-      currentlyActive = false,
-      statusMessage = null;
-
-  factory UserPresence.fromJson(JsonMap json) {
-    final lastActiveMillis = json.integerOrNull('lastActiveMillis');
-    return UserPresence(
-      userId: json.string('userId'),
-      state: enumFromJson(PresenceState.values, json.string('presence')),
-      lastActive: lastActiveMillis == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(lastActiveMillis),
-      currentlyActive: json.boolean('currentlyActive'),
-      statusMessage: json.stringOrNull('statusMsg'),
-    );
-  }
-
+/// What the user interface asks of a [UserPresence].
+extension UserPresenceReading on UserPresence {
   bool get isKnown => state != PresenceState.unknown;
 
   /// "Online", "Idle", "Last seen 5 min ago" or "Offline"; `null` when
@@ -69,20 +32,6 @@ class UserPresence {
     }
     return l10n.presenceWithStatusMessage(label, statusMessage);
   }
-
-  @override
-  bool operator ==(Object other) {
-    return other is UserPresence &&
-        other.userId == userId &&
-        other.state == state &&
-        other.lastActive == lastActive &&
-        other.currentlyActive == currentlyActive &&
-        other.statusMessage == statusMessage;
-  }
-
-  @override
-  int get hashCode =>
-      Object.hash(userId, state, lastActive, currentlyActive, statusMessage);
 }
 
 /// Coarse relative time, so a label only changes every minute at most.

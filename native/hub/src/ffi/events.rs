@@ -1,6 +1,7 @@
 //! Delivers what the account runtime emits to Dart. Event names and payload
-//! shapes are defined by `meteor_matrix::accounts::events` and mirrored by
-//! `HubEvents` in `lib/services/native/hub.dart`.
+//! shapes are defined by `meteor_matrix::accounts::events`, and those of the
+//! shell itself here; the streams of `HubEvents` in Dart are generated from
+//! both.
 
 use super::runtime::post_event;
 #[cfg(feature = "headless")]
@@ -28,19 +29,33 @@ impl EventSink for DartEvents {
     }
 }
 
+meteor_matrix::events! {
+    /// An event of the shell itself, which no account and no sink is behind.
+    ShellEvent {
+        /// A command failed and is trying again; see `CommandCancellation`.
+        #[dart(manual)]
+        CommandTrouble(CommandTroubleData) = "command_trouble",
+        /// How far the share the extension is sending has got.
+        ShareProgress(ShareProgressData) = "share_progress",
+    }
+}
+
+fn emit_of_the_shell(event: ShellEvent) {
+    post(event.name(), event.to_json(), None);
+}
+
 /// The command `request_id` failed with `error` and is trying again.
 pub(super) fn emit_command_trouble(request_id: u64, error: HubError) {
-    let trouble = CommandTroubleData {
+    emit_of_the_shell(ShellEvent::CommandTrouble(CommandTroubleData {
         request_id,
         error_code: error.code.wire_name().to_owned(),
         message: error.message,
-    };
-    post("command_trouble", serde_json::to_string(&trouble), None);
+    }));
 }
 
 /// How far the share the extension is sending has got.
 pub(super) fn emit_share_progress(progress: ShareProgressData) {
-    post("share_progress", serde_json::to_string(&progress), None);
+    emit_of_the_shell(ShellEvent::ShareProgress(progress));
 }
 
 fn post(name: &str, json: serde_json::Result<String>, account: Option<&AccountId>) {

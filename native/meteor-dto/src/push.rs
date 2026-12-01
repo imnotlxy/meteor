@@ -1,4 +1,5 @@
 use super::{IncomingCallData, MessagePreviewData};
+use crate::Dart;
 use serde::{Deserialize, Serialize};
 
 /// What to tell of an event, all of it: whether anything shows, in which
@@ -9,8 +10,13 @@ use serde::{Deserialize, Serialize};
 /// Produced by `meteor_fetch_notification` for a push and with the
 /// `notification` event for what sync brings, and mirrored by
 /// `PushNotificationContent` in `lib/services/push/push_notification_content.dart`.
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Dart)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(
+    name = "PushNotificationContent",
+    external = "services/push/push_notification_content.dart"
+)]
 pub struct PushNotificationData {
     pub status: PushNotificationStatus,
     pub room_id: String,
@@ -56,6 +62,7 @@ pub struct PushNotificationData {
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum PushNotificationStatus {
     /// The event was fetched and should be shown.
@@ -71,16 +78,15 @@ pub enum PushNotificationStatus {
 }
 
 /// What sync brought that the app is to tell of, or to take back: the
-/// `notification` event, mirrored by `NotificationNews` in
-/// `lib/models/notification_news.dart`.
-#[derive(Serialize, Clone)]
+/// `notification` event.
+#[derive(Serialize, Clone, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationNewsData {
     pub action: NotificationActionData,
     pub notification: PushNotificationData,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationActionData {
     /// Nothing told of the event before.
@@ -351,7 +357,7 @@ mod tests {
 
 /// The account's notification defaults, as kept in its server-side push
 /// rules and read the way Element X reads them, so that both show the same.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, PartialEq, Eq, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationDefaultsData {
     pub direct_chats: DefaultNotificationModeData,
@@ -363,7 +369,7 @@ pub struct NotificationDefaultsData {
 }
 
 /// What a kind of chat notifies for when the room has no rule of its own.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum DefaultNotificationModeData {
     AllMessages,
@@ -374,7 +380,7 @@ pub enum DefaultNotificationModeData {
 }
 
 /// The chats a default is for.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum ChatKindData {
     Direct,
@@ -382,7 +388,7 @@ pub enum ChatKindData {
 }
 
 /// The kinds of notification that have a switch of their own.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationSwitchData {
     RoomMentions,
@@ -391,8 +397,8 @@ pub enum NotificationSwitchData {
 }
 
 /// What the server of a UnifiedPush endpoint says about a Matrix push gateway
-/// of its own, mirrored by `PushGateway` in `lib/models/push_gateway.dart`.
-#[derive(Serialize, Debug, PartialEq, Eq)]
+/// of its own.
+#[derive(Serialize, Debug, PartialEq, Eq, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct PushGatewayData {
     /// The gateway's `/_matrix/push/v1/notify`, or `None` where the server

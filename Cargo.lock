@@ -1746,6 +1746,7 @@ dependencies = [
  "image",
  "jni",
  "libsqlite3-sys",
+ "meteor-dart-gen",
  "meteor-dto",
  "meteor-matrix",
  "meteor-net",
@@ -2599,12 +2600,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "meteor-dart-gen"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "serde_json",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "meteor-dto"
 version = "0.1.0"
 dependencies = [
+ "meteor-dart-gen",
+ "meteor-dto-macros",
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "meteor-dto-macros"
+version = "0.1.0"
 
 [[package]]
 name = "meteor-faults"

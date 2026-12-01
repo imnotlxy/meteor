@@ -2,8 +2,8 @@
 
 use super::support::{parse_room, session_of, while_running};
 use crate::accounts::Account;
-use crate::media::AvatarReach;
 use crate::error::OpError;
+use crate::media::AvatarReach;
 use crate::notify;
 use meteor_dto::PushNotificationData;
 use ruma::EventId;

@@ -73,7 +73,7 @@ void main() {
       ['@a:localhost'],
     ]);
 
-    store.apply([UserPresence.unknown('@a:localhost')]);
+    store.apply([UserPresence(userId: '@a:localhost', state: PresenceState.unknown)]);
     expect(first.value.state, PresenceState.unknown);
     expect(second.value.state, PresenceState.unknown);
 

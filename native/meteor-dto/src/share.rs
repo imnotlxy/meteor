@@ -1,7 +1,7 @@
 //! What a share extension shows and reports, in a process of its own beside
 //! the app.
 
-use crate::{AccountSummaryData, RoomSummaryData};
+use crate::{AccountSummaryData, Dart, RoomSummaryData};
 use serde::Serialize;
 
 #[derive(Serialize, Default)]
@@ -21,15 +21,17 @@ pub enum ShareRoomsState {
     NotFetched,
 }
 
-#[derive(Serialize)]
+/// The rooms of an account for the share extension to choose from.
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareRoomsData {
+    #[dart(unknown = "NotFetched")]
     pub state: ShareRoomsState,
     pub rooms: Vec<RoomSummaryData>,
 }
 
 /// How far a share has got.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareProgressData {
     pub share_id: String,
@@ -37,6 +39,7 @@ pub struct ShareProgressData {
     pub sent: u32,
     pub messages: u32,
     /// Of the file on its way.
+    #[dart(default = "0")]
     pub transferred_bytes: u64,
     pub total_bytes: Option<u64>,
 }

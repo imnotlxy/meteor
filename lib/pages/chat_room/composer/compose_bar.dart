@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
+import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/chat_room/composer_completion.dart';
 import 'package:meteor/pages/chat_room/emoji_completion.dart';

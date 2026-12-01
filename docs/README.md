@@ -5,6 +5,7 @@ Start with [`AGENTS.md`](../AGENTS.md) for the architecture and the coding rules
 - [Building](building.md): the Rust toolchain and targets, Cargo environment variables, iOS and macOS signing.
 - [Android release](android-release.md): where release APKs and app bundles can be built, how they are signed, and how.
 - [Building from mirrors](mirrors.md): mirror settings of the tools, and `just prefetch` for the downloads that have none.
+- [The surface between Rust and Dart](ffi.md): adding a command, an event or a field, and the Dart generated from them.
 - [Testing](testing.md): Rust tests with nextest, tests against a real homeserver, end-to-end scenarios.
 - [Test camera on macOS](test-camera.md): a virtual camera for the QR scanner and calls on Macs without one.
 - [Call testing](calls.md): the throwaway MatrixRTC environment and the call tests that use it.

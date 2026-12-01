@@ -1,46 +1,17 @@
-import 'package:meteor/models/json.dart';
-import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/generated/share.g.dart';
 
-/// The rooms of an account for the share extension to choose from.
-class ShareRooms {
+export 'package:meteor/models/generated/share.g.dart'
+    show ShareProgress, ShareRooms, ShareRoomsState;
+
+/// What the user interface asks of a [ShareRooms].
+extension ShareRoomsReading on ShareRooms {
   /// `false` while nothing is stored of the account's rooms yet, so that
   /// [rooms] being empty says nothing: the list comes with refreshing it.
-  final bool isStored;
-  final List<RoomSummary> rooms;
-
-  const ShareRooms({required this.isStored, required this.rooms});
-
-  factory ShareRooms.fromJson(JsonMap json) => ShareRooms(
-    isStored: json.string('state') == 'stored',
-    rooms: json.list('rooms', RoomSummary.fromJson),
-  );
+  bool get isStored => state == ShareRoomsState.stored;
 }
 
-/// How far the share [shareId] has got: [sent] of its [messages] are through,
-/// and [transferredBytes] of the file on its way.
-class ShareProgress {
-  final String shareId;
-  final int sent;
-  final int messages;
-  final int transferredBytes;
-  final int? totalBytes;
-
-  const ShareProgress({
-    required this.shareId,
-    required this.sent,
-    required this.messages,
-    this.transferredBytes = 0,
-    this.totalBytes,
-  });
-
-  factory ShareProgress.fromJson(JsonMap json) => ShareProgress(
-    shareId: json.string('shareId'),
-    sent: json.integer('sent'),
-    messages: json.integer('messages'),
-    transferredBytes: json.integer('transferredBytes'),
-    totalBytes: json.integerOrNull('totalBytes'),
-  );
-
+/// What the user interface asks of a [ShareProgress].
+extension ShareProgressReading on ShareProgress {
   /// The part that is done, `null` before anything is known of it.
   double? get fraction {
     if (messages == 0) return null;

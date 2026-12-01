@@ -204,7 +204,7 @@ class _Peer {
         _link!.refuse(
           HubException(
             'no token',
-            code: HubErrorCode.fromWire(command['code'] as String?),
+            code: HubErrorCode.fromJson(command['code'] as String?),
           ),
         );
         _emit({'event': 'done', 'op': 'tokenFailed'});

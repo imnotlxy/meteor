@@ -1,3 +1,4 @@
+use crate::Dart;
 use serde::{Deserialize, Serialize};
 
 /// Where an MSC2545 image pack lives, which decides who can edit it.
@@ -12,7 +13,8 @@ pub enum ImagePackSource {
     Global,
 }
 
-#[derive(Clone, Debug, Serialize)]
+/// A named set of custom stickers and emoticons (MSC2545).
+#[derive(Clone, Debug, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePackData {
     pub id: String,
@@ -22,11 +24,14 @@ pub struct ImagePackData {
     pub room_id: Option<String>,
     pub state_key: Option<String>,
     /// Whether this room pack is listed in `im.ponies.emote_rooms`.
+    #[dart(default = "false")]
     pub is_enabled_globally: bool,
+    #[dart(default = "const []")]
     pub images: Vec<ImagePackImageData>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+/// A custom sticker or emoticon from an MSC2545 image pack.
+#[derive(Clone, Debug, Deserialize, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ImagePackImageData {
     pub shortcode: String,
@@ -36,6 +41,8 @@ pub struct ImagePackImageData {
     pub height: Option<u32>,
     pub mime_type: Option<String>,
     pub size: Option<u64>,
+    #[dart(default = "true")]
     pub is_sticker: bool,
+    #[dart(default = "true")]
     pub is_emoticon: bool,
 }

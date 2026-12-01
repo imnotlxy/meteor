@@ -1,4 +1,4 @@
-use crate::{error::ErrorCode, verification::VerificationQrCodeData};
+use crate::{Dart, error::ErrorCode, verification::VerificationQrCodeData};
 use serde::{Deserialize, Serialize};
 
 /// Coarse state of the sliding sync service, shown in the room list header.
@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 /// cannot mean "a request is pending". It means the room list has not caught
 /// up since (re)starting or since the last failure, i.e. it may still be
 /// stale. `Connecting` means the server is unreachable or sync is restarting.
-#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(unknown = "Updating")]
 pub enum SyncState {
     Connecting,
     Updating,
@@ -22,15 +23,19 @@ pub enum SyncState {
 /// `persistent` marks errors that automatic retries cannot fix (e.g. a server
 /// without sliding sync), so the UI keeps them visible instead of treating
 /// them as a passing connection problem.
-#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, PartialEq, Eq, Debug, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(constants(initial = "SyncStatus(state: SyncState.updating)"), equality)]
 pub struct SyncStatusData {
+    #[dart(lenient)]
     pub state: SyncState,
     /// Why sync fails, for the app to put into words.
     pub error_code: Option<ErrorCode>,
     /// The raw English error, for those who asked for more error messages.
     pub error_details: Option<String>,
+    #[dart(name = "retryAt", reads_as = "DateTime")]
     pub retry_at_millis: Option<u64>,
+    #[dart(default = "false", loose)]
     pub persistent: bool,
 }
 
@@ -46,8 +51,10 @@ impl SyncStatusData {
     }
 }
 
-#[derive(Serialize)]
+/// Login flows supported by a homeserver, resolved from a server name or URL.
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "LoginTypes")]
 pub struct ProbeLoginTypesResponse {
     pub homeserver_url: String,
     pub supports_password: bool,
@@ -61,15 +68,18 @@ pub struct ProbeLoginTypesResponse {
     /// Whether a device can sign in here by scanning the QR code of one
     /// that already is (MSC4108), which takes a server that keeps the
     /// sessions the two devices meet in, ...
+    #[dart(default = "false")]
     pub supports_qr_login: bool,
     /// ... and whether it can show a code itself, which takes one that lets
     /// a device that is not signed in open such a session.
+    #[dart(default = "false")]
     pub qr_login_can_show: bool,
     /// Whether the OAuth 2.0 login can start at the server's registration,
     /// for a user who has no account there yet.
     pub supports_registration: bool,
     /// Set when the login would go without HTTPS, which the user decides on
     /// before signing in.
+    #[dart(lenient)]
     pub insecure: Option<InsecureHomeserver>,
 }
 
@@ -94,7 +104,7 @@ pub struct SsoIdentityProvider {
 }
 
 /// Where a browser login goes.
-#[derive(Serialize)]
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserLoginUrl {
     /// Names the attempt to abort or complete, and which `login_completed`
@@ -113,8 +123,8 @@ pub struct BrowserLoginUrl {
 }
 
 /// What the browser shows once it came back, in the language of the app.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Deserialize, Dart)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BrowserLoginPage {
     pub finishing_title: String,
     pub success_title: String,
@@ -127,12 +137,13 @@ pub struct BrowserLoginPage {
 /// devices. What a step needs on screen comes with it and stays for the
 /// steps after, as the new device shows its check code and the code of the
 /// authorization server together.
-#[derive(Serialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Serialize, Clone, PartialEq, Eq, Debug, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct QrLoginProgress {
     pub attempt: u64,
     pub step: QrLoginStep,
     /// What the QR code to show holds, ...
+    #[dart(skip)]
     pub qr: Option<Vec<u8>>,
     /// ... and its picture.
     pub qr_code: Option<VerificationQrCodeData>,
@@ -143,9 +154,11 @@ pub struct QrLoginProgress {
     pub user_code: Option<String>,
     /// Where the existing device lets the user approve the new one.
     pub verification_uri: Option<String>,
+    #[dart(lenient)]
     pub failure: Option<QrLoginFailure>,
     /// Why, when the failure is `error`.
     pub error_code: Option<ErrorCode>,
+    #[dart(skip)]
     pub error: Option<String>,
 }
 
@@ -213,4 +226,19 @@ pub enum QrLoginFailure {
     NotVerified,
     OtherDeviceFailed,
     Error,
+}
+
+/// What an account can do to let another device in.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, Dart)]
+#[serde(rename_all = "camelCase")]
+#[dart(
+    name = "QrLoginSupport",
+    constants(none = "QrLoginSupport(canScan: false, canShow: false)")
+)]
+pub struct QrGrantSupport {
+    /// Its homeserver keeps sessions, so a new device may have a code for
+    /// it to scan.
+    pub can_scan: bool,
+    /// Its homeserver lets it open a session, so it can show a code itself.
+    pub can_show: bool,
 }

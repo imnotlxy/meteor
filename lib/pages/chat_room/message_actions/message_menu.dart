@@ -16,17 +16,9 @@ extension _MessageMenu on ChatMessageActions {
     try {
       switch (action) {
         case UnsentMessageAction.retry:
-          await Hub.retryMessage(
-            roomId,
-            transactionId,
-            threadRootEventId: threadRootEventId,
-          );
+          await Hub.retryMessage(transactionId);
         case UnsentMessageAction.discard:
-          await Hub.discardUnsentMessage(
-            roomId,
-            transactionId,
-            threadRootEventId: threadRootEventId,
-          );
+          await Hub.discardUnsentMessage(transactionId);
       }
     } on HubException catch (error) {
       if (context.mounted) {
@@ -42,8 +34,6 @@ extension _MessageMenu on ChatMessageActions {
     final summary = await showForwardMessagePage(
       context,
       sourceRoomId: roomId,
-      sourceThreadRootEventId: threadRootEventId,
-      sourceFocusedEventId: _focusedTimeline?.focusedEventId,
       messages: [message],
     );
     if (context.mounted && summary != null) {

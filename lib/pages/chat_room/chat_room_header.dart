@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
+import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/pages/call/call_button.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
 import 'package:meteor/services/presence_store.dart';

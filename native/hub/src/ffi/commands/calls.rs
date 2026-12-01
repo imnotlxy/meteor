@@ -1,127 +1,97 @@
 //! The commands of the calls domain.
 
-use super::{
-    Call, Routed,
-    support::{parse, unit},
+use super::Call;
+use meteor_dto::HubResult;
+use meteor_dto::{
+    CallLogArgs, CallLogPageData, CallMediaKeyData, CallSessionData, CallSlotOpenedData,
+    CallTokenData, IncomingCallData, JoinCallArgs, RoomArgs, RoomEventArgs,
 };
-use crate::ffi::runtime::CommandOutput;
-use meteor_dto::{CallIntentData, CallLogPositionData};
 use meteor_matrix::ops;
-use serde::Deserialize;
 
-pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
-    match call.name {
-        "call_session" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            CommandOutput::json(&ops::call_session(call.account()?, &args.room_id).await?)
-        })),
-        "join_call" => Ok(Box::pin(async move {
-            let args: JoinCallArgs = parse(call.args)?;
-            ops::join_call(call.account()?, &args.room_id, args.intent).await?;
-            unit()
-        })),
-        "leave_call" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            ops::leave_call(call.account()?, &args.room_id).await?;
-            unit()
-        })),
-        "leave_all_calls" => Ok(Box::pin(async move {
-            call.manager.leave_all_calls().await;
-            unit()
-        })),
-        "open_call_slot" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            CommandOutput::json(&ops::open_call_slot(call.account()?, &args.room_id).await?)
-        })),
-        "call_livekit_token" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            CommandOutput::json(&ops::call_livekit_token(call.account()?, &args.room_id).await?)
-        })),
-        "call_media_keys" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            CommandOutput::json(&ops::call_media_keys(call.account()?, &args.room_id).await?)
-        })),
-        "call_media_connected" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            ops::call_media_connected(call.account()?, &args.room_id).await?;
-            unit()
-        })),
-        "own_calls" => Ok(Box::pin(async move {
-            CommandOutput::json(&ops::own_calls(call.account()?).await?)
-        })),
-        "ongoing_calls" => Ok(Box::pin(async move {
-            CommandOutput::json(&ops::ongoing_calls(call.account()?).await?)
-        })),
-        "call_log" => Ok(Box::pin(async move {
-            let args: CallLogArgs = parse(call.args)?;
-            CommandOutput::json(
-                &ops::call_log(
-                    call.account()?,
-                    args.before,
-                    args.limit,
-                    args.missed_only,
-                    args.query,
-                )
-                .await?,
-            )
-        })),
-        "hide_call_log_entry" => Ok(Box::pin(async move {
-            let args: RingArgs = parse(call.args)?;
-            ops::hide_call_log_entry(call.account()?, &args.room_id, &args.event_id).await?;
-            unit()
-        })),
-        "mark_missed_calls_seen" => Ok(Box::pin(async move {
-            ops::mark_missed_calls_seen(call.account()?).await?;
-            unit()
-        })),
-        "unseen_missed_calls" => Ok(Box::pin(async move {
-            CommandOutput::json(&ops::unseen_missed_calls(call.account()?).await?)
-        })),
-        "incoming_calls" => Ok(Box::pin(async move {
-            CommandOutput::json(&ops::incoming_calls(call.account()?).await?)
-        })),
-        "answer_call" => Ok(Box::pin(async move {
-            let args: RingArgs = parse(call.args)?;
-            CommandOutput::json(
-                &ops::answer_call(call.account()?, &args.room_id, &args.event_id).await?,
-            )
-        })),
-        "decline_call" => Ok(Box::pin(async move {
-            let args: RingArgs = parse(call.args)?;
-            ops::decline_call(call.account()?, &args.room_id, &args.event_id).await?;
-            unit()
-        })),
-        _ => Err(call),
-    }
+pub(super) async fn call_session(call: Call<'_>, args: RoomArgs) -> HubResult<CallSessionData> {
+    Ok(ops::call_session(call.account()?, &args.room_id).await?)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomArgs {
-    room_id: String,
+pub(super) async fn join_call(call: Call<'_>, args: JoinCallArgs) -> HubResult<()> {
+    ops::join_call(call.account()?, &args.room_id, args.intent).await?;
+    Ok(())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct JoinCallArgs {
-    room_id: String,
-    intent: CallIntentData,
+pub(super) async fn leave_call(call: Call<'_>, args: RoomArgs) -> HubResult<()> {
+    ops::leave_call(call.account()?, &args.room_id).await?;
+    Ok(())
 }
 
-/// A call by the event it rang with, or its first event.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RingArgs {
-    room_id: String,
-    event_id: String,
+pub(super) async fn leave_all_calls(call: Call<'_>) -> HubResult<()> {
+    call.manager.leave_all_calls().await;
+    Ok(())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CallLogArgs {
-    before: Option<CallLogPositionData>,
-    limit: u32,
-    #[serde(default)]
-    missed_only: bool,
-    query: Option<String>,
+pub(super) async fn open_call_slot(
+    call: Call<'_>,
+    args: RoomArgs,
+) -> HubResult<CallSlotOpenedData> {
+    Ok(ops::open_call_slot(call.account()?, &args.room_id).await?)
+}
+
+pub(super) async fn call_livekit_token(call: Call<'_>, args: RoomArgs) -> HubResult<CallTokenData> {
+    Ok(ops::call_livekit_token(call.account()?, &args.room_id).await?)
+}
+
+pub(super) async fn call_media_keys(
+    call: Call<'_>,
+    args: RoomArgs,
+) -> HubResult<Vec<CallMediaKeyData>> {
+    Ok(ops::call_media_keys(call.account()?, &args.room_id).await?)
+}
+
+pub(super) async fn call_media_connected(call: Call<'_>, args: RoomArgs) -> HubResult<()> {
+    ops::call_media_connected(call.account()?, &args.room_id).await?;
+    Ok(())
+}
+
+pub(super) async fn own_calls(call: Call<'_>) -> HubResult<Vec<CallSessionData>> {
+    Ok(ops::own_calls(call.account()?).await?)
+}
+
+pub(super) async fn ongoing_calls(call: Call<'_>) -> HubResult<Vec<CallSessionData>> {
+    Ok(ops::ongoing_calls(call.account()?).await?)
+}
+
+pub(super) async fn call_log(call: Call<'_>, args: CallLogArgs) -> HubResult<CallLogPageData> {
+    Ok(ops::call_log(
+        call.account()?,
+        args.before,
+        args.limit,
+        args.missed_only,
+        args.query,
+    )
+    .await?)
+}
+
+pub(super) async fn hide_call_log_entry(call: Call<'_>, args: RoomEventArgs) -> HubResult<()> {
+    ops::hide_call_log_entry(call.account()?, &args.room_id, &args.event_id).await?;
+    Ok(())
+}
+
+pub(super) async fn mark_missed_calls_seen(call: Call<'_>) -> HubResult<()> {
+    ops::mark_missed_calls_seen(call.account()?).await?;
+    Ok(())
+}
+
+pub(super) async fn unseen_missed_calls(call: Call<'_>) -> HubResult<u64> {
+    Ok(ops::unseen_missed_calls(call.account()?).await?)
+}
+
+pub(super) async fn incoming_calls(call: Call<'_>) -> HubResult<Vec<IncomingCallData>> {
+    Ok(ops::incoming_calls(call.account()?).await?)
+}
+
+pub(super) async fn answer_call(call: Call<'_>, args: RoomEventArgs) -> HubResult<bool> {
+    Ok(ops::answer_call(call.account()?, &args.room_id, &args.event_id).await?)
+}
+
+pub(super) async fn decline_call(call: Call<'_>, args: RoomEventArgs) -> HubResult<()> {
+    ops::decline_call(call.account()?, &args.room_id, &args.event_id).await?;
+    Ok(())
 }

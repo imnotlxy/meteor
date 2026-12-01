@@ -1,4 +1,5 @@
 import 'package:meteor/models/json.dart';
+import 'package:meteor/services/native/generated/event_names.g.dart';
 
 /// What happened to a timeline as a whole, beyond its messages changing.
 ///
@@ -9,7 +10,7 @@ sealed class TimelineLifecycle {
 
   const TimelineLifecycle(this.timelineKey);
 
-  static const eventNames = {'timeline_history_gap'};
+  static const eventNames = {HubEventNames.timelineHistoryGap};
 
   /// Decodes one of [eventNames].
   static TimelineLifecycle fromEvent(String name, JsonMap json) =>

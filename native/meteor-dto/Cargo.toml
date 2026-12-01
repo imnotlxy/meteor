@@ -10,5 +10,9 @@ workspace = true
 testing = []
 
 [dependencies]
+meteor-dto-macros = { path = "../meteor-dto-macros" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+meteor-dart-gen = { path = "../meteor-dart-gen" }

@@ -1,0 +1,49 @@
+{
+  "AvatarChangeArgs": [
+    {
+      "kind": "keep"
+    },
+    {
+      "kind": "replace",
+      "contentType": "image/png"
+    },
+    {
+      "kind": "replace",
+      "contentType": null
+    },
+    {
+      "kind": "remove"
+    }
+  ],
+  "ComposerDraftTargetData": [
+    {
+      "kind": "reply",
+      "eventId": "$target:localhost"
+    },
+    {
+      "kind": "edit",
+      "eventId": "$target:localhost"
+    }
+  ],
+  "MessageSearchFilterData": [
+    {
+      "senderIds": [],
+      "kinds": []
+    },
+    {
+      "senderIds": [
+        "@alice:localhost",
+        "@bob:localhost"
+      ],
+      "fromMillis": 1772323200000,
+      "untilMillis": 1772582400000,
+      "kinds": [
+        "text",
+        "image",
+        "video",
+        "file",
+        "voice"
+      ]
+    }
+  ]
+}

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/models/account_info_store.dart';
+import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/models/room_security.dart';

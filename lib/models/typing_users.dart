@@ -1,29 +1,9 @@
-import 'package:meteor/models/json.dart';
+import 'package:meteor/models/generated/typing.g.dart';
 
-/// Who is typing in a room, excluding the signed-in user, decoded from
-/// `TypingUsersData` in `native/meteor-dto/src/typing.rs`.
-class TypingUsers {
-  final String roomId;
-  final List<TypingUser> users;
+export 'package:meteor/models/generated/typing.g.dart'
+    show TypingUser, TypingUsers;
 
-  const TypingUsers({required this.roomId, required this.users});
-
-  factory TypingUsers.fromJson(JsonMap json) => TypingUsers(
-    roomId: json.string('roomId'),
-    users: json.list('users', TypingUser.fromJson),
-  );
-
+/// What the user interface asks of a [TypingUsers].
+extension TypingUsersReading on TypingUsers {
   List<String> get displayNames => [for (final user in users) user.displayName];
-}
-
-class TypingUser {
-  final String userId;
-  final String displayName;
-
-  const TypingUser({required this.userId, required this.displayName});
-
-  factory TypingUser.fromJson(JsonMap json) => TypingUser(
-    userId: json.string('userId'),
-    displayName: json.string('displayName'),
-  );
 }

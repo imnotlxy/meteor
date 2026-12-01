@@ -2,13 +2,14 @@
 //! into a localized sentence, plus the raw English message, which Dart only
 //! shows when the user opted into "Show more error messages".
 
+use crate::Dart;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Broad failure categories. Mirrored by `HubErrorCode` in
-/// `lib/services/native/hub.dart`, but for [`ErrorCode::NotPorted`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Broad failure categories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "HubErrorCode", unknown = "Unknown")]
 pub enum ErrorCode {
     /// The homeserver could not be reached.
     Network,
@@ -73,6 +74,7 @@ pub enum ErrorCode {
     /// No handler answers to the command: it has not been ported to the new
     /// stack yet, or it does not exist. Dart has no such code and reads it as
     /// `unknown`; tools on the command protocol tell it apart.
+    #[dart(skip)]
     NotPorted,
     /// Also what a code from a newer build reads as, so that a failure stays
     /// readable and keeps its request id.
@@ -160,8 +162,8 @@ impl fmt::Display for HubError {
 mod tests {
     use super::ErrorCode;
 
-    /// The names `HubErrorCode` in `lib/services/native/hub.dart` parses, and
-    /// `notPorted`, which only the command protocol reads.
+    /// The names Dart's `HubErrorCode` is generated with, and `notPorted`,
+    /// which only the command protocol reads.
     #[test]
     fn wire_names_match_dart() {
         let names = ErrorCode::ALL.map(ErrorCode::wire_name);

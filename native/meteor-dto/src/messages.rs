@@ -2,27 +2,30 @@ use super::{
     CallIntentData, LinkPreviewData, MessageDocumentData, MessageEmoteDocumentData,
     MessagePreviewData, RoomEventData,
 };
+use crate::Dart;
 use crate::error::ErrorCode;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// A local copy of a message's media, kept in the cache until `lease` is
 /// released.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "MediaFileGrant")]
 pub struct MediaFileLease {
     pub path: String,
     pub lease: u64,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum RoomMediaPageDirection {
     Older,
     Newer,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// An image message reference used by the room media gallery.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomMediaItemData {
     pub message_id: String,
@@ -36,13 +39,18 @@ pub struct RoomMediaItemData {
     pub image_file_name: Option<String>,
     pub image_mime_type: Option<String>,
     pub image_size: Option<u64>,
+    /// MSC4193 spoiler; such images stay out of the gallery until revealed.
+    #[dart(default = "false")]
     pub is_spoiler: bool,
     /// Sent by the user, whose own media always shows.
+    #[dart(default = "false")]
     pub is_me: bool,
+    #[dart(name = "timestamp", reads_as = "DateTime")]
     pub timestamp_millis: i64,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// One page of the room media gallery.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomMediaPageData {
     pub items: Vec<RoomMediaItemData>,
@@ -58,7 +66,7 @@ pub enum RoomMediaKind {
 
 /// An image or video in the room media grid, read straight from the room's
 /// history rather than from the open timeline.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomMediaHistoryItemData {
     pub event_id: String,
@@ -72,18 +80,23 @@ pub struct RoomMediaHistoryItemData {
     pub blurhash: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    #[dart(name = "duration", reads_as = "Duration")]
     pub duration_millis: Option<u32>,
     pub file_name: String,
     pub mime_type: Option<String>,
     pub size: Option<u64>,
+    #[dart(default = "false")]
     pub is_spoiler: bool,
     pub spoiler_reason: Option<String>,
     /// Sent by the user, whose own media always shows.
+    #[dart(default = "false")]
     pub is_me: bool,
+    #[dart(name = "timestamp", reads_as = "DateTime")]
     pub timestamp_millis: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// One page of the room media grid, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomMediaHistoryPageData {
     /// Newest first.
@@ -93,8 +106,9 @@ pub struct RoomMediaHistoryPageData {
 }
 
 /// What a message carries, as message search filters it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub enum MessageContentKind {
     /// Text, notices and emotes.
     Text,
@@ -107,7 +121,7 @@ pub enum MessageContentKind {
 }
 
 /// One page of a room message search.
-#[derive(Serialize)]
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct MessageSearchPage {
     pub messages: Vec<ChatMessageData>,
@@ -117,10 +131,12 @@ pub struct MessageSearchPage {
     pub server_next_batch: Option<String>,
     /// Whether the homeserver ran the search, whose pages then continue from
     /// `server_next_batch` rather than from an anchor message.
+    #[dart(default = "false")]
     pub searched_on_server: bool,
     /// Whether the local index of an encrypted room answered, which only
     /// knows the messages this device decrypted. Its pages continue the way
     /// the server's do.
+    #[dart(default = "false")]
     pub searched_index: bool,
 }
 
@@ -133,7 +149,7 @@ pub struct GlobalMessageSearchResult {
 }
 
 /// One page of a message search of all rooms, newest first.
-#[derive(Serialize)]
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalMessageSearchPage {
     pub results: Vec<GlobalMessageSearchResult>,
@@ -141,12 +157,15 @@ pub struct GlobalMessageSearchPage {
     pub cursor: Option<String>,
     /// Whether the rooms without encryption were searched in what this device
     /// holds of them rather than on the homeserver.
+    #[dart(default = "false")]
     pub searched_stored_messages: bool,
     /// Whether there are encrypted rooms this search could not look into:
     /// their index is out of use, or cannot look for a term such as this.
+    #[dart(default = "false")]
     pub skipped_encrypted_rooms: bool,
     /// Whether this page is the first of the search started over, the rooms
     /// having changed under it: it takes the place of the pages before it.
+    #[dart(default = "false")]
     pub restarted: bool,
 }
 
@@ -178,20 +197,24 @@ pub enum ShieldCode {
 }
 
 /// How much of an encrypted room's history its local index covers.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchIndexCoverageData {
     /// When the oldest indexed message was sent, in Unix milliseconds.
+    #[dart(reads_as = "DateTime")]
     pub oldest_indexed: Option<i64>,
     /// Whether nothing older is left to fetch from the server.
+    #[dart(default = "false")]
     pub history_complete: bool,
     /// Whether older messages are being fetched right now.
+    #[dart(default = "false")]
     pub backfilling: bool,
 }
 
 /// Narrows message search; empty lists and absent bounds match everything.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Clone, Debug, Default, Deserialize, Dart)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[dart(external = "models/message_search_filter.dart")]
 pub struct MessageSearchFilterData {
     pub sender_ids: Vec<String>,
     /// Inclusive.
@@ -201,10 +224,10 @@ pub struct MessageSearchFilterData {
     pub kinds: Vec<MessageContentKind>,
 }
 
-/// Also served to Dart pre-encoded through the hand-written FFI snapshot
-/// (`meteor_timeline::snapshot`), so its layout must stay in sync with
-/// `ChatMessage.fromJson` on the Dart side.
-#[derive(Clone, PartialEq, Serialize)]
+/// A message of a timeline. Also served to Dart pre-encoded through the
+/// snapshots of `meteor_timeline::snapshot`, which its generated
+/// `ChatMessage.fromJson` reads item by item.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessageData {
     pub id: String,
@@ -226,30 +249,43 @@ pub struct ChatMessageData {
     /// sender Dart writes in front of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emote_document: Option<Arc<MessageEmoteDocumentData>>,
+    #[dart(default = "TextContent.text")]
     pub content: MessageContent,
     /// What speaks against the authenticity of this message. Tools read it;
     /// the app does not show it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[dart(skip)]
     pub shield: Option<MessageShield>,
+    #[dart(name = "timestamp", reads_as = "DateTime")]
     pub timestamp_millis: i64,
+    #[dart(default = "false")]
     pub is_me: bool,
+    #[dart(default = "false")]
     pub can_delete: bool,
+    #[dart(default = "false")]
     pub can_edit: bool,
+    #[dart(default = "false")]
     pub can_forward: bool,
+    #[dart(default = "false")]
     pub is_pinned: bool,
     /// Combines the power level for `m.room.pinned_events` with whether the
     /// event itself can be pinned (a remote, non-state, unredacted event).
+    #[dart(default = "false")]
     pub can_pin: bool,
     /// Combines the power level for `m.reaction` with whether the event
     /// itself takes reactions (a remote, non-state, unredacted event).
+    #[dart(default = "false")]
     pub can_react: bool,
+    #[dart(default = "false")]
     pub is_edited: bool,
     /// The edit event the bubble shows; `None` while that edit is a local
     /// echo, so the edit history never labels an older version as current.
     pub latest_edit_event_id: Option<String>,
+    #[dart(default = "const []")]
     pub reactions: Vec<ChatMessageReactionData>,
     /// Public read receipts of other users on this event, for the timeline
     /// (main or thread) it is projected into.
+    #[dart(default = "const []")]
     pub read_receipts: Vec<ChatReadReceiptData>,
     pub reply_to_event_id: Option<String>,
     /// What is known of the replied-to message, which the reply block
@@ -258,6 +294,7 @@ pub struct ChatMessageData {
     /// Set on thread roots in the room's main timeline.
     pub thread_summary: Option<ChatThreadSummaryData>,
     /// `None` once the server has acknowledged the event.
+    #[dart(lenient)]
     pub send_state: Option<ChatMessageSendState>,
     /// Why a failed local echo is held back, where the user has more to do
     /// about it than to retry or delete.
@@ -274,6 +311,7 @@ pub struct ChatMessageData {
     /// Someone else's message that mentions the user or matches one of their
     /// keyword push rules, as it reads now. A notification for it is a
     /// mention regardless of older unread mentions in the room.
+    #[dart(default = "false")]
     pub is_highlighted: bool,
     /// The previews of the links in the message that the sender's client
     /// bundled (MSC4095). `None` where it bundled none, so the homeserver may
@@ -287,8 +325,10 @@ pub struct ChatMessageData {
 }
 
 /// What kind of message it is, with what only that kind carries.
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[dart(external = "models/chat_message.dart")]
 pub enum MessageContent {
     /// Also media whose source cannot be read and message types this client
     /// does not know: the spec has those shown as their body.
@@ -416,8 +456,10 @@ impl MessageContent {
 }
 
 /// An image or a sticker.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub struct ChatImageData {
     /// `MediaSource` JSON, which Dart hands back to the media commands.
     pub source: String,
@@ -436,14 +478,17 @@ pub struct ChatImageData {
 }
 
 /// MSC4193: the image or video must stay hidden until the user reveals it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(external = "models/chat_message.dart")]
 pub struct ChatSpoilerData {
     pub reason: Option<String>,
 }
 
 /// A file to download, or the file of a video.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatFileData {
     pub source: String,
@@ -452,50 +497,64 @@ pub struct ChatFileData {
     pub size: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub struct ChatAudioData {
     pub source: String,
     pub mime_type: Option<String>,
+    #[dart(name = "duration", reads_as = "Duration")]
     pub duration_millis: Option<u32>,
     pub size: Option<u64>,
     /// What saving the audio names the file.
     pub file_name: String,
+    #[dart(default = "const []")]
     pub waveform: Vec<u32>,
 }
 
 /// One call of the room, as its events tell it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatCallData {
     pub intent: Option<CallIntentData>,
     pub outcome: ChatCallOutcomeData,
     /// The user started it.
+    #[dart(default = "false")]
     pub is_outgoing: bool,
     /// Nobody left it last and no later call followed: whether it still
     /// goes on is up to the room's live call, which knows the time.
+    #[dart(default = "false")]
     pub is_open: bool,
+    #[dart(name = "startedAt", reads_as = "DateTime")]
     pub started_at_millis: i64,
     /// When the last member left; `None` while it may go on, and for a call
     /// whose members ran out without leaving.
+    #[dart(name = "endedAt", reads_as = "DateTime")]
     pub ended_at_millis: Option<i64>,
     /// In the order they first joined.
+    #[dart(default = "const []")]
     pub participants: Vec<ChatCallParticipantData>,
     /// The others who declined it.
+    #[dart(default = "const []")]
     pub decliners: Vec<ChatCallParticipantData>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatCallParticipantData {
     pub user_id: String,
     pub name: String,
     pub avatar_url: Option<String>,
+    #[dart(default = "false")]
     pub is_me: bool,
 }
 
 /// How a call went for the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub enum ChatCallOutcomeData {
     /// The user was in it with someone, or nobody asked anyone in.
@@ -512,6 +571,7 @@ pub enum ChatCallOutcomeData {
 
 /// What a video message shows before it is downloaded.
 #[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatVideoData {
     /// The video's own still frame, the only picture a video can have:
@@ -528,6 +588,11 @@ pub struct ChatVideoData {
     pub loops: bool,
 }
 
+/// Delivery state of an outgoing local echo; `null` on [ChatMessage] means the
+/// server has acknowledged the event.
+///
+/// [waiting] means the room's send queue is paused, e.g. after a transient
+/// failure; it resumes on its own, so it is not shown as an error.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChatMessageSendState {
@@ -539,13 +604,17 @@ pub enum ChatMessageSendState {
 }
 
 /// Why a local echo is held back.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "kind", rename_all = "camelCase")]
+#[dart(external = "models/chat_message.dart")]
 pub enum ChatSendFailureData {
     /// Members the user verified have a new identity, and get no key for it.
     VerifiedIdentityChanged { users: Vec<ChangedIdentityData> },
 }
 
+/// A change of a message, like an edit, that failed to send. It has no bubble
+/// of its own, so the message it changes offers to retry or discard it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatFailedChangeData {
@@ -554,15 +623,21 @@ pub struct ChatFailedChangeData {
     pub failure: Option<ChatSendFailureData>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// A member as the room named them when their identity held a message back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub struct ChangedIdentityData {
     pub user_id: String,
     pub display_name: String,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// Represents a Matrix poll embedded in a chat message.
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub struct ChatPollData {
     pub question: String,
     pub answers: Vec<ChatPollAnswerData>,
@@ -570,37 +645,48 @@ pub struct ChatPollData {
     pub total_votes: Option<u32>,
     /// Whether anyone voted, even while the results are hidden: a poll can
     /// only be edited until the first vote.
+    #[dart(default = "false")]
     pub has_votes: bool,
+    #[dart(default = "1")]
     pub max_selections: u32,
     /// Not MSC3381 `disclosed`: results stay hidden until the poll ends.
+    #[dart(default = "false")]
     pub hide_results_until_closed: bool,
+    #[dart(default = "true")]
     pub results_visible: bool,
+    #[dart(default = "false")]
     pub is_closed: bool,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// A single answer option in a poll message.
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatPollAnswerData {
     pub id: String,
     pub text: String,
     /// None while the results are hidden.
     pub vote_count: Option<u32>,
+    #[dart(default = "false")]
     pub is_selected: bool,
     /// Who chose this answer, the user first; empty while the results are
     /// hidden.
+    #[dart(default = "const []")]
     pub voters: Vec<ChatPollVoterData>,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatPollVoterData {
     pub user_id: String,
+    #[dart(default = "false")]
     pub is_me: bool,
 }
 
 /// What became of an edit of a poll; a poll only takes one while it is open
 /// and nobody has voted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub enum PollEditOutcome {
     Sent,
@@ -609,39 +695,49 @@ pub enum PollEditOutcome {
     Ended,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// A grouped emoji reaction attached to a chat message.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessageReactionData {
     pub key: String,
     /// MSC4027 shortcode of a custom image reaction, e.g. `:party:`.
     pub shortcode: Option<String>,
     pub count: u32,
+    #[dart(default = "false")]
     pub is_me: bool,
     /// Who reacted with this key: the current user first, then earliest
     /// first.
+    #[dart(default = "const []")]
     pub senders: Vec<ChatMessageReactionSenderData>,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// Someone who reacted to a message with a given key.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessageReactionSenderData {
     pub user_id: String,
     /// Milliseconds since the Unix epoch; local time for a local echo.
+    #[dart(reads_as = "DateTime")]
     pub timestamp: u64,
+    #[dart(default = "false")]
     pub is_me: bool,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// Another user's public read receipt on a message.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatReadReceiptData {
     pub user_id: String,
     /// Milliseconds since the Unix epoch; the spec lets receipts omit it.
+    #[dart(reads_as = "DateTime")]
     pub timestamp: Option<u64>,
 }
 
 /// The replied-to message of a reply, as far as it was fetched.
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(tag = "status", rename_all = "camelCase")]
+#[dart(external = "models/chat_message.dart")]
 pub enum ChatReplyDetailsData {
     /// Not fetched yet; `timeline_fetch_reply_details` fetches it.
     Unavailable,
@@ -657,9 +753,11 @@ pub enum ChatReplyDetailsData {
     Error,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+/// Reply count and latest reply shown under a thread root.
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatThreadSummaryData {
+    #[dart(name = "replyCount")]
     pub num_replies: u32,
     /// `None` while the latest reply has not been loaded, e.g. when the
     /// homeserver only bundles the reply count.
@@ -667,7 +765,8 @@ pub struct ChatThreadSummaryData {
 }
 
 /// One-line preview of a thread root or thread reply.
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadEventPreviewData {
     pub event_id: Option<String>,
@@ -675,32 +774,37 @@ pub struct ThreadEventPreviewData {
     pub sender_name: String,
     pub sender_avatar_url: Option<String>,
     pub preview: MessagePreviewData,
+    #[dart(name = "timestamp", reads_as = "DateTime")]
     pub timestamp_millis: i64,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(external = "models/room_thread.dart")]
 pub struct RoomThreadData {
     pub root: ThreadEventPreviewData,
     pub num_replies: u32,
     pub latest_reply: Option<ThreadEventPreviewData>,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomThreadsPageData {
     pub threads: Vec<RoomThreadData>,
     pub end_reached: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardMessagesResultData {
     pub targets: Vec<ForwardTargetResultData>,
     /// Selected events that were no longer loaded or cannot be forwarded.
+    #[dart(default = "const []")]
     pub skipped_event_ids: Vec<String>,
 }
 
+/// Outcome of forwarding messages into one target room.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForwardTargetResultData {
@@ -713,43 +817,48 @@ pub struct ForwardTargetResultData {
 
 /// The room's pinned messages in `m.room.pinned_events` order (oldest pin
 /// first), pushed through the `pinned_messages` event whenever it changes.
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedMessagesData {
     pub room_id: String,
     pub can_pin: bool,
     /// Set until the pinned events have been fetched for the first time.
+    #[dart(default = "false")]
     pub is_loading: bool,
+    /// In `m.room.pinned_events` order, i.e. the oldest pin first.
     pub messages: Vec<PinnedMessageData>,
 }
 
-/// Who deleted a message, from its `redacted_because`. Mirrored by
-/// `ChatRedaction` in `lib/models/chat_message.dart`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Who deleted a message, from its `redacted_because`.
+#[derive(Clone, Debug, PartialEq, Serialize, Dart)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
+#[dart(root)]
 pub struct ChatRedactionData {
     /// `None` when the redaction event could not be loaded.
     pub redacted_by_id: Option<String>,
     /// The deleter's display name in the room, or their user id.
     pub redacted_by_name: Option<String>,
+    #[dart(default = "false")]
     pub is_redacted_by_me: bool,
     pub reason: Option<String>,
 }
 
 /// `message` is `None` while the event is still being fetched, or for good
 /// when it could not be fetched or was redacted.
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedMessageData {
     pub event_id: String,
     pub message: Option<ChatMessageData>,
+    #[dart(default = "false")]
     pub is_redacted: bool,
 }
 
-/// Result of `focused_timeline_open`. Mirrored by `FocusedTimelineOpening` in
-/// `lib/models/focused_timeline.dart`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+/// Result of `focused_timeline_open`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
+#[dart(name = "FocusedTimelineOpening")]
 pub struct FocusedTimelineData {
     /// Set when the event belongs to this thread, which a room's main view
     /// cannot show. Its focused timeline was then opened for that thread's

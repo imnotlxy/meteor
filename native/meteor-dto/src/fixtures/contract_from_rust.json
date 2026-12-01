@@ -1,0 +1,1046 @@
+{
+  "AddRoomsToSpaceData": {
+    "bare": [
+      {
+        "addedRoomIds": [],
+        "errorCode": null,
+        "errorDetails": null,
+        "failedRoomIds": []
+      }
+    ],
+    "full": [
+      {
+        "addedRoomIds": [
+          "text"
+        ],
+        "errorCode": "network",
+        "errorDetails": "text",
+        "failedRoomIds": [
+          "text"
+        ]
+      }
+    ]
+  },
+  "ChatReplyDetailsData": {
+    "bare": [
+      {
+        "preview": {
+          "eventId": null,
+          "preview": {
+            "type": "audio"
+          },
+          "senderAvatarUrl": null,
+          "senderId": "text",
+          "senderName": "text",
+          "timestampMillis": 1
+        },
+        "status": "ready"
+      }
+    ],
+    "full": [
+      {
+        "status": "unavailable"
+      },
+      {
+        "status": "pending"
+      },
+      {
+        "status": "awaitingTimeline"
+      },
+      {
+        "preview": {
+          "eventId": "text",
+          "preview": {
+            "type": "audio"
+          },
+          "senderAvatarUrl": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "timestampMillis": 1
+        },
+        "status": "ready"
+      },
+      {
+        "status": "error"
+      }
+    ]
+  },
+  "ChatSendFailureData": {
+    "bare": [
+      {
+        "kind": "verifiedIdentityChanged",
+        "users": []
+      }
+    ],
+    "full": [
+      {
+        "kind": "verifiedIdentityChanged",
+        "users": [
+          {
+            "displayName": "text",
+            "userId": "text"
+          }
+        ]
+      }
+    ]
+  },
+  "ChatSpoilerData": {
+    "bare": [
+      {
+        "reason": null
+      }
+    ],
+    "full": [
+      {
+        "reason": "text"
+      }
+    ]
+  },
+  "ComposerDraftTargetData": {
+    "bare": [],
+    "full": [
+      {
+        "eventId": "text",
+        "kind": "reply"
+      },
+      {
+        "eventId": "text",
+        "kind": "edit"
+      }
+    ]
+  },
+  "DecryptionFailureData": {
+    "bare": [
+      {
+        "kind": "missingKey",
+        "sessionId": null
+      }
+    ],
+    "full": [
+      {
+        "kind": "missingKey",
+        "sessionId": "text"
+      },
+      {
+        "code": "text",
+        "kind": "withheld"
+      },
+      {
+        "kind": "unknownMessageIndex"
+      },
+      {
+        "kind": "malformedEvent"
+      },
+      {
+        "kind": "decryptionFailed"
+      },
+      {
+        "kind": "invalidPayload"
+      },
+      {
+        "kind": "mismatchedIdentityKeys"
+      },
+      {
+        "kind": "senderNotTrusted"
+      },
+      {
+        "kind": "redacted"
+      },
+      {
+        "kind": "unknown"
+      }
+    ]
+  },
+  "MessageContent": {
+    "bare": [
+      {
+        "image": {
+          "blurhash": null,
+          "fileName": null,
+          "height": null,
+          "isAnimated": null,
+          "mimeType": null,
+          "size": null,
+          "source": "text",
+          "thumbnailSource": null,
+          "width": null
+        },
+        "kind": "image",
+        "spoiler": null
+      },
+      {
+        "image": {
+          "blurhash": null,
+          "fileName": null,
+          "height": null,
+          "isAnimated": null,
+          "mimeType": null,
+          "size": null,
+          "source": "text",
+          "thumbnailSource": null,
+          "width": null
+        },
+        "kind": "sticker"
+      },
+      {
+        "file": {
+          "mimeType": null,
+          "name": "text",
+          "size": null,
+          "source": "text"
+        },
+        "kind": "video",
+        "spoiler": null,
+        "video": {
+          "blurhash": null,
+          "durationMillis": null,
+          "height": null,
+          "loops": true,
+          "thumbnailSource": null,
+          "width": null
+        }
+      },
+      {
+        "audio": {
+          "durationMillis": null,
+          "fileName": "text",
+          "mimeType": null,
+          "size": null,
+          "source": "text",
+          "waveform": []
+        },
+        "kind": "audio"
+      },
+      {
+        "audio": {
+          "durationMillis": null,
+          "fileName": "text",
+          "mimeType": null,
+          "size": null,
+          "source": "text",
+          "waveform": []
+        },
+        "kind": "voice"
+      },
+      {
+        "file": {
+          "mimeType": null,
+          "name": "text",
+          "size": null,
+          "source": "text"
+        },
+        "kind": "file"
+      },
+      {
+        "kind": "poll",
+        "poll": {
+          "answers": [],
+          "hasVotes": true,
+          "hideResultsUntilClosed": true,
+          "isClosed": true,
+          "maxSelections": 1,
+          "question": "text",
+          "resultsVisible": true,
+          "totalVotes": null
+        }
+      },
+      {
+        "call": {
+          "decliners": [],
+          "endedAtMillis": null,
+          "intent": null,
+          "isOpen": true,
+          "isOutgoing": true,
+          "outcome": "ended",
+          "participants": [],
+          "startedAtMillis": 1
+        },
+        "kind": "call"
+      },
+      {
+        "event": {
+          "kind": "knockAccepted",
+          "previousValue": null,
+          "senderIsMe": true,
+          "senderName": "text",
+          "targetIsMe": true,
+          "targetName": null,
+          "value": null
+        },
+        "kind": "roomEvent"
+      },
+      {
+        "kind": "redacted",
+        "redaction": {
+          "isRedactedByMe": true,
+          "reason": null,
+          "redactedById": null,
+          "redactedByName": null
+        }
+      }
+    ],
+    "full": [
+      {
+        "kind": "text"
+      },
+      {
+        "kind": "notice"
+      },
+      {
+        "kind": "emote"
+      },
+      {
+        "image": {
+          "blurhash": "text",
+          "fileName": "text",
+          "height": 1,
+          "isAnimated": true,
+          "mimeType": "text",
+          "size": 1,
+          "source": "text",
+          "thumbnailSource": "text",
+          "width": 1
+        },
+        "kind": "image",
+        "spoiler": {
+          "reason": "text"
+        }
+      },
+      {
+        "image": {
+          "blurhash": "text",
+          "fileName": "text",
+          "height": 1,
+          "isAnimated": true,
+          "mimeType": "text",
+          "size": 1,
+          "source": "text",
+          "thumbnailSource": "text",
+          "width": 1
+        },
+        "kind": "sticker"
+      },
+      {
+        "file": {
+          "mimeType": "text",
+          "name": "text",
+          "size": 1,
+          "source": "text"
+        },
+        "kind": "video",
+        "spoiler": {
+          "reason": "text"
+        },
+        "video": {
+          "blurhash": "text",
+          "durationMillis": 1,
+          "height": 1,
+          "loops": true,
+          "thumbnailSource": "text",
+          "width": 1
+        }
+      },
+      {
+        "audio": {
+          "durationMillis": 1,
+          "fileName": "text",
+          "mimeType": "text",
+          "size": 1,
+          "source": "text",
+          "waveform": [
+            1
+          ]
+        },
+        "kind": "audio"
+      },
+      {
+        "audio": {
+          "durationMillis": 1,
+          "fileName": "text",
+          "mimeType": "text",
+          "size": 1,
+          "source": "text",
+          "waveform": [
+            1
+          ]
+        },
+        "kind": "voice"
+      },
+      {
+        "file": {
+          "mimeType": "text",
+          "name": "text",
+          "size": 1,
+          "source": "text"
+        },
+        "kind": "file"
+      },
+      {
+        "kind": "poll",
+        "poll": {
+          "answers": [
+            {
+              "id": "text",
+              "isSelected": true,
+              "text": "text",
+              "voteCount": 1,
+              "voters": [
+                {
+                  "isMe": true,
+                  "userId": "text"
+                }
+              ]
+            }
+          ],
+          "hasVotes": true,
+          "hideResultsUntilClosed": true,
+          "isClosed": true,
+          "maxSelections": 1,
+          "question": "text",
+          "resultsVisible": true,
+          "totalVotes": 1
+        }
+      },
+      {
+        "call": {
+          "decliners": [
+            {
+              "avatarUrl": "text",
+              "isMe": true,
+              "name": "text",
+              "userId": "text"
+            }
+          ],
+          "endedAtMillis": 1,
+          "intent": "audio",
+          "isOpen": true,
+          "isOutgoing": true,
+          "outcome": "ended",
+          "participants": [
+            {
+              "avatarUrl": "text",
+              "isMe": true,
+              "name": "text",
+              "userId": "text"
+            }
+          ],
+          "startedAtMillis": 1
+        },
+        "kind": "call"
+      },
+      {
+        "event": {
+          "kind": "knockAccepted",
+          "previousValue": "text",
+          "senderIsMe": true,
+          "senderName": "text",
+          "targetId": "text",
+          "targetIsMe": true,
+          "targetName": "text",
+          "value": "text"
+        },
+        "kind": "roomEvent"
+      },
+      {
+        "kind": "redacted",
+        "redaction": {
+          "isRedactedByMe": true,
+          "reason": "text",
+          "redactedById": "text",
+          "redactedByName": "text"
+        }
+      },
+      {
+        "kind": "unableToDecrypt"
+      }
+    ]
+  },
+  "MessageDocumentData": {
+    "bare": [
+      {
+        "blocks": []
+      }
+    ],
+    "full": [
+      {
+        "anchors": [
+          {
+            "href": 1,
+            "outer": 1
+          }
+        ],
+        "blocks": [
+          {
+            "text": {
+              "codeBlocks": [
+                {
+                  "end": 1,
+                  "language": 1,
+                  "start": 1
+                }
+              ],
+              "images": [
+                {
+                  "alt": "text",
+                  "isEmoticon": true,
+                  "offset": 1,
+                  "spoiler": 1,
+                  "url": "text"
+                }
+              ],
+              "quotes": [
+                {
+                  "end": 1,
+                  "start": 1
+                }
+              ],
+              "rules": [
+                1
+              ],
+              "runs": [
+                [
+                  1,
+                  1,
+                  1
+                ]
+              ],
+              "scripts": [
+                {
+                  "end": 1,
+                  "index": 1,
+                  "start": 1,
+                  "superscript": true
+                }
+              ],
+              "spoilers": [
+                {
+                  "end": 1,
+                  "index": 1,
+                  "reason": "text",
+                  "start": 1
+                }
+              ],
+              "text": "text"
+            }
+          }
+        ],
+        "strings": [
+          "text"
+        ],
+        "styles": [
+          {
+            "anchor": 1,
+            "backgroundColor": 1,
+            "bold": true,
+            "code": true,
+            "color": 1,
+            "headingLevel": 1,
+            "italic": true,
+            "quote": true,
+            "script": 1,
+            "spoiler": 1,
+            "spoilerLabel": true,
+            "strike": true,
+            "superscript": true,
+            "underline": true
+          }
+        ]
+      }
+    ]
+  },
+  "MessageEmoteDocumentData": {
+    "bare": [
+      {
+        "document": {
+          "blocks": []
+        },
+        "joinsText": true
+      }
+    ],
+    "full": [
+      {
+        "document": {
+          "anchors": [
+            {
+              "href": 1,
+              "outer": 1
+            }
+          ],
+          "blocks": [
+            {
+              "text": {
+                "codeBlocks": [
+                  {
+                    "end": 1,
+                    "language": 1,
+                    "start": 1
+                  }
+                ],
+                "images": [
+                  {
+                    "alt": "text",
+                    "isEmoticon": true,
+                    "offset": 1,
+                    "spoiler": 1,
+                    "url": "text"
+                  }
+                ],
+                "quotes": [
+                  {
+                    "end": 1,
+                    "start": 1
+                  }
+                ],
+                "rules": [
+                  1
+                ],
+                "runs": [
+                  [
+                    1,
+                    1,
+                    1
+                  ]
+                ],
+                "scripts": [
+                  {
+                    "end": 1,
+                    "index": 1,
+                    "start": 1,
+                    "superscript": true
+                  }
+                ],
+                "spoilers": [
+                  {
+                    "end": 1,
+                    "index": 1,
+                    "reason": "text",
+                    "start": 1
+                  }
+                ],
+                "text": "text"
+              }
+            }
+          ],
+          "strings": [
+            "text"
+          ],
+          "styles": [
+            {
+              "anchor": 1,
+              "backgroundColor": 1,
+              "bold": true,
+              "code": true,
+              "color": 1,
+              "headingLevel": 1,
+              "italic": true,
+              "quote": true,
+              "script": 1,
+              "spoiler": 1,
+              "spoilerLabel": true,
+              "strike": true,
+              "superscript": true,
+              "underline": true
+            }
+          ]
+        },
+        "joinsText": true
+      }
+    ]
+  },
+  "MessagePreviewData": {
+    "bare": [
+      {
+        "body": "text",
+        "isEmote": true,
+        "type": "text"
+      },
+      {
+        "caption": null,
+        "thumbnail": null,
+        "type": "image"
+      },
+      {
+        "caption": null,
+        "thumbnail": null,
+        "type": "video"
+      },
+      {
+        "body": null,
+        "thumbnail": null,
+        "type": "sticker"
+      },
+      {
+        "key": "text",
+        "message": {
+          "body": "text",
+          "isEmote": true,
+          "type": "text"
+        },
+        "type": "reaction"
+      },
+      {
+        "event": {
+          "kind": "avatarRemoved",
+          "previousValue": null,
+          "senderIsMe": true,
+          "senderName": "text",
+          "targetIsMe": true,
+          "targetName": null,
+          "value": null
+        },
+        "type": "roomEvent"
+      }
+    ],
+    "full": [
+      {
+        "body": "text",
+        "isEmote": true,
+        "spans": [
+          {
+            "text": "text",
+            "type": "text"
+          }
+        ],
+        "type": "text"
+      },
+      {
+        "caption": "text",
+        "thumbnail": {
+          "blurhash": "text",
+          "isSpoiler": true,
+          "source": "text",
+          "thumbnailSource": "text"
+        },
+        "type": "image"
+      },
+      {
+        "caption": "text",
+        "thumbnail": {
+          "blurhash": "text",
+          "isSpoiler": true,
+          "source": "text",
+          "thumbnailSource": "text"
+        },
+        "type": "video"
+      },
+      {
+        "type": "audio"
+      },
+      {
+        "type": "voiceMessage"
+      },
+      {
+        "name": "text",
+        "type": "file"
+      },
+      {
+        "body": "text",
+        "thumbnail": {
+          "blurhash": "text",
+          "isSpoiler": true,
+          "source": "text",
+          "thumbnailSource": "text"
+        },
+        "type": "sticker"
+      },
+      {
+        "question": "text",
+        "type": "poll"
+      },
+      {
+        "type": "unableToDecrypt"
+      },
+      {
+        "type": "encrypted"
+      },
+      {
+        "type": "deleted"
+      },
+      {
+        "type": "incomingCall"
+      },
+      {
+        "isVideo": true,
+        "type": "call"
+      },
+      {
+        "type": "sending"
+      },
+      {
+        "type": "invitation"
+      },
+      {
+        "key": "text",
+        "message": {
+          "body": "text",
+          "isEmote": true,
+          "spans": [
+            {
+              "shortcode": "text",
+              "type": "emoticon",
+              "url": "text"
+            }
+          ],
+          "type": "text"
+        },
+        "shortcode": "text",
+        "type": "reaction"
+      },
+      {
+        "type": "message"
+      },
+      {
+        "event": {
+          "kind": "avatarRemoved",
+          "previousValue": "text",
+          "senderIsMe": true,
+          "senderName": "text",
+          "targetId": "text",
+          "targetIsMe": true,
+          "targetName": "text",
+          "value": "text"
+        },
+        "type": "roomEvent"
+      }
+    ]
+  },
+  "PreviewTextSpanData": {
+    "bare": [],
+    "full": [
+      {
+        "text": "text",
+        "type": "text"
+      },
+      {
+        "shortcode": "text",
+        "type": "emoticon",
+        "url": "text"
+      }
+    ]
+  },
+  "PushNotificationData": {
+    "bare": [
+      {
+        "awaitingKey": true,
+        "body": null,
+        "error": null,
+        "eventId": "text",
+        "isDirect": true,
+        "isMention": true,
+        "isNoisy": true,
+        "isUnreadable": true,
+        "preview": null,
+        "roomAvatarPath": null,
+        "roomAvatarUrl": null,
+        "roomId": "text",
+        "roomName": null,
+        "senderAvatarPath": null,
+        "senderAvatarUrl": null,
+        "senderId": null,
+        "senderName": null,
+        "status": "event",
+        "text": null,
+        "timestampMillis": null,
+        "title": null
+      }
+    ],
+    "full": [
+      {
+        "awaitingKey": true,
+        "body": "text",
+        "error": "text",
+        "eventId": "text",
+        "isDirect": true,
+        "isMention": true,
+        "isNoisy": true,
+        "isUnreadable": true,
+        "preview": {
+          "body": "text",
+          "isEmote": true,
+          "spans": [
+            {
+              "text": "text",
+              "type": "text"
+            }
+          ],
+          "type": "text"
+        },
+        "ringing": {
+          "caller": "text",
+          "eventId": "text",
+          "expiresAtMillis": 1,
+          "intent": "audio",
+          "kind": "ring",
+          "roomId": "text"
+        },
+        "roomAvatarPath": "text",
+        "roomAvatarUrl": "text",
+        "roomId": "text",
+        "roomName": "text",
+        "senderAvatarPath": "text",
+        "senderAvatarUrl": "text",
+        "senderId": "text",
+        "senderName": "text",
+        "status": "event",
+        "text": "text",
+        "timestampMillis": 1,
+        "title": "text"
+      }
+    ]
+  },
+  "RoomEventData": {
+    "bare": [
+      {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "text",
+        "targetIsMe": true,
+        "targetName": null,
+        "value": null
+      }
+    ],
+    "full": [
+      {
+        "kind": "memberJoined",
+        "previousValue": "text",
+        "senderIsMe": true,
+        "senderName": "text",
+        "targetId": "text",
+        "targetIsMe": true,
+        "targetName": "text",
+        "value": "text"
+      }
+    ]
+  },
+  "RoomEventKind": {
+    "bare": [],
+    "full": [
+      "memberJoined",
+      "memberLeft",
+      "memberInvited",
+      "invitationAccepted",
+      "invitationRejected",
+      "invitationRevoked",
+      "memberKicked",
+      "memberBanned",
+      "memberUnbanned",
+      "memberKickedAndBanned",
+      "knockRequested",
+      "knockAccepted",
+      "knockRetracted",
+      "knockDenied",
+      "displayNameChanged",
+      "displayNameRemoved",
+      "avatarChanged",
+      "avatarRemoved",
+      "roomCreated",
+      "roomNameChanged",
+      "roomNameRemoved",
+      "topicChanged",
+      "topicRemoved",
+      "roomAvatarChanged",
+      "roomAvatarRemoved",
+      "encryptionEnabled",
+      "messagePinned",
+      "messageUnpinned",
+      "pinnedMessagesChanged"
+    ]
+  },
+  "RoomThreadData": {
+    "bare": [
+      {
+        "latestReply": null,
+        "numReplies": 1,
+        "root": {
+          "eventId": null,
+          "preview": {
+            "body": "text",
+            "isEmote": true,
+            "type": "text"
+          },
+          "senderAvatarUrl": null,
+          "senderId": "text",
+          "senderName": "text",
+          "timestampMillis": 1
+        }
+      }
+    ],
+    "full": [
+      {
+        "latestReply": {
+          "eventId": "text",
+          "preview": {
+            "body": "text",
+            "isEmote": true,
+            "spans": [
+              {
+                "text": "text",
+                "type": "text"
+              }
+            ],
+            "type": "text"
+          },
+          "senderAvatarUrl": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "timestampMillis": 1
+        },
+        "numReplies": 1,
+        "root": {
+          "eventId": "text",
+          "preview": {
+            "body": "text",
+            "isEmote": true,
+            "spans": [
+              {
+                "text": "text",
+                "type": "text"
+              }
+            ],
+            "type": "text"
+          },
+          "senderAvatarUrl": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "timestampMillis": 1
+        }
+      }
+    ]
+  },
+  "TimelineHistoryGap": {
+    "bare": [],
+    "full": [
+      {
+        "filled": true,
+        "reachedStart": true,
+        "timelineKey": "text"
+      }
+    ]
+  },
+  "UserIdentitiesChangedData": {
+    "bare": [
+      {
+        "ownIdentityChanged": true,
+        "userIds": []
+      }
+    ],
+    "full": [
+      {
+        "ownIdentityChanged": true,
+        "userIds": [
+          "text"
+        ]
+      }
+    ]
+  },
+  "VerificationQrCodeData": {
+    "bare": [],
+    "full": [
+      {
+        "modules": "text",
+        "size": 1
+      }
+    ]
+  }
+}

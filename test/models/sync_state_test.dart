@@ -47,4 +47,16 @@ void main() {
 
     expect(status, const SyncStatus(state: SyncState.idle));
   });
+
+  test('reads anything but true as an error that retrying may fix', () {
+    for (final persistent in <Object?>[null, false, 1, 'true']) {
+      final status = SyncStatus.fromJson({
+        'state': 'connecting',
+        'persistent': persistent,
+      });
+
+      expect(status.persistent, isFalse, reason: '$persistent');
+    }
+    expect(SyncStatus.fromJson({'state': 'connecting'}).persistent, isFalse);
+  });
 }

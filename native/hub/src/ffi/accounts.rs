@@ -77,7 +77,7 @@ impl BrowserLoginHost for AppLogins {
 
     fn report(&self, attempt: u64, result: HubResult<()>) {
         manager().emit_app(AppEvent::LoginCompleted(LoginCompleted::new(
-            result.map_err(Into::into),
+            result,
             Some(attempt),
         )));
     }

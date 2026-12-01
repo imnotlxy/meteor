@@ -31,7 +31,6 @@ import 'package:meteor/services/formatting/message_quote.dart';
 import 'package:meteor/services/formatting/shortcodes.dart';
 import 'package:meteor/services/formatting/slash_commands.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/typing_notice_sender.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
@@ -44,7 +43,6 @@ abstract interface class ChatComposerHost {
   void returnToLive();
   bool editLastOwnMessage();
   List<ChatMessage> get timelineMessages;
-  ChatTimelineSource? get focusedTimeline;
   List<RoomMember> get roomMembers;
   bool get roomMembersLoaded;
   bool get canNotifyRoom;
@@ -93,7 +91,6 @@ class ChatComposer extends ChangeNotifier {
   VoiceRecorder get _voiceRecorder => _host.voiceRecorder;
   void _returnToLive() => _host.returnToLive();
   List<ChatMessage> get _timelineMessages => _host.timelineMessages;
-  ChatTimelineSource? get _focusedTimeline => _host.focusedTimeline;
   List<RoomMember> get _roomMembers => _host.roomMembers;
   bool get _roomMembersLoaded => _host.roomMembersLoaded;
   bool get _canNotifyRoom => _host.canNotifyRoom;
@@ -1038,14 +1035,12 @@ class ChatComposer extends ChangeNotifier {
 
     if (textController.formattedText.trimmed() != _editingOriginalText) {
       final composition = _messageComposition();
-      final focusedEventId = _focusedTimeline?.focusedEventId;
       unawaited(
         _sendComposerContent(() async {
           final processed = await composition();
           await Hub.editMessage(
             roomId: roomId,
             threadRootEventId: threadRootEventId,
-            focusedEventId: focusedEventId,
             eventId: eventId,
             body: processed.body,
             formattedBody: processed.formattedBody,

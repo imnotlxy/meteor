@@ -9,6 +9,7 @@ import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';

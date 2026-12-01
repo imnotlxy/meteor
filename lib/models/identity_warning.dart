@@ -1,51 +1,10 @@
 import 'package:meteor/models/json.dart';
 
-/// How a room member's encryption identity changed.
-enum IdentityWarningKind {
-  /// An identity the user never verified changed since they last accepted
-  /// it.
-  pinViolation,
-
-  /// An identity the user had verified changed.
-  verificationViolation,
-}
-
-/// The members of a room whose identity changed without the user having
-/// accepted it yet, decoded from `RoomIdentityWarningsData` in
-/// `native/meteor-dto/src/verification.rs`.
-class RoomIdentityWarnings {
-  final String roomId;
-  final List<IdentityWarning> warnings;
-
-  const RoomIdentityWarnings({required this.roomId, required this.warnings});
-
-  factory RoomIdentityWarnings.fromJson(JsonMap json) => RoomIdentityWarnings(
-    roomId: json.string('roomId'),
-    warnings: json.list('warnings', IdentityWarning.fromJson),
-  );
-}
-
-class IdentityWarning {
-  final String userId;
-  final String displayName;
-  final IdentityWarningKind kind;
-
-  const IdentityWarning({
-    required this.userId,
-    required this.displayName,
-    required this.kind,
-  });
-
-  factory IdentityWarning.fromJson(JsonMap json) => IdentityWarning(
-    userId: json.string('userId'),
-    displayName: json.string('displayName'),
-    kind: enumFromJson(IdentityWarningKind.values, json.string('kind')),
-  );
-}
+export 'package:meteor/models/generated/verification.g.dart'
+    show IdentityWarning, IdentityWarningKind, RoomIdentityWarnings;
 
 /// Users whose stored encryption identity, or the user's trust in it,
-/// changed, decoded from `UserIdentitiesChangedData` in
-/// `native/meteor-dto/src/verification.rs`.
+/// changed. Kept as a set, which the room views ask of for every member.
 class UserIdentitiesChanged {
   final Set<String> userIds;
 

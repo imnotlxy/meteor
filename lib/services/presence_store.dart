@@ -81,7 +81,7 @@ class PresenceStore {
     _queuedLookups.clear();
     _fetchesInFlight.clear();
     for (final watcher in watchers) {
-      watcher.value = UserPresence.unknown(watcher.userId);
+      watcher.value = UserPresence(userId: watcher.userId, state: PresenceState.unknown);
     }
   }
 
@@ -151,7 +151,7 @@ class PresenceStore {
 class _PresenceWatcher extends ValueNotifier<UserPresence>
     with CountedListeners {
   _PresenceWatcher(this._store, this.userId)
-    : super(UserPresence.unknown(userId));
+    : super(UserPresence(userId: userId, state: PresenceState.unknown));
 
   final PresenceStore _store;
   final String userId;

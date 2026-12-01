@@ -38,7 +38,6 @@ import 'package:meteor/services/formatting/message_quote.dart';
 import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/theme/motion.dart';
@@ -53,7 +52,6 @@ part 'message_menu.dart';
 abstract interface class ChatMessageActionsHost {
   ChatComposer get composer;
   List<ChatMessage> get messages;
-  ChatTimelineSource? get focusedTimeline;
   List<RoomMember> get roomMembers;
   ValueNotifier<int> get timelineChanges;
   void returnToLive();
@@ -93,7 +91,6 @@ class ChatMessageActions extends ChangeNotifier {
 
   ChatComposer get _composer => _host.composer;
   List<ChatMessage> get _messages => _host.messages;
-  ChatTimelineSource? get _focusedTimeline => _host.focusedTimeline;
   List<RoomMember> get _roomMembers => _host.roomMembers;
   ValueNotifier<int> get _timelineChanges => _host.timelineChanges;
   void _returnToLive() => _host.returnToLive();
@@ -177,7 +174,6 @@ class ChatMessageActions extends ChangeNotifier {
       final added = await Hub.toggleReaction(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
-        focusedEventId: _focusedTimeline?.focusedEventId,
         eventId: eventId,
         key: reactionKey,
         shortcode: shortcode,
@@ -219,7 +215,6 @@ class ChatMessageActions extends ChangeNotifier {
         () => Hub.togglePollAnswer(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
-          focusedEventId: _focusedTimeline?.focusedEventId,
           pollEventId: pollEventId,
           answerId: answerId,
         ),
@@ -257,7 +252,6 @@ class ChatMessageActions extends ChangeNotifier {
           roomId,
           pollEventId,
           threadRootEventId: threadRootEventId,
-          focusedEventId: _focusedTimeline?.focusedEventId,
         ),
         context.l10n.chatRoomEndPollFailed,
       ),
@@ -301,7 +295,6 @@ class ChatMessageActions extends ChangeNotifier {
       onSave: (draft) => Hub.editPoll(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
-        focusedEventId: _focusedTimeline?.focusedEventId,
         pollEventId: pollEventId,
         question: draft.question,
         answers: draft.answers,
@@ -360,8 +353,6 @@ class ChatMessageActions extends ChangeNotifier {
     final summary = await showForwardMessagePage(
       context,
       sourceRoomId: roomId,
-      sourceThreadRootEventId: threadRootEventId,
-      sourceFocusedEventId: _focusedTimeline?.focusedEventId,
       messages: messages,
     );
     if (!context.mounted || summary == null) {
@@ -374,10 +365,7 @@ class ChatMessageActions extends ChangeNotifier {
 
   Future<void> _deleteMessage(String eventId) {
     ownDeletions.begin([eventId]);
-    return _requestDeletion(
-      eventId,
-      focusedEventId: _focusedTimeline?.focusedEventId,
-    );
+    return _requestDeletion(eventId);
   }
 
   Future<void> _confirmAndDeleteMessage(ChatMessage message) async {
@@ -401,16 +389,12 @@ class ChatMessageActions extends ChangeNotifier {
     }
   }
 
-  Future<void> _requestDeletion(
-    String eventId, {
-    required String? focusedEventId,
-  }) async {
+  Future<void> _requestDeletion(String eventId) async {
     try {
       await Hub.deleteMessage(
         roomId,
         eventId,
         threadRootEventId: threadRootEventId,
-        focusedEventId: focusedEventId,
       );
     } on HubException {
       ownDeletions.cancel(eventId);
@@ -433,11 +417,7 @@ class ChatMessageActions extends ChangeNotifier {
     selection.clear();
     final eventIds = [for (final message in messages) message.eventId!];
     ownDeletions.begin(eventIds);
-    final focusedEventId = _focusedTimeline?.focusedEventId;
-    final failures = await countFailures(
-      eventIds,
-      (eventId) => _requestDeletion(eventId, focusedEventId: focusedEventId),
-    );
+    final failures = await countFailures(eventIds, _requestDeletion);
     if (!context.mounted) {
       return;
     }

@@ -2,13 +2,13 @@
 //!
 //! Each command is identified by a snake_case name, takes a camelCase JSON
 //! argument object (plus an optional raw byte payload for uploads) and resolves
-//! to a [`CommandOutput`] or a [`HubError`]. The Dart counterpart is
-//! `lib/services/native/hub.dart`; keep names and shapes in sync. What a
-//! command runs on was fixed where it was issued, see [`Call::account`].
+//! to a [`CommandOutput`] or a [`HubError`]. What a command runs on was fixed
+//! where it was issued, see [`Call::account`].
 //!
-//! Every domain owns a file here with its argument structs and match arms; a
-//! domain hands back a [`Call`] it does not answer to, so the chain in
-//! [`dispatch`] stays the same as commands are ported.
+//! [`table`] lists every command once: its name, which is also the name of
+//! its handler in the file of its domain, the type of its arguments, the type
+//! it answers with and what else holds for it. The dispatcher and what Dart
+//! calls both come from that list.
 
 mod account;
 mod calls;
@@ -20,32 +20,27 @@ mod rooms;
 mod search;
 mod session;
 mod share;
-#[allow(
-    dead_code,
-    reason = "the domains use these as their commands are ported"
-)]
 mod support;
+mod table;
 mod timeline;
 
 pub(super) use push::{
     decline_call, fetch_notification, mark_told, notification_action, watch_ring,
 };
+pub(super) use table::COMMANDS;
 
 use super::runtime::CommandOutput;
 use futures_util::future::BoxFuture;
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_matrix::accounts::{Account, AccountManager, Issued};
 use meteor_matrix::ops::Turn;
+use meteor_matrix::runtime::Session;
 use meteor_net::RetryWatch;
 use std::sync::Arc;
 
 type CommandResult = Result<CommandOutput, HubError>;
 
-/// One issued command, on its way through the domains.
-#[allow(
-    dead_code,
-    reason = "the domains read these as their commands are ported"
-)]
+/// One issued command, on its way to its handler.
 pub(super) struct Call<'a> {
     pub(super) name: &'a str,
     pub(super) args: &'a str,
@@ -59,34 +54,49 @@ pub(super) struct Call<'a> {
     pub(super) push_rule_turn: Option<Turn>,
 }
 
-/// Commands whose writes must land in the order the user issued them, which
-/// the order their futures first run in need not be.
-const WRITE_PUSH_RULES: [&str; 2] = ["set_default_notification_mode", "set_notification_switch"];
+/// A row of the table: a command, what holds for it and how it runs.
+pub(super) struct Spec {
+    pub(super) name: &'static str,
+    /// It lets go of something the account holds. Everything an account
+    /// holds went with it, so once it has ended the command is done, and a
+    /// page closing after a switch has nothing to fail at.
+    pub(super) releases: bool,
+    /// It goes on for as long as the server fails, until the page it belongs
+    /// to gives up on it. Everything else survives a hot restart.
+    pub(super) ends_with_its_page: bool,
+    /// Its writes must land in the order the user issued them, which the
+    /// order their futures first run in need not be.
+    pub(super) writes_push_rules: bool,
+    /// It reads the byte payload, which any other command refuses.
+    pub(super) takes_payload: bool,
+    /// Reads the arguments and starts the handler.
+    ///
+    /// Each command runs as its own boxed future, made in a function of its
+    /// own. In one `async` match, the locals of every command would share a
+    /// single poll frame, which then sits under the deepest call of each
+    /// command on the hub thread's stack.
+    run: for<'a> fn(Call<'a>) -> BoxFuture<'a, CommandResult>,
+    /// Reads the arguments as [`Self::run`] does, and leaves it at that.
+    #[cfg(test)]
+    reads: fn(&str) -> Result<(), HubError>,
+}
+
+fn spec(name: &str) -> Option<&'static Spec> {
+    COMMANDS.iter().find(|spec| spec.name == name)
+}
 
 /// Takes the command's turn among the account's writes of its push rules
 /// while it is being issued.
 pub(super) fn push_rule_turn(name: &str, issued: &Issued) -> Option<Turn> {
-    if !WRITE_PUSH_RULES.contains(&name) {
+    if !spec(name)?.writes_push_rules {
         return None;
     }
     let account = issued.account().ok()?;
     Some(meteor_matrix::ops::notification_defaults_turn(account))
 }
 
-/// Commands that go on for as long as the server fails, until the page they
-/// belong to gives up on them. Everything else survives a hot restart.
-const ENDED_BY_THEIR_PAGE: [&str; 7] = [
-    "discover_rooms",
-    "search_direct_chat_users",
-    "set_room_priority",
-    "set_room_favourite_orders",
-    "set_room_folders",
-    "save_room_folder",
-    "delete_room_folder",
-];
-
 pub(super) fn ends_with_its_isolate(command: &str) -> bool {
-    ENDED_BY_THEIR_PAGE.contains(&command)
+    spec(command).is_some_and(|spec| spec.ends_with_its_page)
 }
 
 impl Call<'_> {
@@ -94,6 +104,13 @@ impl Call<'_> {
     /// the time it runs: this fails once that account has ended.
     fn account(&self) -> Result<&Arc<Account>, HubError> {
         Ok(self.issued.account()?)
+    }
+
+    /// The running session of [`Self::account`]. Bound to the account the
+    /// command was issued for: a write sent just before the account changed
+    /// must not land in the next one.
+    fn session(&self) -> HubResult<Arc<Session>> {
+        session_of(self.account()?)
     }
 
     /// The turn taken when the command was issued, or one taken now for a
@@ -108,46 +125,104 @@ impl Call<'_> {
     }
 }
 
-/// The future of the domain that answers to the call, or the call back when
-/// the domain does not.
-///
-/// Each command runs as its own boxed future. In one `async` match, the
-/// locals of every command would share a single poll frame, which then sits
-/// under the deepest call of each command on the hub thread's stack.
-type Routed<'a> = Result<BoxFuture<'a, CommandResult>, Call<'a>>;
-
-/// Commands that let go of something the account holds. Everything an account
-/// holds went with it, so once it has ended they are done, and a page closing
-/// after a switch has nothing to fail at.
-const RELEASES: &[&str] = &[
-    "timeline_close",
-    "thread_timeline_close",
-    "focused_timeline_close",
-    "message_media_file_release",
-    "message_search_cancel",
-    "close_space_room_list",
-    "cancel_identity_reset",
-];
-
-pub(super) fn dispatch(call: Call<'_>) -> BoxFuture<'_, CommandResult> {
-    if RELEASES.contains(&call.name) && call.issued.has_no_account_left() {
-        return Box::pin(std::future::ready(support::unit()));
-    }
-    route(call).unwrap_or_else(|call| not_ported(call.name))
+fn session_of(account: &Account) -> HubResult<Arc<Session>> {
+    account
+        .session()
+        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
 }
 
-fn route(call: Call<'_>) -> Routed<'_> {
-    session::dispatch(call)
-        .or_else(rooms::dispatch)
-        .or_else(messages::dispatch)
-        .or_else(timeline::dispatch)
-        .or_else(encryption::dispatch)
-        .or_else(media::dispatch)
-        .or_else(account::dispatch)
-        .or_else(search::dispatch)
-        .or_else(push::dispatch)
-        .or_else(calls::dispatch)
-        .or_else(share::dispatch)
+/// Lists the commands: per domain, which is the module their handlers are
+/// in, `name(Args) -> Answer;` with either part left out for a command that
+/// takes or answers nothing. The attributes before a command say what else
+/// holds for it:
+///
+/// - `#[releases]`, `#[ends_with_its_page]`, `#[writes_push_rules]` and
+///   `#[payload]` set the fields of its [`Spec`].
+/// - Its doc comment and `#[dart(...)]`, `#[app]`, `#[share]` and
+///   `#[headless]` are for what Dart calls it through, which
+///   `native/meteor-dart-gen` writes from this list.
+macro_rules! commands {
+    ($(
+        $domain:ident {
+            $(
+                $(#[$($meta:tt)*])*
+                $name:ident($($args:ty)?) $(-> $answer:ty)?;
+            )*
+        }
+    )*) => {
+        /// Every command, in the order of the table.
+        pub(in crate::ffi) const COMMANDS: &[$crate::ffi::commands::Spec] = &[$($(
+            $crate::ffi::commands::Spec {
+                name: stringify!($name),
+                releases: commands!(@has releases $([$($meta)*])*),
+                ends_with_its_page: commands!(@has ends_with_its_page $([$($meta)*])*),
+                writes_push_rules: commands!(@has writes_push_rules $([$($meta)*])*),
+                takes_payload: commands!(@has payload $([$($meta)*])*),
+                run: $name,
+                #[cfg(test)]
+                reads: |args| commands!(@reads args [$($args)?]),
+            },
+        )*)*];
+
+        $($(
+            fn $name(
+                call: $crate::ffi::commands::Call<'_>,
+            ) -> futures_util::future::BoxFuture<'_, $crate::ffi::commands::CommandResult> {
+                Box::pin(async move {
+                    commands!(@run $domain $name call [$($args)?] [$($answer)?])
+                })
+            }
+        )*)*
+    };
+
+    (@run $domain:ident $name:ident $call:ident [] $answer:tt) => {{
+        let $crate::ffi::commands::support::NoArgs {} =
+            $crate::ffi::commands::support::parse($call.args)?;
+        commands!(@answer $crate::ffi::commands::$domain::$name($call).await, $answer)
+    }};
+    (@run $domain:ident $name:ident $call:ident [$args:ty] $answer:tt) => {{
+        let args: $args = $crate::ffi::commands::support::parse($call.args)?;
+        commands!(@answer $crate::ffi::commands::$domain::$name($call, args).await, $answer)
+    }};
+
+    (@reads $args:ident []) => {
+        $crate::ffi::commands::support::parse::<$crate::ffi::commands::support::NoArgs>($args)
+            .map(|_| ())
+    };
+    (@reads $args:ident [$of:ty]) => {
+        $crate::ffi::commands::support::parse::<$of>($args).map(|_| ())
+    };
+
+    (@answer $result:expr, []) => {{
+        let done: meteor_dto::HubResult<()> = $result;
+        done.map(|()| $crate::ffi::runtime::CommandOutput::default())
+    }};
+    (@answer $result:expr, [$answer:ty]) => {{
+        let answer: meteor_dto::HubResult<$answer> = $result;
+        $crate::ffi::commands::support::Answer::into_output(answer?)
+    }};
+
+    (@has $flag:ident) => { false };
+    (@has releases [releases] $($rest:tt)*) => { true };
+    (@has ends_with_its_page [ends_with_its_page] $($rest:tt)*) => { true };
+    (@has writes_push_rules [writes_push_rules] $($rest:tt)*) => { true };
+    (@has payload [payload] $($rest:tt)*) => { true };
+    (@has $flag:ident [$($other:tt)*] $($rest:tt)*) => { commands!(@has $flag $($rest)*) };
+}
+use commands;
+
+pub(super) fn dispatch(call: Call<'_>) -> BoxFuture<'_, CommandResult> {
+    let Some(spec) = spec(call.name) else {
+        return not_ported(call.name);
+    };
+    if spec.releases && call.issued.has_no_account_left() {
+        return Box::pin(std::future::ready(Ok(CommandOutput::default())));
+    }
+    if !spec.takes_payload && !call.payload.is_empty() {
+        let error = HubError::invalid(format!("Command {} takes no payload", call.name));
+        return Box::pin(std::future::ready(Err(error)));
+    }
+    (spec.run)(call)
 }
 
 fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {
@@ -162,41 +237,4 @@ fn not_ported<'a>(name: &str) -> BoxFuture<'a, CommandResult> {
 mod surface_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::{Call, ENDED_BY_THEIR_PAGE, dispatch, route};
-    use crate::ffi::accounts::manager;
-    use meteor_dto::ErrorCode;
-    use meteor_net::RetryWatch;
-
-    /// What a hot restart ends has to be what a page can cancel.
-    #[test]
-    fn what_ends_with_its_isolate_is_a_command() {
-        for name in ENDED_BY_THEIR_PAGE {
-            let call = Call {
-                name,
-                args: "{}",
-                payload: Vec::new(),
-                manager: manager(),
-                issued: manager().issue(None),
-                retries: RetryWatch::default(),
-                push_rule_turn: None,
-            };
-            assert!(route(call).is_ok(), "{name}");
-        }
-    }
-
-    #[tokio::test(crate = "meteor_net::testing::scoped")]
-    async fn a_command_no_domain_answers_to_fails_with_a_typed_code() {
-        let call = Call {
-            name: "no_such_command",
-            args: "{}",
-            payload: Vec::new(),
-            manager: manager(),
-            issued: manager().issue(None),
-            retries: RetryWatch::default(),
-            push_rule_turn: None,
-        };
-        let code = dispatch(call).await.err().map(|error| error.code);
-        assert_eq!(code, Some(ErrorCode::NotPorted));
-    }
-}
+mod tests;

@@ -1,76 +1,12 @@
-import 'package:meteor/models/json.dart';
+import 'package:meteor/models/generated/transfers.g.dart';
 
-/// An attachment upload or download, decoded from `TransferData` in
-/// `native/meteor-dto/src/transfers.rs`.
-class Transfer {
-  final String id;
-  final TransferDirection direction;
-  final String roomId;
+export 'package:meteor/models/generated/transfers.g.dart' show Transfer;
 
-  /// The local echo an upload belongs to.
-  final String? transactionId;
+export 'package:meteor/models/generated/transfers.g.dart'
+    show TransferDirection, TransferFailure, TransferPhase;
 
-  /// The media source a download was started with.
-  final String? mediaSource;
-  final String fileName;
-  final TransferPhase phase;
-  final int transferredBytes;
-
-  /// `null` while the size is unknown.
-  final int? totalBytes;
-  final TransferFailure? failure;
-
-  /// The raw error, only for users who opted into verbose errors.
-  final String? errorMessage;
-
-  /// A failed upload the send queue resumes on its own.
-  final bool retriesAutomatically;
-  final bool canCancel;
-  final bool canRetry;
-
-  const Transfer({
-    required this.id,
-    required this.direction,
-    required this.roomId,
-    this.transactionId,
-    this.mediaSource,
-    required this.fileName,
-    required this.phase,
-    this.transferredBytes = 0,
-    this.totalBytes,
-    this.failure,
-    this.errorMessage,
-    this.retriesAutomatically = false,
-    this.canCancel = false,
-    this.canRetry = false,
-  });
-
-  factory Transfer.fromJson(JsonMap json) {
-    final failure = json.stringOrNull('failure');
-    return Transfer(
-      id: json.string('id'),
-      direction: enumFromJson(
-        TransferDirection.values,
-        json.string('direction'),
-      ),
-      roomId: json.string('roomId'),
-      transactionId: json.stringOrNull('transactionId'),
-      mediaSource: json.stringOrNull('mediaSource'),
-      fileName: json.string('fileName'),
-      phase: enumFromJson(TransferPhase.values, json.string('phase')),
-      transferredBytes: json.integer('transferredBytes'),
-      totalBytes: json.integerOrNull('totalBytes'),
-      failure: failure == null
-          ? null
-          : enumFromJsonOrNull(TransferFailure.values, failure) ??
-                TransferFailure.unknown,
-      errorMessage: json.stringOrNull('errorMessage'),
-      retriesAutomatically: json.boolean('retriesAutomatically'),
-      canCancel: json.boolean('canCancel'),
-      canRetry: json.boolean('canRetry'),
-    );
-  }
-
+/// What the user interface asks of a [Transfer].
+extension TransferReading on Transfer {
   bool get isActive => phase.isActive;
 
   /// Over for good: dismissing it loses nothing. A failed upload is not, as
@@ -96,47 +32,22 @@ class Transfer {
   }
 }
 
-enum TransferDirection { upload, download }
-
-enum TransferPhase {
-  preparing,
-  encrypting,
-  uploading,
-  sending,
-  downloading,
-  decrypting,
-  saving,
-  completed,
-  failed,
-  cancelled;
-
+/// What the user interface asks of a [TransferPhase].
+extension TransferPhaseReading on TransferPhase {
   bool get isActive => switch (this) {
-    completed || failed || cancelled => false,
+    TransferPhase.completed ||
+    TransferPhase.failed ||
+    TransferPhase.cancelled => false,
     _ => true,
   };
 
   /// The phases that count bytes as they go; the others report nothing until
   /// they are over.
   bool get isMeasured => switch (this) {
-    uploading || downloading || decrypting || saving => true,
+    TransferPhase.uploading ||
+    TransferPhase.downloading ||
+    TransferPhase.decrypting ||
+    TransferPhase.saving => true,
     _ => false,
   };
-}
-
-enum TransferFailure {
-  network,
-  timeout,
-  rateLimited,
-  forbidden,
-  signedOut,
-  notFound,
-  tooLarge,
-  server,
-  unsupported,
-  invalid,
-  decryption,
-  saveDenied,
-  storageFull,
-  fileChanged,
-  unknown,
 }

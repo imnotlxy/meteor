@@ -1,363 +1,285 @@
 //! The commands of the timeline domain.
 
-use super::support::{UnitResultExt, parse, unit};
-use super::{Call, CommandResult, Routed};
-use crate::ffi::runtime::CommandOutput;
-use meteor_dto::{ErrorCode, FocusedTimelineData, HubError, HubResult, RoomMediaPageDirection};
-use meteor_matrix::runtime::Session;
+use super::Call;
+use super::support::{event_id, room_id, room_of};
+use meteor_dto::HubResult;
+use meteor_dto::{
+    EventSourceData, FocusedTimelineArgs, FocusedTimelineData, MarkRoomReadUpToArgs,
+    MessageEditHistoryArgs, MessageEditHistoryData, PinnedMessagesData, RoomArgs, RoomEventArgs,
+    RoomEventAtArgs, RoomMediaPageArgs, RoomMediaPageData, RoomOrThreadArgs, RoomThreadsArgs,
+    RoomThreadsPageData, ThreadArgs, ThreadEventPreviewData, TimelineArgs, TimelineEventArgs,
+    TimelinePageArgs, TypingUsersData,
+};
 use meteor_matrix::timelines::TimelineTarget;
-use ruma::{OwnedEventId, OwnedRoomId, RoomId};
-use serde::Deserialize;
-use std::sync::Arc;
+use ruma::OwnedEventId;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomArgs {
-    room_id: String,
+fn timeline_target(timeline: &TimelineArgs) -> HubResult<TimelineTarget> {
+    Ok(TimelineTarget::parse(
+        &timeline.room_id,
+        timeline.thread_root_event_id.as_deref(),
+        timeline.focused_event_id.as_deref(),
+    )?)
 }
 
-impl RoomArgs {
-    fn room(&self) -> HubResult<OwnedRoomId> {
-        room_id(&self.room_id)
-    }
-}
-
-/// A room's main timeline, or one of its thread timelines when
-/// `threadRootEventId` is set; with `focusedEventId` the timeline loaded
-/// around that event instead of the live one.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TimelineArgs {
-    room_id: String,
-    #[serde(default)]
-    thread_root_event_id: Option<String>,
-    #[serde(default)]
-    focused_event_id: Option<String>,
-}
-
-impl TimelineArgs {
-    fn target(&self) -> HubResult<TimelineTarget> {
-        Ok(TimelineTarget::parse(
-            &self.room_id,
-            self.thread_root_event_id.as_deref(),
-            self.focused_event_id.as_deref(),
-        )?)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomEventArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    event_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TimelinePageArgs {
-    #[serde(flatten)]
-    timeline: TimelineArgs,
-    limit: u32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ThreadArgs {
-    room_id: String,
-    thread_root_event_id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MarkRoomReadUpToArgs {
-    room_id: String,
-    event_id: String,
-    reached_latest: bool,
-    shows_deleted_messages: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomEventAtArgs {
-    room_id: String,
-    timestamp_ms: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomThreadsArgs {
-    room_id: String,
-    #[serde(default)]
-    load_more: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RoomMediaPageArgs {
-    room_id: String,
-    anchor_message_id: Option<String>,
-    direction: RoomMediaPageDirection,
-    limit: u32,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MessageEditHistoryArgs {
-    room_id: String,
-    event_id: String,
-    #[serde(default)]
-    shown_edit_event_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EventSourceArgs {
-    room_id: String,
-    event_id: String,
-}
-
-fn room_id(room_id: &str) -> HubResult<OwnedRoomId> {
-    RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
-}
-
-fn event_id(event_id: &str) -> HubResult<OwnedEventId> {
-    OwnedEventId::try_from(event_id)
-        .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))
+fn focused_target(timeline: &FocusedTimelineArgs) -> HubResult<TimelineTarget> {
+    Ok(TimelineTarget::parse(
+        &timeline.room_id,
+        timeline.thread_root_event_id.as_deref(),
+        Some(&timeline.focused_event_id),
+    )?)
 }
 
 fn event_ids(ids: Option<OwnedEventId>) -> Option<String> {
     ids.map(|id| id.to_string())
 }
 
-fn session_of(call: &Call<'_>) -> HubResult<Arc<Session>> {
-    call.account()?
-        .session()
-        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))
+pub(super) async fn timeline_open(call: Call<'_>, args: RoomOrThreadArgs) -> HubResult<()> {
+    // Dart sends the read receipt itself once it has the first
+    // snapshot.
+    let target = TimelineTarget::parse(&args.room_id, args.thread_root_event_id.as_deref(), None)?;
+    Ok(call.session()?.timelines.open(&target).await?)
 }
 
-pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
-    match call.name {
-        "timeline_open" => Ok(Box::pin(async move {
-            let args: TimelineArgs = parse(call.args)?;
-            // Dart sends the read receipt itself once it has the first
-            // snapshot.
-            session_of(&call)?
-                .timelines
-                .open(&args.target()?)
-                .await
-                .unit()
-        })),
-        "timeline_close" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            close(&call, TimelineTarget::room(&args.room()?)).await
-        })),
-        "thread_timeline_close" => Ok(Box::pin(async move {
-            let args: ThreadArgs = parse(call.args)?;
-            let target =
-                TimelineTarget::parse(&args.room_id, Some(&args.thread_root_event_id), None)?;
-            close(&call, target).await
-        })),
-        "focused_timeline_open" => Ok(Box::pin(async move {
-            let args: TimelineArgs = parse(call.args)?;
-            let opening = session_of(&call)?
-                .timelines
-                .open_focused(&args.target()?)
-                .await?;
-            CommandOutput::json(&FocusedTimelineData {
-                thread_root_event_id: event_ids(opening.thread_root),
-            })
-        })),
-        "focused_timeline_close" => Ok(Box::pin(async move {
-            let args: TimelineArgs = parse(call.args)?;
-            close(&call, args.target()?).await
-        })),
-        "timeline_load_previous" => Ok(Box::pin(async move {
-            let args: TimelinePageArgs = parse(call.args)?;
-            let reached_start = session_of(&call)?
-                .timelines
-                .load_previous(&args.timeline.target()?, args.limit)
-                .await?;
-            CommandOutput::json(&reached_start)
-        })),
-        "timeline_load_next" => Ok(Box::pin(async move {
-            let args: TimelinePageArgs = parse(call.args)?;
-            let reached_end = session_of(&call)?
-                .timelines
-                .load_next(&args.timeline.target()?, args.limit)
-                .await?;
-            CommandOutput::json(&reached_end)
-        })),
-        "timeline_fetch_reply_details" => Ok(Box::pin(async move {
-            let args: RoomEventArgs = parse(call.args)?;
-            let held = session_of(&call)?
-                .timelines
-                .fetch_reply_details(&args.timeline.target()?, &event_id(&args.event_id)?)
-                .await?;
-            CommandOutput::json(&held)
-        })),
-        "timeline_unloaded_oldest_unread_event" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            let event = session_of(&call)?
-                .timelines
-                .unloaded_oldest_unread_event(&args.room()?)
-                .await?;
-            CommandOutput::json(&event_ids(event))
-        })),
-        "mark_room_read_up_to" => Ok(Box::pin(async move {
-            let args: MarkRoomReadUpToArgs = parse(call.args)?;
-            session_of(&call)?
-                .timelines
-                .mark_read_up_to(
-                    &room_id(&args.room_id)?,
-                    event_id(&args.event_id)?,
-                    args.reached_latest,
-                    args.shows_deleted_messages,
-                )
-                .await
-                .unit()
-        })),
-        "room_unread_mentions" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            let mentions = session_of(&call)?
-                .timelines
-                .unread_mentions(&args.room()?)
-                .await?;
-            let mentions: Vec<String> = mentions.iter().map(ToString::to_string).collect();
-            CommandOutput::json(&mentions)
-        })),
-        "jump_to_date_supported" => Ok(Box::pin(async move {
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .jump_to_date_supported()
-                    .await?,
-            )
-        })),
-        "room_event_at" => Ok(Box::pin(async move {
-            let args: RoomEventAtArgs = parse(call.args)?;
-            let event = session_of(&call)?
-                .timelines
-                .room_event_at(&room_id(&args.room_id)?, args.timestamp_ms)
-                .await?;
-            CommandOutput::json(&event_ids(event))
-        })),
-        "room_threads" => Ok(Box::pin(async move {
-            let args: RoomThreadsArgs = parse(call.args)?;
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .room_threads(&room_id(&args.room_id)?, args.load_more)
-                    .await?,
-            )
-        })),
-        "thread_latest_reply" => Ok(Box::pin(async move {
-            let args: ThreadArgs = parse(call.args)?;
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .thread_latest_reply(
-                        &room_id(&args.room_id)?,
-                        &event_id(&args.thread_root_event_id)?,
-                    )
-                    .await?,
-            )
-        })),
-        "room_media_page" => Ok(Box::pin(async move {
-            let args: RoomMediaPageArgs = parse(call.args)?;
-            let page = session_of(&call)?
-                .timelines
-                .room_media_page(
-                    &room_id(&args.room_id)?,
-                    args.anchor_message_id.as_deref(),
-                    args.direction,
-                    args.limit,
-                )
-                .await?;
-            CommandOutput::json(&page)
-        })),
-        "retry_room_decryption" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            session_of(&call)?
-                .timelines
-                .retry_room_decryption(&args.room()?)
-                .await
-                .unit()
-        })),
-        "pin_message" => Ok(Box::pin(async move {
-            let args: RoomEventArgs = parse(call.args)?;
-            session_of(&call)?
-                .timelines
-                .pin(
-                    &room_id(&args.timeline.room_id)?,
-                    &event_id(&args.event_id)?,
-                )
-                .await
-                .unit()
-        })),
-        "unpin_message" => Ok(Box::pin(async move {
-            let args: RoomEventArgs = parse(call.args)?;
-            session_of(&call)?
-                .timelines
-                .unpin(
-                    &room_id(&args.timeline.room_id)?,
-                    &event_id(&args.event_id)?,
-                )
-                .await
-                .unit()
-        })),
-        "pinned_messages" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .pinned_messages(&args.room()?)
-                    .await?,
-            )
-        })),
-        "message_edit_history" => Ok(Box::pin(async move {
-            let args: MessageEditHistoryArgs = parse(call.args)?;
-            let shown_edit = args
-                .shown_edit_event_id
-                .as_deref()
-                .map(event_id)
-                .transpose()?;
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .message_edit_history(
-                        &room_id(&args.room_id)?,
-                        &event_id(&args.event_id)?,
-                        shown_edit.as_deref(),
-                    )
-                    .await?,
-            )
-        })),
-        "event_source" => Ok(Box::pin(async move {
-            let args: EventSourceArgs = parse(call.args)?;
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .event_source(&room_id(&args.room_id)?, &event_id(&args.event_id)?)
-                    .await?,
-            )
-        })),
-        "typing_users" => Ok(Box::pin(async move {
-            let args: RoomArgs = parse(call.args)?;
-            CommandOutput::json(
-                &session_of(&call)?
-                    .timelines
-                    .room_typing_users(&args.room()?),
-            )
-        })),
-        "all_typing_users" => Ok(Box::pin(async move {
-            CommandOutput::json(&session_of(&call)?.timelines.all_typing_users())
-        })),
-        _ => Err(call),
-    }
+pub(super) async fn timeline_close(call: Call<'_>, args: RoomArgs) -> HubResult<()> {
+    close(&call, TimelineTarget::room(&room_of(&args)?)).await
 }
 
-async fn close(call: &Call<'_>, target: TimelineTarget) -> CommandResult {
-    session_of(call)?.timelines.close(&target).await;
-    unit()
+pub(super) async fn thread_timeline_close(call: Call<'_>, args: ThreadArgs) -> HubResult<()> {
+    let target = TimelineTarget::parse(&args.room_id, Some(&args.thread_root_event_id), None)?;
+    close(&call, target).await
+}
+
+pub(super) async fn focused_timeline_open(
+    call: Call<'_>,
+    args: FocusedTimelineArgs,
+) -> HubResult<FocusedTimelineData> {
+    let opening = call
+        .session()?
+        .timelines
+        .open_focused(&focused_target(&args)?)
+        .await?;
+    Ok(FocusedTimelineData {
+        thread_root_event_id: event_ids(opening.thread_root),
+    })
+}
+
+pub(super) async fn focused_timeline_close(
+    call: Call<'_>,
+    args: FocusedTimelineArgs,
+) -> HubResult<()> {
+    close(&call, focused_target(&args)?).await
+}
+
+pub(super) async fn timeline_load_previous(
+    call: Call<'_>,
+    args: TimelinePageArgs,
+) -> HubResult<bool> {
+    let reached_start = call
+        .session()?
+        .timelines
+        .load_previous(&timeline_target(&args.timeline)?, args.limit)
+        .await?;
+    Ok(reached_start)
+}
+
+pub(super) async fn timeline_load_next(call: Call<'_>, args: TimelinePageArgs) -> HubResult<bool> {
+    let reached_end = call
+        .session()?
+        .timelines
+        .load_next(&timeline_target(&args.timeline)?, args.limit)
+        .await?;
+    Ok(reached_end)
+}
+
+pub(super) async fn timeline_fetch_reply_details(
+    call: Call<'_>,
+    args: TimelineEventArgs,
+) -> HubResult<bool> {
+    let held = call
+        .session()?
+        .timelines
+        .fetch_reply_details(
+            &timeline_target(&args.timeline)?,
+            &event_id(&args.event_id)?,
+        )
+        .await?;
+    Ok(held)
+}
+
+pub(super) async fn timeline_unloaded_oldest_unread_event(
+    call: Call<'_>,
+    args: RoomArgs,
+) -> HubResult<Option<String>> {
+    let event = call
+        .session()?
+        .timelines
+        .unloaded_oldest_unread_event(&room_of(&args)?)
+        .await?;
+    Ok(event_ids(event))
+}
+
+pub(super) async fn mark_room_read_up_to(
+    call: Call<'_>,
+    args: MarkRoomReadUpToArgs,
+) -> HubResult<()> {
+    Ok(call
+        .session()?
+        .timelines
+        .mark_read_up_to(
+            &room_id(&args.room_id)?,
+            event_id(&args.event_id)?,
+            args.reached_latest,
+            args.shows_deleted_messages,
+        )
+        .await?)
+}
+
+pub(super) async fn room_unread_mentions(call: Call<'_>, args: RoomArgs) -> HubResult<Vec<String>> {
+    let mentions = call
+        .session()?
+        .timelines
+        .unread_mentions(&room_of(&args)?)
+        .await?;
+    let mentions: Vec<String> = mentions.iter().map(ToString::to_string).collect();
+    Ok(mentions)
+}
+
+pub(super) async fn jump_to_date_supported(call: Call<'_>) -> HubResult<bool> {
+    Ok(call.session()?.timelines.jump_to_date_supported().await?)
+}
+
+pub(super) async fn room_event_at(
+    call: Call<'_>,
+    args: RoomEventAtArgs,
+) -> HubResult<Option<String>> {
+    let event = call
+        .session()?
+        .timelines
+        .room_event_at(&room_id(&args.room_id)?, args.timestamp_ms)
+        .await?;
+    Ok(event_ids(event))
+}
+
+pub(super) async fn room_threads(
+    call: Call<'_>,
+    args: RoomThreadsArgs,
+) -> HubResult<RoomThreadsPageData> {
+    Ok(call
+        .session()?
+        .timelines
+        .room_threads(&room_id(&args.room_id)?, args.load_more)
+        .await?)
+}
+
+pub(super) async fn thread_latest_reply(
+    call: Call<'_>,
+    args: ThreadArgs,
+) -> HubResult<Option<ThreadEventPreviewData>> {
+    Ok(call
+        .session()?
+        .timelines
+        .thread_latest_reply(
+            &room_id(&args.room_id)?,
+            &event_id(&args.thread_root_event_id)?,
+        )
+        .await?)
+}
+
+pub(super) async fn room_media_page(
+    call: Call<'_>,
+    args: RoomMediaPageArgs,
+) -> HubResult<RoomMediaPageData> {
+    let page = call
+        .session()?
+        .timelines
+        .room_media_page(
+            &room_id(&args.room_id)?,
+            args.anchor_message_id.as_deref(),
+            args.direction,
+            args.limit,
+        )
+        .await?;
+    Ok(page)
+}
+
+pub(super) async fn retry_room_decryption(call: Call<'_>, args: RoomArgs) -> HubResult<()> {
+    Ok(call
+        .session()?
+        .timelines
+        .retry_room_decryption(&room_of(&args)?)
+        .await?)
+}
+
+pub(super) async fn pin_message(call: Call<'_>, args: RoomEventArgs) -> HubResult<()> {
+    Ok(call
+        .session()?
+        .timelines
+        .pin(&room_id(&args.room_id)?, &event_id(&args.event_id)?)
+        .await?)
+}
+
+pub(super) async fn unpin_message(call: Call<'_>, args: RoomEventArgs) -> HubResult<()> {
+    Ok(call
+        .session()?
+        .timelines
+        .unpin(&room_id(&args.room_id)?, &event_id(&args.event_id)?)
+        .await?)
+}
+
+pub(super) async fn pinned_messages(
+    call: Call<'_>,
+    args: RoomArgs,
+) -> HubResult<PinnedMessagesData> {
+    Ok(call
+        .session()?
+        .timelines
+        .pinned_messages(&room_of(&args)?)
+        .await?)
+}
+
+pub(super) async fn message_edit_history(
+    call: Call<'_>,
+    args: MessageEditHistoryArgs,
+) -> HubResult<MessageEditHistoryData> {
+    let shown_edit = args
+        .shown_edit_event_id
+        .as_deref()
+        .map(event_id)
+        .transpose()?;
+    Ok(call
+        .session()?
+        .timelines
+        .message_edit_history(
+            &room_id(&args.room_id)?,
+            &event_id(&args.event_id)?,
+            shown_edit.as_deref(),
+        )
+        .await?)
+}
+
+pub(super) async fn event_source(
+    call: Call<'_>,
+    args: RoomEventArgs,
+) -> HubResult<EventSourceData> {
+    Ok(call
+        .session()?
+        .timelines
+        .event_source(&room_id(&args.room_id)?, &event_id(&args.event_id)?)
+        .await?)
+}
+
+pub(super) async fn typing_users(call: Call<'_>, args: RoomArgs) -> HubResult<TypingUsersData> {
+    Ok(call
+        .session()?
+        .timelines
+        .room_typing_users(&room_of(&args)?))
+}
+
+pub(super) async fn all_typing_users(call: Call<'_>) -> HubResult<Vec<TypingUsersData>> {
+    Ok(call.session()?.timelines.all_typing_users())
+}
+
+async fn close(call: &Call<'_>, target: TimelineTarget) -> HubResult<()> {
+    call.session()?.timelines.close(&target).await;
+    Ok(())
 }

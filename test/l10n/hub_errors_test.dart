@@ -62,7 +62,7 @@ void main() {
   });
 
   test('tells an account in use from a failure of the disk', () {
-    expect(HubErrorCode.fromWire('accountInUse'), HubErrorCode.accountInUse);
+    expect(HubErrorCode.fromJson('accountInUse'), HubErrorCode.accountInUse);
     expect(
       describeHubErrorCode(english, HubErrorCode.accountInUse),
       english.errorAccountInUse,

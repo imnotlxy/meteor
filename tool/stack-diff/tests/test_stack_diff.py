@@ -1109,10 +1109,12 @@ class CommandSurface(unittest.TestCase):
 
     def test_the_tool_sends_only_commands_this_build_has(self):
         root = Path(__file__).resolve().parents[3]
-        surface = json.loads((root / "native/hub/src/ffi/dart_surface.json").read_text())
+        table = (root / "native/hub/src/ffi/commands/table.rs").read_text()
+        commands = set(re.findall(r"^ {8}(\w+)\(\w*\)(?: -> [^;]+)?;$", table, re.MULTILINE))
+        self.assertIn("timeline_open", commands)
         protocol = (root / "native/headless/PROTOCOL.md").read_text()
         process_commands = set(re.findall(r"^\| `(\w+)` \|", protocol, re.MULTILINE))
-        known = set(surface["commands"]) | process_commands
+        known = commands | process_commands
         tool = Path(__file__).resolve().parents[1]
         sent = {
             (path.name, name)
