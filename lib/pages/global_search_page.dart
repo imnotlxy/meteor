@@ -21,6 +21,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/services/account_scope.dart';
 
 typedef GlobalMessageSearchLoader = Future<GlobalMessageSearchPage> Function({
   required String query,
@@ -44,27 +45,27 @@ class GlobalSearchPage extends StatefulWidget {
   final RoomsById rooms;
 
   /// Replaceable so widget tests can run without Rust.
-  final GlobalMessageSearchLoader searchMessages;
-  final Future<void> Function() cancelSearch;
+  final GlobalMessageSearchLoader? searchMessages;
+  final Future<void> Function()? cancelSearch;
 
   /// Those of every room when null.
   final MessageSearchSenders? senders;
 
-  GlobalSearchPage({
+  const GlobalSearchPage({
     super.key,
     this.initialQuery = '',
     required this.rooms,
-    GlobalMessageSearchLoader? searchMessages,
-    Future<void> Function()? cancelSearch,
+    this.searchMessages,
+    this.cancelSearch,
     this.senders,
-  }) : searchMessages = searchMessages ?? Hub.searchAllMessages,
-       cancelSearch = cancelSearch ?? Hub.cancelGlobalMessageSearch;
+  });
 
   @override
   State<GlobalSearchPage> createState() => _GlobalSearchPageState();
 }
 
-class _GlobalSearchPageState extends State<GlobalSearchPage> {
+class _GlobalSearchPageState extends State<GlobalSearchPage>
+    with AccountScoped {
   static const int _pageSize = 25;
   static const Duration _debounceDuration = Duration(milliseconds: 250);
   static const double _loadMoreExtentThreshold = 280;
@@ -141,10 +142,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _senders =
         widget.senders ??
         MessageSearchSenders.ofAllRooms(
-          _senderProfiles = SearchSenderProfiles(),
+          hub,
+          _senderProfiles = SearchSenderProfiles(account),
         );
     _scrollController.addListener(_loadMoreIfNearBottom);
-    _syncRecovery = resetBackoffsOnSyncRecovery([_loadMoreBackoff]);
+    _syncRecovery = resetBackoffsOnSyncRecovery(hubEvents, [_loadMoreBackoff]);
     if (_query.isNotEmpty) {
       _isSearching = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -173,7 +175,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       return;
     }
     _activeRequestId = null;
-    final cancellation = widget.cancelSearch().catchError((Object _) {});
+    final cancellation =
+        (widget.cancelSearch ?? hub.cancelGlobalMessageSearch)().catchError(
+          (Object _) {},
+        );
     _cancellation = cancellation;
     unawaited(
       cancellation.whenComplete(() {
@@ -312,7 +317,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     GlobalMessageSearchPage? page;
     HubException? error;
     try {
-      page = await widget.searchMessages(
+      page = await (widget.searchMessages ?? hub.searchAllMessages)(
         query: query,
         filter: _filter,
         limit: _pageSize,
@@ -323,7 +328,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       error = exception;
     }
     // A newer query or filter superseded this one while it was in flight.
-    if (!mounted || requestId != _activeRequestId) {
+    if (!mounted ||
+        requestId != _activeRequestId ||
+        (error?.isSessionEnd ?? false)) {
       return;
     }
 

@@ -9,7 +9,6 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/room_media.dart';
-import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/message_search_filters.dart';
@@ -19,6 +18,7 @@ import 'package:meteor/shortcuts/app_shortcuts.dart';
 import 'package:meteor/widgets/highlighted_item_reveal.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/route_on_top.dart';
+import 'package:meteor/services/account_scope.dart';
 
 typedef MessageSearchLoader = Future<MessageSearchPage> Function({
   required String roomId,
@@ -41,9 +41,10 @@ class RoomMessageSearchPage extends StatefulWidget {
   final String roomId;
 
   /// Replaceable so widget tests can run without Rust.
-  final MessageSearchLoader searchMessages;
-  final Future<void> Function(String roomId) cancelSearch;
-  final RoomMembersLoader loadMembers;
+  /// In place of the account's own, for tests.
+  final MessageSearchLoader? searchMessages;
+  final Future<void> Function(String roomId)? cancelSearch;
+  final RoomMembersLoader? loadMembers;
 
   /// Tells before the first search whether the room's index will answer it,
   /// so that the page does not start out offering what only applies to other
@@ -65,25 +66,25 @@ class RoomMessageSearchPage extends StatefulWidget {
   /// not closing with.
   final VoidCallback? discardPreparedResult;
 
-  RoomMessageSearchPage({
+  const RoomMessageSearchPage({
     super.key,
     required this.roomId,
-    MessageSearchLoader? searchMessages,
-    Future<void> Function(String roomId)? cancelSearch,
-    this.loadMembers = _loadRoomMembers,
+    this.searchMessages,
+    this.cancelSearch,
+    this.loadMembers,
     this.isRoomEncrypted,
     this.loadIndexCoverage,
     this.indexCoverageChanges,
     this.prepareResult,
     this.discardPreparedResult,
-  }) : searchMessages = searchMessages ?? Hub.searchMessages,
-       cancelSearch = cancelSearch ?? Hub.cancelMessageSearch;
+  });
 
   @override
   State<RoomMessageSearchPage> createState() => _RoomMessageSearchPageState();
 }
 
-class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
+class _RoomMessageSearchPageState extends State<RoomMessageSearchPage>
+    with AccountScoped {
   static const int _pageSize = 25;
   static const Duration _debounceDuration = Duration(milliseconds: 250);
   static const double _loadMoreExtentThreshold = 280;
@@ -173,7 +174,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_loadMoreIfNearBottom);
-    _syncRecovery = resetBackoffsOnSyncRecovery([_loadMoreBackoff]);
+    _syncRecovery = resetBackoffsOnSyncRecovery(hubEvents, [_loadMoreBackoff]);
     unawaited(_expectIndexInEncryptedRoom());
     _indexCoverageChanges = widget.indexCoverageChanges?.listen((change) {
       if (change.roomId == widget.roomId) {
@@ -224,7 +225,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
   /// it once its result can no longer be shown.
   void _cancelInFlightSearch() {
     if (_activeRequestId != null) {
-      widget.cancelSearch(widget.roomId).ignore();
+      (widget.cancelSearch ?? hub.cancelMessageSearch)(widget.roomId).ignore();
     }
   }
 
@@ -395,7 +396,7 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
     MessageSearchPage? page;
     HubException? error;
     try {
-      page = await widget.searchMessages(
+      page = await (widget.searchMessages ?? hub.searchMessages)(
         roomId: widget.roomId,
         query: query,
         filter: _filter,
@@ -410,7 +411,9 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
       error = exception;
     }
     // A newer query or filter superseded this one while it was in flight.
-    if (!mounted || requestId != _activeRequestId) {
+    if (!mounted ||
+        requestId != _activeRequestId ||
+        (error?.isSessionEnd ?? false)) {
       return;
     }
 
@@ -613,7 +616,9 @@ class _RoomMessageSearchPageState extends State<RoomMessageSearchPage> {
             showsSearchBackwardsLimit: !_searchedOnServer && !_searchedIndex,
             onSearchBackwardsLimitSelected: _setSearchBackwardsLimit,
             onFilterChanged: _setFilter,
-            loadMembers: widget.loadMembers,
+            loadMembers:
+                widget.loadMembers ??
+                (roomId) async => (await hub.roomMembers(roomId)).members,
           ),
           if (_searchedIndex && _hasCriteria)
             _IndexScopeNote(coverage: _indexCoverage),
@@ -1137,6 +1142,3 @@ class _SearchFooter extends StatelessWidget {
     return SizedBox(height: reachedStart ? 8 : 32);
   }
 }
-
-Future<List<RoomMember>> _loadRoomMembers(String roomId) async =>
-    (await Hub.roomMembers(roomId)).members;

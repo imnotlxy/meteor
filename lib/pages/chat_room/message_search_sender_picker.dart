@@ -99,20 +99,22 @@ class MessageSearchSenders {
     );
   }
 
-  factory MessageSearchSenders.ofAllRooms(SearchSenderProfiles profiles) =>
-      MessageSearchSenders(
-        load: (search) async {
-          final senders = await Hub.messageSenders(search);
-          profiles.learn(senders);
-          return [for (final sender in senders) sender.profile];
-        },
-        profiles: profiles,
-        directory: (
-          search: (query, cancellation) =>
-              Hub.searchDirectChatUsers(query, cancellation: cancellation),
-          lookup: Hub.lookupDirectChatUser,
-        ),
-      );
+  factory MessageSearchSenders.ofAllRooms(
+    AccountCommands hub,
+    SearchSenderProfiles profiles,
+  ) => MessageSearchSenders(
+    load: (search) async {
+      final senders = await hub.messageSenders(search);
+      profiles.learn(senders);
+      return [for (final sender in senders) sender.profile];
+    },
+    profiles: profiles,
+    directory: (
+      search: (query, cancellation) =>
+          hub.searchDirectChatUsers(query, cancellation: cancellation),
+      lookup: hub.lookupDirectChatUser,
+    ),
+  );
 
   static int _byMembershipThenName(RoomMember a, RoomMember b) {
     final byMembership = _membershipOrder(a).compareTo(_membershipOrder(b));

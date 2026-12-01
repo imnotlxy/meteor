@@ -7,7 +7,6 @@ import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/room_list/favourite_drag_start.dart';
-import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/pages/room_list/room_unread_badge.dart';
 import 'package:meteor/widgets/animated_ellipsis.dart';
@@ -17,6 +16,7 @@ import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 import 'package:meteor/widgets/pop_dialog_menu.dart';
 import 'package:meteor/widgets/relative_timestamp.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Shape shared by a room tile's selected background and its hover, focus
 /// and splash ink.
@@ -586,7 +586,7 @@ class _Content extends StatelessWidget {
           const _ReplacedText()
         else
           ValueListenableBuilder(
-            valueListenable: TypingStore.instance.watch(room.id),
+            valueListenable: context.account.typing.watch(room.id),
             builder: (context, typingUsers, preview) => typingUsers.isEmpty
                 ? preview!
                 : _TypingText(users: typingUsers, isDirect: room.isDirect),

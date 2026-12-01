@@ -5,10 +5,10 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/pages/call/call_button.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
-import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/user_presence.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Header of a room's main timeline: the room's name, presence or member
 /// count, and the room's actions.
@@ -161,18 +161,19 @@ class _ChatHeaderPresence extends StatefulWidget {
   State<_ChatHeaderPresence> createState() => _ChatHeaderPresenceState();
 }
 
-class _ChatHeaderPresenceState extends State<_ChatHeaderPresence> {
+class _ChatHeaderPresenceState extends State<_ChatHeaderPresence>
+    with AccountScoped {
   @override
   void initState() {
     super.initState();
-    unawaited(PresenceStore.instance.refresh(widget.userId));
+    unawaited(account.presence.refresh(widget.userId));
   }
 
   @override
   void didUpdateWidget(covariant _ChatHeaderPresence oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.userId != widget.userId) {
-      unawaited(PresenceStore.instance.refresh(widget.userId));
+      unawaited(account.presence.refresh(widget.userId));
     }
   }
 

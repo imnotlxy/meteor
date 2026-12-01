@@ -28,7 +28,7 @@ class MessageCallTile extends StatefulWidget {
   State<MessageCallTile> createState() => _MessageCallTileState();
 }
 
-class _MessageCallTileState extends State<MessageCallTile> {
+class _MessageCallTileState extends State<MessageCallTile> with AccountScoped {
   CallSession? _session;
   StreamSubscription<CallSession>? _sessionChanges;
   bool _isBusy = false;
@@ -60,10 +60,10 @@ class _MessageCallTileState extends State<MessageCallTile> {
   void _followSession() {
     if (!widget.call.isOpen) return;
     final roomId = widget.roomId;
-    _sessionChanges = HubEvents.callSession
+    _sessionChanges = hubEvents.callSession
         .where((session) => session.roomId == roomId)
         .listen(_onSession);
-    Hub.callSession(roomId).then(_onSession, onError: (Object _) {});
+    hub.callSession(roomId).then(_onSession, onError: (Object _) {});
   }
 
   void _onSession(CallSession session) {
@@ -92,7 +92,7 @@ class _MessageCallTileState extends State<MessageCallTile> {
     }
     setState(() => _isBusy = true);
     try {
-      await Hub.leaveCall(widget.roomId);
+      await hub.leaveCall(widget.roomId);
     } on HubException {
       // The membership stays and the live session keeps showing the call.
     } finally {

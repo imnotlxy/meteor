@@ -144,6 +144,130 @@ void main() {
     });
   });
 
+  group('a session that ended', () {
+    late bool isOver;
+    late SessionHub session;
+
+    setUp(() {
+      isOver = false;
+      session = SessionHub('a', isOver: () => isOver);
+    });
+
+    Matcher sessionEnded = isA<HubException>().having(
+      (error) => error.isSessionEnd,
+      'isSessionEnd',
+      isTrue,
+    );
+
+    test('gives back the media lease that Rust granted meanwhile, on its '
+        'own account, and fails', () async {
+      native.responses['message_media_file'] = _lease;
+      final fetched = native.gates['message_media_file'] = Completer<void>();
+      final leasing = session.mediaFile(roomId: '!r:x', mediaSource: 'mxc://m');
+      final failure = expectLater(leasing, throwsA(sessionEnded));
+
+      isOver = true;
+      bringToFront('b');
+      fetched.complete();
+      await failure;
+      await pumpEventQueue();
+
+      expect(_accountsOf(native, 'message_media_file_release'), ['a']);
+      expect(
+        native.commands
+            .singleWhere(
+              (command) => command.name == 'message_media_file_release',
+            )
+            .args['lease'],
+        7,
+      );
+    });
+
+    test('hands a lease out while it runs, and takes it back afterwards '
+        'too', () async {
+      native.responses['message_media_file'] = _lease;
+      final lease = await session.mediaFile(
+        roomId: '!r:x',
+        mediaSource: 'mxc://m',
+      );
+      expect(_accountsOf(native, 'message_media_file_release'), isEmpty);
+
+      isOver = true;
+      lease.release();
+      await pumpEventQueue();
+
+      expect(_accountsOf(native, 'message_media_file_release'), ['a']);
+    });
+
+    test('gives back whatever was acquired as it ended, and keeps what '
+        'failed to be acquired a failure of its own', () async {
+      native.responses['qr_login_grant'] = 4;
+      final released = <int>[];
+      isOver = true;
+
+      await expectLater(
+        session.acquire(
+          (account) => account.qrLoginGrant(),
+          release: released.add,
+        ),
+        throwsA(sessionEnded),
+      );
+      expect(released, [4]);
+
+      native.responses['qr_login_grant'] = commandFailure('no', 'forbidden');
+      await expectLater(
+        session.acquire(
+          (account) => account.qrLoginGrant(),
+          release: released.add,
+        ),
+        throwsA(
+          isA<HubException>().having(
+            (error) => error.code,
+            'code',
+            HubErrorCode.forbidden,
+          ),
+        ),
+      );
+      expect(released, [4]);
+    });
+
+    test('sends what winds down to its account, with no failure for '
+        'anybody to take', () async {
+      final unhandled = <Object>[];
+      await runZonedGuarded(() async {
+        isOver = true;
+        bringToFront('b');
+        session.windDown((account) => account.cancelIdentityReset());
+        await pumpEventQueue();
+        // Nor is it one that the account itself has no session any more.
+        native.responses['cancel_identity_reset'] = commandFailure(
+          'gone',
+          'sessionEnded',
+        );
+        session.windDown((account) => account.cancelIdentityReset());
+        await pumpEventQueue();
+      }, (error, _) => unhandled.add(error));
+
+      expect(_accountsOf(native, 'cancel_identity_reset'), ['a', 'a']);
+      expect(unhandled, isEmpty);
+    });
+
+    test('leaves any other failure of what winds down as unhandled as that '
+        'of a command nobody awaits', () async {
+      final unhandled = <Object>[];
+      await runZonedGuarded(() async {
+        native.responses['cancel_identity_reset'] = commandFailure(
+          'no',
+          'network',
+        );
+        session.windDown((account) => account.cancelIdentityReset());
+        await pumpEventQueue();
+      }, (error, _) => unhandled.add(error));
+
+      expect(unhandled.single, isA<HubException>());
+    });
+  });
+
   group('events', () {
     late List<String?> shown;
     late StreamSubscription<String> subscription;

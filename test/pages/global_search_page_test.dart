@@ -12,6 +12,7 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/message_search_sender_picker.dart';
 import 'package:meteor/pages/global_search_page.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
@@ -111,7 +112,7 @@ MessageSearchSenders _sendersWithUnnamed(
       'profileRoomId': null,
     },
   ];
-  return MessageSearchSenders.ofAllRooms(profiles);
+  return MessageSearchSenders.ofAllRooms(AccountScope.forTesting.hub, profiles);
 }
 
 /// Holds the profile lookups back until the returned completer completes,
@@ -774,7 +775,7 @@ void main() {
     tester,
   ) async {
     final native = SyncEventsNative();
-    final profiles = SearchSenderProfiles();
+    final profiles = SearchSenderProfiles(AccountScope.forTesting);
     addTearDown(profiles.dispose);
     final search = await _open(
       tester,
@@ -819,7 +820,7 @@ void main() {
     tester,
   ) async {
     final native = SyncEventsNative();
-    final profiles = SearchSenderProfiles();
+    final profiles = SearchSenderProfiles(AccountScope.forTesting);
     addTearDown(profiles.dispose);
     final search = await _open(
       tester,
@@ -863,7 +864,7 @@ void main() {
     tester,
   ) async {
     final native = SyncEventsNative();
-    final profiles = SearchSenderProfiles();
+    final profiles = SearchSenderProfiles(AccountScope.forTesting);
     addTearDown(profiles.dispose);
     final search = await _open(
       tester,

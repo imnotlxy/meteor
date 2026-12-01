@@ -8,10 +8,10 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
-import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
@@ -103,7 +103,7 @@ void main() {
           trackpadHaptics.add(call.method);
           return null;
         });
-    EmojiPreferences.instance.clear();
+    AccountScope.forTesting.emoji.recentEmoji.value = const [];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
           if (call.method == 'HapticFeedback.vibrate') {
@@ -119,7 +119,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_trackpadChannel, null);
     MeteorNative.instanceForTesting = null;
-    EmojiPreferences.instance.clear();
+    AccountScope.endForTesting();
   });
 
   Future<void> openRoom(

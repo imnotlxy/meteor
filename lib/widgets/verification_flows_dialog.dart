@@ -13,6 +13,7 @@ import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
 import 'package:meteor/widgets/step_transition.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The app-wide verification dialog. It lists every flow the hub tracks,
 /// whoever started it: requests to answer or withdraw, the QR code for the
@@ -29,7 +30,8 @@ class VerificationFlowsDialog extends StatefulWidget {
       _VerificationFlowsDialogState();
 }
 
-class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
+class _VerificationFlowsDialogState extends State<VerificationFlowsDialog>
+    with AccountScoped {
   final Set<String> _busyKeys = {};
   final Map<String, String> _errors = {};
 
@@ -86,7 +88,7 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!mounted || (error?.isSessionEnd ?? false)) return;
     setState(() {
       _busyKeys.remove(key);
       if (error != null) _errors[key] = describeHubError(context.l10n, error);
@@ -96,7 +98,7 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
   Future<void> _accept({
     required String userId,
     required String flowId,
-  }) async => Hub.acceptSasVerification(
+  }) async => hub.acceptSasVerification(
     userId: userId,
     flowId: flowId,
     canScanQrCode: await canScanQrCodes(),
@@ -127,7 +129,7 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     QrScanResult? result;
     HubException? error;
     try {
-      result = await Hub.scanQrVerification(
+      result = await hub.scanQrVerification(
         userId: flow.userId,
         flowId: flow.flowId,
         code: code.bytes,
@@ -135,7 +137,7 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return true;
+    if (!mounted || (error?.isSessionEnd ?? false)) return true;
     final l10n = context.l10n;
     final turnedAway = switch (result) {
       QrScanResult.notVerificationCode => l10n.verificationScanNotACode,
@@ -198,19 +200,19 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
                       onStopScanning: () => _setScanning(flow, false),
                       onScanned: (code) => _scanned(flow, code),
                       onStart: () =>
-                          unawaited(_run(flow, Hub.startSasComparison)),
+                          unawaited(_run(flow, hub.startSasComparison)),
                       onCancel: () =>
-                          unawaited(_run(flow, Hub.cancelSasVerification)),
+                          unawaited(_run(flow, hub.cancelSasVerification)),
                       onConfirm: () =>
-                          unawaited(_run(flow, Hub.confirmSasVerification)),
+                          unawaited(_run(flow, hub.confirmSasVerification)),
                       onMismatch: () =>
-                          unawaited(_run(flow, Hub.mismatchSasVerification)),
+                          unawaited(_run(flow, hub.mismatchSasVerification)),
                       onConfirmScan: () =>
-                          unawaited(_run(flow, Hub.confirmQrVerification)),
+                          unawaited(_run(flow, hub.confirmQrVerification)),
                       onDenyScan: () =>
-                          unawaited(_run(flow, Hub.denyQrVerification)),
+                          unawaited(_run(flow, hub.denyQrVerification)),
                       onDismiss: () =>
-                          unawaited(_run(flow, Hub.dismissSasVerification)),
+                          unawaited(_run(flow, hub.dismissSasVerification)),
                     ),
                   ),
                 ],
@@ -222,6 +224,27 @@ class _VerificationFlowsDialogState extends State<VerificationFlowsDialog> {
     );
   }
 }
+
+/// Cancels every flow of [account] that is under way, for an account the
+/// user switched away from: nobody answers it there any more, and the other
+/// side would wait for it until it timed out. It asks Rust for the flows
+/// rather than going by what the dialog shows, which may not have caught up
+/// with a flow that just started. Nobody waits for the cancels, and none
+/// tells the user anything, the dialog having closed with the session.
+///
+/// On a phone the account stopped before the user interface hears of the
+/// switch, and Rust cancelled its flows before that; what is sent here then
+/// finds no session, which is no failure.
+void cancelVerificationsUnderWay(AccountHub account) => account.windDown((
+  account,
+) async {
+  final status = await account.verificationStatus();
+  await Future.wait([
+    for (final flow in status.flows)
+      if (!flow.isOver)
+        account.cancelSasVerification(userId: flow.userId, flowId: flow.flowId),
+  ]);
+});
 
 /// Closes the dialog route that hosts [context], even when another dialog was
 /// pushed on top of it in the meantime (a plain `pop` would close that one).

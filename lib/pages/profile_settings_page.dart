@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:meteor/l10n/hub_errors.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/services/avatar_image_picker.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -13,6 +12,7 @@ import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Lets the signed-in user update their Matrix profile name and avatar.
 class ProfileSettingsPage extends StatefulWidget {
@@ -24,7 +24,8 @@ class ProfileSettingsPage extends StatefulWidget {
   State<ProfileSettingsPage> createState() => _ProfileSettingsPageState();
 }
 
-class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
+class _ProfileSettingsPageState extends State<ProfileSettingsPage>
+    with AccountScoped {
   final ImagePicker _avatarPicker = ImagePicker();
   late final TextEditingController _displayNameController;
   AccountProfile? _profile;
@@ -177,7 +178,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
   Future<void> _loadAccountInfo() async {
     if (_profile == null) {
-      final cachedProfile = await AccountInfoStore.instance.loadCached();
+      final cachedProfile = await account.accountInfo.loadCached();
       if (!mounted) {
         return;
       }
@@ -188,7 +189,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
     final AccountProfile? profile;
     try {
-      profile = await AccountInfoStore.instance.fetch();
+      profile = await account.accountInfo.fetch();
     } on HubException {
       return;
     }
@@ -272,11 +273,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     };
     final AccountProfile updatedProfile;
     try {
-      updatedProfile = await AccountInfoStore.instance.update(
+      updatedProfile = await account.accountInfo.update(
         displayName: _hasDisplayNameChange ? displayName : null,
         avatar: avatar,
       );
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (!mounted) return;
       setState(() {
         _isSaving = false;

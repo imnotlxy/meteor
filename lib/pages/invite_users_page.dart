@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/invite_users_model.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/services/directory_search.dart';
@@ -9,6 +10,7 @@ import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Lets room members search Matrix users and invite them to an existing room.
 class InviteUsersPage extends StatefulWidget {
@@ -25,15 +27,38 @@ class InviteUsersPage extends StatefulWidget {
   State<InviteUsersPage> createState() => _InviteUsersPageState();
 }
 
-class _InviteUsersPageState extends State<InviteUsersPage> {
+class _InviteUsersPageState extends State<InviteUsersPage> with AccountScoped {
   final TextEditingController _searchController = TextEditingController();
   Timer? _searchDebounce;
   final _search = userSearchController();
-  final Set<String> _pendingUserIds = <String>{};
-  final Set<String> _invitedUserIds = <String>{};
+  late final InviteUsersModel _model;
+
+  @override
+  void initState() {
+    super.initState();
+    _model = InviteUsersModel(hub, widget.roomId)
+      ..addListener(() => setState(() {}))
+      ..onReport = _report;
+  }
+
+  void _report(InviteReport report, HubException? error) {
+    if (error != null) {
+      showHubErrorSnackBar(
+        context,
+        context.l10n.inviteFailed(report.userId),
+        error,
+        kind: ErrorVisibility.essential,
+      );
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(context.l10n.inviteSentTo(report.userId))),
+    );
+  }
 
   @override
   void dispose() {
+    _model.dispose();
     _searchDebounce?.cancel();
     _search.dispose();
     _searchController.dispose();
@@ -57,46 +82,8 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
     }
     _search.search(
       directory: (cancellation) =>
-          Hub.searchDirectChatUsers(query, cancellation: cancellation),
-      lookup: () => Hub.lookupDirectChatUser(query),
-    );
-  }
-
-  Future<void> _inviteUser(DirectChatUserEntry user) async {
-    if (_pendingUserIds.contains(user.mxid) ||
-        _invitedUserIds.contains(user.mxid)) {
-      return;
-    }
-
-    setState(() {
-      _pendingUserIds.add(user.mxid);
-    });
-    HubException? error;
-    try {
-      await Hub.inviteUserToRoom(widget.roomId, user.mxid);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted) return;
-    setState(() {
-      _pendingUserIds.remove(user.mxid);
-      if (error == null) {
-        _invitedUserIds.add(user.mxid);
-      }
-    });
-    if (error != null) {
-      if (error.code != HubErrorCode.sessionEnded) {
-        showHubErrorSnackBar(
-          context,
-          context.l10n.inviteFailed(user.mxid),
-          error,
-          kind: ErrorVisibility.essential,
-        );
-      }
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(context.l10n.inviteSentTo(user.mxid))),
+          hub.searchDirectChatUsers(query, cancellation: cancellation),
+      lookup: () => hub.lookupDirectChatUser(query),
     );
   }
 
@@ -174,8 +161,8 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       separatorBuilder: (context, index) => const Divider(height: 1),
       itemBuilder: (context, index) {
         final user = results[index];
-        final isPending = _pendingUserIds.contains(user.mxid);
-        final isInvited = _invitedUserIds.contains(user.mxid);
+        final isPending = _model.inviting.contains(user.mxid);
+        final isInvited = _model.isInvited(user.mxid);
         return ListTile(
           leading: const CircleAvatar(child: Icon(Icons.person_outline)),
           title: Text(user.displayName),
@@ -184,7 +171,7 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
             isPending: isPending,
             isInvited: isInvited,
           ),
-          onTap: isPending || isInvited ? null : () => _inviteUser(user),
+          onTap: isPending || isInvited ? null : () => _model.invite(user.mxid),
         );
       },
     );

@@ -37,6 +37,7 @@ void main() {
         'account_info': {'matrixId': '@me:localhost', 'displayName': 'Me'},
         'account_management': {'isExternal': false},
         'user_presences': <Object>[],
+        'verification_status': noVerifications,
       },
       failUnanswered: true,
     );
@@ -94,6 +95,7 @@ void main() {
           'account_info': {'matrixId': '@me:localhost', 'displayName': 'Me'},
           'account_management': {'isExternal': false},
           'user_presences': <Object>[],
+          'verification_status': noVerifications,
         },
         failUnanswered: true,
       );

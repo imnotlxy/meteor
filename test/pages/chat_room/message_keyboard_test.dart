@@ -8,9 +8,9 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
@@ -86,7 +86,7 @@ void main() {
   });
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
   });
 
   Future<FakeTimeline> pumpRoom(

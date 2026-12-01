@@ -4,10 +4,11 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/services/account_scope.dart';
+import 'package:meteor/services/media_preview_policy.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/builders.dart';
@@ -66,7 +67,7 @@ Widget _app(List<Widget> children) => testApp(
 );
 
 void main() {
-  final policy = MediaPreviewPolicy.instance;
+  MediaPreviewPolicy policy() => AccountScope.forTesting.mediaPreviews;
   final repository = MessageImageRepository.instance;
   final originalFetcher = repository.fetcher;
   late List<String> fetched;
@@ -92,15 +93,15 @@ void main() {
 
   tearDown(() {
     repository.fetcher = originalFetcher;
-    policy.clear();
+    AccountScope.endForTesting();
   });
 
   /// What Rust sends with the rows under "private rooms only".
   void privateRoomsOnly() {
-    policy.config.value = const MediaPreviewConfig(
+    policy().config.value = const MediaPreviewConfig(
       mediaPreviews: MediaPreviewMode.private,
     );
-    policy.takeRooms(const [
+    policy().takeRooms(const [
       RoomSummary(id: _publicRoom, name: 'Public', showsMediaPreviews: false),
       RoomSummary(id: _privateRoom, name: 'Private'),
     ]);
@@ -111,7 +112,7 @@ void main() {
   testWidgets('with previews always on, an image shows and loads', (
     tester,
   ) async {
-    policy.config.value = const MediaPreviewConfig();
+    policy().config.value = const MediaPreviewConfig();
     await tester.pumpWidget(
       _app([
         imageMessageContentForTesting(
@@ -176,10 +177,10 @@ void main() {
 
   testWidgets('with previews off, others\' media waits but the user\'s own '
       'shows', (tester) async {
-    policy.config.value = const MediaPreviewConfig(
+    policy().config.value = const MediaPreviewConfig(
       mediaPreviews: MediaPreviewMode.off,
     );
-    policy.takeRooms(const [
+    policy().takeRooms(const [
       RoomSummary(id: _privateRoom, name: 'Private', showsMediaPreviews: false),
     ]);
     await tester.pumpWidget(
@@ -225,7 +226,7 @@ void main() {
     await tester.pump();
     expect(showImage(), findsOneWidget);
 
-    policy.takeRooms(const [RoomSummary(id: _publicRoom, name: 'Public')]);
+    policy().takeRooms(const [RoomSummary(id: _publicRoom, name: 'Public')]);
     await tester.pump();
 
     expect(showImage(), findsNothing);
@@ -240,10 +241,10 @@ void main() {
       (MediaPreviewMode.off, false),
     ]) {
       test('goes by the account\'s setting alone: $mode', () {
-        policy.config.value = mode == null
+        policy().config.value = mode == null
             ? null
             : MediaPreviewConfig(mediaPreviews: mode);
-        expect(policy.showsIn(_unlistedRoom), shows);
+        expect(policy().showsIn(_unlistedRoom), shows);
       });
     }
   });

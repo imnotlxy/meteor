@@ -12,7 +12,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/room_media.dart';
@@ -22,7 +21,6 @@ import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/history_pagination_backoff.dart';
 import 'package:meteor/pages/chat_room/image_mosaic.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
-import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -35,6 +33,7 @@ import 'package:meteor_media/meteor_media.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/back_scope.dart';
+import 'package:meteor/services/account_scope.dart';
 
 part 'image_editor.dart';
 
@@ -275,7 +274,8 @@ class ImageGalleryPage extends StatefulWidget {
   State<ImageGalleryPage> createState() => _ImageGalleryPageState();
 }
 
-class _ImageGalleryPageState extends State<ImageGalleryPage> {
+class _ImageGalleryPageState extends State<ImageGalleryPage>
+    with AccountScoped {
   static const int _mediaPageSize = 40;
   static final MessageImageRepository _imageRepository =
       MessageImageRepository.instance;
@@ -298,7 +298,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     _currentIndex = widget.initialIndex.clamp(0, _images.length - 1);
     _pageController = PageController(initialPage: _currentIndex);
     _focusNode = FocusNode();
-    _syncRecovery = resetBackoffsOnSyncRecovery([
+    _syncRecovery = resetBackoffsOnSyncRecovery(hubEvents, [
       _oldest.backoff,
       _newest.backoff,
     ]);
@@ -507,7 +507,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   Future<RoomMediaPage> _loadTimelinePage({
     required String anchorMessageId,
     required RoomMediaPageDirection direction,
-  }) => Hub.roomMediaPage(
+  }) => hub.roomMediaPage(
     roomId: widget.roomId,
     anchorMessageId: anchorMessageId,
     direction: direction,
@@ -551,10 +551,12 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     return items.where(
       (image) =>
           !isMediaSpoilerHidden(
+            account.part(SpoilerReveals.of),
             messageId: image.messageId,
             isSpoiler: image.isSpoiler,
           ) &&
           !isMediaPreviewHidden(
+            account.mediaPreviews,
             roomId: widget.roomId,
             messageId: image.messageId,
             isOwn: image.isOwn,
@@ -579,6 +581,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     }
     final image = _images[_currentIndex];
     return isMediaPreviewHidden(
+      account.mediaPreviews,
       roomId: widget.roomId,
       messageId: image.messageId,
       isOwn: image.isOwn,
@@ -709,7 +712,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                       start: 0,
                       end: 0,
                       child: ListenableBuilder(
-                        listenable: MediaPreviewPolicy.instance,
+                        listenable: account.mediaPreviews,
                         builder: (context, _) => _GalleryToolbar(
                           currentIndex: _currentIndex,
                           imageCount: _images.length,
@@ -1686,7 +1689,7 @@ class _OriginalTooLargeNotice extends StatelessWidget {
     final scrims = ScrimColors.of(context);
     final textStyle = Theme.of(context).textTheme.bodyMedium
         ?.copyWith(color: scrims.onScrim);
-    final download = FileDownloads.instance.of(
+    final download = context.account.downloads.of(
       roomId: roomId,
       source: image.imageSource,
       fileName: imageSaveFileName(
@@ -1799,6 +1802,7 @@ Future<void> _saveEditedImageToFile(
 ) async {
   try {
     final l10n = context.l10n;
+    final hub = context.account.hub;
     final location = await file_selector.getSaveLocation(
       acceptedTypeGroups: <file_selector.XTypeGroup>[
         file_selector.XTypeGroup(
@@ -1817,7 +1821,7 @@ Future<void> _saveEditedImageToFile(
     }
 
     final path = _ensurePngFileExtension(location.path);
-    await Hub.saveFile(destinationPath: path, bytes: bytes);
+    await hub.saveFile(destinationPath: path, bytes: bytes);
     if (!context.mounted) {
       return;
     }

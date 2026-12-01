@@ -71,6 +71,8 @@ Map<String, String?> outcomes(WidgetTester tester) => {
 };
 
 void main() {
+  outsideOfAnySession();
+
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

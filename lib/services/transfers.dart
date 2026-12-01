@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/counted_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -15,12 +14,15 @@ import 'package:meteor/services/native/hub.dart';
 /// rebuilds the message it is about; the store itself notifies for views that
 /// list every transfer.
 class TransferStore extends ChangeNotifier {
-  TransferStore._();
+  TransferStore(this._hub, this._events);
 
   @visibleForTesting
-  TransferStore.forTesting();
+  TransferStore.forTesting()
+    : _hub = const AccountHub(null),
+      _events = const AccountEvents(null);
 
-  static final TransferStore instance = TransferStore._();
+  final AccountCommands _hub;
+  final AccountEventStreams _events;
 
   final Map<String, Transfer> _transfers = {};
 
@@ -33,30 +35,22 @@ class TransferStore extends ChangeNotifier {
   final Map<String, Set<_TransferWatcher>> _watched = {};
   StreamSubscription<Transfer>? _updates;
   StreamSubscription<String>? _removals;
-  StreamSubscription<bool>? _sessionStarts;
 
   /// For each listing on its way, the transfers heard of since it was asked
   /// for: what it says of them may be older.
   final List<Set<String>> _heardDuringListing = [];
 
   void start() {
-    _updates ??= HubEvents.transferUpdated.listen(apply);
-    _removals ??= HubEvents.transferRemoved.listen(remove);
-    _sessionStarts ??= HubEvents.sessionRestored.listen((started) {
-      if (started) {
-        unawaited(reload());
-      }
-    });
+    _updates ??= _events.transferUpdated.listen(apply);
+    _removals ??= _events.transferRemoved.listen(remove);
     unawaited(reload());
   }
 
   void stop() {
     unawaited(_updates?.cancel());
     unawaited(_removals?.cancel());
-    unawaited(_sessionStarts?.cancel());
     _updates = null;
     _removals = null;
-    _sessionStarts = null;
   }
 
   @override
@@ -65,28 +59,21 @@ class TransferStore extends ChangeNotifier {
     super.dispose();
   }
 
-  /// Picks up the transfers of the account in front, which ran on without
-  /// this store while another one was in front or before a hot restart. Rust
-  /// can answer just before a logout and Dart hear of the logout first, so an
-  /// answer for an account that has signed out since is dropped.
+  /// Picks up the transfers of the account, which ran on without this store
+  /// while another one was in front or before a hot restart.
   Future<void> reload() async {
-    final session = AccountSession.current;
     final heard = <String>{};
     _heardDuringListing.add(heard);
     final List<Transfer> transfers;
     try {
-      transfers = await Hub.transfers();
+      transfers = await _hub.transfers();
     } on HubException {
       // Signed out: there is nothing to list.
       return;
     } finally {
       _heardDuringListing.remove(heard);
     }
-    if (session.isCurrent) {
-      transfers
-          .where((transfer) => !heard.contains(transfer.id))
-          .forEach(apply);
-    }
+    transfers.where((transfer) => !heard.contains(transfer.id)).forEach(apply);
   }
 
   void _noteHeard(String id) {
@@ -147,8 +134,9 @@ class TransferStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Forgets everything of the account that signed out.
-  void clear() {
+  /// Stops following the account and forgets everything of it.
+  void end() {
+    stop();
     _transfers.clear();
     _exports.clear();
     for (final watchers in _watched.values) {
@@ -218,13 +206,13 @@ class TransferStore extends ChangeNotifier {
   }
 
   /// Returns `false` when it finished before it could be stopped.
-  Future<bool> cancel(String id) => Hub.cancelTransfer(id);
+  Future<bool> cancel(String id) => _hub.cancelTransfer(id);
 
   Future<void> retry(String id) =>
-      _exports[id]?.retry?.call() ?? Hub.retryTransfer(id);
+      _exports[id]?.retry?.call() ?? _hub.retryTransfer(id);
 
   Future<void> dismiss(String id) async {
-    await Hub.dismissTransfer(id);
+    await _hub.dismissTransfer(id);
     remove(id);
   }
 

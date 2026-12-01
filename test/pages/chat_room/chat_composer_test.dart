@@ -9,10 +9,10 @@ import 'package:meteor/pages/chat_room/chat_room_effects.dart';
 import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/mention_suggestion.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/builders.dart';
 import '../../support/chat_room_parts.dart';
@@ -79,7 +79,7 @@ void main() {
   });
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
   });
 
   Future<ChatRoomParts> open(

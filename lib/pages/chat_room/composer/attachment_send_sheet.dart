@@ -280,6 +280,7 @@ class _AttachmentSendSheetState extends State<AttachmentSendSheet> {
           video: video,
         );
       } on HubException catch (exception) {
+        if (exception.isSessionEnd) return;
         refusedForMetadata =
             exception.code == HubErrorCode.metadataNotRemovable;
         error = hubErrorMessage(l10n, failure, exception);

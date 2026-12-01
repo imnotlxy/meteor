@@ -30,6 +30,8 @@ void _mockVersion(String version, String buildNumber) {
 }
 
 void main() {
+  outsideOfAnySession();
+
   late AppSettingsController settings;
 
   setUp(() => _mockVersion('1.2.3', '4'));

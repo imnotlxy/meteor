@@ -77,6 +77,33 @@ class FakeNative extends MeteorNative with FakeRoomLists {
     bytes: null,
   );
 
+  /// How many listen to [events] now, by which a test tells whether
+  /// something went on listening after it should have ended.
+  int get eventListenerCount => _eventListeners.length;
+
+  /// Where in the app each of them started to listen, for a test to say
+  /// which one is left.
+  List<String> get eventListenerOrigins => [
+    for (final started in _eventListeners.values)
+      started
+          .toString()
+          .split('\n')
+          .where((frame) => frame.contains('package:meteor/'))
+          .where((frame) => !frame.contains('/services/native/'))
+          .take(2)
+          .map((frame) => frame.replaceFirst(RegExp(r'^#\d+\s+'), ''))
+          .join(' < '),
+  ];
+  final Map<Object, StackTrace> _eventListeners = {};
+
+  @override
+  Stream<NativeEvent> get events => _CountedStream(
+    super.events,
+    onListen: (subscription) =>
+        _eventListeners[subscription] = StackTrace.current,
+    onCancel: _eventListeners.remove,
+  );
+
   /// Delivers an event the way Rust does, for [accountId] or the whole app.
   @override
   void emit(String name, [Object? payload, String? accountId]) =>
@@ -138,6 +165,77 @@ class FakeNative extends MeteorNative with FakeRoomLists {
       ),
     };
   }
+}
+
+/// [Stream.listen]s to its source as is, and tells of each subscription's
+/// start and end.
+class _CountedStream<T> extends StreamView<T> {
+  _CountedStream(
+    super.stream, {
+    required this.onListen,
+    required this.onCancel,
+  });
+
+  final void Function(Object subscription) onListen;
+  final void Function(Object subscription) onCancel;
+
+  @override
+  StreamSubscription<T> listen(
+    void Function(T value)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    final subscription = _CountedSubscription(
+      super.listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      ),
+      onCancel,
+    );
+    onListen(subscription);
+    return subscription;
+  }
+}
+
+class _CountedSubscription<T> implements StreamSubscription<T> {
+  _CountedSubscription(this._inner, this._onCancel);
+
+  final StreamSubscription<T> _inner;
+  final void Function(Object subscription) _onCancel;
+  bool _isCancelled = false;
+
+  @override
+  Future<void> cancel() {
+    if (!_isCancelled) {
+      _isCancelled = true;
+      _onCancel(this);
+    }
+    return _inner.cancel();
+  }
+
+  @override
+  void onData(void Function(T data)? handleData) => _inner.onData(handleData);
+
+  @override
+  void onError(Function? handleError) => _inner.onError(handleError);
+
+  @override
+  void onDone(void Function()? handleDone) => _inner.onDone(handleDone);
+
+  @override
+  void pause([Future<void>? resumeSignal]) => _inner.pause(resumeSignal);
+
+  @override
+  void resume() => _inner.resume();
+
+  @override
+  bool get isPaused => _inner.isPaused;
+
+  @override
+  Future<E> asFuture<E>([E? futureValue]) => _inner.asFuture(futureValue);
 }
 
 /// Answers for what the room list asks as it opens, so that every test that
@@ -347,6 +445,17 @@ class _FakeRoomListRows implements RoomListRows {
   @override
   void release() {}
 }
+
+/// What `verification_status` answers for an account that verifies nothing,
+/// which the app asks of each session it starts and of each it switches
+/// away from.
+const Map<String, Object?> noVerifications = {
+  'ownDeviceStatus': 'verified',
+  'recoveryState': 'disabled',
+  'keyBackupState': 'notSetUp',
+  'devices': <Object>[],
+  'flows': <Object>[],
+};
 
 /// Answers for the commands every open chat room issues besides its
 /// timeline: no knock requests, joined, no member profiles, nothing pinned,

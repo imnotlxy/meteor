@@ -19,6 +19,10 @@ use std::{
 use tokio::{sync::Mutex, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
+/// How long a switch waits for the account it stops to tell the other sides
+/// of its verifications that they are cancelled.
+const CANCELS_BEFORE_STOPPING: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Where an account behind the one in front caught up, before it leaves.
 pub(crate) const BEHIND_CAUGHT_UP: &str = "accounts.behind.caught_up";
 
@@ -679,6 +683,16 @@ impl AccountManager {
                 self.set_foreground(None);
             }
             SyncPolicy::ForegroundOnly => {
+                // The user interface cancels the flows of an account it
+                // switches away from as the session it shows ends, which it
+                // hears of only once this account has stopped.
+                if let Some(session) = left.session() {
+                    let security = session.security.clone();
+                    drop(session);
+                    security
+                        .cancel_flows_before_stopping(CANCELS_BEFORE_STOPPING)
+                        .await;
+                }
                 left.keep_unread_on_card().await;
                 self.end(&left).await;
             }

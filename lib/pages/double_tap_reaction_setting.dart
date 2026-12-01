@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
-import 'package:meteor/services/emoji_preferences.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Turns reacting by tapping a message twice on and off, and while it is on
 /// leads to the picker for the emoji it reacts with.
@@ -50,7 +50,7 @@ class DoubleTapReactionSetting extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: 420, maxHeight: 460),
           child: EmojiPicker(
             customEmoji: settings.customEmoji,
-            recentEmoji: EmojiPreferences.instance.recentEmoji,
+            recentEmoji: context.account.emoji.recentEmoji,
             skinTone: settings.emojiSkinTone,
             onSelected: (emoji) => Navigator.of(dialogContext).pop(emoji),
           ),

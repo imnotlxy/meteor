@@ -1,12 +1,13 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/media_preview_settings_model.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/services/media_preview_policy.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/settings_status.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The account's MSC4278 media preview settings: when others' images and
 /// videos show without a tap, and whether invites show avatars. They live in
@@ -22,107 +23,39 @@ class MediaPreviewSettingsPage extends StatefulWidget {
       _MediaPreviewSettingsPageState();
 }
 
-enum _Group { previews, invites }
-
-class _MediaPreviewSettingsPageState extends State<MediaPreviewSettingsPage> {
-  MediaPreviewPolicy get _policy =>
-      widget.policy ?? MediaPreviewPolicy.instance;
-
-  final Map<_Group, String> _errors = {};
-  final Set<_Group> _saving = {};
-
-  /// What the user chose, shown from the tap until sync brings the change
-  /// back, so that the choice does not jump back meanwhile.
-  MediaPreviewMode? _chosenMode;
-  bool? _chosenHidesAvatars;
+class _MediaPreviewSettingsPageState extends State<MediaPreviewSettingsPage>
+    with AccountScoped {
+  late final MediaPreviewSettingsModel _model;
 
   @override
   void initState() {
     super.initState();
-    _policy.config.addListener(_settleChoices);
-    if (_policy.config.value == null) {
-      _policy.reload();
-    }
+    _model = MediaPreviewSettingsModel(widget.policy ?? account.mediaPreviews)
+      ..addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
-    _policy.config.removeListener(_settleChoices);
+    _model.dispose();
     super.dispose();
   }
 
-  void _settleChoices() {
-    final config = _policy.config.value;
-    if (config == null) return;
-    setState(() {
-      if (config.mediaPreviews == _chosenMode) _chosenMode = null;
-      if (config.hidesInviteAvatars == _chosenHidesAvatars) {
-        _chosenHidesAvatars = null;
-      }
-    });
-  }
-
-  Future<void> _apply(
-    _Group group,
-    String failedAction,
-    Future<void> Function() change,
-  ) async {
-    setState(() {
-      _errors.remove(group);
-      _saving.add(group);
-    });
-    HubException? failure;
-    try {
-      await change();
-    } on HubException catch (error) {
-      failure = error;
-    }
-    if (!mounted) return;
-    setState(() {
-      _saving.remove(group);
-      if (failure == null) return;
-      switch (group) {
-        case _Group.previews:
-          _chosenMode = null;
-        case _Group.invites:
-          _chosenHidesAvatars = null;
-      }
-      if (failure.code != HubErrorCode.sessionEnded) {
-        _errors[group] = hubErrorMessage(context.l10n, failedAction, failure);
-      }
-    });
-  }
-
-  void _chooseMode(MediaPreviewMode mode) {
-    if (_saving.contains(_Group.previews)) return;
-    _chosenMode = mode;
-    _apply(
-      _Group.previews,
-      context.l10n.mediaPreviewSaveFailed,
-      () => _policy.setMediaPreviews(mode),
-    );
-  }
-
-  void _chooseHidesAvatars(bool hides) {
-    if (_saving.contains(_Group.invites)) return;
-    _chosenHidesAvatars = hides;
-    _apply(
-      _Group.invites,
-      context.l10n.mediaPreviewSaveFailed,
-      () => _policy.setHidesInviteAvatars(hides),
-    );
-  }
+  String? _errorOf(MediaPreviewSetting setting) =>
+      switch (_model.failureOf(setting)) {
+        final failure? => hubErrorMessage(
+          context.l10n,
+          context.l10n.mediaPreviewSaveFailed,
+          failure,
+        ),
+        null => null,
+      };
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Scaffold(
       appBar: AppBar(title: Text(l10n.mediaPreviewSettingsTitle)),
-      body: ValueListenableBuilder<MediaPreviewConfig?>(
-        valueListenable: _policy.config,
-        builder: (context, config, _) =>
-            LoadingTransition(child: _buildSettings(context, config)),
-      ),
+      body: LoadingTransition(child: _buildSettings(context, _model.config)),
     );
   }
 
@@ -134,26 +67,26 @@ class _MediaPreviewSettingsPageState extends State<MediaPreviewSettingsPage> {
     return SettingsListView(
       children: [
         _PreviewModeGroup(
-          mode: _chosenMode ?? config.mediaPreviews,
-          isSaving: _saving.contains(_Group.previews),
-          error: _errors[_Group.previews],
-          onChanged: _chooseMode,
+          mode: _model.mode!,
+          isSaving: _model.saving.contains(MediaPreviewSetting.previews),
+          error: _errorOf(MediaPreviewSetting.previews),
+          onChanged: _model.chooseMode,
         ),
         SettingsGroup(
           title: l10n.mediaPreviewInvitesGroup,
           children: [
             SwitchListTile(
-              secondary: _saving.contains(_Group.invites)
+              secondary: _model.saving.contains(MediaPreviewSetting.invites)
                   ? const SettingsSavingIndicator()
                   : const Icon(Icons.no_photography_outlined),
               title: Text(l10n.mediaPreviewHideInviteAvatars),
               subtitle: Text(l10n.mediaPreviewHideInviteAvatarsHelp),
-              value: _chosenHidesAvatars ?? config.hidesInviteAvatars,
-              onChanged: _saving.contains(_Group.invites)
+              value: _model.hidesInviteAvatars!,
+              onChanged: _model.saving.contains(MediaPreviewSetting.invites)
                   ? null
-                  : _chooseHidesAvatars,
+                  : _model.chooseHidesInviteAvatars,
             ),
-            if (_errors[_Group.invites] case final error?)
+            if (_errorOf(MediaPreviewSetting.invites) case final error?)
               SettingsGroupError(error),
           ],
         ),

@@ -2,8 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/message_documents.dart';
@@ -82,7 +82,7 @@ void main() {
   readHtmlWithoutDocuments();
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
   });
 
   testWidgets('@room leads the suggestions of whoever may notify the room', (

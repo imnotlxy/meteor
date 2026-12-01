@@ -485,6 +485,15 @@ impl OutgoingRequests {
         self.send_verifying(outgoing, None).await
     }
 
+    /// Sends now what [`Self::owe`] would have go out with the next round.
+    pub(super) async fn send_for_flow(
+        &self,
+        outgoing: OutgoingRequest,
+        verifying: &UserId,
+    ) -> Result<(), CryptoError> {
+        self.send_verifying(outgoing, Some(verifying)).await
+    }
+
     async fn send_verifying(
         &self,
         outgoing: OutgoingRequest,

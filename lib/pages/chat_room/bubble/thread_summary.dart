@@ -122,16 +122,6 @@ class ThreadSummaryPill extends StatelessWidget {
 /// fetching the reply when the homeserver's summary did not include a usable
 /// one.
 class ThreadLatestReply extends StatelessWidget {
-  /// Keyed by room, root and reply count so a new reply triggers a refetch,
-  /// while rebuilds and list recycling reuse the finished request.
-  static final Map<String, Future<ThreadEventPreview?>> _fetched = {};
-  static final Map<String, ThreadEventPreview?> _resolved = {};
-
-  static void clearCache() {
-    _fetched.clear();
-    _resolved.clear();
-  }
-
   final String roomId;
   final String rootEventId;
   final ChatThreadSummary summary;
@@ -157,10 +147,15 @@ class ThreadLatestReply extends StatelessWidget {
     if (latestReply != null) return _buildReply(context, latestReply);
     if (summary.replyCount == 0) return const SizedBox.shrink();
 
+    final account = context.account;
+    final replies = account.part(_FetchedThreadReplies.of);
     final cacheKey = '$roomId|$rootEventId|${summary.replyCount}';
     return FutureBuilder<ThreadEventPreview?>(
-      future: _fetched.putIfAbsent(cacheKey, () => _fetch(cacheKey)),
-      initialData: _resolved[cacheKey],
+      future: replies.fetched.putIfAbsent(
+        cacheKey,
+        () => _fetch(account.hub, replies, cacheKey),
+      ),
+      initialData: replies.resolved[cacheKey],
       builder: (context, snapshot) {
         final reply = snapshot.data;
         return reply == null
@@ -170,18 +165,16 @@ class ThreadLatestReply extends StatelessWidget {
     );
   }
 
-  Future<ThreadEventPreview?> _fetch(String cacheKey) async {
-    final session = AccountSession.current;
+  Future<ThreadEventPreview?> _fetch(
+    AccountHub hub,
+    _FetchedThreadReplies replies,
+    String cacheKey,
+  ) async {
     try {
-      final reply = await Hub.threadLatestReply(roomId, rootEventId);
-      if (!session.isCurrent) {
-        return null;
-      }
-      return _resolved[cacheKey] = reply;
+      final reply = await hub.threadLatestReply(roomId, rootEventId);
+      return replies.resolved[cacheKey] = reply;
     } on HubException {
-      if (session.isCurrent) {
-        _fetched.remove(cacheKey);
-      }
+      replies.fetched.remove(cacheKey);
       return null;
     }
   }
@@ -221,4 +214,16 @@ class ThreadLatestReply extends StatelessWidget {
       ],
     );
   }
+}
+
+/// The latest replies fetched for an account's threads. Keyed by room, root
+/// and reply count so a new reply triggers a refetch, while rebuilds and list
+/// recycling reuse the finished request.
+class _FetchedThreadReplies {
+  static final of = AccountPart<_FetchedThreadReplies>(
+    (_) => _FetchedThreadReplies(),
+  );
+
+  final Map<String, Future<ThreadEventPreview?>> fetched = {};
+  final Map<String, ThreadEventPreview?> resolved = {};
 }

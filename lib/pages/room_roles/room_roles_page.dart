@@ -5,8 +5,8 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_power_levels.dart';
+import 'package:meteor/pages/room_roles/room_roles_model.dart';
 import 'package:meteor/pages/member_moderation_dialogs.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/settings_group.dart';
@@ -14,6 +14,7 @@ import 'package:meteor/widgets/settings_status.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/close_menu_on_back.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// A room's admins and moderators, and the role each room action needs.
 ///
@@ -69,85 +70,39 @@ enum _Group {
       values.firstWhere((group) => group.actions.contains(action));
 }
 
-class _RoomRolesPageState extends State<RoomRolesPage> {
-  RoomPowerLevelSettings? _settings;
-  RoomMembers? _members;
-  HubException? _loadError;
-  HubException? _membersError;
-  bool _isLoading = true;
-  // Sync can start a reload while another is still running; only the latest
-  // may show its result, or an older read could replace a newer one.
-  int _latestRequest = 0;
-  late final StreamSubscription<String> _stateChanges;
-
-  final _errors = <_Group, String>{};
-  final _pendingLevels = <PowerLevelAction, int>{};
-  final _savingMembers = <String>{};
+class _RoomRolesPageState extends State<RoomRolesPage> with AccountScoped {
+  late final RoomRolesModel<_Group> _model;
 
   @override
   void initState() {
     super.initState();
-    _stateChanges = HubEvents.roomDetailsChanged
-        .where((roomId) => roomId == widget.roomId)
-        .listen((_) => unawaited(_load()));
-    _load();
+    _model = RoomRolesModel(hub, hubEvents, widget.roomId)
+      ..addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
-    unawaited(_stateChanges.cancel());
+    _model.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    final request = ++_latestRequest;
-    setState(() => _isLoading = true);
-    final settings = _attempt(() => Hub.roomPowerLevelSettings(widget.roomId));
-    final members = _attempt(() => Hub.roomMembers(widget.roomId));
-    final (settingsResult, settingsError) = await settings;
-    final (membersResult, membersError) = await members;
-    if (!mounted || request != _latestRequest) return;
-    setState(() {
-      _isLoading = false;
-      _loadError = settingsError;
-      _membersError = membersError;
-      _settings = settingsResult ?? _settings;
-      _members = membersResult ?? _members;
-    });
-  }
+  String? _errorOf(_Group group) => switch (_model.failureOf(group)) {
+    final failure? => hubErrorMessage(
+      context.l10n,
+      failure.action,
+      failure.error,
+    ),
+    null => null,
+  };
 
-  /// Runs [change], reloading after it succeeds and explaining under
-  /// [group] why it failed.
-  Future<void> _apply(
-    _Group group,
-    String failedAction,
-    Future<void> Function() change,
-  ) async {
-    setState(() => _errors.remove(group));
-    final (_, error) = await _attempt(() async {
-      await change();
-      return true;
-    });
-    if (!mounted) return;
-    if (error == null) await _load();
-    if (!mounted) return;
-    setState(() {
-      if (error != null && error.code != HubErrorCode.sessionEnded) {
-        _errors[group] = hubErrorMessage(context.l10n, failedAction, error);
-      }
-    });
-  }
-
-  Future<void> _setThreshold(PowerLevelAction action, int level) async {
-    if (_pendingLevels.containsKey(action)) return;
-    setState(() => _pendingLevels[action] = level);
+  Future<void> _setThreshold(PowerLevelAction action, int level) {
     final l10n = context.l10n;
-    await _apply(
+    return _model.setThreshold(
       _Group.of(action),
       l10n.rolesThresholdFailed(powerLevelActionLabel(l10n, action)),
-      () => Hub.setRoomPowerLevelThreshold(widget.roomId, action, level),
+      action,
+      level,
     );
-    if (mounted) setState(() => _pendingLevels.remove(action));
   }
 
   Future<void> _changeRole(
@@ -165,7 +120,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
         PowerLevelAction.changePowerLevels,
       ),
     );
-    if (applied && mounted) unawaited(_load());
+    if (applied && mounted) unawaited(_model.load());
   }
 
   Future<void> _removeRole(
@@ -174,7 +129,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
     RoomPowerLevelSettings settings,
     RoomMember member,
   ) async {
-    if (_savingMembers.contains(member.userId)) return;
+    if (_model.savingMembers.contains(member.userId)) return;
     final newLevel = members.defaultPowerLevel;
     if (member.isCurrentUser) {
       final threshold = settings.levelOf(PowerLevelAction.changePowerLevels);
@@ -184,13 +139,12 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
       );
       if (!confirmed || !mounted) return;
     }
-    setState(() => _savingMembers.add(member.userId));
-    await _apply(
+    await _model.setMemberLevel(
       group,
       context.l10n.rolesRemoveRoleFailed(member.displayName),
-      () => Hub.setRoomMemberPowerLevel(widget.roomId, member.userId, newLevel),
+      member.userId,
+      newLevel,
     );
-    if (mounted) setState(() => _savingMembers.remove(member.userId));
   }
 
   @override
@@ -204,19 +158,19 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
 
   Widget _buildBody() {
     final l10n = context.l10n;
-    final settings = _settings;
+    final settings = _model.settings;
     if (settings == null) {
-      if (_isLoading) return const DelayedProgressIndicator();
+      if (_model.isLoading) return const DelayedProgressIndicator();
       return StatusView.error(
-        message: switch (_loadError) {
+        message: switch (_model.loadError) {
           final error? => hubErrorMessage(l10n, l10n.rolesLoadFailed, error),
           null => l10n.rolesLoadFailed,
         },
-        onRetry: _load,
+        onRetry: _model.load,
       );
     }
-    final members = _members;
-    final membersError = switch (_membersError) {
+    final members = _model.members;
+    final membersError = switch (_model.membersError) {
       final error? when members == null => hubErrorMessage(
         l10n,
         l10n.rolesMembersLoadFailed,
@@ -240,8 +194,8 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
                 for (final member in members.members)
                   if (_isInRoom(member) && holdsRole(member)) member,
               ],
-        savingMembers: _savingMembers,
-        error: _errors[group] ?? membersError,
+        savingMembers: _model.savingMembers.keys,
+        error: _errorOf(group) ?? membersError,
         onChangeRole: members == null
             ? null
             : (member) => unawaited(_changeRole(members, settings, member)),
@@ -253,7 +207,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
     }
 
     return RefreshIndicator(
-      onRefresh: _load,
+      onRefresh: _model.load,
       child: SettingsListView(
         children: [
           if (!settings.canChange) SettingsReadOnlyNotice(l10n.rolesReadOnly),
@@ -289,7 +243,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
                     if (group.actions.contains(threshold.action))
                       PowerLevelThresholdTile(
                         threshold: threshold,
-                        pendingLevel: _pendingLevels[threshold.action],
+                        pendingLevel: _model.pendingLevelOf(threshold.action),
                         reaches: settings.reaches,
                         showsOwnRoleLimit: settings.canChange,
                         onChanged: threshold.canChange
@@ -298,7 +252,7 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
                               )
                             : null,
                       ),
-                  if (_errors[group] case final error?)
+                  if (_errorOf(group) case final error?)
                     SettingsGroupError(error),
                 ],
               ),
@@ -322,14 +276,6 @@ class _RoomRolesPageState extends State<RoomRolesPage> {
   static bool _isInRoom(RoomMember member) =>
       member.membership == RoomMemberMembership.joined ||
       member.membership == RoomMemberMembership.invited;
-}
-
-Future<(T?, HubException?)> _attempt<T>(Future<T> Function() command) async {
-  try {
-    return (await command(), null);
-  } on HubException catch (error) {
-    return (null, error);
-  }
 }
 
 String powerLevelActionLabel(AppLocalizations l10n, PowerLevelAction action) {

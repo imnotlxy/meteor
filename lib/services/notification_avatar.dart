@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Makes the avatars of a notification ready for each platform's
@@ -72,7 +71,12 @@ class NotificationAvatarLoader {
   @visibleForTesting
   Future<void> Function(File file)? beforeLookingAt;
 
+  /// Bumped by [clear], so that a picture fetched for the session before it
+  /// is none.
+  int _clears = 0;
+
   void clear() {
+    _clears++;
     _prepared.clear();
     _latestLoads.clear();
   }
@@ -136,10 +140,10 @@ class NotificationAvatarLoader {
     if (fetch == null) {
       return null;
     }
-    final session = AccountSession.current;
+    final clears = _clears;
     try {
       final path = await fetch(avatarUrl).timeout(_fetchTimeout);
-      return session.isCurrent && path != null && path.isNotEmpty ? path : null;
+      return clears == _clears && path != null && path.isNotEmpty ? path : null;
     } on Exception {
       return null;
     }

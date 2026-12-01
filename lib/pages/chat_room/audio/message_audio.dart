@@ -12,7 +12,6 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/media_file.dart';
 import 'package:meteor/pages/chat_room/media/file_download.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/native/hub.dart';

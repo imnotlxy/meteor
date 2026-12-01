@@ -113,8 +113,9 @@ class _UploadProgressCaption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final transfers = context.account.transfers;
     return ValueListenableBuilder<Transfer?>(
-      valueListenable: TransferStore.instance.watchUpload(transactionId),
+      valueListenable: transfers.watchUpload(transactionId),
       builder: (context, transfer, _) {
         if (transfer == null || !transfer.isPending) {
           return const SizedBox.shrink();
@@ -150,8 +151,8 @@ class _UploadProgressCaption extends StatelessWidget {
               TransferActionButton(
                 transfer: transfer,
                 color: theme.colorScheme.onSurfaceVariant,
-                onCancel: () => unawaited(_cancel(transfer.id)),
-                onRetry: () => unawaited(_retry(transfer.id)),
+                onCancel: () => unawaited(_cancel(transfers, transfer.id)),
+                onRetry: () => unawaited(_retry(transfers, transfer.id)),
               ),
             ],
           ),
@@ -160,17 +161,17 @@ class _UploadProgressCaption extends StatelessWidget {
     );
   }
 
-  static Future<void> _cancel(String id) async {
+  static Future<void> _cancel(TransferStore transfers, String id) async {
     try {
-      await TransferStore.instance.cancel(id);
+      await transfers.cancel(id);
     } on HubException {
       // It already ended; its final state arrives as an event.
     }
   }
 
-  static Future<void> _retry(String id) async {
+  static Future<void> _retry(TransferStore transfers, String id) async {
     try {
-      await TransferStore.instance.retry(id);
+      await transfers.retry(id);
     } on HubException {
       // The message stays marked unsent and offers its own retry.
     }

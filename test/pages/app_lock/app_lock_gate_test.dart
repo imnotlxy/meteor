@@ -16,6 +16,8 @@ const _pin = '2580';
 const _secret = 'A chat nobody may read';
 
 void main() {
+  outsideOfAnySession();
+
   late MemoryAppLockStore store;
   late FakeAppLockSystem system;
   late AppLockController controller;

@@ -17,7 +17,6 @@ import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/incoming_shares.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/video_metadata.dart';
 import 'package:meteor_files/meteor_files.dart';
 
@@ -235,7 +234,10 @@ class ComposerAttachments extends ChangeNotifier {
       if (_isDisposed) {
         return;
       }
-      if (_shares.peekDelivered(accountId: Hub.accountId, roomId: roomId) ==
+      if (_shares.peekDelivered(
+            accountId: _parts.hub.accountId,
+            roomId: roomId,
+          ) ==
           null) {
         return;
       }
@@ -247,7 +249,7 @@ class ComposerAttachments extends ChangeNotifier {
         return;
       }
       final content = _shares.takeDelivered(
-        accountId: Hub.accountId,
+        accountId: _parts.hub.accountId,
         roomId: roomId,
       );
       if (content != null) {
@@ -408,7 +410,7 @@ class ComposerAttachments extends ChangeNotifier {
           AttachmentBytes(:final bytes) => await ImageSize.ofBytes(bytes),
         },
       };
-      await Hub.sendImage(
+      await _parts.hub.sendImage(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
         fileName: attachment.name,
@@ -429,7 +431,7 @@ class ComposerAttachments extends ChangeNotifier {
           when attachment.isVideo:
         // One the platform could not read still goes out, only without a size
         // or still frame for the timeline to show before it is played.
-        await Hub.sendVideo(
+        await _parts.hub.sendVideo(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           fileName: attachment.name,
@@ -446,7 +448,7 @@ class ComposerAttachments extends ChangeNotifier {
           sendOriginal: sendOriginal,
         );
       case AttachmentFile(:final path, :final size, :final isTemporary):
-        await Hub.sendFile(
+        await _parts.hub.sendFile(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           fileName: attachment.name,

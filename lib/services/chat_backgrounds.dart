@@ -7,7 +7,6 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:meteor/models/chat_background.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/atomic_file.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -16,7 +15,7 @@ class UnreadableChatBackgroundImage implements Exception {
   const UnreadableChatBackgroundImage();
 }
 
-/// The running account's chat backgrounds: one for the account and one for
+/// An account's chat backgrounds: one for the account and one for
 /// each room that overrides it.
 ///
 /// They stay on this device, in the account's `chat_backgrounds/` directory:
@@ -25,9 +24,10 @@ class UnreadableChatBackgroundImage implements Exception {
 /// the account, which can happen without notice, so nothing here creates it:
 /// a write that comes too late fails instead of bringing it back.
 class ChatBackgroundStore extends ChangeNotifier {
-  ChatBackgroundStore._();
+  ChatBackgroundStore(this._hub);
 
-  static final ChatBackgroundStore instance = ChatBackgroundStore._();
+  final AccountCommands _hub;
+  bool _hasEnded = false;
 
   static const _settingsFileName = 'settings.json';
   static const _accountKey = 'account';
@@ -41,9 +41,12 @@ class ChatBackgroundStore extends ChangeNotifier {
   String? _directory;
   ChatBackground _accountBackground = const PlainChatBackground();
   Map<String, ChatBackground> _roomBackgrounds = const {};
-  /// `null` once written, rather than a completed future: a future keeps the
+
+  /// The write under way in each directory, of whichever session of its
+  /// account made it: the next session reads the directory only after it.
+  /// Gone once written, rather than a completed future: a future keeps the
   /// zone it was made in, and awaiting it schedules there.
-  Future<void>? _lastWrite;
+  static final Map<String, Future<void>> _lastWrites = {};
 
   /// Runs ahead of each write, to hold it back in tests.
   @visibleForTesting
@@ -69,22 +72,26 @@ class ChatBackgroundStore extends ChangeNotifier {
         : '$directory${Platform.pathSeparator}${background.file}';
   }
 
-  /// Loads the backgrounds of the account that just started.
+  /// Loads the backgrounds of the account once its session runs.
+  void start() => unawaited(reload());
+
+  @visibleForTesting
   Future<void> reload({
     @visibleForTesting Future<String> Function()? directory,
   }) async {
-    final session = AccountSession.current;
     final String resolved;
     try {
-      resolved = await (directory ?? Hub.chatBackgroundDir)();
+      resolved = await (directory ?? _hub.chatBackgroundDir)();
     } on HubException catch (error) {
       debugPrint('ChatBackgroundStore: no directory: $error');
       return;
     }
     // Switching away and back can overtake the last write of this account.
-    await _lastWrite;
+    await _lastWrites[resolved];
     final settings = await _read(resolved);
-    if (!session.isCurrent || _directory == resolved) {
+    // Loaded for a session that ended meanwhile, it would let the pages
+    // still on screen write to the account again.
+    if (_hasEnded || _directory == resolved) {
       return;
     }
     _directory = resolved;
@@ -95,8 +102,10 @@ class ChatBackgroundStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Forgets the account that ended; its files stay for its next start.
-  void clear() {
+  /// Forgets the account, whose session ended; its files stay for its next
+  /// start. Nothing is written from here on.
+  void end() {
+    _hasEnded = true;
     _directory = null;
     _accountBackground = const PlainChatBackground();
     _roomBackgrounds = const {};
@@ -167,16 +176,15 @@ class ChatBackgroundStore extends ChangeNotifier {
   /// Copies [image] into the account, so the background outlives the
   /// original, and shows it in [roomId], or without one in the whole account.
   ///
-  /// Nothing happens once [session], taken when the user set out to choose
-  /// the image, has ended or [isWanted] says the choice no longer stands.
+  /// Nothing happens once the account's session has ended or [isWanted]
+  /// says the choice no longer stands.
   /// Throws [UnreadableChatBackgroundImage] for an image that cannot be shown.
   Future<void> adoptImage(
     XFile image, {
-    required AccountSession session,
     required bool Function() isWanted,
     String? roomId,
   }) async {
-    bool stillWanted() => session.isCurrent && isWanted();
+    bool stillWanted() => !_hasEnded && isWanted();
 
     final directory = _directory;
     if (directory == null || !stillWanted()) {
@@ -217,7 +225,7 @@ class ChatBackgroundStore extends ChangeNotifier {
       },
     });
     // In order, as the last of several quick changes has to end up on disk.
-    final previous = _lastWrite;
+    final previous = _lastWrites[directory];
     final write = () async {
       await previous;
       await beforeWrite?.call();
@@ -227,11 +235,11 @@ class ChatBackgroundStore extends ChangeNotifier {
         createDirectory: false,
       );
     }();
-    final last = _lastWrite = write.catchError((Object _) {});
+    final last = _lastWrites[directory] = write.catchError((Object _) {});
     unawaited(
       last.whenComplete(() {
-        if (identical(_lastWrite, last)) {
-          _lastWrite = null;
+        if (identical(_lastWrites[directory], last)) {
+          _lastWrites.remove(directory);
         }
       }),
     );

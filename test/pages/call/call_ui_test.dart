@@ -155,6 +155,8 @@ Future<void> pumpCallView(
 }
 
 void main() {
+  outsideOfAnySession();
+
   group('with the notification settings', () {
     late AppSettingsController settings;
 

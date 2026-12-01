@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/pages/about_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../support/fake_native.dart';
@@ -47,7 +47,7 @@ void main() {
 
   tearDown(() {
     signOut.dispose();
-    AccountInfoStore.instance.clear();
+    AccountScope.endForTesting();
     MeteorNative.instanceForTesting = null;
   });
 

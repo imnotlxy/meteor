@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/models/trimmed_text.dart';
@@ -12,6 +11,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Form for creating a space: name, optional topic and avatar, and whether
 /// it is public (listed in the directory, with an address) or invite-only.
@@ -25,7 +25,7 @@ class NewSpacePage extends StatefulWidget {
   State<NewSpacePage> createState() => _NewSpacePageState();
 }
 
-class _NewSpacePageState extends State<NewSpacePage> {
+class _NewSpacePageState extends State<NewSpacePage> with AccountScoped {
   static const double _avatarRadius = 56;
 
   final TextEditingController _nameController = TextEditingController();
@@ -35,7 +35,7 @@ class _NewSpacePageState extends State<NewSpacePage> {
 
   /// Set by a submission whose address is taken, until the address changes.
   bool _isAliasTaken = false;
-  String? _serverName = AccountInfoStore.instance.profile?.serverName;
+  late String? _serverName = account.accountInfo.profile?.serverName;
   final ImagePicker _avatarPicker = ImagePicker();
   PickedAvatar? _avatar;
   bool _isPublic = false;
@@ -51,7 +51,7 @@ class _NewSpacePageState extends State<NewSpacePage> {
   }
 
   Future<void> _loadServerName() async {
-    final profile = await AccountInfoStore.instance.loadCached();
+    final profile = await account.accountInfo.loadCached();
     if (mounted && profile != null) {
       setState(() => _serverName = profile.serverName);
     }
@@ -108,7 +108,7 @@ class _NewSpacePageState extends State<NewSpacePage> {
     final topic = _topicController.text.trimmedOrNull;
     try {
       final avatar = _avatar;
-      final spaceId = await Hub.createSpace(
+      final spaceId = await hub.createSpace(
         name: name,
         topic: topic,
         aliasLocalpart: _isPublic ? _aliasController.text.trimmedOrNull : null,
@@ -129,6 +129,7 @@ class _NewSpacePageState extends State<NewSpacePage> {
         ),
       );
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (!mounted) return;
       final isAliasTaken = error.code == HubErrorCode.addressInUse;
       setState(() {

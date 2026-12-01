@@ -10,6 +10,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 typedef RoomNotificationModeSaver = Future<void> Function(
   String roomId,
@@ -34,15 +35,17 @@ Future<RoomNotificationMode?> showRoomNotificationModeDialog(
     builder: (context) => RoomNotificationModeDialog(
       roomId: roomId,
       currentMode: currentMode,
-      save: save ?? Hub.setRoomNotificationMode,
+      save: save ?? context.account.hub.setRoomNotificationMode,
     ),
   );
 }
 
 /// [roomId]'s mode each time the hub re-emits the room, which it does after
 /// every push rule change, local or remote.
-Stream<RoomNotificationMode> roomNotificationModeUpdates(String roomId) =>
-    HubEvents.roomUpdates(roomId).map((room) => room.notificationMode);
+Stream<RoomNotificationMode> roomNotificationModeUpdates(
+  AccountEventStreams events,
+  String roomId,
+) => events.roomUpdates(roomId).map((room) => room.notificationMode);
 
 IconData roomNotificationModeIcon(RoomNotificationMode mode) {
   return switch (mode) {
@@ -80,8 +83,8 @@ class RoomNotificationModeDialog extends StatefulWidget {
       _RoomNotificationModeDialogState();
 }
 
-class _RoomNotificationModeDialogState
-    extends State<RoomNotificationModeDialog> {
+class _RoomNotificationModeDialogState extends State<RoomNotificationModeDialog>
+    with AccountScoped {
   late RoomNotificationMode _savedMode = widget.currentMode;
   late final StreamSubscription<RoomNotificationMode> _modeUpdates;
   RoomNotificationMode? _savingMode;
@@ -90,9 +93,11 @@ class _RoomNotificationModeDialogState
   @override
   void initState() {
     super.initState();
-    _modeUpdates = roomNotificationModeUpdates(widget.roomId).listen((mode) {
-      if (mode != _savedMode) setState(() => _savedMode = mode);
-    });
+    _modeUpdates = roomNotificationModeUpdates(hubEvents, widget.roomId).listen(
+      (mode) {
+        if (mode != _savedMode) setState(() => _savedMode = mode);
+      },
+    );
   }
 
   @override
@@ -116,7 +121,7 @@ class _RoomNotificationModeDialogState
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!mounted || (error?.isSessionEnd ?? false)) return;
     if (error == null) {
       Navigator.of(context).pop(mode);
       return;

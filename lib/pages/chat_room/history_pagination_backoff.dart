@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:meteor/models/sync_state.dart';
+import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/sync_recovery.dart';
 
 /// Throttles automatic pagination after failures.
@@ -48,9 +49,10 @@ class HistoryPaginationBackoff {
 /// pages that failed while offline most likely load now and a page without
 /// buttons has no other way to retry at once.
 StreamSubscription<SyncStatus> resetBackoffsOnSyncRecovery(
+  AccountEventStreams events,
   List<HistoryPaginationBackoff> backoffs,
 ) => listenForSyncRecovery(() {
   for (final backoff in backoffs) {
     backoff.reset();
   }
-});
+}, events: events);

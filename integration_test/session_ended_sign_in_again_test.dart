@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show FilledButton, TextField, TextFormField, ThemeMode;
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/hub.dart';
 
 import 'support/scenario.dart';
@@ -53,7 +52,7 @@ void main() {
     await app.waitFor(find.textContaining('Draft: ', findRichText: true));
     // What the debounce still holds back when the session ends is only in
     // memory, and only Dart can tell where it belongs.
-    ComposerDraftRegistry.instance.debounce = const Duration(days: 1);
+    app.account.drafts.debounce = const Duration(days: 1);
     await app.enterText(
       find.widgetWithText(TextField, 'Write a message'),
       'fuel numbers still missing, tanks at 80%',
@@ -87,7 +86,6 @@ void main() {
     await app.tap(find.widgetWithText(FilledButton, 'Sign In'));
     await app.waitFor(find.text('Rocket lab'));
     await app.waitFor(find.textContaining('tanks at 80%', findRichText: true));
-    ComposerDraftRegistry.instance.debounce = const Duration(milliseconds: 500);
 
     await app.tap(find.text('Rocket lab'));
     await app.waitFor(_bubble('launch window moves to Friday'));

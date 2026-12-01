@@ -7,8 +7,8 @@ import 'package:meteor/pages/chat_room/chat_room_effects.dart';
 import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:record_platform_interface/record_platform_interface.dart';
 
 import '../../support/builders.dart';
@@ -120,7 +120,7 @@ void main() {
     MeteorNative.instanceForTesting = null;
     voiceStopwatchForTesting = null;
     measureVoiceRecordingForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, null);
     directory.deleteSync(recursive: true);

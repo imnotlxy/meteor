@@ -24,14 +24,11 @@ import 'package:meteor/pages/chat_room/message_selection_controller.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/room_command.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/composer_drafts.dart';
-import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_quote.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
@@ -213,7 +210,7 @@ class ChatMessageActions extends ChangeNotifier {
   ) async {
     HubException? error;
     try {
-      final added = await Hub.toggleReaction(
+      final added = await _parts.hub.toggleReaction(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
         eventId: eventId,
@@ -221,7 +218,7 @@ class ChatMessageActions extends ChangeNotifier {
         shortcode: shortcode,
       );
       if (added) {
-        EmojiPreferences.instance.recordReaction(reactionKey);
+        _parts.account.emoji.recordReaction(reactionKey);
       }
     } on HubException catch (exception) {
       error = exception;
@@ -253,7 +250,7 @@ class ChatMessageActions extends ChangeNotifier {
   void _votePoll(String pollEventId, String answerId) {
     unawaited(
       _runCommand(
-        () => Hub.togglePollAnswer(
+        () => _parts.hub.togglePollAnswer(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           pollEventId: pollEventId,
@@ -272,7 +269,7 @@ class ChatMessageActions extends ChangeNotifier {
 
     unawaited(
       _runCommand(
-        () => Hub.endPoll(
+        () => _parts.hub.endPoll(
           roomId,
           pollEventId,
           threadRootEventId: threadRootEventId,
@@ -291,7 +288,7 @@ class ChatMessageActions extends ChangeNotifier {
   /// failure.
   Future<void> createPoll() async {
     final poll = await _effects.createPoll(
-      onSend: (poll) => Hub.sendPoll(
+      onSend: (poll) => _parts.hub.sendPoll(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
         question: poll.question,
@@ -319,7 +316,7 @@ class ChatMessageActions extends ChangeNotifier {
         message,
         (message) => message.poll,
       ),
-      onSave: (draft) => Hub.editPoll(
+      onSave: (draft) => _parts.hub.editPoll(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
         pollEventId: pollEventId,
@@ -406,7 +403,7 @@ class ChatMessageActions extends ChangeNotifier {
 
   Future<void> _requestDeletion(String eventId) async {
     try {
-      await Hub.deleteMessage(
+      await _parts.hub.deleteMessage(
         roomId,
         eventId,
         threadRootEventId: threadRootEventId,
@@ -465,15 +462,17 @@ class ChatMessageActions extends ChangeNotifier {
 
   void _openImageGallery(ChatMessage message) {
     // Opening it is asking for it, so settings that tighten later leave it.
-    MediaPreviewPolicy.instance.reveal(message.id);
+    _parts.account.mediaPreviews.reveal(message.id);
     final images = [
       for (final message in _messages)
         if (message.content case ImageContent(:final image, :final spoiler)
             when !isMediaSpoilerHidden(
+                  _parts.account.part(SpoilerReveals.of),
                   messageId: message.id,
                   isSpoiler: spoiler != null,
                 ) &&
                 !isMediaPreviewHidden(
+                  _parts.account.mediaPreviews,
                   roomId: roomId,
                   messageId: message.id,
                   isOwn: message.isMe,

@@ -7,6 +7,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/notification_rules_model.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/notification_defaults.dart';
@@ -14,6 +15,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Shows the rules as the hub last told them, which follows changes made on
 /// other devices while the page is open. Failures show inline.
@@ -24,70 +26,27 @@ class NotificationRulesGroup extends StatefulWidget {
   State<NotificationRulesGroup> createState() => _NotificationRulesGroupState();
 }
 
-class _NotificationRulesGroupState extends State<NotificationRulesGroup> {
-  late final StreamSubscription<NotificationDefaults> _updates;
-  NotificationDefaults? _defaults;
-  bool _loadFailed = false;
-  NotificationSwitch? _savingSwitch;
-  String? _saveError;
+class _NotificationRulesGroupState extends State<NotificationRulesGroup>
+    with AccountScoped {
+  late final NotificationRulesModel _model;
 
   @override
   void initState() {
     super.initState();
-    _updates = HubEvents.notificationDefaults.listen(
-      (defaults) => setState(() {
-        _defaults = defaults;
-        _loadFailed = false;
-      }),
-    );
-    unawaited(_load());
+    _model = NotificationRulesModel(hub, hubEvents)
+      ..addListener(() => setState(() {}));
   }
 
   @override
   void dispose() {
-    unawaited(_updates.cancel());
+    _model.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    try {
-      final defaults = await Hub.notificationDefaults();
-      // An update that came in meanwhile is at least as new.
-      if (mounted && _defaults == null) setState(() => _defaults = defaults);
-    } on HubException {
-      if (mounted && _defaults == null) setState(() => _loadFailed = true);
-    }
-  }
-
-  Future<void> _setSwitch(NotificationSwitch rule, bool enabled) async {
-    setState(() {
-      _savingSwitch = rule;
-      _saveError = null;
-    });
-    String? error;
-    try {
-      await Hub.setNotificationSwitch(rule, enabled);
-    } on HubException catch (exception) {
-      if (mounted) {
-        final l10n = context.l10n;
-        error = hubErrorMessage(
-          l10n,
-          l10n.notificationRulesSaveFailed,
-          exception,
-        );
-      }
-    }
-    if (!mounted) return;
-    setState(() {
-      _savingSwitch = null;
-      _saveError = error;
-    });
-  }
-
   Future<void> _pickMode(ChatKind chats) async {
-    final defaults = _defaults;
+    final defaults = _model.defaults.value;
     if (defaults == null) return;
-    setState(() => _saveError = null);
+    _model.forgetSaveFailure();
     await showDialog<void>(
       context: context,
       builder: (context) => DefaultNotificationModeDialog(
@@ -100,14 +59,21 @@ class _NotificationRulesGroupState extends State<NotificationRulesGroup> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final defaults = _defaults;
-    final saveError = _saveError;
+    final defaults = _model.defaults.value;
+    final saveError = switch (_model.saveFailure) {
+      final failure? => hubErrorMessage(
+        l10n,
+        l10n.notificationRulesSaveFailed,
+        failure,
+      ),
+      null => null,
+    };
 
     return SettingsGroup(
       title: l10n.notificationRulesTitle,
       children: [
         _GroupNote(l10n.notificationRulesDescription),
-        if (defaults == null && _loadFailed)
+        if (defaults == null && _model.loadFailed)
           _Padded(InlineError(l10n.notificationRulesLoadFailed))
         else if (defaults == null)
           const _Padded(LinearProgressIndicator())
@@ -123,9 +89,9 @@ class _NotificationRulesGroupState extends State<NotificationRulesGroup> {
               _SwitchTile(
                 rule: rule,
                 enabled: enabled,
-                saving: _savingSwitch == rule,
-                onChanged: _savingSwitch == null
-                    ? (value) => _setSwitch(rule, value)
+                saving: _model.saving.contains(rule),
+                onChanged: _model.saving.isEmpty
+                    ? (value) => _model.setSwitch(rule, value)
                     : null,
               ),
         ],
@@ -284,7 +250,8 @@ class DefaultNotificationModeDialog extends StatefulWidget {
 }
 
 class _DefaultNotificationModeDialogState
-    extends State<DefaultNotificationModeDialog> {
+    extends State<DefaultNotificationModeDialog>
+    with AccountScoped {
   static const _choices = [
     DefaultNotificationMode.allMessages,
     DefaultNotificationMode.mentionsOnly,
@@ -298,7 +265,7 @@ class _DefaultNotificationModeDialogState
   @override
   void initState() {
     super.initState();
-    _updates = HubEvents.notificationDefaults.listen((defaults) {
+    _updates = hubEvents.notificationDefaults.listen((defaults) {
       final mode = defaults.modeOf(widget.chats);
       if (mode != _savedMode) setState(() => _savedMode = mode);
     });
@@ -318,11 +285,11 @@ class _DefaultNotificationModeDialogState
     });
     HubException? error;
     try {
-      await Hub.setDefaultNotificationMode(widget.chats, mode);
+      await hub.setDefaultNotificationMode(widget.chats, mode);
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!mounted || (error?.isSessionEnd ?? false)) return;
     if (error == null) {
       Navigator.of(context).pop();
       return;

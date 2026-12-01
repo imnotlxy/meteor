@@ -2,22 +2,24 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/typing_users.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Who is typing in each room, for the room list, with one listenable per
 /// room so a change only rebuilds the tiles of that room.
 ///
-/// Values come from `HubEvents.typingUsers`, which Rust sends for every room
-/// whose list changes; [reload] fetches what Rust already knows, e.g. after a
-/// hot restart or once a session is running.
+/// Values come from the account's `typingUsers` events, which Rust sends for
+/// every room whose list changes; [reload] fetches what Rust already knows,
+/// e.g. after a hot restart or once a session is running.
 class TypingStore {
-  TypingStore._();
+  TypingStore(this._hub, this._events);
 
   @visibleForTesting
-  TypingStore.forTesting();
+  TypingStore.forTesting()
+    : _hub = const AccountHub(null),
+      _events = const AccountEvents(null);
 
-  static final TypingStore instance = TypingStore._();
+  final AccountCommands _hub;
+  final AccountEventStreams _events;
 
   final Map<String, ValueNotifier<List<TypingUser>>> _rooms = {};
 
@@ -27,13 +29,18 @@ class TypingStore {
   StreamSubscription<TypingUsers>? _changes;
 
   void start() {
-    _changes ??= HubEvents.typingUsers.listen(apply);
+    _changes ??= _events.typingUsers.listen(apply);
     unawaited(reload());
   }
 
-  void stop() {
+  /// Stops following the account and forgets every list.
+  void dispose() {
     unawaited(_changes?.cancel());
     _changes = null;
+    _updatedDuringReload = null;
+    for (final users in _rooms.values) {
+      users.value = const [];
+    }
   }
 
   ValueListenable<List<TypingUser>> watch(String roomId) =>
@@ -47,10 +54,9 @@ class TypingStore {
 
   Future<void> reload() async {
     final updated = _updatedDuringReload = {};
-    final session = AccountSession.current;
     try {
-      final all = await Hub.allTypingUsers();
-      if (!session.isCurrent || !identical(updated, _updatedDuringReload)) {
+      final all = await _hub.allTypingUsers();
+      if (!identical(updated, _updatedDuringReload)) {
         return;
       }
       final typingRoomIds = {for (final typing in all) typing.roomId};
@@ -72,14 +78,6 @@ class TypingStore {
       if (identical(updated, _updatedDuringReload)) {
         _updatedDuringReload = null;
       }
-    }
-  }
-
-  /// Forgets every list, e.g. after logging out.
-  void clear() {
-    _updatedDuringReload = null;
-    for (final users in _rooms.values) {
-      users.value = const [];
     }
   }
 

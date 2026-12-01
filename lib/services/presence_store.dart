@@ -2,24 +2,26 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/user_presence.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/counted_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Holds one listenable per watched user so a presence change only rebuilds
 /// the widgets showing that user, not whole lists.
 ///
-/// Values come from `HubEvents.presenceChanged`; the first [watch] of a user
+/// Values come from the account's `presenceChanged` events; the first [watch] of a user
 /// also looks up what Rust already knows, batched with other first watches.
 /// Only users someone listens to are kept: Rust caches what was looked up,
 /// so watching a user again is answered from there.
 class PresenceStore {
-  PresenceStore._();
+  PresenceStore(this._hub, this._events);
 
   @visibleForTesting
-  PresenceStore.forTesting();
+  PresenceStore.forTesting()
+    : _hub = const AccountHub(null),
+      _events = const AccountEvents(null);
 
-  static final PresenceStore instance = PresenceStore._();
+  final AccountCommands _hub;
+  final AccountEventStreams _events;
 
   final Map<String, Set<_PresenceWatcher>> _watched = {};
   final Set<String> _queuedLookups = {};
@@ -27,12 +29,7 @@ class PresenceStore {
   StreamSubscription<List<UserPresence>>? _changes;
 
   void start() {
-    _changes ??= HubEvents.presenceChanged.listen(apply);
-  }
-
-  void stop() {
-    unawaited(_changes?.cancel());
-    _changes = null;
+    _changes ??= _events.presenceChanged.listen(apply);
   }
 
   /// Registers with the store once listened to; until then it only holds
@@ -49,18 +46,12 @@ class PresenceStore {
     if (!_fetchesInFlight.add(userId)) {
       return;
     }
-    final session = AccountSession.current;
     try {
-      final presence = await Hub.userPresence(userId);
-      if (session.isCurrent) {
-        apply([presence]);
-      }
+      apply([await _hub.userPresence(userId)]);
     } on HubException {
       // Presence is decoration; the view keeps showing what it has.
     } finally {
-      if (session.isCurrent) {
-        _fetchesInFlight.remove(userId);
-      }
+      _fetchesInFlight.remove(userId);
     }
   }
 
@@ -73,21 +64,21 @@ class PresenceStore {
     }
   }
 
-  /// Forgets every user's presence, e.g. after logging out. Views still on
-  /// screen show the presence as unknown until they watch again.
-  void clear() {
+  /// Stops following the account and forgets every user's presence. Views
+  /// still on screen show the presence as unknown from then on.
+  void dispose() {
+    unawaited(_changes?.cancel());
+    _changes = null;
     final watchers = _watched.values.expand((watchers) => watchers).toList();
     _watched.clear();
     _queuedLookups.clear();
     _fetchesInFlight.clear();
     for (final watcher in watchers) {
-      watcher.value = UserPresence(userId: watcher.userId, state: PresenceState.unknown);
+      watcher.value = UserPresence(
+        userId: watcher.userId,
+        state: PresenceState.unknown,
+      );
     }
-  }
-
-  /// Looks up every watched user again once a new session is running.
-  void reload() {
-    _watched.keys.forEach(_queueLookup);
   }
 
   void _register(_PresenceWatcher watcher) {
@@ -125,14 +116,10 @@ class PresenceStore {
     if (userIds.isEmpty) {
       return;
     }
-    final session = AccountSession.current;
     final List<UserPresence> presences;
     try {
-      presences = await Hub.userPresences(userIds);
+      presences = await _hub.userPresences(userIds);
     } on HubException {
-      return;
-    }
-    if (!session.isCurrent) {
       return;
     }
     // A sync event may have delivered fresher data while this was pending.

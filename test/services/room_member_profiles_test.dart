@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/room_member_profile.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 
@@ -99,8 +100,14 @@ void main() {
   });
 
   test('the pages of a room share one store until the last lets go', () {
-    final room = RoomMemberProfileStore.acquire('!shared:x');
-    final thread = RoomMemberProfileStore.acquire('!shared:x');
+    final room = RoomMemberProfileStore.acquire(
+      AccountScope.forTesting,
+      '!shared:x',
+    );
+    final thread = RoomMemberProfileStore.acquire(
+      AccountScope.forTesting,
+      '!shared:x',
+    );
     expect(identical(room, thread), isTrue);
 
     room.release();
@@ -110,7 +117,10 @@ void main() {
     ]);
     thread.release();
 
-    final reopened = RoomMemberProfileStore.acquire('!shared:x');
+    final reopened = RoomMemberProfileStore.acquire(
+      AccountScope.forTesting,
+      '!shared:x',
+    );
     addTearDown(reopened.release);
     expect(identical(reopened, thread), isFalse);
   });
@@ -119,7 +129,7 @@ void main() {
     'search senders known only by user id are looked up where they spoke, '
     'each once',
     (tester) async {
-      final profiles = SearchSenderProfiles();
+      final profiles = SearchSenderProfiles(AccountScope.forTesting);
       addTearDown(profiles.dispose);
       var notifications = 0;
       profiles.addListener(() => notifications++);
@@ -180,7 +190,7 @@ void main() {
     testWidgets('are not asked again after part of a lookup failed', (
       tester,
     ) async {
-      final profiles = SearchSenderProfiles()
+      final profiles = SearchSenderProfiles(AccountScope.forTesting)
         ..learn([unnamed('@a:x'), unnamed('@b:x')]);
       addTearDown(profiles.dispose);
       var notifications = 0;
@@ -208,7 +218,8 @@ void main() {
     testWidgets('are not asked again after the whole lookup failed', (
       tester,
     ) async {
-      final profiles = SearchSenderProfiles()..learn([unnamed('@a:x')]);
+      final profiles = SearchSenderProfiles(AccountScope.forTesting)
+        ..learn([unnamed('@a:x')]);
       addTearDown(profiles.dispose);
 
       profiles.requestShown('@a:x');
@@ -224,7 +235,8 @@ void main() {
     testWidgets('still show a profile the room store gets for others', (
       tester,
     ) async {
-      final profiles = SearchSenderProfiles()..learn([unnamed('@a:x')]);
+      final profiles = SearchSenderProfiles(AccountScope.forTesting)
+        ..learn([unnamed('@a:x')]);
       addTearDown(profiles.dispose);
       var notifications = 0;
       profiles.addListener(() => notifications++);
@@ -234,7 +246,10 @@ void main() {
       native.answers.single.complete((<String>[], ['@a:x']));
       await tester.pump();
 
-      final roomPage = RoomMemberProfileStore.acquire('!spoke:x');
+      final roomPage = RoomMemberProfileStore.acquire(
+        AccountScope.forTesting,
+        '!spoke:x',
+      );
       addTearDown(roomPage.release);
       roomPage.request(['@a:x']);
       expect(native.lookups, hasLength(2), reason: 'the store still retries');

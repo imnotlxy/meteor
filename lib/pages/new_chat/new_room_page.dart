@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/l10n/hub_errors.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/created_room.dart';
 import 'package:meteor/models/discovery.dart';
@@ -17,6 +16,7 @@ import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Form for creating non-DM Matrix rooms with optional initial invitees.
 class NewRoomPage extends StatefulWidget {
@@ -29,7 +29,7 @@ class NewRoomPage extends StatefulWidget {
   State<NewRoomPage> createState() => _NewRoomPageState();
 }
 
-class _NewRoomPageState extends State<NewRoomPage> {
+class _NewRoomPageState extends State<NewRoomPage> with AccountScoped {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _aliasController = TextEditingController();
   final TextEditingController _topicController = TextEditingController();
@@ -50,7 +50,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
   /// Set by a submission whose address is taken, until the address changes.
   bool _isAliasTaken = false;
   HubException? _createError;
-  String? _serverName = AccountInfoStore.instance.profile?.serverName;
+  late String? _serverName = account.accountInfo.profile?.serverName;
 
   @override
   void initState() {
@@ -61,7 +61,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
   }
 
   Future<void> _loadServerName() async {
-    final profile = await AccountInfoStore.instance.loadCached();
+    final profile = await account.accountInfo.loadCached();
     if (mounted && profile != null) {
       setState(() => _serverName = profile.serverName);
     }
@@ -109,8 +109,8 @@ class _NewRoomPageState extends State<NewRoomPage> {
     }
     _search.search(
       directory: (cancellation) =>
-          Hub.searchDirectChatUsers(query, cancellation: cancellation),
-      lookup: () => Hub.lookupDirectChatUser(query),
+          hub.searchDirectChatUsers(query, cancellation: cancellation),
+      lookup: () => hub.lookupDirectChatUser(query),
     );
   }
 
@@ -148,7 +148,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
 
     final CreatedRoom room;
     try {
-      room = await Hub.createRoom(
+      room = await hub.createRoom(
         name: name,
         topic: _topicController.text.trimmedOrNull,
         roomAliasName: _aliasController.text.trimmedOrNull,
@@ -159,6 +159,7 @@ class _NewRoomPageState extends State<NewRoomPage> {
         parentSpaceId: widget.parentSpace?.roomId,
       );
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (!mounted) return;
       final isAliasTaken = error.code == HubErrorCode.addressInUse;
       setState(() {

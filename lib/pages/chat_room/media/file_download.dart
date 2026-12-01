@@ -10,6 +10,7 @@ import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/motion_switcher.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
+import 'package:meteor/services/account_scope.dart';
 
 String? fileDownloadStatusLabel(AppLocalizations l10n, FileDownload download) {
   return switch (download.stage) {
@@ -134,7 +135,7 @@ class MediaDownloadButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final download = FileDownloads.instance.of(
+    final download = context.account.downloads.of(
       roomId: roomId,
       source: source,
       fileName: fileName,

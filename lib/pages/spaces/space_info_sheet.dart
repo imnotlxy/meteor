@@ -7,6 +7,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 enum SpaceInfoAction { leave }
 
@@ -202,7 +203,8 @@ class _LeaveSpaceDialog extends StatefulWidget {
   State<_LeaveSpaceDialog> createState() => _LeaveSpaceDialogState();
 }
 
-class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
+class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog>
+    with AccountScoped {
   List<LeaveSpaceRoom>? _childRooms;
   bool _isLastSpaceOwner = false;
   final Set<String> _selectedRoomIds = <String>{};
@@ -217,7 +219,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
 
   Future<void> _loadPreview() async {
     try {
-      final rooms = await Hub.leaveSpacePreview(widget.space.roomId);
+      final rooms = await hub.leaveSpacePreview(widget.space.roomId);
       if (!mounted) {
         return;
       }
@@ -237,7 +239,7 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
         );
       });
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && !exception.isSessionEnd) {
         setState(
           () => _error = hubErrorMessage(
             context.l10n,
@@ -255,12 +257,12 @@ class _LeaveSpaceDialogState extends State<_LeaveSpaceDialog> {
       _error = null;
     });
     try {
-      await Hub.leaveSpace(widget.space.roomId, _selectedRoomIds.toList());
+      await hub.leaveSpace(widget.space.roomId, _selectedRoomIds.toList());
       if (mounted) {
         Navigator.of(context).pop(true);
       }
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && !exception.isSessionEnd) {
         setState(() {
           _isLeaving = false;
           _error = hubErrorMessage(

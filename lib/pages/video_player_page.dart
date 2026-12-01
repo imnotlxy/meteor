@@ -15,6 +15,7 @@ import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/playback_problem_view.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:video_player/video_player.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// A video message's file, as the player plays and saves it.
 class PlayableVideo {
@@ -44,13 +45,14 @@ class PlayableVideo {
 typedef VideoFileLoader = Future<MediaFileLease> Function(PlayableVideo video);
 typedef VideoControllerFactory = VideoPlayerController Function(String path);
 
-Future<MediaFileLease> _loadFromHub(PlayableVideo video) => Hub.mediaFile(
-  roomId: video.roomId,
-  mediaSource: video.source,
-  fileName: video.fileName,
-  mimeType: video.mimeType,
-  declaredSize: video.size,
-);
+Future<MediaFileLease> _loadFrom(AccountHub hub, PlayableVideo video) =>
+    hub.mediaFile(
+      roomId: video.roomId,
+      mediaSource: video.source,
+      fileName: video.fileName,
+      mimeType: video.mimeType,
+      declaredSize: video.size,
+    );
 
 VideoPlayerController _controllerForFile(String path) =>
     VideoPlayerController.file(File(path));
@@ -67,7 +69,7 @@ class VideoPlayerPage extends StatefulWidget {
   final ui.Image? still;
 
   /// Replaceable so widget tests can run without Rust or a real player.
-  final VideoFileLoader loadFile;
+  final VideoFileLoader? loadFile;
   final VideoControllerFactory createController;
   final PlaybackProblemResolver resolveProblem;
 
@@ -75,7 +77,7 @@ class VideoPlayerPage extends StatefulWidget {
     super.key,
     required this.video,
     this.still,
-    this.loadFile = _loadFromHub,
+    this.loadFile,
     this.createController = _controllerForFile,
     this.resolveProblem = PlaybackProblem.forFile,
   });
@@ -110,7 +112,7 @@ class VideoPlayerPage extends StatefulWidget {
   State<VideoPlayerPage> createState() => _VideoPlayerPageState();
 }
 
-class _VideoPlayerPageState extends State<VideoPlayerPage> {
+class _VideoPlayerPageState extends State<VideoPlayerPage> with AccountScoped {
   StreamSubscription<MediaFileProgress>? _progressSubscription;
   double? _loadProgress;
   VideoPlayerController? _controller;
@@ -118,7 +120,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   PlaybackProblem? _problem;
   bool _loadFailed = false;
 
-  late final FileDownload _download = FileDownloads.instance.of(
+  late final FileDownload _download = account.downloads.of(
     roomId: widget.video.roomId,
     source: widget.video.source,
     fileName: widget.video.fileName,
@@ -156,8 +158,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
 
     final MediaFileLease lease;
     try {
-      lease = await widget.loadFile(widget.video);
+      lease =
+          await (widget.loadFile?.call(widget.video) ??
+              _loadFrom(hub, widget.video));
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (mounted) {
         setState(() {
           if (error.code == HubErrorCode.tooLarge) {

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/room_list/room_list_filter.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/fake_native.dart';
@@ -145,8 +146,13 @@ void main() {
     expect(find.text('Other account'), findsNothing);
     expect(find.text('Leaked'), findsNothing);
 
+    // Another account comes in front with a session of its own, whose room
+    // list is another page.
     native.emit('foreground_account', 'b');
     native.emitRooms([other], accountId: 'b');
+    await tester.pumpWidget(const SizedBox());
+    AccountScope.endForTesting();
+    await pumpPage(tester);
     await tester.pumpAndSettle();
 
     expect(find.text('Other account'), findsOneWidget);

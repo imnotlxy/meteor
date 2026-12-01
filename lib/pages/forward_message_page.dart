@@ -15,6 +15,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Opens [ForwardMessagePage] as a full-screen page on compact layouts and as
 /// a large dialog on wide ones. Completes with a summary to show in a snackbar
@@ -62,7 +63,8 @@ class ForwardMessagePage extends StatefulWidget {
   State<ForwardMessagePage> createState() => _ForwardMessagePageState();
 }
 
-class _ForwardMessagePageState extends State<ForwardMessagePage> {
+class _ForwardMessagePageState extends State<ForwardMessagePage>
+    with AccountScoped {
   final _scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
   final _searchController = SearchController();
   late final StreamSubscription _roomListSubscription;
@@ -75,9 +77,9 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
   @override
   void initState() {
     super.initState();
-    _roomListSubscription = HubEvents.roomList.listen(_applyRooms);
+    _roomListSubscription = hubEvents.roomList.listen(_applyRooms);
     _searchController.addListener(_handleQueryChanged);
-    final rooms = Hub.roomList();
+    final rooms = hub.roomList();
     if (rooms != null) {
       _rooms = forwardTargetRooms(rooms);
       _isLoading = false;
@@ -128,7 +130,7 @@ class _ForwardMessagePageState extends State<ForwardMessagePage> {
       for (final room in _selectedRooms.values) room.id: room.name,
     };
     try {
-      final result = await Hub.forwardMessages(
+      final result = await hub.forwardMessages(
         sourceRoomId: widget.sourceRoomId,
         sourceEventIds: eventIds,
         targetRoomIds: _selectedRooms.keys.toList(),

@@ -78,7 +78,8 @@ class _ReadingPosition {
   void _initReadingStart(String? initialJumpEventId) {
     _resumeListener = AppLifecycleListener(onResume: _reportOnceInView);
     if (!_view._isThread) {
-      _roomUpdatesSubscription = HubEvents.roomUpdates(_view.roomId)
+      _roomUpdatesSubscription = _view._parts.events
+          .roomUpdates(_view.roomId)
           .listen(_onRoomUpdate);
     }
     if (_view._isThread || initialJumpEventId != null) {
@@ -122,7 +123,7 @@ class _ReadingPosition {
           return start;
         }
         _readingStart = _ReadingStart.checkingUnloaded;
-        final saved = _ReadingPositions.of(_view.roomId);
+        final saved = _view._memory.readingPositions[_view.roomId];
         if (saved != null &&
             _view._messages.any((m) => m.id == saved.messageId)) {
           return _PendingJump.restore(saved);
@@ -194,7 +195,7 @@ class _ReadingPosition {
     final roomId = _view.roomId;
     final String? eventId;
     try {
-      eventId = await Hub.timelineUnloadedOldestUnreadEvent(roomId);
+      eventId = await _view._hub.timelineUnloadedOldestUnreadEvent(roomId);
     } on HubException {
       if (!_isDisposed && _readingStart == _ReadingStart.checkingUnloaded) {
         _settleReadingStart();
@@ -446,7 +447,7 @@ class _ReadingPosition {
       return;
     }
     if (!_view._isFocused) {
-      _ReadingPositions.remember(_view.roomId, list.readingPosition);
+      _view._memory.rememberReadingPosition(_view.roomId, list.readingPosition);
     }
     if (!_isWindowInUse || !_isOnTopRoute || !_isRoomTimelineShown) {
       return;
@@ -509,7 +510,7 @@ class _ReadingPosition {
   Future<void> _sendReadPosition(_ReadReport report) async {
     final roomId = _view.roomId;
     try {
-      await Hub.markRoomReadUpTo(
+      await _view._hub.markRoomReadUpTo(
         roomId,
         report.eventId,
         reachedLatest: report.reachedLatest,
@@ -572,21 +573,4 @@ enum _ReadingStart {
 
   /// From here on, reading counts.
   settled,
-}
-
-/// Where the user left each room in this run, unless at its newest message.
-abstract final class _ReadingPositions {
-  static final Map<String, ReadingPosition> _byRoomId = {};
-
-  static ReadingPosition? of(String roomId) => _byRoomId[roomId];
-
-  static void remember(String roomId, ReadingPosition? position) {
-    if (position == null) {
-      _byRoomId.remove(roomId);
-    } else {
-      _byRoomId[roomId] = position;
-    }
-  }
-
-  static void clear() => _byRoomId.clear();
 }

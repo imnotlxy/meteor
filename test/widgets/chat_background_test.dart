@@ -10,11 +10,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/pages/chat_background_page.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/display_sized_image.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../support/app_harness.dart';
 
@@ -23,7 +23,7 @@ const _otherRoom = '!other:example.org';
 const _gradient = PresetChatBackground(ChatBackgroundPreset.primaryToTertiary);
 const _solid = PresetChatBackground(ChatBackgroundPreset.secondary);
 
-final _store = ChatBackgroundStore.instance;
+ChatBackgroundStore get _store => AccountScope.forTesting.chatBackgrounds;
 
 class _FakePicker extends ImagePicker {
   _FakePicker(this.path, {this.returnsWhen});
@@ -138,9 +138,7 @@ void main() {
   });
 
   tearDown(() {
-    _store
-      ..beforeWrite = null
-      ..clear();
+    AccountScope.endForTesting();
     root.deleteSync(recursive: true);
   });
 
@@ -300,8 +298,7 @@ void main() {
 
       await tester.tap(_tile('image'));
       await tester.runAsync(() async {
-        AccountSession.end();
-        _store.clear();
+        AccountScope.endForTesting();
         await load(nextAccount);
         pickerReturns.complete();
         await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -463,7 +460,7 @@ void main() {
         expect(settings.readAsStringSync(), isNot(before));
 
         await tester.runAsync(() async {
-          _store.clear();
+          AccountScope.endForTesting();
           await load(accountDir);
         });
         expect(_store.accountBackground, moved);
@@ -476,7 +473,7 @@ void main() {
       final directory = Completer<String>();
       late final Future<void> loading;
       await tester.runAsync(() async {
-        _store.clear();
+        AccountScope.endForTesting();
         loading = _store.reload(directory: () => directory.future);
       });
       await tester.pumpWidget(_app(const ChatBackgroundPage()));
@@ -514,7 +511,7 @@ void main() {
       await _store.setAccountBackground(_gradient);
       await _store.setRoomBackground(_room, _solid);
 
-      _store.clear();
+      AccountScope.endForTesting();
       expect(_store.backgroundOf(_room), const PlainChatBackground());
       await load(accountDir);
 
@@ -527,25 +524,23 @@ void main() {
       await _store.setAccountBackground(_gradient);
       await _store.setRoomBackground(_room, _solid);
 
-      AccountSession.end();
-      _store.clear();
+      AccountScope.endForTesting();
       await load('${root.path}/next-account');
 
       expect(_store.backgroundOf(_room), const PlainChatBackground());
       await _store.setAccountBackground(_solid);
 
-      AccountSession.end();
-      _store.clear();
+      AccountScope.endForTesting();
       await load(accountDir);
       expect(_store.accountBackground, _gradient);
     });
 
     test('drops a load that the end of its account overtook', () async {
       await _store.setAccountBackground(_gradient);
-      _store.clear();
+      AccountScope.endForTesting();
 
       final loading = load(accountDir);
-      AccountSession.end();
+      AccountScope.endForTesting();
       await loading;
 
       expect(_store.accountBackground, const PlainChatBackground());
@@ -557,10 +552,9 @@ void main() {
 
       final adopting = _store.adoptImage(
         XFile(original.path),
-        session: AccountSession.current,
         isWanted: () => true,
       );
-      AccountSession.end();
+      AccountScope.endForTesting();
       await adopting;
 
       expect(_store.accountBackground, const PlainChatBackground());
@@ -582,7 +576,7 @@ void main() {
     });
 
     test('changes nothing until the account has loaded', () async {
-      _store.clear();
+      AccountScope.endForTesting();
 
       await _store.setAccountBackground(_solid);
       await _store.setRoomBackground(_room, _solid);
@@ -596,8 +590,7 @@ void main() {
       _store.beforeWrite = () => release.future;
       final saving = _store.setAccountBackground(_solid);
 
-      AccountSession.end();
-      _store.clear();
+      AccountScope.endForTesting();
       final loading = load(accountDir);
       release.complete();
       await Future.wait([saving, loading]);
@@ -610,8 +603,7 @@ void main() {
       _store.beforeWrite = () => release.future;
       final saving = _store.setAccountBackground(_solid);
 
-      AccountSession.end();
-      _store.clear();
+      AccountScope.endForTesting();
       Directory(accountDir).deleteSync(recursive: true);
       release.complete();
       await saving;
@@ -647,7 +639,7 @@ void main() {
         }),
       );
 
-      _store.clear();
+      AccountScope.endForTesting();
       await load(accountDir);
 
       const defaults = ImageChatBackground('image-a');
@@ -690,7 +682,7 @@ void main() {
       await _store.setAccountBackground(_gradient);
       File('$accountDir/settings.json').writeAsStringSync('{');
 
-      _store.clear();
+      AccountScope.endForTesting();
       await load(accountDir);
 
       expect(_store.accountBackground, const PlainChatBackground());

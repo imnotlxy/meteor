@@ -13,6 +13,7 @@ import 'package:meteor/services/media_autoplay.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/viewport_visibility.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Whether the messages below may ask the homeserver for previews of the
 /// pages they link to, which the settings decide by the room's encryption.
@@ -90,7 +91,7 @@ class MessageLinkPreview extends StatefulWidget {
 }
 
 class _MessageLinkPreviewState extends State<MessageLinkPreview> {
-  final LinkPreviews _previews = LinkPreviews.instance;
+  late final LinkPreviews _previews = context.account.part(LinkPreviews.of);
 
   /// The page asked about while no answer that holds came back, so that it
   /// is asked once while this message is shown, not once per frame it is

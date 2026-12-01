@@ -4,8 +4,9 @@ import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
+import 'package:meteor/services/account_scope.dart';
+import 'package:meteor/services/media_preview_policy.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/app_harness.dart';
@@ -13,7 +14,7 @@ import '../../support/app_harness.dart';
 void main() {
   useSilentNative();
   const roomId = '!gallery-previews:test';
-  final policy = MediaPreviewPolicy.instance;
+  MediaPreviewPolicy policy() => AccountScope.forTesting.mediaPreviews;
   final repository = MessageImageRepository.instance;
   final originalFetcher = repository.fetcher;
   late List<String> fetched;
@@ -35,19 +36,19 @@ void main() {
           fetched.add(imageSource);
           return null;
         };
-    policy.config.value = const MediaPreviewConfig();
+    policy().config.value = const MediaPreviewConfig();
   });
 
   tearDown(() {
     repository.fetcher = originalFetcher;
-    policy.clear();
+    AccountScope.endForTesting();
   });
 
   testWidgets('an open gallery follows settings that tighten, but keeps the '
       'image it was opened on', (tester) async {
     useViewSize(tester, const Size(1600, 1200));
     // What opening the gallery on the first image does.
-    policy.reveal('0');
+    policy().reveal('0');
     await pumpApp(
       tester,
       imageGalleryForTesting(roomId: roomId, imageCount: 2),
@@ -62,10 +63,10 @@ void main() {
     expect(find.text('Show image'), findsNothing);
     expect(fetched.where((source) => source.endsWith('/1')), isNotEmpty);
 
-    policy.config.value = const MediaPreviewConfig(
+    policy().config.value = const MediaPreviewConfig(
       mediaPreviews: MediaPreviewMode.off,
     );
-    policy.takeRooms(const [
+    policy().takeRooms(const [
       RoomSummary(id: roomId, name: 'Room', showsMediaPreviews: false),
     ]);
     await tester.pump();

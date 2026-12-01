@@ -47,7 +47,23 @@ class SyncIndicatorDebouncer extends ValueNotifier<SyncStatus> {
 
   SyncIndicator get indicator => SyncIndicator.of(value);
 
+  bool _hasStopped = false;
+
+  /// Leaves what is shown as it is, for good: no timer runs on, and what is
+  /// added later changes nothing. For an indicator whose account is no
+  /// longer followed while a widget may still show it.
+  void stop() {
+    _hasStopped = true;
+    _graceTimer?.cancel();
+    _graceTimer = null;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+  }
+
   void add(SyncStatus status) {
+    if (_hasStopped) {
+      return;
+    }
     _latest = status;
     final next = SyncIndicator.of(status);
     if (next == indicator) {

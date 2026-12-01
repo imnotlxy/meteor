@@ -17,7 +17,6 @@ import 'package:meteor/pages/chat_room/chat_room_region.dart';
 import 'package:meteor/pages/chat_room/composer/chat_composer.dart';
 import 'package:meteor/pages/chat_room/composer/compose_bar.dart';
 import 'package:meteor/pages/chat_room/composer/composer_attachments.dart';
-import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/pages/chat_room/identity_warning_banner.dart';
 import 'package:meteor/pages/chat_room/key_download_banner.dart';
@@ -38,11 +37,10 @@ import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/room_details_page.dart';
 import 'package:meteor/pages/thread_list_page.dart';
 import 'package:meteor/pages/user_profile_page.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/incoming_shares.dart';
-import 'package:meteor/services/link_previews.dart';
-import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/video_metadata.dart';
@@ -56,19 +54,16 @@ import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/route_on_top.dart';
 import 'package:meteor/widgets/back_scope.dart';
 
-/// Forgets the media, previews and per-room state the chat room keeps across
-/// visits, so none of it outlives the account it was loaded for.
+/// Forgets what the chat room keeps for the app as a whole rather than in
+/// the account's scope, so none of it outlives the session it was loaded
+/// in: the voice message player with its files and transcripts, which plays
+/// on whatever page shows, and the parsed message documents, which are
+/// kept by their HTML alone.
 void clearChatRoomCaches() {
   MessageAudioPlaybackController.instance.forgetSession();
   MessageAudioRepository.instance.clear();
   MessageAudioTranscriptionRepository.instance.clear();
-  SpoilerReveals.instance.clear();
-  ExpandedDetails.instance.clear();
   MessageDocumentCache.instance.clear();
-  LinkPreviews.instance.clear();
-  ImagePackStore.instance.clear();
-  ThreadLatestReply.clearCache();
-  clearTimelineCaches();
 }
 
 /// A pure chat content widget that displays messages and a compose bar.
@@ -94,7 +89,7 @@ class ChatRoomPage extends StatefulWidget {
   final String? initialJumpEventId;
 
   @visibleForTesting
-  final ChatTimelineFactory timelineFactory;
+  final ChatTimelineFactory? timelineFactory;
 
   @visibleForTesting
   final MediaPicker mediaPicker;
@@ -143,7 +138,7 @@ class ChatRoomPage extends StatefulWidget {
     required this.roomName,
     this.threadRootEventId,
     this.initialJumpEventId,
-    this.timelineFactory = NativeTimeline.new,
+    this.timelineFactory,
     this.mediaPicker = const SystemMediaPicker(),
     this.readVideoMetadata = VideoMetadataReader.read,
     this.directUserId,
@@ -189,6 +184,7 @@ abstract interface class ChatRoomLinkTarget {
 }
 
 class _ChatRoomPageState extends State<ChatRoomPage>
+    with AccountScoped
     implements ChatRoomShortcutTarget, ChatRoomLinkTarget {
   static const double _threadSidePaneMinRoomWidth = 820;
 
@@ -272,6 +268,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
     _chatSounds = ChatSoundsScope.maybeOf(context);
     _voicePlayback.attachQueue(_voiceQueue);
     _parts = ChatRoomParts(
+      account: account,
       effects: ChatRoomPageEffects(
         context,
         roomId: widget.roomId,
@@ -286,7 +283,7 @@ class _ChatRoomPageState extends State<ChatRoomPage>
       opened: _openedRoom,
       directUserId: widget.directUserId,
       directPartner: widget.directPartner,
-      timelineFactory: widget.timelineFactory,
+      timelineFactory: widget.timelineFactory ?? account.timeline,
       mediaPicker: widget.mediaPicker,
       shares: widget.shares ?? IncomingShares.instance,
       onMessagesApplied: () => _voicePlayback.handleQueueChanged(_voiceQueue),

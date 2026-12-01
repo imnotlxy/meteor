@@ -11,6 +11,7 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/loading_transition.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// "View source" of the developer options: an event as the store holds it,
 /// and for an encrypted one its clear copy or why there is none.
@@ -28,8 +29,8 @@ class EventSourcePage extends StatefulWidget {
   State<EventSourcePage> createState() => _EventSourcePageState();
 }
 
-class _EventSourcePageState extends State<EventSourcePage> {
-  late final Future<EventSource> _source = Hub.eventSource(
+class _EventSourcePageState extends State<EventSourcePage> with AccountScoped {
+  late final Future<EventSource> _source = hub.eventSource(
     widget.roomId,
     widget.eventId,
   );

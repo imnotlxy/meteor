@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/chat_room/composer/image_pack_picker.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/app_harness.dart';
@@ -39,7 +40,7 @@ class _FakePicker extends ImagePicker {
 
 void main() {
   tearDown(() {
-    ImagePackStore.instance.clear();
+    AccountScope.endForTesting();
     MeteorNative.instanceForTesting = null;
   });
 

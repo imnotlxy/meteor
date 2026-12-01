@@ -12,38 +12,26 @@ import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/image_pack.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/attachments/image_size.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/mxc_image.dart';
 
-/// Remembers the last pack list per room so the picker opens instantly and
-/// refreshes in the background.
+/// Remembers the last pack list per room of an account so the picker opens
+/// instantly and refreshes in the background.
 class ImagePackStore {
-  static final ImagePackStore instance = ImagePackStore._();
+  static final of = AccountPart<ImagePackStore>((_) => ImagePackStore._());
 
   final Map<String, List<ImagePack>> _packsByRoomId = {};
 
   ImagePackStore._();
 
-  void clear() {
-    _packsByRoomId.clear();
-  }
-
   List<ImagePack>? cached(String roomId) => _packsByRoomId[roomId];
 
-  /// [requestedIn] is the session the packs were loaded in; packs that
-  /// arrive after it ended are dropped.
-  void store(
-    String roomId,
-    List<ImagePack> packs, {
-    required AccountSession requestedIn,
-  }) {
-    if (requestedIn.isCurrent) {
-      _packsByRoomId[roomId] = packs;
-    }
+  void store(String roomId, List<ImagePack> packs) {
+    _packsByRoomId[roomId] = packs;
   }
 }
 
@@ -108,7 +96,8 @@ class ImagePackPickerSheet extends StatefulWidget {
   State<ImagePackPickerSheet> createState() => _ImagePackPickerSheetState();
 }
 
-class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
+class _ImagePackPickerSheetState extends State<ImagePackPickerSheet>
+    with AccountScoped {
   late final StreamSubscription<String?> _packChanges;
   List<ImagePack>? _packs;
   late ImagePackPickerTab _tab;
@@ -126,8 +115,8 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
     _tab = widget.canSendStickers
         ? ImagePackPickerTab.stickers
         : ImagePackPickerTab.emoticons;
-    _packs = ImagePackStore.instance.cached(widget.roomId);
-    _packChanges = HubEvents.imagePacksChanged.listen((changedRoomId) {
+    _packs = account.part(ImagePackStore.of).cached(widget.roomId);
+    _packChanges = hubEvents.imagePacksChanged.listen((changedRoomId) {
       if (packChangeConcerns(changedRoomId, widget.roomId, _packs)) {
         unawaited(_refresh());
       }
@@ -142,15 +131,14 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
   }
 
   Future<void> _refresh() async {
-    final session = AccountSession.current;
     final refresh = ++_refreshes;
     try {
-      final packs = await Hub.imagePacks(roomId: widget.roomId);
+      final packs = await hub.imagePacks(roomId: widget.roomId);
       if (refresh == _refreshes) {
-        _applyPacks(packs, session);
+        _applyPacks(packs);
       }
     } on HubException catch (error) {
-      if (mounted && refresh == _refreshes) {
+      if (mounted && refresh == _refreshes && !error.isSessionEnd) {
         setState(
           () => _error = hubErrorMessage(
             context.l10n,
@@ -162,8 +150,8 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
     }
   }
 
-  void _applyPacks(List<ImagePack> packs, AccountSession session) {
-    ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
+  void _applyPacks(List<ImagePack> packs) {
+    account.part(ImagePackStore.of).store(widget.roomId, packs);
     if (!mounted) {
       return;
     }
@@ -202,11 +190,10 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
       _isBusy = true;
       _error = null;
     });
-    final session = AccountSession.current;
     try {
-      _applyPacks(await edit(), session);
+      _applyPacks(await edit());
     } on HubException catch (error) {
-      if (mounted) {
+      if (mounted && !error.isSessionEnd) {
         setState(
           () => _error = hubErrorMessage(
             context.l10n,
@@ -257,7 +244,7 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
     }
 
     await _runPackEdit(
-      () => Hub.uploadImageToUserPack(
+      () => hub.uploadImageToUserPack(
         image: ImagePackImage(
           shortcode: details.shortcode,
           url: '',
@@ -295,7 +282,7 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
       return;
     }
     await _runPackEdit(
-      () => Hub.removeImageFromUserPack(
+      () => hub.removeImageFromUserPack(
         shortcode: image.shortcode,
         roomId: widget.roomId,
       ),
@@ -309,7 +296,7 @@ class _ImagePackPickerSheetState extends State<ImagePackPickerSheet> {
       return;
     }
     await _runPackEdit(
-      () => Hub.setImagePackEnabledGlobally(
+      () => hub.setImagePackEnabledGlobally(
         packRoomId: packRoomId,
         stateKey: stateKey,
         enabled: enabled,
@@ -935,7 +922,8 @@ class ReactionEmoticonPicker extends StatefulWidget {
   State<ReactionEmoticonPicker> createState() => _ReactionEmoticonPickerState();
 }
 
-class _ReactionEmoticonPickerState extends State<ReactionEmoticonPicker> {
+class _ReactionEmoticonPickerState extends State<ReactionEmoticonPicker>
+    with AccountScoped {
   final TextEditingController _searchController = TextEditingController();
   late final StreamSubscription<String?> _packChanges;
   List<ImagePack>? _packs;
@@ -947,8 +935,8 @@ class _ReactionEmoticonPickerState extends State<ReactionEmoticonPicker> {
   @override
   void initState() {
     super.initState();
-    _packs = ImagePackStore.instance.cached(widget.roomId);
-    _packChanges = HubEvents.imagePacksChanged.listen((changedRoomId) {
+    _packs = account.part(ImagePackStore.of).cached(widget.roomId);
+    _packChanges = hubEvents.imagePacksChanged.listen((changedRoomId) {
       if (packChangeConcerns(changedRoomId, widget.roomId, _packs)) {
         unawaited(_refresh());
       }
@@ -964,14 +952,13 @@ class _ReactionEmoticonPickerState extends State<ReactionEmoticonPicker> {
   }
 
   Future<void> _refresh() async {
-    final session = AccountSession.current;
     final refresh = ++_refreshes;
     try {
-      final packs = await Hub.imagePacks(roomId: widget.roomId);
+      final packs = await hub.imagePacks(roomId: widget.roomId);
       if (refresh != _refreshes) {
         return;
       }
-      ImagePackStore.instance.store(widget.roomId, packs, requestedIn: session);
+      account.part(ImagePackStore.of).store(widget.roomId, packs);
       if (mounted) {
         setState(() {
           _packs = packs;
@@ -979,7 +966,7 @@ class _ReactionEmoticonPickerState extends State<ReactionEmoticonPicker> {
         });
       }
     } on HubException catch (error) {
-      if (mounted && refresh == _refreshes) {
+      if (mounted && refresh == _refreshes && !error.isSessionEnd) {
         setState(
           () => _error = hubErrorMessage(
             context.l10n,

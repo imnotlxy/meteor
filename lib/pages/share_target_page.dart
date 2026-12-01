@@ -17,6 +17,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/back_scope.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Opens [ShareTargetPage] as a full-screen page on compact layouts and as a
 /// large dialog on wide ones. Completes with the room picked for the share,
@@ -60,7 +61,7 @@ class ShareTargetPage extends StatefulWidget {
   State<ShareTargetPage> createState() => _ShareTargetPageState();
 }
 
-class _ShareTargetPageState extends State<ShareTargetPage> {
+class _ShareTargetPageState extends State<ShareTargetPage> with AccountScoped {
   final _scaffoldMessengerKey = GlobalKey<ScaffoldMessengerState>();
   final _searchController = SearchController();
   late final StreamSubscription<List<RoomSummary>> _roomListSubscription;
@@ -71,9 +72,9 @@ class _ShareTargetPageState extends State<ShareTargetPage> {
   @override
   void initState() {
     super.initState();
-    _roomListSubscription = HubEvents.roomList.listen(_applyRooms);
+    _roomListSubscription = hubEvents.roomList.listen(_applyRooms);
     _searchController.addListener(_handleQueryChanged);
-    _rooms = Hub.roomList();
+    _rooms = hub.roomList();
     unawaited(AccountsStore.instance.refresh());
   }
 
@@ -104,7 +105,7 @@ class _ShareTargetPageState extends State<ShareTargetPage> {
     try {
       // The share stays pending, and the next account's room list shows this
       // page again.
-      await switchToAccount(account.id);
+      await switchToAccount(account.id, drafts: this.account.drafts);
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() => _isSwitchingAccount = false);

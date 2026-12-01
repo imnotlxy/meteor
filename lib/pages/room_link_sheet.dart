@@ -10,6 +10,7 @@ import 'package:meteor/pages/room_preview_details.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/services/account_scope.dart';
 
 typedef RoomLinkLookup = Future<DiscoverRoomEntry?> Function(
   String query, {
@@ -39,17 +40,17 @@ Future<DiscoverRoomEntry?> showRoomLinkSheet(
   RoomLinkLookup? lookup,
   RoomLinkJoin? join,
   KnockRoom? knock,
-  OwnKnocks Function() ownKnocks = OwnKnocks.new,
+  OwnKnocks Function()? ownKnocks,
   RoomPreviewLoad? previewRoom,
 }) {
   return _showSheet(
     context,
     _RoomLinkSheet(
       link: link,
-      lookup: lookup ?? Hub.lookupRoomAddress,
-      join: join ?? Hub.joinDiscoveredRoom,
-      knock: knock ?? Hub.knockRoom,
-      ownKnocks: ownKnocks,
+      lookup: lookup ?? context.account.hub.lookupRoomAddress,
+      join: join ?? context.account.hub.joinDiscoveredRoom,
+      knock: knock ?? context.account.hub.knockRoom,
+      ownKnocks: ownKnocks ?? () => OwnKnocks(account: context.account.hub),
       previewRoom: previewRoom,
     ),
   );
@@ -73,8 +74,8 @@ Future<DiscoverRoomEntry?> showRoomPreviewSheet(
       link: MatrixRoomLink(address, via: room.via),
       listedRoom: room,
       lookup: (_, {via = const []}) async => room,
-      join: join ?? Hub.joinDiscoveredRoom,
-      knock: knock ?? Hub.knockRoom,
+      join: join ?? context.account.hub.joinDiscoveredRoom,
+      knock: knock ?? context.account.hub.knockRoom,
       ownKnocks: () => ownKnocks,
       ownsKnocks: false,
       previewRoom: previewRoom,
@@ -238,6 +239,7 @@ class _RoomLinkSheetState extends State<_RoomLinkSheet> {
       final roomId = await widget.join(link.roomIdOrAlias, via: link.via);
       _closeWith(_joinedEntry(roomId));
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (mounted) {
         setState(() {
           _isJoining = false;

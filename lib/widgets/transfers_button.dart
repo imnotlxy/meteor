@@ -7,6 +7,7 @@ import 'package:meteor/models/transfer.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// An app bar button that opens the list of every upload and download, so
 /// transfers of rooms that are not open can still be followed and stopped.
@@ -18,7 +19,7 @@ class TransfersButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final store = this.store ?? TransferStore.instance;
+    final store = this.store ?? context.account.transfers;
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
@@ -46,7 +47,7 @@ Future<void> showTransfersSheet(BuildContext context, {TransferStore? store}) {
     showDragHandle: true,
     isScrollControlled: true,
     builder: (context) =>
-        TransfersSheet(store: store ?? TransferStore.instance),
+        TransfersSheet(store: store ?? context.account.transfers),
   );
 }
 

@@ -115,7 +115,7 @@ class DirectorySearchController<T> extends ChangeNotifier {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!_isCurrent(generation)) {
+    if (!_isCurrent(generation) || (error?.isSessionEnd ?? false)) {
       return;
     }
     _listed = listed;

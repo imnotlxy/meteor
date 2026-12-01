@@ -8,9 +8,10 @@ import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
-import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/typing_dots.dart';
+import 'package:meteor/services/account_scope.dart';
+import 'package:meteor/services/chat_backgrounds.dart';
 
 import '../../support/silent_native.dart';
 import '../../support/app_harness.dart';
@@ -273,17 +274,17 @@ void main() {
 
   group('over a background', () {
     late Directory backgrounds;
-    final store = ChatBackgroundStore.instance;
+    ChatBackgroundStore store() => AccountScope.forTesting.chatBackgrounds;
 
     setUp(() async {
       backgrounds = await Directory.systemTemp.createTemp('typing_background');
-      await store.reload(directory: () async => backgrounds.path);
-      await store.setAccountBackground(
+      await store().reload(directory: () async => backgrounds.path);
+      await store().setAccountBackground(
         const PresetChatBackground(ChatBackgroundPreset.primaryToTertiary),
       );
     });
     tearDown(() async {
-      store.clear();
+      AccountScope.endForTesting();
       await backgrounds.delete(recursive: true);
     });
 

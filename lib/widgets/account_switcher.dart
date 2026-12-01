@@ -5,15 +5,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/room_list/room_unread_badge.dart';
 import 'package:meteor/constants/layout.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/settings_page.dart';
 import 'package:meteor/services/accounts.dart';
+import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Lists the accounts signed in on this device, switches between them and
 /// adds new ones. An account that lost its session stays listed, for signing
@@ -29,6 +30,7 @@ Future<void> showAccountSwitcher(
   VoidCallback? onManageAccount,
 }) async {
   unawaited(AccountsStore.instance.refresh());
+  final drafts = context.account.drafts;
   final navigator = Navigator.of(context);
   final messenger = ScaffoldMessenger.of(context);
   final content = _AccountSwitcherContent(showManageAccount: showManageAccount);
@@ -67,7 +69,7 @@ Future<void> showAccountSwitcher(
     case _AddAccount():
       // The login page covers every composer, and may replace the account
       // once its login completes, at any time.
-      await keepDraftsOfRunningAccount();
+      await drafts.flushAll();
       unawaited(
         navigator.push(
           MaterialPageRoute(
@@ -76,7 +78,7 @@ Future<void> showAccountSwitcher(
         ),
       );
     case _SwitchTo(:final account):
-      await _openAccount(account, navigator, messenger);
+      await _openAccount(account, drafts, navigator, messenger);
     case _RemoveAccount(:final account):
       await _confirmRemoval(account, navigator, messenger);
   }
@@ -86,18 +88,19 @@ Future<void> showAccountSwitcher(
 /// that ran is back by then, or nothing runs and the login page shows.
 Future<void> _openAccount(
   AccountSummary account,
+  ComposerDraftRegistry? drafts,
   NavigatorState navigator,
   ScaffoldMessengerState messenger,
 ) async {
   if (account.needsSignIn) {
-    await _signInAgain(account, navigator);
+    await _signInAgain(account, drafts, navigator);
     return;
   }
   try {
-    await switchToAccount(account.id);
+    await switchToAccount(account.id, drafts: drafts);
   } on HubException catch (error) {
     if (error.code == HubErrorCode.needsSignIn) {
-      await _signInAgain(account, navigator);
+      await _signInAgain(account, drafts, navigator);
       return;
     }
     if (!messenger.mounted) {
@@ -114,11 +117,12 @@ Future<void> _openAccount(
 
 Future<void> _signInAgain(
   AccountSummary account,
+  ComposerDraftRegistry? drafts,
   NavigatorState navigator,
 ) async {
   // The login may replace the running account once it completes, like
   // adding one.
-  await keepDraftsOfRunningAccount();
+  await drafts?.flushAll();
   if (!navigator.mounted) {
     return;
   }
@@ -384,6 +388,8 @@ class SignedInAccountsList extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 onTap: () => _openAccount(
                   account,
+                  // The login page lists them too, where no session runs.
+                  AccountScope.maybeOf(context)?.drafts,
                   Navigator.of(context),
                   ScaffoldMessenger.of(context),
                 ),
@@ -416,7 +422,7 @@ class _ActiveAccountCard extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final account = this.account;
-    final profile = AccountInfoStore.instance.profile;
+    final profile = context.account.accountInfo.profile;
     final name = profile?.displayName ?? account?.name;
     final userId = profile?.matrixId ?? account?.userId;
 
@@ -528,8 +534,9 @@ class AccountSwitcherButton extends StatefulWidget {
   State<AccountSwitcherButton> createState() => _AccountSwitcherButtonState();
 }
 
-class _AccountSwitcherButtonState extends State<AccountSwitcherButton> {
-  AccountProfile? _profile = AccountInfoStore.instance.profile;
+class _AccountSwitcherButtonState extends State<AccountSwitcherButton>
+    with AccountScoped {
+  late AccountProfile? _profile = account.accountInfo.profile;
 
   @override
   void initState() {
@@ -539,12 +546,12 @@ class _AccountSwitcherButtonState extends State<AccountSwitcherButton> {
 
   /// Fetching the profile also has the account record it for the switcher.
   Future<void> _loadProfile() async {
-    final cached = await AccountInfoStore.instance.loadCached();
+    final cached = await account.accountInfo.loadCached();
     if (mounted && cached != null) {
       setState(() => _profile = cached);
     }
     try {
-      final fetched = await AccountInfoStore.instance.fetch();
+      final fetched = await account.accountInfo.fetch();
       if (mounted && fetched != null) {
         setState(() => _profile = fetched);
       }

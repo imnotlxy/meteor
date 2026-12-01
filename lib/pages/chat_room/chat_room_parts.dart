@@ -9,8 +9,10 @@ import 'package:meteor/pages/chat_room/message_keys.dart';
 import 'package:meteor/pages/chat_room/room_members.dart';
 import 'package:meteor/pages/chat_room/room_status.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/incoming_shares.dart';
+import 'package:meteor/services/native/hub.dart';
 
 /// The parts of an open chat room or thread, made and disposed together.
 ///
@@ -20,6 +22,7 @@ import 'package:meteor/services/incoming_shares.dart';
 /// through [effects].
 class ChatRoomParts {
   ChatRoomParts({
+    required this.account,
     required this.effects,
     required this.roomId,
     required this.threadRootEventId,
@@ -42,17 +45,26 @@ class ChatRoomParts {
     messageKeys = MessageKeys(this);
     messageActions = ChatMessageActions(this);
     status = ChatRoomStatus(
+      account: account,
       roomId: roomId,
       isThread: isThread,
       opened: opened,
       onUnreadMentionsCount: timeline.onSyncedUnreadMentionCount,
     );
     members = ChatRoomMembers(
+      account: account,
       roomId: roomId,
       isMentionListOpen: () => composer.mentions.query != null,
       onLoaded: composer.refreshMentionSuggestions,
     );
   }
+
+  /// The account the room is of, with its stores and caches.
+  final AccountScope account;
+
+  /// The commands and events of [account].
+  AccountHub get hub => account.hub;
+  AccountEvents get events => account.events;
 
   final ChatRoomEffects effects;
   final String roomId;

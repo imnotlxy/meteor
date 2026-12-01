@@ -1,16 +1,16 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/thread_list_model.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_thread.dart';
 import 'package:meteor/widgets/relative_timestamp.dart';
-import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Lists a room's threads in the homeserver's order. Selecting a thread pops
 /// the page with the thread root's event id.
@@ -28,78 +28,28 @@ class ThreadListPage extends StatefulWidget {
   State<ThreadListPage> createState() => _ThreadListPageState();
 }
 
-class _ThreadListPageState extends State<ThreadListPage> {
+class _ThreadListPageState extends State<ThreadListPage> with AccountScoped {
   static const double _loadMoreThreshold = 240;
 
-  List<RoomThread> _threads = const [];
-  bool _isLoading = true;
-  bool _isReloading = false;
-  bool _isLoadingMore = false;
-  bool _endReached = false;
-  HubException? _error;
-
-  /// Reloading and loading more share one pagination cursor in Rust, so a
-  /// reload makes any page still in flight stale.
-  final RequestGeneration _requests = RequestGeneration();
+  late final ThreadListModel _model;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_reload());
+    _model = ThreadListModel(hub, widget.roomId)
+      ..addListener(() => setState(() {}));
   }
 
-  Future<void> _reload() async {
-    setState(() {
-      _isLoading = _threads.isEmpty;
-      _isReloading = true;
-      _isLoadingMore = false;
-      _error = null;
-    });
-    await _load(loadMore: false);
-  }
-
-  Future<void> _loadMore() async {
-    if (_isLoading ||
-        _isReloading ||
-        _isLoadingMore ||
-        _endReached ||
-        _error != null) {
-      return;
-    }
-    setState(() {
-      _isLoadingMore = true;
-    });
-    await _load(loadMore: true);
-  }
-
-  Future<void> _load({required bool loadMore}) async {
-    final request = _requests.begin();
-    RoomThreadsPage? page;
-    HubException? error;
-    try {
-      page = await Hub.roomThreads(widget.roomId, loadMore: loadMore);
-    } on HubException catch (exception) {
-      error = exception;
-    }
-    if (!mounted || !request.isCurrent) {
-      return;
-    }
-    setState(() {
-      _isLoading = false;
-      _isReloading = false;
-      _isLoadingMore = false;
-      _error = error;
-      if (page != null) {
-        _threads = page.threads;
-        _endReached = page.endReached;
-      }
-    });
+  @override
+  void dispose() {
+    _model.dispose();
+    super.dispose();
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
     final metrics = notification.metrics;
     if (metrics.extentAfter < _loadMoreThreshold) {
-      unawaited(_loadMore());
+      unawaited(_model.loadMore());
     }
     return false;
   }
@@ -135,7 +85,9 @@ class _ThreadListPageState extends State<ThreadListPage> {
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: context.l10n.threadListRefresh,
-            onPressed: _isLoading ? null : () => unawaited(_reload()),
+            onPressed: _model.isLoading
+                ? null
+                : () => unawaited(_model.reload()),
           ),
         ],
       ),
@@ -144,19 +96,20 @@ class _ThreadListPageState extends State<ThreadListPage> {
   }
 
   Widget _buildBody() {
-    if (_isLoading) {
+    if (_model.isLoading) {
       return const DelayedProgressIndicator();
     }
     final l10n = context.l10n;
-    final error = _error;
-    if (error != null && _threads.isEmpty) {
+    final threads = _model.threads;
+    final error = _model.error;
+    if (error != null && threads.isEmpty) {
       return StatusView.error(
         title: l10n.threadListLoadFailed,
         message: describeHubError(l10n, error),
-        onRetry: () => unawaited(_reload()),
+        onRetry: () => unawaited(_model.reload()),
       );
     }
-    if (_threads.isEmpty) {
+    if (threads.isEmpty) {
       return StatusView(
         icon: Icons.forum_outlined,
         title: l10n.threadListEmptyTitle,
@@ -166,24 +119,24 @@ class _ThreadListPageState extends State<ThreadListPage> {
 
     final today = DateUtils.dateOnly(DateTime.now());
     return RefreshIndicator(
-      onRefresh: _reload,
+      onRefresh: _model.reload,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
         child: ContentWidthPadding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           builder: (context, padding) => ListView.separated(
             padding: padding,
-            itemCount: _threads.length + (_isLoadingMore ? 1 : 0),
+            itemCount: threads.length + (_model.isLoadingMore ? 1 : 0),
             separatorBuilder: (context, index) =>
                 const Divider(height: 1, indent: 72),
             itemBuilder: (context, index) {
-              if (index == _threads.length) {
+              if (index == threads.length) {
                 return const Padding(
                   padding: EdgeInsets.all(16),
                   child: Center(child: CircularProgressIndicator()),
                 );
               }
-              final thread = _threads[index];
+              final thread = threads[index];
               return _ThreadListTile(
                 roomId: widget.roomId,
                 thread: thread,

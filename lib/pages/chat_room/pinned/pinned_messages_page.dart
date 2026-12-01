@@ -2,16 +2,14 @@
 /// listing all of them.
 library;
 
-import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/chat_room/pinned/pinned_messages_model.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/pinned_messages.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/avatar.dart';
@@ -20,6 +18,7 @@ import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/message_time.dart';
+import 'package:meteor/services/account_scope.dart';
 
 part 'pinned_messages_banner.dart';
 
@@ -39,43 +38,40 @@ class PinnedMessagesPage extends StatefulWidget {
   State<PinnedMessagesPage> createState() => _PinnedMessagesPageState();
 }
 
-class _PinnedMessagesPageState extends State<PinnedMessagesPage> {
-  late PinnedMessages _pinnedMessages = widget.initialPinnedMessages;
-  late final StreamSubscription<PinnedMessages> _subscription;
-  final Set<String> _unpinningEventIds = {};
+class _PinnedMessagesPageState extends State<PinnedMessagesPage>
+    with AccountScoped {
+  late final PinnedMessagesModel _model;
 
   @override
   void initState() {
     super.initState();
-    _subscription = HubEvents.pinnedMessages
-        .where((pinned) => pinned.roomId == widget.roomId)
-        .listen((pinned) => setState(() => _pinnedMessages = pinned));
+    _model =
+        PinnedMessagesModel(
+            hub,
+            hubEvents,
+            roomId: widget.roomId,
+            initial: widget.initialPinnedMessages,
+          )
+          ..addListener(() => setState(() {}))
+          ..onReport = (report, error) => switch (report) {
+            PinnedMessagesReport.unpinFailed => showHubErrorSnackBar(
+              context,
+              context.l10n.messageUnpinFailed,
+              error!,
+            ),
+          };
   }
 
   @override
   void dispose() {
-    _subscription.cancel();
+    _model.dispose();
     super.dispose();
-  }
-
-  Future<void> _unpin(String eventId) async {
-    setState(() => _unpinningEventIds.add(eventId));
-    try {
-      await Hub.unpinMessage(widget.roomId, eventId);
-    } on HubException catch (error) {
-      if (mounted) {
-        showHubErrorSnackBar(context, context.l10n.messageUnpinFailed, error);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _unpinningEventIds.remove(eventId));
-      }
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final pins = _pinnedMessages.newestFirst;
+    final pinnedMessages = _model.pinned;
+    final pins = pinnedMessages.newestFirst;
     final l10n = context.l10n;
     final title = pins.isEmpty
         ? l10n.pinnedMessagesTitle
@@ -101,13 +97,13 @@ class _PinnedMessagesPageState extends State<PinnedMessagesPage> {
                   return _PinnedMessageTile(
                     roomId: widget.roomId,
                     pinned: pinned,
-                    preview: _pinnedMessages.previewTextOf(pinned, l10n),
-                    canUnpin: _pinnedMessages.canPin,
-                    isUnpinning: _unpinningEventIds.contains(pinned.eventId),
+                    preview: pinnedMessages.previewTextOf(pinned, l10n),
+                    canUnpin: pinnedMessages.canPin,
+                    isUnpinning: _model.unpinning.contains(pinned.eventId),
                     onTap: pinned.message == null
                         ? null
                         : () => Navigator.of(context).pop(pinned.eventId),
-                    onUnpin: () => _unpin(pinned.eventId),
+                    onUnpin: () => _model.unpin(pinned.eventId),
                   );
                 },
               ),
@@ -243,9 +239,10 @@ class _PinnedPicturePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: MediaPreviewPolicy.instance,
+      listenable: context.account.mediaPreviews,
       builder: (context, _) =>
           isMediaPreviewHidden(
+            context.account.mediaPreviews,
             roomId: roomId,
             messageId: message.id,
             isOwn: message.isMe,

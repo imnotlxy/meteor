@@ -3,17 +3,16 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/pages/devices_page.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/settings_page.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/app_lock/sign_out_everywhere.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
@@ -62,19 +61,24 @@ void main() {
       discardPushRegistration: () async {
         calls.add('discardPushRegistration');
       },
+      // As the app does, which holds the scope of the session.
+      endSession: () {
+        AccountScope.endForTesting();
+        clearSessionCaches();
+      },
     )..start();
-    AccountInfoStore.instance.clear();
+    AccountScope.endForTesting();
   });
 
   tearDown(() {
     controller.dispose();
-    AccountInfoStore.instance.clear();
+    AccountScope.endForTesting();
     MeteorNative.instanceForTesting = null;
   });
 
   Future<void> signInAs(String matrixId, String displayName) async {
     native.responses['account_info'] = _profile(matrixId, displayName);
-    await AccountInfoStore.instance.fetch();
+    await AccountScope.forTesting.accountInfo.fetch();
   }
 
   Future<void> pumpPage(WidgetTester tester, Widget page) async {
@@ -99,7 +103,7 @@ void main() {
   void expectSignedOutThroughTheSharedFlow() {
     expect(calls, ['removePusher', 'discardPushRegistration']);
     expect(native.commandNames.where((name) => name == 'logout'), hasLength(1));
-    expect(AccountInfoStore.instance.profile, isNull);
+    expect(AccountScope.forTesting.accountInfo.profile, isNull);
   }
 
   group('every logout entry point uses the shared flow', () {
@@ -201,7 +205,7 @@ void main() {
     native.emit('logged_out');
     await pumpEventQueue();
 
-    expect(AccountInfoStore.instance.profile, isNull);
+    expect(AccountScope.forTesting.accountInfo.profile, isNull);
     expect(calls, ['discardPushRegistration']);
     expect(native.commandNames, isNot(contains('logout')));
   });
@@ -210,13 +214,13 @@ void main() {
       'its push registration', () async {
     native.emit('session_restored', true);
     await signInAs('@tpl1:localhost', 'First');
-    final restoredSession = AccountSession.current;
+    final restoredSession = AccountScope.forTesting;
 
     native.emit('session_restored', false);
     await pumpEventQueue();
 
-    expect(AccountInfoStore.instance.profile, isNull);
-    expect(restoredSession.isCurrent, isFalse);
+    expect(AccountScope.forTesting.accountInfo.profile, isNull);
+    expect(restoredSession.isDisposed, isTrue);
     expect(calls, isEmpty);
   });
 
@@ -224,14 +228,37 @@ void main() {
       'registration for the next one', () async {
     native.emit('session_restored', true);
     await signInAs('@tpl1:localhost', 'First');
-    final firstSession = AccountSession.current;
+    final firstSession = AccountScope.forTesting;
 
     native.emit('account_switching', {'signedOut': false});
     await pumpEventQueue();
 
-    expect(AccountInfoStore.instance.profile, isNull);
-    expect(firstSession.isCurrent, isFalse);
+    expect(AccountScope.forTesting.accountInfo.profile, isNull);
+    expect(firstSession.isDisposed, isTrue);
     expect(calls, isEmpty);
+  });
+
+  test('the account switched away from is left while its session still '
+      'runs, unless it signed out', () async {
+    controller.dispose();
+    final left = <bool>[];
+    controller = SignOutController(
+      removePusher: () async {},
+      discardPushRegistration: () async {},
+      endSession: AccountScope.endForTesting,
+      switchedAway: () => left.add(AccountScope.forTesting.isDisposed),
+    )..start();
+    native.emit('session_restored', true);
+    await pumpEventQueue();
+
+    native.emit('account_switching', {'signedOut': false});
+    await pumpEventQueue();
+    native.emit('session_restored', true);
+    native.emit('account_switching', {'signedOut': true});
+    native.emit('logged_out');
+    await pumpEventQueue();
+
+    expect(left, [false]);
   });
 
   testWidgets('a logout that leaves another account names the account it '
@@ -258,12 +285,12 @@ void main() {
   });
 
   test('a launch without a session to restore resets nothing', () async {
-    final launch = AccountSession.current;
+    final launch = AccountScope.forTesting;
 
     native.emit('session_restored', false);
     await pumpEventQueue();
 
-    expect(launch.isCurrent, isTrue);
+    expect(launch.isDisposed, isFalse);
     expect(calls, isEmpty);
   });
 
@@ -443,16 +470,19 @@ void main() {
         '@tpl2:localhost',
         'Second',
       );
-      final cached = await AccountInfoStore.instance.loadCached();
+      final cached = await AccountScope.forTesting.accountInfo.loadCached();
 
       expect(cached?.matrixId, '@tpl2:localhost');
-      expect(AccountInfoStore.instance.profile?.displayName, 'Second');
+      expect(
+        AccountScope.forTesting.accountInfo.profile?.displayName,
+        'Second',
+      );
     });
 
     test('drops a fetch that finished after the logout', () async {
       native.responses['account_info'] = _profile('@tpl1:localhost', 'First');
       final gate = native.gates['account_info'] = Completer<void>();
-      final staleFetch = AccountInfoStore.instance.fetch();
+      final staleFetch = AccountScope.forTesting.accountInfo.fetch();
       await pumpEventQueue();
 
       native.emit('logged_out');
@@ -460,7 +490,7 @@ void main() {
       gate.complete();
 
       expect(await staleFetch, isNull);
-      expect(AccountInfoStore.instance.profile, isNull);
+      expect(AccountScope.forTesting.accountInfo.profile, isNull);
     });
   });
 }

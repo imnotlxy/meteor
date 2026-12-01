@@ -23,6 +23,7 @@ class HeadlessDevice {
   final _answers = <int, Completer<Object?>>{};
   final _events = StreamController<Map<String, Object?>>.broadcast();
   final _flowsTakenCareOf = <String>{};
+  Map<String, Object?>? _cancellation;
   var _nextCommand = 1;
 
   /// Logs [actor] in on a new device, which also sets up cross-signing.
@@ -112,6 +113,9 @@ class HeadlessDevice {
   void _takeCareOfFlows(Object? status) {
     final flows = (status! as Map<String, Object?>)['flows']! as List<Object?>;
     for (final flow in flows.cast<Map<String, Object?>>()) {
+      if (flow['cancellation'] case final Map<String, Object?> cancellation) {
+        _cancellation = cancellation;
+      }
       final step = switch (flow['state']) {
         'requested'
             when (flow['isSelfVerification'] == true || _acceptsOtherUsers) &&
@@ -126,6 +130,10 @@ class HeadlessDevice {
       }
     }
   }
+
+  /// Why the last flow this device heard of as cancelled was, as
+  /// `verification_status` tells it, or `null` while none was.
+  Map<String, Object?>? get cancellation => _cancellation;
 
   /// Returns once this device's room list has the room [roomId], looking
   /// again whenever the list changes.

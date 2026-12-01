@@ -8,6 +8,7 @@ import 'package:meteor/models/media_file.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/thumbnail_page_route.dart';
 import 'package:meteor/pages/video_player_page.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/playback_problem.dart';
@@ -309,5 +310,45 @@ void main() {
     expect(find.text('Too large to play here'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Download'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('a file that Rust hands over once the session ended is given '
+      'back, and neither played nor called a failure', (tester) async {
+    final native = FakeNative(
+      responses: {
+        'message_media_file': {'path': '/cache/clip.webm', 'lease': 7},
+      },
+    );
+    MeteorNative.instanceForTesting = native;
+    final fetched = native.gates['message_media_file'] = Completer<void>();
+    await tester.pumpWidget(
+      _app(
+        VideoPlayerPage(
+          video: _video,
+          createController: (path) => VideoPlayerController.file(File(path)),
+          resolveProblem: (_) => const MediaNotPlayable(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // The page is still there when the answer comes.
+    AccountScope.endForTesting();
+    fetched.complete();
+    await tester.pump();
+    await tester.pump();
+
+    expect(platform.created, 0);
+    expect(find.text('Retry'), findsNothing);
+    expect(
+      [
+        for (final command in native.commands)
+          if (command.name == 'message_media_file_release')
+            command.args['lease'],
+      ],
+      [7],
+    );
+    await tester.pumpWidget(_app(const SizedBox()));
+    expect(tester.takeException(), isNull);
   });
 }

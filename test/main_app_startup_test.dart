@@ -17,6 +17,7 @@ import 'package:meteor/theme/app_fonts.dart';
 import 'package:meteor/widgets/root_page_switcher.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/app_harness.dart';
 import 'support/fake_audio.dart';
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
@@ -33,6 +34,8 @@ Widget _app({AppSettingsController? settings}) => MainApp(
 );
 
 void main() {
+  outsideOfAnySession();
+
   tearDown(() => MeteorNative.instanceForTesting = null);
 
   final english = lookupAppLocalizations(const Locale('en'));

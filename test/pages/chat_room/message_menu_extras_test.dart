@@ -16,6 +16,7 @@ import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
@@ -127,7 +128,7 @@ void main() {
     MeteorNative.instanceForTesting = null;
     MatrixLinkRouter.instance.detach(links);
     ImageClipboard.instanceForTesting = null;
-    ImagePackStore.instance.clear();
+    AccountScope.endForTesting();
     MessageImageRepository.instance.fetcher = originalFetcher;
     await dataDir.delete(recursive: true);
   });
@@ -451,7 +452,9 @@ void main() {
       expect(image['mimeType'], 'image/jpeg');
       expect(image['isEmoticon'], isFalse);
       expect(find.text('Added to your stickers'), findsOneWidget);
-      final packs = ImagePackStore.instance.cached(_roomId);
+      final packs = AccountScope.forTesting
+          .part(ImagePackStore.of)
+          .cached(_roomId);
       expect(packs?.single.images.single.shortcode, 'holiday');
     });
 

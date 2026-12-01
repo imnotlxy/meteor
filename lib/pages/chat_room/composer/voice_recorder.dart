@@ -563,7 +563,7 @@ class VoiceRecorder extends ChangeNotifier {
     _returnToLive();
     _queueingVoiceRecording = pending;
     try {
-      await Hub.sendAudio(
+      await _parts.hub.sendAudio(
         roomId: roomId,
         threadRootEventId: threadRootEventId,
         fileName: pending.fileName,

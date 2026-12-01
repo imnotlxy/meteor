@@ -9,6 +9,7 @@ import 'package:meteor/models/room_security.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 const _dialogWidth = 420.0;
 
@@ -70,7 +71,8 @@ class AddRoomAddressDialog extends StatefulWidget {
   State<AddRoomAddressDialog> createState() => _AddRoomAddressDialogState();
 }
 
-class _AddRoomAddressDialogState extends State<AddRoomAddressDialog> {
+class _AddRoomAddressDialogState extends State<AddRoomAddressDialog>
+    with AccountScoped {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
   bool _isSubmitting = false;
@@ -100,7 +102,7 @@ class _AddRoomAddressDialogState extends State<AddRoomAddressDialog> {
     AddedRoomAlias? result;
     String? error;
     try {
-      result = await Hub.addRoomAlias(widget.roomId, _localpart);
+      result = await hub.addRoomAlias(widget.roomId, _localpart);
       if (!result.added) error = l10n.roomSecurityAddressTaken;
     } on HubException catch (exception) {
       if (exception.code == HubErrorCode.sessionEnded) {

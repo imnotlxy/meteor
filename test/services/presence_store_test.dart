@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/user_presence.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/presence_store.dart';
 
@@ -48,7 +48,7 @@ void main() {
   setUp(() {
     native = _PresenceNative();
     MeteorNative.instanceForTesting = native;
-    store = PresenceStore.forTesting();
+    store = AccountScope.forTesting.presence;
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);
@@ -73,7 +73,9 @@ void main() {
       ['@a:localhost'],
     ]);
 
-    store.apply([UserPresence(userId: '@a:localhost', state: PresenceState.unknown)]);
+    store.apply([
+      UserPresence(userId: '@a:localhost', state: PresenceState.unknown),
+    ]);
     expect(first.value.state, PresenceState.unknown);
     expect(second.value.state, PresenceState.unknown);
 
@@ -87,10 +89,9 @@ void main() {
   test('the next account looks up no one the previous one watched', () async {
     store.watch('@previous:localhost').addListener(_listener);
     await pumpEventQueue();
-    AccountSession.end();
-    store.clear();
+    AccountScope.endForTesting();
 
-    store.reload();
+    store = AccountScope.forTesting.presence;
     await pumpEventQueue();
 
     expect(store.watchedUserIds, isEmpty);
@@ -104,8 +105,7 @@ void main() {
     final watched = store.watch('@a:localhost')..addListener(_listener);
     await pumpEventQueue();
 
-    AccountSession.end();
-    store.clear();
+    AccountScope.endForTesting();
     native.held.complete();
     await pumpEventQueue();
 

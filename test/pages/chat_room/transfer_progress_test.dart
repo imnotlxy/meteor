@@ -6,6 +6,7 @@ import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/transfers.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/media/message_media.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/builders.dart';
@@ -62,12 +63,11 @@ Transfer _upload(TransferPhase phase, {int transferred = 0, int? total}) =>
     );
 
 void main() {
-  final store = TransferStore.instance;
-  late FileDownloads previousDownloads;
+  late TransferStore store;
 
   setUp(() {
-    previousDownloads = FileDownloads.instance;
-    FileDownloads.instance = FileDownloads(
+    store = AccountScope.forTesting.transfers;
+    AccountScope.forTesting.downloadsForTesting = FileDownloads(
       store: store,
       exportsDownloads: false,
       pickLocation: ({required fileName, required confirmButtonText}) async =>
@@ -82,11 +82,7 @@ void main() {
     );
   });
 
-  tearDown(() {
-    FileDownloads.instance.clear();
-    FileDownloads.instance = previousDownloads;
-    store.clear();
-  });
+  tearDown(AccountScope.endForTesting);
 
   testWidgets('a file download shows its progress again after leaving the '
       'room and coming back', (tester) async {

@@ -18,6 +18,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/back_scope.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The Spaces destination of the room list page, modelled on Element X's
 /// Spaces tab: the joined top-level spaces and pending space invites, from
@@ -54,7 +55,7 @@ class SpacesPane extends StatefulWidget {
   State<SpacesPane> createState() => SpacesPaneState();
 }
 
-class SpacesPaneState extends State<SpacesPane> {
+class SpacesPaneState extends State<SpacesPane> with AccountScoped {
   late final StreamSubscription<List<SpaceRoom>> _spaceListSubscription;
   List<SpaceRoom>? _spaces;
   final List<SpaceRoom> _openSpaces = <SpaceRoom>[];
@@ -64,7 +65,7 @@ class SpacesPaneState extends State<SpacesPane> {
   @override
   void initState() {
     super.initState();
-    _spaceListSubscription = HubEvents.spaceList.listen(_applySpaces);
+    _spaceListSubscription = hubEvents.spaceList.listen(_applySpaces);
     unawaited(_loadSpaces());
   }
 
@@ -76,7 +77,7 @@ class SpacesPaneState extends State<SpacesPane> {
 
   Future<void> _loadSpaces() async {
     try {
-      _applySpaces(await Hub.spaceList());
+      _applySpaces(await hub.spaceList());
     } on HubException {
       // Every room list refresh pushes `space_list` again.
     }
@@ -169,9 +170,9 @@ class SpacesPaneState extends State<SpacesPane> {
     setState(() => _pendingInviteIds.add(invite.id));
     try {
       if (accept) {
-        await Hub.acceptRoomInvite(invite.id);
+        await hub.acceptRoomInvite(invite.id);
       } else {
-        await Hub.rejectRoomInvite(invite.id);
+        await hub.rejectRoomInvite(invite.id);
       }
       return true;
     } on HubException catch (exception) {

@@ -6,12 +6,11 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_effects.dart';
 import 'package:meteor/pages/chat_room/chat_room_parts.dart';
-import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/services/chat_sounds.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/builders.dart';
 import '../../support/chat_room_parts.dart';
@@ -77,8 +76,8 @@ void main() {
   });
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
-    clearTimelineCaches();
+    AccountScope.endForTesting();
+    AccountScope.endForTesting();
   });
 
   ChatTimelineSource factory(

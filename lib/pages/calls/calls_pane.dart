@@ -27,6 +27,8 @@ import 'package:meteor/widgets/status_view.dart';
 
 import 'call_log_groups.dart';
 
+import 'package:meteor/services/account_scope.dart';
+
 /// What the calls section reads of the account, so that it can be tested
 /// without Rust.
 abstract interface class CallLogSource {
@@ -50,9 +52,11 @@ abstract interface class CallLogSource {
   Future<RoomMemberProfile?> member(String roomId, String userId);
 }
 
-/// The source of the account in front.
+/// The source of an account.
 class HubCallLogSource implements CallLogSource {
-  const HubCallLogSource();
+  const HubCallLogSource(this._hub);
+
+  final AccountHub _hub;
 
   @override
   Future<CallLogPage> page({
@@ -60,7 +64,7 @@ class HubCallLogSource implements CallLogSource {
     int limit = CallsPane.pageSize,
     bool missedOnly = false,
     String? query,
-  }) => Hub.callLog(
+  }) => _hub.callLog(
     before: before?.position,
     limit: limit,
     missedOnly: missedOnly,
@@ -68,21 +72,21 @@ class HubCallLogSource implements CallLogSource {
   );
 
   @override
-  Future<List<CallSession>> ongoing() => Hub.ongoingCalls();
+  Future<List<CallSession>> ongoing() => _hub.ongoingCalls();
 
   @override
   Future<void> hide(String roomId, String eventId) =>
-      Hub.hideCallLogEntry(roomId, eventId);
+      _hub.hideCallLogEntry(roomId, eventId);
 
   @override
-  Stream<void> get changes => HubEvents.callLogChanged;
+  Stream<void> get changes => _hub.events.callLogChanged;
 
   @override
-  Stream<CallSession> get sessions => HubEvents.callSession;
+  Stream<CallSession> get sessions => _hub.events.callSession;
 
   @override
   Future<RoomMemberProfile?> member(String roomId, String userId) async {
-    final found = await Hub.roomMemberProfiles(roomId, [userId]);
+    final found = await _hub.roomMemberProfiles(roomId, [userId]);
     return found.profiles.where((p) => p.userId == userId).firstOrNull;
   }
 }
@@ -100,7 +104,8 @@ bool _isOwnCall(CallSession session) =>
 class CallsPane extends StatefulWidget {
   static const pageSize = 50;
 
-  final CallLogSource source;
+  /// That of the account when null.
+  final CallLogSource? source;
 
   /// The rooms the calls were in, which each call's row follows for its
   /// room's name, picture and kind.
@@ -122,7 +127,7 @@ class CallsPane extends StatefulWidget {
 
   const CallsPane({
     super.key,
-    this.source = const HubCallLogSource(),
+    this.source,
     required this.rooms,
     required this.isTwoPane,
     required this.startsFromHeader,
@@ -143,7 +148,8 @@ class CallsPane extends StatefulWidget {
   State<CallsPane> createState() => _CallsPaneState();
 }
 
-class _CallsPaneState extends State<CallsPane> {
+class _CallsPaneState extends State<CallsPane> with AccountScoped {
+  late final CallLogSource _source = widget.source ?? HubCallLogSource(hub);
   final _search = TextEditingController();
   final _scroll = ScrollController();
   late final StreamSubscription<void> _changes;
@@ -168,8 +174,8 @@ class _CallsPaneState extends State<CallsPane> {
     super.initState();
     _search.addListener(_onQueryChanged);
     _scroll.addListener(_onScroll);
-    _changes = widget.source.changes.listen((_) => _reload());
-    _sessions = widget.source.sessions.listen(_onSession);
+    _changes = _source.changes.listen((_) => _reload());
+    _sessions = _source.sessions.listen(_onSession);
     unawaited(_reload());
   }
 
@@ -209,7 +215,7 @@ class _CallsPaneState extends State<CallsPane> {
     final generation = ++_generation;
     unawaited(_loadOngoing());
     try {
-      final page = await widget.source.page(
+      final page = await _source.page(
         limit: math.max(CallsPane.pageSize, _entries?.length ?? 0),
         missedOnly: _missedOnly,
         query: _query.isEmpty ? null : _query,
@@ -220,8 +226,8 @@ class _CallsPaneState extends State<CallsPane> {
         _hasMore = page.hasMore;
         _failed = false;
       });
-    } on HubException {
-      if (!mounted || generation != _generation) return;
+    } on HubException catch (error) {
+      if (!mounted || generation != _generation || error.isSessionEnd) return;
       setState(() => _failed = _entries == null);
     }
   }
@@ -234,7 +240,7 @@ class _CallsPaneState extends State<CallsPane> {
     _isLoadingMore = true;
     final generation = _generation;
     try {
-      final page = await widget.source.page(
+      final page = await _source.page(
         before: entries.last,
         missedOnly: _missedOnly,
         query: _query.isEmpty ? null : _query,
@@ -259,7 +265,7 @@ class _CallsPaneState extends State<CallsPane> {
   Future<void> _loadOngoing() async {
     final List<CallSession> sessions;
     try {
-      sessions = await widget.source.ongoing();
+      sessions = await _source.ongoing();
     } on HubException {
       return;
     }
@@ -293,7 +299,7 @@ class _CallsPaneState extends State<CallsPane> {
     _profiles[key] = null;
     unawaited(() async {
       try {
-        final profile = await widget.source.member(roomId, userId);
+        final profile = await _source.member(roomId, userId);
         if (mounted && profile != null) {
           setState(() => _profiles[key] = profile);
         }
@@ -314,7 +320,7 @@ class _CallsPaneState extends State<CallsPane> {
     });
     try {
       for (final entry in group.entries) {
-        await widget.source.hide(entry.roomId, entry.eventId);
+        await _source.hide(entry.roomId, entry.eventId);
       }
     } on HubException {
       // The log as stored shows again what could not be hidden.

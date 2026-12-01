@@ -6,7 +6,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/focused_timeline.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
@@ -1045,7 +1045,7 @@ void main() {
       await tester.tap(find.text(l10n.chatRoomJumpToDate));
       await tester.pump();
 
-      AccountSession.end();
+      AccountScope.endForTesting();
       clearChatRoomCaches();
       probe.complete();
       await tester.pumpAndSettle();

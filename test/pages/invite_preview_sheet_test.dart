@@ -219,8 +219,10 @@ void main() {
       native.responses['accept_room_invite'] = _sessionEnded;
       await openSheet(tester);
 
+      // The sheet waits on, as its session is on its way out.
       await tester.tap(acceptButton);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
 
       expect(find.byType(SnackBar), findsNothing);
       expect(

@@ -126,6 +126,8 @@ Finder _tile(CallTileId id) => find.byKey(ValueKey(('call-tile', id)));
 CallTileId _idOf(String userId) => CallTileId.of(peerMedia(userId: userId));
 
 void main() {
+  outsideOfAnySession();
+
   group('grid', () {
     testWidgets('shows everyone by name in tiles', (tester) async {
       await _pumpGroup(

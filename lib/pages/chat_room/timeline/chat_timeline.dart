@@ -21,7 +21,7 @@ import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/chat_room/pinned/pinned_messages_page.dart';
 import 'package:meteor/pages/chat_room/timeline/jump_buttons.dart';
 import 'package:meteor/pages/chat_room/timeline_pagination.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
@@ -31,10 +31,25 @@ import 'package:meteor/theme/motion.dart';
 part 'reading_position.dart';
 part 'jumps.dart';
 
-/// Forgets what the chat room's timelines keep across visits.
-void clearTimelineCaches() {
-  _ReadingPositions.clear();
-  _Jumps._forgetJumpToDateSupport();
+/// What the chat room's timelines keep of an account across visits.
+class _TimelineMemory {
+  static final of = AccountPart<_TimelineMemory>((_) => _TimelineMemory());
+
+  final Map<String, ReadingPosition> readingPositions = {};
+
+  /// Whether the homeserver can find a room's event by date, once asked.
+  /// Asked on the first jump to a date rather than up front, as most rooms
+  /// never jump to one.
+  Future<bool>? jumpToDateSupportProbe;
+  bool? isJumpToDateSupported;
+
+  void rememberReadingPosition(String roomId, ReadingPosition? position) {
+    if (position == null) {
+      readingPositions.remove(roomId);
+    } else {
+      readingPositions[roomId] = position;
+    }
+  }
 }
 
 /// Creates the timelines a [ChatRoomPage] shows; tests substitute fakes.
@@ -197,6 +212,8 @@ class ChatTimeline extends ChangeNotifier {
   String get roomId => _parts.roomId;
   String? get threadRootEventId => _parts.threadRootEventId;
   ChatTimelineEffects get _effects => _parts.effects;
+  AccountHub get _hub => _parts.hub;
+  _TimelineMemory get _memory => _parts.account.part(_TimelineMemory.of);
   bool get _isThread => threadRootEventId != null;
 
   late final _ReadingPosition _reading = _ReadingPosition(this);
@@ -217,12 +234,12 @@ class ChatTimeline extends ChangeNotifier {
     required int unreadMentionsCount,
   }) {
     _scrollController.addListener(_onScroll);
-    _pinnedMessagesSubscription = HubEvents.pinnedMessages.listen((pinned) {
+    _pinnedMessagesSubscription = _parts.events.pinnedMessages.listen((pinned) {
       if (!_isDisposed && !_isThread && pinned.roomId == roomId) {
         _applyPinnedMessages(pinned);
       }
     });
-    _syncStatusSubscription = HubEvents.syncState.listen(_onSyncStatus);
+    _syncStatusSubscription = _parts.events.syncState.listen(_onSyncStatus);
     _reading._initReadingStart(initialJumpEventId);
     _attachTimeline();
     _jumps._initJumps(unreadMentionsCount);
@@ -642,12 +659,14 @@ class ChatTimeline extends ChangeNotifier {
     final FocusedTimelineOpening opening;
     try {
       opening = await timeline.open();
-    } on HubException {
+    } on HubException catch (error) {
       timeline.dispose();
       if (jump != null) {
         _releasePlacing(jump);
       }
-      if (!_isDisposed && generation == _focusRequestGeneration) {
+      if (!_isDisposed &&
+          generation == _focusRequestGeneration &&
+          !error.isSessionEnd) {
         // A deliberate tap that did nothing needs an answer, but the cause
         // (offline, no access, deleted) is not actionable here.
         _effects.reportFailure(RoomFailure.jumpTargetUnavailable);
@@ -969,7 +988,7 @@ class ChatTimeline extends ChangeNotifier {
 
   Future<void> _loadPinnedMessages() async {
     try {
-      final pinned = await Hub.pinnedMessages(roomId);
+      final pinned = await _hub.pinnedMessages(roomId);
       // A live update may already have delivered a newer list.
       if (!_isDisposed && _pinnedMessages == null) {
         _applyPinnedMessages(pinned);

@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/file_downloads.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/transfers.dart';
@@ -314,8 +313,8 @@ void main() {
       await download.start(confirmButtonText: 'Save');
       store.apply(_download(TransferPhase.downloading));
 
-      owner.clear();
-      store.clear();
+      owner.dispose();
+      store.end();
 
       expect(owner.count, 0);
       expect(store.transfers, isEmpty);
@@ -394,6 +393,30 @@ void main() {
     );
   });
 
+  test('the files two sessions save under the same name on a phone never '
+      'share a path, and what the first session leaves takes nothing of the '
+      'second', () async {
+    final first = downloads(exports: true);
+    await of(first).start(confirmButtonText: 'Save');
+    // The next session starts while the first one's file is still there.
+    final second = downloads(exports: true);
+    final saving = of(second);
+    await saving.start(confirmButtonText: 'Save');
+
+    expect(destinations, hasLength(2));
+    expect(destinations.toSet(), hasLength(2));
+    File(destinations.last).writeAsStringSync('of the second');
+
+    first.dispose();
+    await pumpEventQueue();
+    while (File(destinations.first).parent.existsSync()) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+
+    expect(File(destinations.last).readAsStringSync(), 'of the second');
+    second.dispose();
+  });
+
   group('signing out while choosing where to save', () {
     test('a location chosen afterwards starts nothing', () async {
       final choosing = Completer<String?>();
@@ -403,8 +426,7 @@ void main() {
       final started = download.start(confirmButtonText: 'Save');
       await pumpEventQueue();
 
-      owner.clear();
-      AccountSession.end();
+      owner.dispose();
       choosing.complete('/home/me/clip.mp4');
       await started;
 
@@ -419,7 +441,7 @@ void main() {
       final started = download.start(confirmButtonText: 'Save');
       await pumpEventQueue();
 
-      owner.clear();
+      owner.dispose();
       preparing.complete(temporary);
       await started;
 

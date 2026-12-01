@@ -8,6 +8,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Warns above the composer that room members' encryption identities changed
 /// since the user last trusted them, and stays until each change is accepted
@@ -36,15 +37,16 @@ class IdentityWarningBanner extends StatefulWidget {
   State<IdentityWarningBanner> createState() => _IdentityWarningBannerState();
 }
 
-class _IdentityWarningBannerState extends State<IdentityWarningBanner> {
+class _IdentityWarningBannerState extends State<IdentityWarningBanner>
+    with AccountScoped {
   late final StreamSubscription<RoomIdentityWarnings> _subscription;
-  final _IdentityWarnings _identityWarnings = _IdentityWarnings();
+  late final _IdentityWarnings _identityWarnings = _IdentityWarnings(hub);
   bool _hasUpdate = false;
 
   @override
   void initState() {
     super.initState();
-    _subscription = HubEvents.roomIdentityWarnings
+    _subscription = hubEvents.roomIdentityWarnings
         .where((update) => update.roomId == widget.roomId)
         .listen((update) {
           _hasUpdate = true;
@@ -62,7 +64,7 @@ class _IdentityWarningBannerState extends State<IdentityWarningBanner> {
 
   Future<void> _loadWarnings() async {
     try {
-      final current = await Hub.roomIdentityWarnings(widget.roomId);
+      final current = await hub.roomIdentityWarnings(widget.roomId);
       if (mounted && !_hasUpdate) {
         _identityWarnings.apply(current.warnings);
       }
@@ -105,6 +107,9 @@ class _IdentityWarningBannerState extends State<IdentityWarningBanner> {
 /// The room's current warnings and the progress of the user's actions on
 /// them, shared by the banner and its review sheet.
 class _IdentityWarnings extends ChangeNotifier {
+  _IdentityWarnings(this._hub);
+
+  final AccountCommands _hub;
   List<IdentityWarning> warnings = const [];
   final Set<String> busyUserIds = {};
   final Set<String> verificationRequestedUserIds = {};
@@ -132,7 +137,7 @@ class _IdentityWarnings extends ChangeNotifier {
   Future<void> acknowledge(IdentityWarning warning) async {
     final failed = await _run(
       warning,
-      () => Hub.acknowledgeIdentityChange(warning.userId),
+      () => _hub.acknowledgeIdentityChange(warning.userId),
       isVerifying: false,
     );
     if (!failed) {
@@ -150,7 +155,7 @@ class _IdentityWarnings extends ChangeNotifier {
   Future<void> verifyAgain(IdentityWarning warning) async {
     final failed = await _run(
       warning,
-      () async => Hub.startUserVerification(
+      () async => _hub.startUserVerification(
         warning.userId,
         canScanQrCode: await canScanQrCodes(),
       ),
@@ -177,7 +182,7 @@ class _IdentityWarnings extends ChangeNotifier {
     } on HubException catch (exception) {
       error = exception;
     }
-    if (_isDisposed) {
+    if (_isDisposed || (error?.isSessionEnd ?? false)) {
       return true;
     }
     busyUserIds.remove(warning.userId);

@@ -15,11 +15,11 @@ import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
 import 'package:meteor/services/rust_licenses.dart';
 import 'package:meteor/services/sound_licenses.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/notification_coordinator.dart'
     show NotificationCoordinator, NotificationCoordinatorScope;
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/models/verification.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/call/call_alerts.dart';
@@ -30,9 +30,7 @@ import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/camera_question_exit.dart';
 import 'package:meteor/services/call/screen_source_watcher.dart';
 import 'package:meteor/services/call/system_screen_picker.dart';
-import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/chat_sounds.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -43,11 +41,7 @@ import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/incoming_shares.dart';
-import 'package:meteor/services/presence_store.dart';
-import 'package:meteor/services/typing_store.dart';
-import 'package:meteor/services/transfers.dart';
 import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_manager.dart' show PushManager;
 import 'package:meteor/services/sign_out.dart';
@@ -182,7 +176,7 @@ class _MainAppState extends State<MainApp> {
           await AccountsStore.instance.refresh();
           return AccountsStore.instance.active?.id;
         },
-        switchToAccount: switchToAccount,
+        switchToAccount: _switchToAccount,
       );
   late final SignOutController _signOut;
   late final AppLockController _appLock;
@@ -229,6 +223,10 @@ class _MainAppState extends State<MainApp> {
   );
   HubException? _startupFailure;
 
+  /// What the user interface holds of the session that runs, from the event
+  /// that starts it to the one that ends it.
+  AccountScope? _account;
+
   /// Counts the sessions shown, so that the next account's room list starts
   /// from scratch even when no frame showed the startup page in between.
   int _sessionCount = 0;
@@ -263,6 +261,8 @@ class _MainAppState extends State<MainApp> {
     _signOut = SignOutController(
       removePusher: _pushManager.removePusherBeforeLogout,
       discardPushRegistration: _pushManager.discardRegistrationAfterLogout,
+      endSession: _endSession,
+      switchedAway: _handleSwitchedAway,
     )..start();
     _appLock =
         widget.appLock ??
@@ -281,11 +281,6 @@ class _MainAppState extends State<MainApp> {
     _ownPresenceReporter = OwnPresenceReporter(settings: _settings)..start();
     bindVoicePlaybackSettings(_settings);
     AccountsStore.instance.start();
-    PresenceStore.instance.start();
-    TypingStore.instance.start();
-    EmojiPreferences.instance.start();
-    MediaPreviewPolicy.instance.start();
-    TransferStore.instance.start();
     MediaByteCache.instance.start();
     _themeMode = _settings.themeMode;
     unawaited(_androidNightMode.follow(_themeMode));
@@ -311,7 +306,7 @@ class _MainAppState extends State<MainApp> {
         _ownPresenceReporter.setLifecycle(state);
         _appLock.handleLifecycle(state);
         if (state != AppLifecycleState.resumed) {
-          unawaited(ComposerDraftRegistry.instance.flushAll());
+          unawaited(_account?.drafts.flushAll());
         }
       },
       onResume: () {
@@ -321,7 +316,7 @@ class _MainAppState extends State<MainApp> {
         unawaited(_settings.refreshSystemAccentColor());
       },
       onExitRequested: () async {
-        await ComposerDraftRegistry.instance.flushAll();
+        await _account?.drafts.flushAll();
         await _leaveCalls();
         if (!await _cameraQuestionExit.mayExit()) return AppExitResponse.cancel;
         await _notificationCoordinator.stop();
@@ -398,7 +393,7 @@ class _MainAppState extends State<MainApp> {
       return;
     }
     try {
-      await switchToAccount(accountId);
+      await _switchToAccount(accountId);
     } on HubException {
       // The notification stays, for the user to answer once more.
     }
@@ -451,12 +446,8 @@ class _MainAppState extends State<MainApp> {
     _settings.removeListener(_handleCallsEnabledChanged);
     bindVoicePlaybackSettings(null);
     unawaited(AccountsStore.instance.stop());
-    PresenceStore.instance.stop();
-    TypingStore.instance.stop();
-    EmojiPreferences.instance.stop();
-    MediaPreviewPolicy.instance.stop();
-    TransferStore.instance.stop();
     MediaByteCache.instance.stop();
+    _account?.dispose();
     _settings.dispose();
     super.dispose();
   }
@@ -743,12 +734,42 @@ class _MainAppState extends State<MainApp> {
     MatrixLinkRouter.instance.sessionStarted();
     _ownPresenceReporter.sessionStarted();
     unawaited(AccountsStore.instance.refresh());
-    PresenceStore.instance.reload();
-    unawaited(TypingStore.instance.reload());
-    unawaited(EmojiPreferences.instance.reload());
-    unawaited(MediaPreviewPolicy.instance.reload());
-    unawaited(ChatBackgroundStore.instance.reload());
+    _startSession();
   }
+
+  /// Rust says once more that the session runs which already does, as when
+  /// it is asked for its state again: the pages on screen keep their scope.
+  void _startSession() {
+    final running = _account;
+    if (running != null &&
+        running.accountId == Hub.accountId &&
+        _authState == AppAuthState.authenticated) {
+      return;
+    }
+    running?.dispose();
+    final account = AccountScope(Hub.accountId)..start();
+    setState(() => _account = account);
+  }
+
+  /// Everything of the session goes at once, before the next root page is
+  /// built: an answer on its way finds only the scope it asked in.
+  void _endSession() {
+    final ended = _account;
+    if (ended != null && mounted) {
+      setState(() => _account = null);
+    }
+    ended?.dispose();
+    clearSessionCaches();
+  }
+
+  void _handleSwitchedAway() {
+    if (_account case final left?) {
+      cancelVerificationsUnderWay(left.hub);
+    }
+  }
+
+  Future<void> _switchToAccount(String accountId) =>
+      switchToAccount(accountId, drafts: _account?.drafts);
 
   void _handleSessionRestore(bool restored) {
     if (restored) {
@@ -788,21 +809,25 @@ class _MainAppState extends State<MainApp> {
                   isReady:
                       _settings.hasLoaded &&
                       _authState != AppAuthState.checking,
-                  child: AppLockGate(
-                    lockNavigatorKey: _lockNavigatorKey,
-                    child: AppShortcuts(
-                      child: MenuRowButtonTheme(
-                        child: CallLayer(
-                          center: _callCenter,
-                          navigatorKey: _navigatorKey,
-                          pageDepth: _pageDepthObserver.depth,
-                          alertOutlets: _callsEnabled
-                              ? _callAlertOutlets
-                              : null,
-                          openInAccount: _notificationTaps.open,
-                          child: SnapshotBoundary(
-                            key: _screenBoundary,
-                            child: child!,
+                  child: AccountScopeProvider(
+                    scope: _account,
+                    child: AppLockGate(
+                      lockNavigatorKey: _lockNavigatorKey,
+                      child: AppShortcuts(
+                        child: MenuRowButtonTheme(
+                          child: CallLayer(
+                            center: _callCenter,
+                            navigatorKey: _navigatorKey,
+                            pageDepth: _pageDepthObserver.depth,
+                            alertOutlets: _callsEnabled
+                                ? _callAlertOutlets
+                                : null,
+                            openInAccount: _notificationTaps.open,
+                            switchToAccount: _switchToAccount,
+                            child: SnapshotBoundary(
+                              key: _screenBoundary,
+                              child: child!,
+                            ),
                           ),
                         ),
                       ),
@@ -811,6 +836,7 @@ class _MainAppState extends State<MainApp> {
                 ),
                 home: _AppRoot(
                   authState: _authState,
+                  account: _account,
                   sessionCount: _sessionCount,
                   isSwitchingAccount: _isSwitchingAccount,
                   isSwitchingAfterSignOut: _isSwitchingAfterSignOut,
@@ -863,6 +889,7 @@ ThemeData _buildAppTheme({
 class _AppRoot extends StatelessWidget {
   const _AppRoot({
     required this.authState,
+    required this.account,
     required this.sessionCount,
     required this.isSwitchingAccount,
     required this.isSwitchingAfterSignOut,
@@ -872,6 +899,7 @@ class _AppRoot extends StatelessWidget {
   });
 
   final AppAuthState authState;
+  final AccountScope? account;
   final int sessionCount;
   final bool isSwitchingAccount;
   final bool isSwitchingAfterSignOut;
@@ -896,9 +924,14 @@ class _AppRoot extends StatelessWidget {
         AppAuthState.checking => _StartupPage(
           isSwitchingAccount: isSwitchingAccount,
         ),
-        AppAuthState.authenticated => RoomListPage(
+        // The room list of a session keeps that session's account, whatever
+        // the app's navigator is given by the time it is built again.
+        AppAuthState.authenticated => AccountScopeProvider(
           key: ValueKey(sessionCount),
-          pendingNotificationTarget: pendingNotificationTarget,
+          scope: account,
+          child: RoomListPage(
+            pendingNotificationTarget: pendingNotificationTarget,
+          ),
         ),
         AppAuthState.unauthenticated => const LoginPage(),
         AppAuthState.unavailable => _StartupFailedPage(error: startupFailure!),

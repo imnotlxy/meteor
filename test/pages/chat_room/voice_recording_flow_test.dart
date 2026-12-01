@@ -14,8 +14,8 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
 import 'package:meteor/services/chat_sounds.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:record_platform_interface/record_platform_interface.dart';
 
 import '../../support/fake_audio.dart';
@@ -330,7 +330,7 @@ void main() {
   tearDown(() async {
     await resetVoicePlaybackForTesting();
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
     voiceJoinGateForTesting = null;
   });
 

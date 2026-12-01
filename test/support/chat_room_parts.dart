@@ -18,6 +18,7 @@ import 'package:meteor/pages/chat_room/create_poll_dialog.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
 import 'package:meteor/pages/chat_room/gallery/image_gallery.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/attachments/media_picker.dart';
 import 'package:meteor/services/attachments/pending_attachment.dart';
 import 'package:meteor/services/chat_sounds.dart';
@@ -542,6 +543,7 @@ ChatRoomParts openChatRoomParts({
   });
   final liveTimeline = live ?? FakeTimeline();
   final parts = ChatRoomParts(
+    account: AccountScope.forTesting,
     effects: effects,
     roomId: roomId,
     threadRootEventId: threadRootEventId,

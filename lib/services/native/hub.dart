@@ -104,6 +104,10 @@ abstract base class CommandRunner {
   /// caller has not heard of yet.
   String? get accountId;
 
+  /// Whether whoever asks through this still takes answers; see
+  /// [SessionHub].
+  bool get _isOpen => true;
+
   Future<NativeCommandResult> _run(
     String name, [
     Map<String, Object?> args = const {},
@@ -135,6 +139,9 @@ abstract base class CommandRunner {
               );
     final result = await answer;
     unawaited(troubles?.cancel());
+    if (!_isOpen) {
+      throw const HubException._sessionOver();
+    }
     if (!result.ok) {
       throw HubException.fromResult(name, result);
     }
@@ -238,21 +245,54 @@ abstract base class AccountCommands extends CommandRunner
     // The lease outlives the switch that ends the player holding it, and it
     // is only the account that gave it out that can take it back.
     final account = AccountHub(accountId);
-    final granted = await account.messageMediaFile(
-      roomId: roomId,
-      mediaSource: mediaSource,
-      fileName: fileName,
-      mimeType: mimeType,
-      declaredSize: declaredSize,
-      maxBytes: maxBytes,
+    // Whether the cache still knows the lease is nothing its holder can
+    // do anything about.
+    void release(MediaFileGrant granted) => unawaited(
+      account
+          .messageMediaFileRelease(lease: granted.lease)
+          .then<void>((_) {}, onError: (_) {}),
     );
-    return MediaFileLease(
-      granted.path,
-      () => unawaited(
-        account
-            .messageMediaFileRelease(lease: granted.lease)
-            .then<void>((_) {}, onError: (_) {}),
+    final granted = await acquire(
+      (account) => account.messageMediaFile(
+        roomId: roomId,
+        mediaSource: mediaSource,
+        fileName: fileName,
+        mimeType: mimeType,
+        declaredSize: declaredSize,
+        maxBytes: maxBytes,
       ),
+      release: release,
+    );
+    return MediaFileLease(granted.path, () => release(granted));
+  }
+
+  /// Asks [open] for something that stays held until it is given back, like
+  /// a lease or an attempt that goes on until cancelled, and gives it to
+  /// [release] at once when the session ended meanwhile, before failing as
+  /// every command does then: the answer names what only its caller can let
+  /// go of, so it is never dropped unread. Both ask the account as such.
+  Future<T> acquire<T>(
+    Future<T> Function(AccountHub account) open, {
+    required void Function(T held) release,
+  }) async {
+    final held = await open(AccountHub(accountId));
+    if (!_isOpen) {
+      release(held);
+      throw const HubException._sessionOver();
+    }
+    return held;
+  }
+
+  /// Sends what nobody waits for the answer of, as a page does when it
+  /// goes: closing, cancelling, giving back. It reaches the account also
+  /// after the session ended, and that the account has no session any more
+  /// is no failure of it. Any other failure is as unhandled as that of a
+  /// command nobody awaits.
+  void windDown(Future<void> Function(AccountHub account) command) {
+    unawaited(
+      command(
+        AccountHub(accountId),
+      ).onError<HubException>((_, _) {}, test: (error) => error.isSessionEnd),
     );
   }
 }
@@ -267,6 +307,42 @@ final class AccountHub extends AccountCommands {
 
   /// Everything this account emits.
   AccountEvents get events => AccountEvents(accountId);
+}
+
+/// One account's commands for one session of the user interface, which
+/// [isOver] tells the end of.
+///
+/// From then on every command fails with [HubErrorCode.sessionEnded], as
+/// Rust fails those sent to an account without a session, whatever Rust
+/// answered: nothing that waits for an answer goes on as if the session
+/// still ran, in whichever store or page it is. The command is still sent,
+/// to this account and never to the one in front by then, as what a page
+/// asks while it goes, like closing what it had open, is to reach an
+/// account that runs on behind the next one.
+///
+/// What follows from that for whoever asks:
+///
+/// 1. An answer dropped is no failure. [HubException.isSessionEnd] is told
+///    to nobody: no snackbar, no error in the page, nothing to retry. The
+///    error snackbars and the page models (`PageModel`) see to that
+///    themselves; a page that shows a failure in its own way asks first.
+/// 2. A command nobody waits for goes through [windDown], so that the
+///    failure every command ends in by then has someone to take it.
+/// 3. A command whose answer is something to give back, such as a lease, an
+///    attempt or a flow that runs until cancelled, goes through [acquire],
+///    which gives it back when the session ended before failing.
+/// 4. What is closed by whoever opened it, whenever that is, asks the
+///    account as such ([AccountHub]) from the start, as timelines do.
+final class SessionHub extends AccountHub {
+  const SessionHub(super.accountId, {required this.isOver});
+
+  final bool Function() isOver;
+
+  @override
+  bool get _isOpen => !isOver();
+
+  @override
+  AccountEvents get events => AccountEvents._until(accountId, isOver);
 }
 
 const _noAccount = AccountHub(null);
@@ -478,12 +554,18 @@ abstract base class AccountEventStreams extends HubEventSource
 
 /// Everything one account emits, whether it is in front or not.
 final class AccountEvents extends AccountEventStreams {
-  const AccountEvents(this.accountId);
+  const AccountEvents(this.accountId) : _isOver = null;
+
+  const AccountEvents._until(this.accountId, this._isOver);
 
   final String? accountId;
 
+  /// Once true, nothing comes through any more; see [SessionHub].
+  final bool Function()? _isOver;
+
   @override
-  bool _carries(NativeEvent event) => event.accountId == accountId;
+  bool _carries(NativeEvent event) =>
+      event.accountId == accountId && !(_isOver?.call() ?? false);
 }
 
 /// What the user interface shows: the events of the account in front, whose
@@ -531,12 +613,24 @@ class HubException implements Exception {
 
   const HubException(this.details, {this.code = HubErrorCode.unknown});
 
+  const HubException._sessionOver()
+    : this(
+        'The session this was asked in is over',
+        code: HubErrorCode.sessionEnded,
+      );
+
   factory HubException.fromResult(String command, NativeCommandResult result) {
     return HubException(
       result.error ?? 'Command $command failed',
       code: HubErrorCode.fromJson(result.errorCode),
     );
   }
+
+  /// Whether this only says that the session it was asked in is over, be it
+  /// Rust's or the user interface's ([SessionHub]). That is no failure to
+  /// tell the user of: the answer went to nobody, and what the user sees by
+  /// then is another account or the sign-in page.
+  bool get isSessionEnd => code == HubErrorCode.sessionEnded;
 
   @override
   String toString() => 'HubException(${code.name}): $details';

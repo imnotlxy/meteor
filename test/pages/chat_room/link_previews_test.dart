@@ -12,9 +12,9 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/services/link_previews.dart';
 import 'package:meteor/services/media_autoplay.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
@@ -105,8 +105,8 @@ void main() {
     now = DateTime(2026, 11, 14, 10);
     // Such as where the room was scrolled to by the test before.
     clearChatRoomCaches();
-    LinkPreviews.instance
-      ..clear()
+    AccountScope.endForTesting();
+    AccountScope.forTesting.part(LinkPreviews.of)
       ..clock = (() => now)
       ..fetcher = (roomId, url, {required inEncryptedRooms}) {
         asked.add(url);
@@ -121,10 +121,7 @@ void main() {
   });
 
   tearDown(() {
-    LinkPreviews.instance
-      ..clear()
-      ..clock = DateTime.now
-      ..fetcher = Hub.linkPreview;
+    AccountScope.endForTesting();
     UrlLauncherPlatform.instance = defaultBrowser;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_recorderChannel, null);
@@ -1066,11 +1063,9 @@ void main() {
         'no picture', (tester) async {
       final picture = pictureNamed('answered-out-of-sight');
       final pictured = picturedWith(picture);
-      final answered = LinkPreviews.instance.request(
-        _roomId,
-        pictured.url,
-        inEncryptedRooms: false,
-      );
+      final answered = AccountScope.forTesting
+          .part(LinkPreviews.of)
+          .request(_roomId, pictured.url, inEncryptedRooms: false);
       answers[pictured.url]!.complete(
         LinkPreviewAnswer(
           preview: pictured,

@@ -1,27 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
-import 'package:meteor/models/account_info_store.dart';
-import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/services/media_preview_policy.dart';
-import 'package:meteor/services/account_session.dart';
-import 'package:meteor/services/chat_backgrounds.dart';
-import 'package:meteor/services/composer_drafts.dart';
-import 'package:meteor/services/file_downloads.dart';
+import 'package:meteor/pages/chat_room/chat_room_page.dart'
+    show clearChatRoomCaches;
 import 'package:meteor/services/media_byte_cache.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
-import 'package:meteor/services/emoji_preferences.dart';
-import 'package:meteor/services/presence_store.dart';
-import 'package:meteor/services/typing_store.dart';
-import 'package:meteor/services/transfers.dart';
 
 /// The one sign-out flow every "log out" action in the app goes through, and
-/// the reset of account-scoped state that follows every `logged_out` event.
+/// the end of the session's state that follows every `logged_out` event.
 ///
-/// The reset is tied to the event rather than to [signOut] because Rust also
+/// The end is tied to the event rather than to [signOut] because Rust also
 /// ends sessions on its own, when the server revokes the token or the account
 /// is deactivated, and those must leave nothing behind either. Rust always
 /// emits `logged_out` once the local session is gone, even if the homeserver
@@ -29,12 +20,14 @@ import 'package:meteor/services/transfers.dart';
 ///
 /// Signing out of one of several accounts, or switching accounts, ends the
 /// running session with `account_switching` instead, after which the next
-/// account starts like a launch. The account state is reset then as well; the
+/// account starts like a launch. The session's state ends then as well; the
 /// push registration stays, as the next account registers the same endpoint.
+/// Switched away from by choice rather than by signing out, the account is
+/// left first, while its session can still name it.
 ///
 /// A restored session that fails to start falls back to the login page with
-/// `session_restored(false)` after its `session_restored(true)`. The account
-/// state is reset then too, but the push registration is kept: the session
+/// `session_restored(false)` after its `session_restored(true)`. The session's
+/// state ends then too, but the push registration is kept: the session
 /// stays on disk and is restored again on the next launch.
 class SignOutController {
   SignOutController({
@@ -44,13 +37,14 @@ class SignOutController {
     Stream<void>? loggedOut,
     Stream<bool>? sessionRestored,
     Stream<bool>? accountSwitching,
-    void Function()? resetAccountState,
+    void Function()? endSession,
+    this._switchedAway,
     this._pusherRemovalBudget = const Duration(seconds: 5),
   }) : _logout = logout ?? Hub.logout,
        _loggedOut = loggedOut ?? HubEvents.loggedOut,
        _sessionRestored = sessionRestored ?? HubEvents.sessionRestored,
        _accountSwitching = accountSwitching ?? HubEvents.accountSwitching,
-       _resetAccountState = resetAccountState ?? resetAccountScopedCaches;
+       _endSession = endSession ?? clearSessionCaches;
 
   final Future<void> Function() _removePusher;
   final Future<void> Function() _discardPushRegistration;
@@ -58,7 +52,14 @@ class SignOutController {
   final Stream<void> _loggedOut;
   final Stream<bool> _sessionRestored;
   final Stream<bool> _accountSwitching;
-  final void Function() _resetAccountState;
+
+  /// Ends what the app holds of the session: the app passes what disposes
+  /// its `AccountScope` and calls [clearSessionCaches].
+  final void Function() _endSession;
+
+  /// Leaves an account switched away from by choice, before its session
+  /// ends: the app passes what cancels the verifications it has under way.
+  final void Function()? _switchedAway;
 
   /// Removing the pusher is a courtesy (the homeserver drops a device's
   /// pushers on logout anyway) and a rate limited request waits for as long
@@ -73,9 +74,7 @@ class SignOutController {
   void start() {
     _subscription ??= _loggedOut.listen((_) => _handleLoggedOut());
     _restoreSubscription ??= _sessionRestored.listen(_handleSessionRestored);
-    _switchSubscription ??= _accountSwitching.listen(
-      (_) => _handleAccountSwitching(),
-    );
+    _switchSubscription ??= _accountSwitching.listen(_handleAccountSwitching);
   }
 
   void dispose() {
@@ -105,39 +104,35 @@ class SignOutController {
 
   void _handleLoggedOut() {
     _hasRestoredSession = false;
-    _resetAccountState();
+    _endSession();
     unawaited(_discardPushRegistration());
   }
 
-  void _handleAccountSwitching() {
+  void _handleAccountSwitching(bool signedOut) {
     _hasRestoredSession = false;
-    _resetAccountState();
+    if (!signedOut) {
+      _switchedAway?.call();
+    }
+    _endSession();
   }
 
   void _handleSessionRestored(bool restored) {
     final fellBack = _hasRestoredSession && !restored;
     _hasRestoredSession = restored;
     if (fellBack) {
-      _resetAccountState();
+      _endSession();
     }
   }
 }
 
-/// Clears every in-memory cache that holds data of the signed-out account.
-void resetAccountScopedCaches() {
-  AccountSession.end();
-  AccountInfoStore.instance.clear();
-  PresenceStore.instance.clear();
-  TypingStore.instance.clear();
-  EmojiPreferences.instance.clear();
-  MediaPreviewPolicy.instance.clear();
-  ChatBackgroundStore.instance.clear();
+/// Clears what the app as a whole holds of the session that ended, next to
+/// the `AccountScope` the app disposes then: the caches and the player that
+/// also serve what is shown outside of any session, such as notifications,
+/// the call layer and the share extension.
+void clearSessionCaches() {
   MediaByteCache.instance.clear();
   clearChatRoomCaches();
   NativeTimeline.clearSessionState();
-  unawaited(ComposerDraftRegistry.instance.clear());
-  FileDownloads.instance.clear();
-  TransferStore.instance.clear();
   NotificationAvatarLoader.instance.clear();
   MatrixLinkRouter.instance.sessionEnded();
   // Images decoded from the account's media are keyed by their byte buffers,

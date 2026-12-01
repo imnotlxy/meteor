@@ -18,7 +18,6 @@ import 'package:meteor/pages/chat_room/media/file_download.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/file_downloads.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/loading_transition.dart';
@@ -27,6 +26,7 @@ import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfer_progress.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
+import 'package:meteor/services/account_scope.dart';
 
 typedef RoomMediaHistoryLoader = Future<RoomMediaHistoryPage> Function({
   required String roomId,
@@ -43,19 +43,17 @@ class RoomMediaGridPage extends StatefulWidget {
   final String roomId;
 
   /// Replaceable so widget tests can run without Rust.
-  final RoomMediaHistoryLoader loadHistory;
+  /// In place of the account's own, for tests.
+  final RoomMediaHistoryLoader? loadHistory;
 
-  RoomMediaGridPage({
-    super.key,
-    required this.roomId,
-    RoomMediaHistoryLoader? loadHistory,
-  }) : loadHistory = loadHistory ?? Hub.roomMediaHistory;
+  const RoomMediaGridPage({super.key, required this.roomId, this.loadHistory});
 
   @override
   State<RoomMediaGridPage> createState() => _RoomMediaGridPageState();
 }
 
-class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
+class _RoomMediaGridPageState extends State<RoomMediaGridPage>
+    with AccountScoped {
   static const int _pageSize = 60;
 
   /// How close to the end of the grid the next page starts loading, so that
@@ -118,12 +116,13 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
     }
     RoomMediaHistoryPage page;
     try {
-      page = await widget.loadHistory(
+      page = await (widget.loadHistory ?? hub.roomMediaHistory)(
         roomId: widget.roomId,
         from: _nextToken,
         limit: _pageSize,
       );
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (mounted && generation == _generation) {
         setState(() {
           _isLoading = false;
@@ -198,10 +197,12 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   bool _isGalleryImage(RoomMediaHistoryItem item) {
     return item.kind == RoomMediaKind.image &&
         !isMediaSpoilerHidden(
+          account.part(SpoilerReveals.of),
           messageId: item.eventId,
           isSpoiler: item.isSpoiler,
         ) &&
         !isMediaPreviewHidden(
+          account.mediaPreviews,
           roomId: widget.roomId,
           messageId: item.eventId,
           isOwn: item.isMe,
@@ -210,7 +211,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
 
   void _openItem(RoomMediaHistoryItem item) {
     // Opening it is asking for it, so settings that tighten later leave it.
-    MediaPreviewPolicy.instance.reveal(item.eventId);
+    account.mediaPreviews.reveal(item.eventId);
     switch (item.kind) {
       case RoomMediaKind.image:
         _openGallery(item);
@@ -246,7 +247,7 @@ class _RoomMediaGridPageState extends State<RoomMediaGridPage> {
   }
 
   FileDownload _videoDownload(RoomMediaHistoryItem item) =>
-      FileDownloads.instance.of(
+      account.downloads.of(
         roomId: widget.roomId,
         source: item.source,
         fileName: item.fileName,

@@ -1,23 +1,19 @@
 import 'package:meteor/models/account_profile.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Caches the signed-in user's account profile so pages can render it
 /// instantly on entry instead of waiting for a fresh Rust round-trip each visit.
 ///
-/// The cache belongs to one [AccountSession]: [clear] runs on every logout,
-/// and a request that was still in flight then is dropped instead of filling
-/// the cache of whichever account signs in next.
+/// The cache belongs to one session of the account: a request that is still
+/// in flight when the session ends fills the cache of that session, which
+/// nothing reads any more.
 class AccountInfoStore {
-  AccountInfoStore._();
+  AccountInfoStore(this._hub);
 
-  static final AccountInfoStore instance = AccountInfoStore._();
-
+  final AccountCommands _hub;
   AccountProfile? _profile;
-  AccountSession? _profileSession;
 
-  AccountProfile? get profile =>
-      (_profileSession?.isCurrent ?? false) ? _profile : null;
+  AccountProfile? get profile => _profile;
 
   /// Returns the in-memory profile, or else the one Rust persisted from the
   /// last fetch, so pages can show it right after an app restart.
@@ -25,49 +21,48 @@ class AccountInfoStore {
     if (profile case final profile?) {
       return profile;
     }
-    final session = AccountSession.current;
     final AccountProfile? cached;
     try {
-      cached = await Hub.cachedAccountInfo();
+      cached = await _hub.cachedAccountInfo();
     } on HubException {
       return null;
     }
-    return _store(session, cached);
+    return _store(cached);
   }
 
-  /// Fetches the current profile from Rust and refreshes the cache.
+  /// Fetches the current profile from Rust and refreshes the cache. `null`
+  /// also once the session has ended, which has no profile to show.
   Future<AccountProfile?> fetch() async {
-    final session = AccountSession.current;
-    final profile = await Hub.accountInfo();
+    final AccountProfile? profile;
+    try {
+      profile = await _hub.accountInfo();
+    } on HubException catch (error) {
+      if (error.code == HubErrorCode.sessionEnded) {
+        return null;
+      }
+      rethrow;
+    }
     if (profile == null) {
       return null;
     }
-    return _store(session, profile);
+    return _store(profile);
   }
 
   Future<AccountProfile> update({
     String? displayName,
     AvatarChange avatar = const KeepAvatar(),
   }) async {
-    final session = AccountSession.current;
-    final profile = await Hub.updateAccountProfile(
+    final profile = await _hub.updateAccountProfile(
       displayName: displayName,
       avatar: avatar,
     );
-    _store(session, profile);
+    _store(profile);
     return profile;
   }
 
-  void clear() {
+  void dispose() {
     _profile = null;
-    _profileSession = null;
   }
 
-  AccountProfile? _store(AccountSession session, AccountProfile? profile) {
-    if (!session.isCurrent) {
-      return null;
-    }
-    _profileSession = session;
-    return _profile = profile;
-  }
+  AccountProfile? _store(AccountProfile? profile) => _profile = profile;
 }

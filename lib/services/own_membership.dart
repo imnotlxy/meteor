@@ -10,20 +10,18 @@ import 'package:meteor/services/native/hub.dart';
 /// membership changed shows the same as one that saw it change. `null` until
 /// the hub answered, or when it could not.
 ///
-/// Follows the account in front, or [account] across switches.
+/// Stays with [account] across switches.
 class OwnMembershipNotifier extends ValueNotifier<SpaceRoomMembership?> {
   final String roomId;
-  final AccountHub? account;
+  final AccountHub account;
   late final StreamSubscription<OwnMembershipChange> _changes;
   bool _changedSinceAsked = false;
   bool _isDisposed = false;
 
-  OwnMembershipNotifier(this.roomId, {this.account}) : super(null) {
+  OwnMembershipNotifier(this.roomId, {required this.account}) : super(null) {
     // Listening first, so no change between asking and the answer is lost;
     // a change seen before the answer is at least as recent as the answer.
-    final changes =
-        account?.events.ownMembershipChanged ?? HubEvents.ownMembershipChanged;
-    _changes = changes.listen((change) {
+    _changes = account.events.ownMembershipChanged.listen((change) {
       if (change.roomId == roomId) {
         _changedSinceAsked = true;
         value = change.membership;
@@ -35,7 +33,7 @@ class OwnMembershipNotifier extends ValueNotifier<SpaceRoomMembership?> {
   Future<void> _ask() async {
     final OwnMembershipChange current;
     try {
-      current = await (account ?? Hub).ownMembership(roomId);
+      current = await account.ownMembership(roomId);
     } on HubException {
       return;
     }

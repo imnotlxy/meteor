@@ -12,6 +12,7 @@ import 'package:meteor/widgets/avatar_editor.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Opens the room profile editor. Resolves to whether every change was saved;
 /// a cancelled or partly failed edit resolves to `false`.
@@ -39,7 +40,8 @@ class EditRoomProfileDialog extends StatefulWidget {
   State<EditRoomProfileDialog> createState() => _EditRoomProfileDialogState();
 }
 
-class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
+class _EditRoomProfileDialogState extends State<EditRoomProfileDialog>
+    with AccountScoped {
   final ImagePicker _avatarPicker = ImagePicker();
   late final TextEditingController _nameController = TextEditingController(
     text: _savedName,
@@ -127,7 +129,7 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
       if (_hasNameChange) {
         final name = _enteredName;
         await _attempt(l10n, l10n.roomProfileNameSaveFailed, () async {
-          await Hub.setRoomName(roomId, name);
+          await hub.setRoomName(roomId, name);
           _savedName = name;
         });
         // Signing out closes the dialog while a save is still waiting.
@@ -136,7 +138,7 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
       if (_hasTopicChange) {
         final topic = _enteredTopic;
         await _attempt(l10n, l10n.roomProfileTopicSaveFailed, () async {
-          await Hub.setRoomTopic(roomId, topic.isEmpty ? null : topic);
+          await hub.setRoomTopic(roomId, topic.isEmpty ? null : topic);
           _savedTopic = topic;
         });
         if (!mounted) return;
@@ -144,7 +146,7 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
       final pickedAvatar = _pickedAvatar;
       if (_permissions.canEditAvatar && pickedAvatar != null) {
         await _attempt(l10n, l10n.roomProfileAvatarSaveFailed, () async {
-          await Hub.setRoomAvatar(
+          await hub.setRoomAvatar(
             roomId,
             contentType: pickedAvatar.contentType,
             bytes: pickedAvatar.bytes,
@@ -155,7 +157,7 @@ class _EditRoomProfileDialogState extends State<EditRoomProfileDialog> {
         if (!mounted) return;
       } else if (_hasAvatarChange && _isAvatarRemovalPending) {
         await _attempt(l10n, l10n.roomProfileAvatarRemoveFailed, () async {
-          await Hub.removeRoomAvatar(roomId);
+          await hub.removeRoomAvatar(roomId);
           _isAvatarRemovalPending = false;
           _hasSavedAvatar = false;
         });

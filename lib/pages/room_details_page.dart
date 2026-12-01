@@ -31,6 +31,7 @@ import 'package:meteor/widgets/room_notification_mode_dialog.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Hub page for a single room: shows room metadata, which users whose power
 /// level allows it can edit, per-room personal settings such as the user's
@@ -55,7 +56,7 @@ class RoomDetailsPage extends StatefulWidget {
   State<RoomDetailsPage> createState() => _RoomDetailsPageState();
 }
 
-class _RoomDetailsPageState extends State<RoomDetailsPage> {
+class _RoomDetailsPageState extends State<RoomDetailsPage> with AccountScoped {
   RoomDetails? _details;
   HubException? _error;
   bool _isLoading = true;
@@ -75,14 +76,19 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
   @override
   void initState() {
     super.initState();
-    _notificationModeUpdates = roomNotificationModeUpdates(widget.roomId)
-        .listen(_showNotificationMode);
-    _stateChanges = HubEvents.roomDetailsChanged
+    _notificationModeUpdates = roomNotificationModeUpdates(
+      hubEvents,
+      widget.roomId,
+    ).listen(_showNotificationMode);
+    _stateChanges = hubEvents.roomDetailsChanged
         .where((roomId) => roomId == widget.roomId)
         .listen((_) => unawaited(_requestDetails()));
-    _knockRequests = KnockRequestsController(widget.roomId);
-    _ownMembership = OwnMembershipNotifier(widget.roomId);
-    _memberProfiles = RoomMemberProfileStore.acquire(widget.roomId);
+    _knockRequests = KnockRequestsController(
+      widget.roomId,
+      source: KnockRequestsSource.of(hub),
+    );
+    _ownMembership = OwnMembershipNotifier(widget.roomId, account: hub);
+    _memberProfiles = RoomMemberProfileStore.acquire(account, widget.roomId);
     _requestDetails();
   }
 
@@ -111,11 +117,15 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     RoomDetails? details;
     HubException? error;
     try {
-      details = await Hub.roomDetails(widget.roomId);
+      details = await hub.roomDetails(widget.roomId);
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted || request != _latestDetailsRequest) return;
+    if (!mounted ||
+        request != _latestDetailsRequest ||
+        (error?.isSessionEnd ?? false)) {
+      return;
+    }
     setState(() {
       _isLoading = false;
       _error = error;
@@ -133,11 +143,11 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     });
     HubException? error;
     try {
-      await Hub.setMyRoomNickname(widget.roomId, nickname);
+      await hub.setMyRoomNickname(widget.roomId, nickname);
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!mounted || (error?.isSessionEnd ?? false)) return;
     setState(() {
       _isSavingNickname = false;
       _nicknameSaveError = error;
@@ -270,7 +280,7 @@ class _RoomDetailsPageState extends State<RoomDetailsPage> {
     final messenger = ScaffoldMessenger.of(context);
     final l10n = context.l10n;
     try {
-      final target = await Hub.roomPermalink(widget.roomId);
+      final target = await hub.roomPermalink(widget.roomId);
       final link = MatrixRoomLink.toRoom(target).toMatrixToUrl();
       await Clipboard.setData(ClipboardData(text: link));
       messenger.showSnackBar(SnackBar(content: Text(l10n.permalinkCopied)));

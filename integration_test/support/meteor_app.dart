@@ -28,6 +28,8 @@ import 'package:material_ui/material_ui.dart'
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/main.dart' as meteor;
+import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
 import 'package:meteor/services/app_lock/app_lock_store.dart';
@@ -51,6 +53,11 @@ class MeteorApp {
   static const _shotPixelRatio = 2.0;
 
   final WidgetTester _tester;
+
+  /// What the app holds of the session that runs, for a scenario to change
+  /// how it works, like how long drafts wait to be written.
+  AccountScope get account =>
+      AccountScope.of(_tester.element(find.byType(RoomListPage)));
   final Stopwatch _deadline;
   final SemanticsHandle _semantics;
   int _lastFinger = 100;

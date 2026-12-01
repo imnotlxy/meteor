@@ -28,13 +28,12 @@ class IncomingShares {
 
   static final IncomingShares instance = IncomingShares();
 
-  IncomingShares({
-    this.channel = _platformChannel,
-    Future<void> Function(String roomId, String text)? appendToComposer,
-  }) : _appendToComposer = appendToComposer ?? _appendToDraft;
+  IncomingShares({this.channel = _platformChannel, this._appendToComposer});
 
   final MethodChannel channel;
-  final Future<void> Function(String roomId, String text) _appendToComposer;
+
+  /// In place of the drafts of the account a share is delivered to.
+  final Future<void> Function(String roomId, String text)? _appendToComposer;
   final _pending = ValueNotifier<SharedContent?>(null);
   final _delivered = ValueNotifier<SharedFilesDelivery?>(null);
   bool _runnerFinishes = true;
@@ -45,13 +44,6 @@ class IncomingShares {
 
   /// Files waiting for the chat page of the room they were sent to.
   ValueListenable<SharedFilesDelivery?> get delivered => _delivered;
-
-  static Future<void> _appendToDraft(String roomId, String text) =>
-      ComposerDraftRegistry.instance.appendToMessage(
-        roomId,
-        null,
-        composerDraftOf(FormattedText(text)),
-      );
 
   Future<void> listen() async {
     channel.setMethodCallHandler(_handleCall);
@@ -90,18 +82,24 @@ class IncomingShares {
   /// Sends [content], the pending share, to [roomId] of [accountId], which
   /// the user picked: its text goes into the room's composer, to be edited
   /// before it is sent, and its files wait in [delivered] until the room's
-  /// chat page takes them.
+  /// chat page takes them. [drafts] are that account's.
   Future<void> deliver(
     SharedContent content, {
     required String? accountId,
     required String roomId,
+    required ComposerDraftRegistry drafts,
   }) async {
     if (_pending.value?.id == content.id) {
       _pending.value = null;
     }
     final text = content.text?.trim();
     if (text != null && text.isNotEmpty) {
-      await _appendToComposer(roomId, text);
+      await (_appendToComposer?.call(roomId, text) ??
+          drafts.appendToMessage(
+            roomId,
+            null,
+            composerDraftOf(FormattedText(text)),
+          ));
     }
     if (content.files.isEmpty) {
       await finish(content);

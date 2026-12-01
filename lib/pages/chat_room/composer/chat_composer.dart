@@ -19,9 +19,7 @@ import 'package:meteor/pages/chat_room/composer_key_handler.dart';
 import 'package:meteor/pages/chat_room/emoji_completion.dart';
 import 'package:meteor/pages/chat_room/mention_suggestion.dart';
 import 'package:meteor/pages/chat_room/room_command.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/composer_drafts.dart';
-import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/formatting/formatted_text.dart';
 import 'package:meteor/services/formatting/html_import.dart';
 import 'package:meteor/services/formatting/message_composer.dart';
@@ -73,9 +71,12 @@ abstract interface class ChatComposerEffects implements RoomReports {
 /// and the message it replies to or edits, and sending what it holds.
 class ChatComposer extends ChangeNotifier {
   ChatComposer(this._parts)
-    : _typingNotices = TypingNoticeSender(_parts.roomId) {
+    : _typingNotices = TypingNoticeSender(
+        _parts.roomId,
+        send: _parts.hub.sendTypingNotice,
+      ) {
     textController.addListener(_onTextChanged);
-    EmojiPreferences.instance.recentEmoji.addListener(_refreshEmojiSuggestions);
+    _parts.account.emoji.recentEmoji.addListener(_refreshEmojiSuggestions);
     inputFocusNode = FocusNode(
       onKeyEvent: ComposerKeyHandler(
         controller: textController,
@@ -94,7 +95,9 @@ class ChatComposer extends ChangeNotifier {
       ).handle,
     );
     inputFocusNode.addListener(_prepareEmojiCompletion);
-    _imagePackChanges = HubEvents.imagePacksChanged.listen(_reloadImagePacks);
+    _imagePackChanges = _parts.events.imagePacksChanged.listen(
+      _reloadImagePacks,
+    );
     _drafts = _attachDrafts();
   }
 
@@ -215,9 +218,7 @@ class ChatComposer extends ChangeNotifier {
     _detachDrafts();
     unawaited(_imagePackChanges.cancel());
     _typingNotices.stop();
-    EmojiPreferences.instance.recentEmoji.removeListener(
-      _refreshEmojiSuggestions,
-    );
+    _parts.account.emoji.recentEmoji.removeListener(_refreshEmojiSuggestions);
     textController.dispose();
     undoController.dispose();
     inputFocusNode.removeListener(_prepareEmojiCompletion);
@@ -265,7 +266,7 @@ class ChatComposer extends ChangeNotifier {
   }
 
   ComposerDraftAttachment _attachDrafts() {
-    final attachment = ComposerDraftRegistry.instance.attach(
+    final attachment = _parts.account.drafts.attach(
       roomId,
       threadRootEventId,
       isComposerBusy: () =>
@@ -413,7 +414,7 @@ class ChatComposer extends ChangeNotifier {
   Future<void> _fetchDraftTargetPreview(String eventId) async {
     ThreadEventPreview? preview;
     try {
-      preview = await Hub.roomEventPreview(roomId, eventId);
+      preview = await _parts.hub.roomEventPreview(roomId, eventId);
     } on HubException {
       return;
     }
@@ -520,7 +521,7 @@ class ChatComposer extends ChangeNotifier {
       await command();
     } on HubException catch (error) {
       send.failed();
-      if (_isDisposed) return;
+      if (_isDisposed || error.isSessionEnd) return;
       final message = _effects.sendFailureText(error, isEdit: isEdit);
       _update(() => _sendFailure = message);
       return;
@@ -775,7 +776,7 @@ class ChatComposer extends ChangeNotifier {
 
   List<EmojiSuggestion> _suggestEmoji(ShortcodeQuery query) => emojiSuggestions(
     query.query,
-    recent: EmojiPreferences.instance.recentEmoji.value,
+    recent: _parts.account.emoji.recentEmoji.value,
     packs: _imagePacks,
   );
 
@@ -791,7 +792,8 @@ class ChatComposer extends ChangeNotifier {
     if (_imagePacksLoad != null || !mayContainShortcode(text)) {
       return;
     }
-    _imagePacks = ImagePackStore.instance.cached(roomId) ?? const [];
+    _imagePacks =
+        _parts.account.part(ImagePackStore.of).cached(roomId) ?? const [];
     _imagePacksLoad = _loadImagePacks();
   }
 
@@ -807,11 +809,10 @@ class ChatComposer extends ChangeNotifier {
   }
 
   Future<List<ImagePack>> _loadImagePacks() async {
-    final session = AccountSession.current;
     final load = ++_imagePackLoads;
     final List<ImagePack> packs;
     try {
-      packs = await Hub.imagePacks(roomId: roomId);
+      packs = await _parts.hub.imagePacks(roomId: roomId);
     } on HubException {
       // Completion and sending still have standard emoji and cached packs.
       return _imagePacks;
@@ -819,8 +820,8 @@ class ChatComposer extends ChangeNotifier {
     if (load != _imagePackLoads) {
       return packs;
     }
-    ImagePackStore.instance.store(roomId, packs, requestedIn: session);
-    if (_isDisposed || !session.isCurrent) {
+    _parts.account.part(ImagePackStore.of).store(roomId, packs);
+    if (_isDisposed) {
       return packs;
     }
     _imagePacks = packs;
@@ -1016,7 +1017,7 @@ class ChatComposer extends ChangeNotifier {
     unawaited(
       _sendComposerContent(() async {
         final processed = applySlashCommand(command, await composition());
-        await Hub.sendMessage(
+        await _parts.hub.sendMessage(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           body: processed.body,
@@ -1026,7 +1027,7 @@ class ChatComposer extends ChangeNotifier {
           replyToEventId: replyToEventId,
           isEmote: command.isEmote,
         );
-        EmojiPreferences.instance.recordMessage(rawText);
+        _parts.account.emoji.recordMessage(rawText);
       }, isEdit: false),
     );
     inputFocusNode.requestFocus();
@@ -1047,7 +1048,7 @@ class ChatComposer extends ChangeNotifier {
       unawaited(
         _sendComposerContent(() async {
           final processed = await composition();
-          await Hub.editMessage(
+          await _parts.hub.editMessage(
             roomId: roomId,
             threadRootEventId: threadRootEventId,
             eventId: eventId,
@@ -1164,7 +1165,8 @@ class ChatComposer extends ChangeNotifier {
       return;
     }
     if (_imagePacksLoad != null) {
-      _imagePacks = ImagePackStore.instance.cached(roomId) ?? _imagePacks;
+      _imagePacks =
+          _parts.account.part(ImagePackStore.of).cached(roomId) ?? _imagePacks;
     }
     if (selection == null) {
       return;
@@ -1183,7 +1185,7 @@ class ChatComposer extends ChangeNotifier {
     unawaited(
       runRoomCommand(
         _effects,
-        () => Hub.sendSticker(
+        () => _parts.hub.sendSticker(
           roomId: roomId,
           threadRootEventId: threadRootEventId,
           image: sticker,

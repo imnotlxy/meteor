@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/chat_background.dart';
-import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/widgets/display_sized_image.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Decoding follows the window rather than the timeline, so that opening the
 /// keyboard does not decode the image again, and in steps, so that resizing a
@@ -25,7 +25,7 @@ class ChatBackgroundLayer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final store = ChatBackgroundStore.instance;
+    final store = context.account.chatBackgrounds;
     return ListenableBuilder(
       listenable: store,
       // The timeline must keep its state whichever background shows.
@@ -103,7 +103,7 @@ class _ImageFill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final path = ChatBackgroundStore.instance.imagePath(image);
+    final path = context.account.chatBackgrounds.imagePath(image);
     if (path == null) {
       return const SizedBox.expand();
     }

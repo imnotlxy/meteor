@@ -3,10 +3,9 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/services/composer_drafts.dart';
-import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
@@ -164,8 +163,8 @@ final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 void main() {
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
-    EmojiPreferences.instance.clear();
+    AccountScope.endForTesting();
+    AccountScope.endForTesting();
   });
 
   testWidgets('a colon and two characters suggest standard emoji and '
@@ -231,7 +230,7 @@ void main() {
   }, variant: _desktop);
 
   testWidgets('Tab picks, and recently used emoji come first', (tester) async {
-    EmojiPreferences.instance.recentEmoji.value = const ['😏'];
+    AccountScope.forTesting.emoji.recentEmoji.value = const ['😏'];
     await _openRoom(tester);
     await _type(tester, ':smi');
 

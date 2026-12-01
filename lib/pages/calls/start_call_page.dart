@@ -13,6 +13,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The room a call is to start in, and whether with the camera.
 typedef CallTarget = ({String roomId, bool video});
@@ -26,35 +27,29 @@ class StartCallPage extends StatefulWidget {
   final Future<List<DirectChatUserEntry>> Function(
     String query, {
     CommandCancellation? cancellation,
-  })
+  })?
   searchUsers;
 
   @visibleForTesting
-  final Future<DirectChatUserEntry?> Function(String query) lookupUser;
+  final Future<DirectChatUserEntry?> Function(String query)? lookupUser;
 
   /// The direct chat with the user, made when there is none.
   @visibleForTesting
-  final Future<String> Function(String userId) directChatWith;
+  final Future<String> Function(String userId)? directChatWith;
 
-  StartCallPage({
+  const StartCallPage({
     super.key,
     required this.rooms,
-    Future<List<DirectChatUserEntry>> Function(
-      String query, {
-      CommandCancellation? cancellation,
-    })?
-    searchUsers,
-    Future<DirectChatUserEntry?> Function(String query)? lookupUser,
-    Future<String> Function(String userId)? directChatWith,
-  }) : searchUsers = searchUsers ?? Hub.searchDirectChatUsers,
-       lookupUser = lookupUser ?? Hub.lookupDirectChatUser,
-       directChatWith = directChatWith ?? Hub.createDirectChat;
+    this.searchUsers,
+    this.lookupUser,
+    this.directChatWith,
+  });
 
   @override
   State<StartCallPage> createState() => _StartCallPageState();
 }
 
-class _StartCallPageState extends State<StartCallPage> {
+class _StartCallPageState extends State<StartCallPage> with AccountScoped {
   String _query = '';
   Timer? _searchDebounce;
   final _search = userSearchController();
@@ -82,8 +77,11 @@ class _StartCallPageState extends State<StartCallPage> {
     }
     _search.search(
       directory: (cancellation) =>
-          widget.searchUsers(query, cancellation: cancellation),
-      lookup: () => widget.lookupUser(query),
+          (widget.searchUsers ?? hub.searchDirectChatUsers)(
+            query,
+            cancellation: cancellation,
+          ),
+      lookup: () => (widget.lookupUser ?? hub.lookupDirectChatUser)(query),
     );
   }
 
@@ -96,7 +94,7 @@ class _StartCallPageState extends State<StartCallPage> {
     setState(() => _pendingUserId = user.mxid);
     final String roomId;
     try {
-      roomId = await widget.directChatWith(user.mxid);
+      roomId = await (widget.directChatWith ?? hub.createDirectChat)(user.mxid);
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() => _pendingUserId = null);

@@ -3,6 +3,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// What to do besides declining an invite.
 class DeclineInviteChoice {
@@ -32,7 +33,7 @@ Future<void> applyDeclineInviteChoice(
   required String roomId,
   required DeclineInviteChoice choice,
 }) => carryOutDeclineInviteChoice(
-  Hub,
+  context.account.hub,
   roomId: roomId,
   choice: choice,
   messenger: ScaffoldMessenger.of(context),

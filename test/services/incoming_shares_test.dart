@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/shared_content.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/incoming_shares.dart';
 
 void main() {
@@ -106,6 +107,7 @@ void main() {
       shares.pending.value!,
       accountId: 'account',
       roomId: '!room:example.org',
+      drafts: AccountScope.forTesting.drafts,
     );
 
     expect(composed, [(roomId: '!room:example.org', text: 'see this')]);
@@ -121,7 +123,12 @@ void main() {
     await shares.listen();
     final content = shares.pending.value!;
 
-    await shares.deliver(content, accountId: 'one', roomId: '!room:a');
+    await shares.deliver(
+      content,
+      accountId: 'one',
+      roomId: '!room:a',
+      drafts: AccountScope.forTesting.drafts,
+    );
 
     expect(shares.pending.value, isNull);
     expect(shares.takeDelivered(accountId: 'two', roomId: '!room:a'), isNull);

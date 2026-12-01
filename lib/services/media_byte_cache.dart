@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/sync_state.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/byte_budget_cache.dart';
 import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
@@ -65,7 +64,8 @@ class MediaByteCache {
   final Set<String> _retryQueue = <String>{};
   int _runningRetries = 0;
 
-  /// Bumped by [clear], so retries started before it no longer count.
+  /// Bumped by [clear], so downloads and retries started before it no longer
+  /// count.
   int _generation = 0;
 
   /// Orders downloads by when they started, to tell which failures happened
@@ -243,7 +243,7 @@ class MediaByteCache {
     required bool refetch,
     required bool isRetry,
   }) async {
-    final session = AccountSession.current;
+    final generation = _generation;
     Uint8List? bytes;
     var mayPass = false;
     HubErrorCode? code;
@@ -253,7 +253,7 @@ class MediaByteCache {
       code = error.code;
       mayPass = _mayPassLater(error.code);
     }
-    if (!session.isCurrent) {
+    if (generation != _generation) {
       return;
     }
     final inFlight = _inFlightByKey[key];

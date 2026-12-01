@@ -90,9 +90,14 @@ class MessageAudioTranscriptionRepository {
   final KeyedListeners _listeners = KeyedListeners();
   final Set<String> _activeRequests = <String>{};
 
+  /// Bumped by [clear], so that a transcript asked for before it is not
+  /// kept for the session after it.
+  int _clears = 0;
+
   MessageAudioTranscriptionRepository._();
 
   void clear() {
+    _clears++;
     _snapshots.clear();
     _activeRequests.clear();
   }
@@ -133,9 +138,9 @@ class MessageAudioTranscriptionRepository {
     }
 
     _activeRequests.add(key);
-    final session = AccountSession.current;
+    final clears = _clears;
     void updateIfCurrent(AudioTranscriptionSnapshot snapshot) {
-      if (session.isCurrent) {
+      if (clears == _clears) {
         _setSnapshot(key, snapshot);
       }
     }
@@ -194,7 +199,7 @@ class MessageAudioTranscriptionRepository {
         ),
       );
     } finally {
-      if (session.isCurrent) {
+      if (clears == _clears) {
         _activeRequests.remove(key);
       }
     }

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/identity_reset_dialog.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../support/app_harness.dart';
@@ -20,6 +21,9 @@ class _FakeNative extends FakeNative {
   _FakeNative();
 
   final passwords = <String>[];
+
+  /// Holds the answer of a command back, by its name.
+  final held = <String, Completer<void>>{};
 
   /// Answers to the next commands of each name, in order.
   final answers = <String, List<NativeCommandResult>>{};
@@ -40,6 +44,7 @@ class _FakeNative extends FakeNative {
     if (name == 'submit_identity_reset_password') {
       passwords.add(args['password']! as String);
     }
+    await held[name]?.future;
     if (name == 'await_identity_reset_approval') return approval.future;
     if (name == 'cancel_identity_reset' && !approval.isCompleted) {
       approval.complete(_ok({'kind': 'cancelled'}));
@@ -131,6 +136,72 @@ void main() {
   });
 
   tearDown(() => MeteorNative.instanceForTesting = null);
+
+  group('when the session ends, for another account to come in front', () {
+    int cancels() => native.commandNames
+        .where((name) => name == 'cancel_identity_reset')
+        .length;
+
+    testWidgets('a dialog that waits for the password gives the reset up '
+        'as it goes, and nothing is left unhandled', (tester) async {
+      native.answers['start_identity_reset'] = [
+        _ok({'kind': 'passwordRequired', 'passwordRejected': false}),
+      ];
+      await _openAndConfirm(tester);
+      expect(find.text('Confirm your password'), findsOneWidget);
+
+      AccountScope.endForTesting();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+
+      expect(cancels(), 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Cancel and asking again leave nothing unhandled either', (
+      tester,
+    ) async {
+      native.answers['start_identity_reset'] = [_approvalRequired];
+      await _openAndConfirm(tester, settle: false);
+      expect(_openApproval, findsOneWidget);
+
+      AccountScope.endForTesting();
+      await tester.tap(_inDialog(find.text("I've approved")));
+      await tester.pump();
+      expect(native.commandNames, contains(_retry));
+      await tester.tap(_inDialog(find.text('Cancel')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(cancels(), 1);
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('signed out'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a reset that came to ask for the password meanwhile is '
+        'given up, and the dialog asks for none', (tester) async {
+      native.answers['start_identity_reset'] = [
+        _ok({'kind': 'passwordRequired', 'passwordRejected': false}),
+      ];
+      final started = native.held['start_identity_reset'] = Completer<void>();
+      await _openAndConfirm(tester, settle: false);
+      expect(cancels(), 0);
+
+      AccountScope.endForTesting();
+      started.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(cancels(), 1);
+      expect(find.text('Confirm your password'), findsNothing);
+      expect(find.textContaining('signed out'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      expect(cancels(), 1);
+    });
+  });
 
   testWidgets('the reset only starts once the consequences are acknowledged', (
     tester,

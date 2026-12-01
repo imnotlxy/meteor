@@ -11,6 +11,7 @@ import 'package:meteor/widgets/directory_search_error.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// New direct chat page backed by Matrix user directory search and DM creation.
 class NewDirectChatPage extends StatefulWidget {
@@ -18,28 +19,20 @@ class NewDirectChatPage extends StatefulWidget {
   final Future<List<DirectChatUserEntry>> Function(
     String query, {
     CommandCancellation? cancellation,
-  })
+  })?
   searchUsers;
 
   @visibleForTesting
-  final Future<DirectChatUserEntry?> Function(String query) lookupUser;
+  final Future<DirectChatUserEntry?> Function(String query)? lookupUser;
 
-  NewDirectChatPage({
-    super.key,
-    Future<List<DirectChatUserEntry>> Function(
-      String query, {
-      CommandCancellation? cancellation,
-    })?
-    searchUsers,
-    Future<DirectChatUserEntry?> Function(String query)? lookupUser,
-  }) : searchUsers = searchUsers ?? Hub.searchDirectChatUsers,
-       lookupUser = lookupUser ?? Hub.lookupDirectChatUser;
+  const NewDirectChatPage({super.key, this.searchUsers, this.lookupUser});
 
   @override
   State<NewDirectChatPage> createState() => _NewDirectChatPageState();
 }
 
-class _NewDirectChatPageState extends State<NewDirectChatPage> {
+class _NewDirectChatPageState extends State<NewDirectChatPage>
+    with AccountScoped {
   String _query = '';
   Timer? _searchDebounce;
   final _search = userSearchController();
@@ -69,8 +62,11 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
     }
     _search.search(
       directory: (cancellation) =>
-          widget.searchUsers(query, cancellation: cancellation),
-      lookup: () => widget.lookupUser(query),
+          (widget.searchUsers ?? hub.searchDirectChatUsers)(
+            query,
+            cancellation: cancellation,
+          ),
+      lookup: () => (widget.lookupUser ?? hub.lookupDirectChatUser)(query),
     );
   }
 
@@ -84,7 +80,7 @@ class _NewDirectChatPageState extends State<NewDirectChatPage> {
     });
     final String roomId;
     try {
-      roomId = await Hub.createDirectChat(user.mxid);
+      roomId = await hub.createDirectChat(user.mxid);
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() {

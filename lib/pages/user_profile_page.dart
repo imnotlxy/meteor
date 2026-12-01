@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/identity_warning.dart';
 import 'package:meteor/models/room_member_profile.dart';
 import 'package:meteor/models/room_summary.dart';
@@ -14,7 +13,6 @@ import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/models/verification.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
-import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/services/room_member_profiles.dart';
 import 'package:meteor/theme/app_theme.dart';
@@ -23,6 +21,7 @@ import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Displays a Matrix user's public profile with quick actions from a room.
 class UserProfilePage extends StatefulWidget {
@@ -51,7 +50,7 @@ class UserProfilePage extends StatefulWidget {
   State<UserProfilePage> createState() => _UserProfilePageState();
 }
 
-class _UserProfilePageState extends State<UserProfilePage> {
+class _UserProfilePageState extends State<UserProfilePage> with AccountScoped {
   late final StreamSubscription _verificationFlowSubscription;
   late final StreamSubscription _ignoredUsersSubscription;
   late final StreamSubscription<UserIdentitiesChanged> _identityChanges;
@@ -96,26 +95,26 @@ class _UserProfilePageState extends State<UserProfilePage> {
   @override
   void initState() {
     super.initState();
-    _ownUserId = AccountInfoStore.instance.profile?.matrixId;
+    _ownUserId = account.accountInfo.profile?.matrixId;
     if (widget.sourceRoomId case final roomId?) {
       // A lookup that failed for whoever opened the page is tried again here.
-      _memberProfiles = RoomMemberProfileStore.acquire(roomId)
+      _memberProfiles = RoomMemberProfileStore.acquire(account, roomId)
         ..addListener(_onMemberProfilesChanged)
         ..request([widget.userId]);
     }
-    _verificationFlowSubscription = HubEvents.verificationStatus.listen(
+    _verificationFlowSubscription = hubEvents.verificationStatus.listen(
       _handleVerificationFlowStatus,
     );
-    _ignoredUsersSubscription = HubEvents.ignoredUsers.listen((userIds) {
+    _ignoredUsersSubscription = hubEvents.ignoredUsers.listen((userIds) {
       _ignoredStateRequests.invalidate();
       _applyIgnoredUsers(userIds);
     });
-    _identityChanges = HubEvents.userIdentitiesChanged
+    _identityChanges = hubEvents.userIdentitiesChanged
         .where((changes) => changes.concerns(widget.userId))
         .listen((_) => unawaited(_refreshVerificationStatus()));
     _refreshVerificationStatus();
     _loadIgnoredState();
-    unawaited(PresenceStore.instance.refresh(widget.userId));
+    unawaited(account.presence.refresh(widget.userId));
     if (_ownUserId == null) {
       _loadOwnUserId();
     }
@@ -134,7 +133,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
   Future<void> _loadOwnUserId() async {
     try {
-      final profile = await AccountInfoStore.instance.fetch();
+      final profile = await account.accountInfo.fetch();
       if (mounted && profile != null) {
         setState(() {
           _ownUserId = profile.matrixId;
@@ -148,12 +147,12 @@ class _UserProfilePageState extends State<UserProfilePage> {
   Future<void> _loadIgnoredState() async {
     final request = _ignoredStateRequests.begin();
     try {
-      final userIds = await Hub.ignoredUsers();
+      final userIds = await hub.ignoredUsers();
       if (request.isCurrent) {
         _applyIgnoredUsers(userIds);
       }
     } on HubException catch (error) {
-      if (!mounted || !request.isCurrent) return;
+      if (!mounted || !request.isCurrent || error.isSessionEnd) return;
       setState(() {
         _isLoadingIgnoredState = false;
         _hasIgnoredStateLoadFailed = true;
@@ -197,7 +196,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     });
     final String roomId;
     try {
-      roomId = await Hub.createDirectChat(widget.userId);
+      roomId = await hub.createDirectChat(widget.userId);
     } on HubException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -238,7 +237,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     });
     HubException? error;
     try {
-      await Hub.startUserVerification(
+      await hub.startUserVerification(
         widget.userId,
         canScanQrCode: await canScanQrCodes(),
       );
@@ -272,11 +271,11 @@ class _UserProfilePageState extends State<UserProfilePage> {
         _verificationStatus == UserVerificationStatus.verificationViolation;
     HubException? failure;
     try {
-      await Hub.acknowledgeIdentityChange(widget.userId);
+      await hub.acknowledgeIdentityChange(widget.userId);
     } on HubException catch (error) {
       failure = error;
     }
-    if (!mounted) return;
+    if (!mounted || (failure?.isSessionEnd ?? false)) return;
     setState(() {
       _isAcceptingIdentity = false;
       if (failure != null) {
@@ -295,7 +294,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   Future<void> _refreshVerificationStatus() async {
     final request = _verificationStatusRequests.begin();
     try {
-      final result = await Hub.userVerificationStatus(widget.userId);
+      final result = await hub.userVerificationStatus(widget.userId);
       // Identity changes can come in quick succession; an earlier query
       // finishing last must not bring back an older status.
       if (!mounted || !request.isCurrent) return;
@@ -356,7 +355,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
     });
     HubException? error;
     try {
-      await Hub.setUserIgnored(widget.userId, ignored);
+      await hub.setUserIgnored(widget.userId, ignored);
     } on HubException catch (exception) {
       error = exception;
     }

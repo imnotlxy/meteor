@@ -12,6 +12,7 @@ import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
 import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Signs a new device in with the help of one that already is, over a QR
 /// code one of them shows and the other scans (MSC4108). Both devices run
@@ -48,6 +49,11 @@ class QrLoginPage extends StatefulWidget {
 }
 
 class _QrLoginPageState extends State<QrLoginPage> {
+  /// The account that lets the new device in. A device that signs in has
+  /// none yet, and is shown this page outside of any session.
+  late final AccountScope? _account = _isNewDevice
+      ? null
+      : AccountScope.of(context);
   late final StreamSubscription<QrLoginProgress> _progressSubscription;
   late bool _isScanning = widget.canScan;
 
@@ -75,6 +81,8 @@ class _QrLoginPageState extends State<QrLoginPage> {
   @override
   void initState() {
     super.initState();
+    // Looked up while the element is active, as the first use comes later.
+    _account;
     _progressSubscription = HubEvents.qrLoginProgress.listen(_onProgress);
     if (!_isScanning) unawaited(_begin(null));
   }
@@ -91,8 +99,13 @@ class _QrLoginPageState extends State<QrLoginPage> {
     _beforeAttemptKnown.clear();
     try {
       final serverNameOrUrl = widget.serverNameOrUrl;
+      // An attempt goes on in Rust until it ends or is cancelled, whoever
+      // is in front, so the answer that names it is never dropped.
       final attempt = serverNameOrUrl == null
-          ? await Hub.qrLoginGrant(scanned: scanned)
+          ? await _account!.hub.acquire(
+              (account) => account.qrLoginGrant(scanned: scanned),
+              release: (attempt) => unawaited(Hub.qrLoginCancel(attempt)),
+            )
           : await Hub.qrLoginStart(
               serverNameOrUrl: serverNameOrUrl,
               scanned: scanned,
@@ -109,6 +122,7 @@ class _QrLoginPageState extends State<QrLoginPage> {
     } on HubException catch (error) {
       if (_starting != starting) return;
       _starting = null;
+      if (error.isSessionEnd) return;
       _apply(
         QrLoginProgress(
           attempt: -1,

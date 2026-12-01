@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/transfers.dart';
 
@@ -49,11 +49,10 @@ void main() {
   test('a listing answered after logout leaves the store empty', () async {
     final native = _TransfersNative();
     MeteorNative.instanceForTesting = native;
-    final store = TransferStore.forTesting();
+    final store = AccountScope.forTesting.transfers;
 
     final reloading = store.reload();
-    AccountSession.end();
-    store.clear();
+    AccountScope.endForTesting();
     native.held.complete();
     await reloading;
 
@@ -91,20 +90,21 @@ void main() {
       'canRetry': false,
     };
 
-    /// As `resetAccountScopedCaches` does when Rust announces a switch.
-    void leaveAccount() {
-      AccountSession.end();
-      store.clear();
+    /// As the app does when Rust announces a session, also after a hot
+    /// restart: the scope before it ends, and the store of a new one starts.
+    void startAccount() {
+      AccountScope.endForTesting();
+      store = AccountScope.forTesting.transfers..start();
     }
 
     setUp(() async {
       native = FakeNative(responses: {'transfer_list': <Object?>[]});
       MeteorNative.instanceForTesting = native;
-      store = TransferStore.forTesting()..start();
+      startAccount();
       await pumpEventQueue();
     });
 
-    tearDown(() => store.dispose());
+    tearDown(AccountScope.endForTesting);
 
     test(
       'going to another account and back brings its transfers back',
@@ -114,21 +114,17 @@ void main() {
           transfer('done', 'completed'),
         ];
         native.responses['transfer_list'] = ofA;
-        native.emit('session_restored', true);
+        startAccount();
         await pumpEventQueue();
         expect(store.transfers, hasLength(2));
 
-        leaveAccount();
-        native
-          ..responses['transfer_list'] = <Object?>[]
-          ..emit('session_restored', true);
+        native.responses['transfer_list'] = <Object?>[];
+        startAccount();
         await pumpEventQueue();
         expect(store.transfers, isEmpty);
 
-        leaveAccount();
-        native
-          ..responses['transfer_list'] = ofA
-          ..emit('session_restored', true);
+        native.responses['transfer_list'] = ofA;
+        startAccount();
         await pumpEventQueue();
 
         expect(store.byId('failed')?.phase, TransferPhase.failed);
@@ -137,9 +133,8 @@ void main() {
     );
 
     test('a hot restart finds what kept running in Rust', () async {
-      native
-        ..responses['transfer_list'] = [transfer('done', 'completed')]
-        ..emit('session_restored', true);
+      native.responses['transfer_list'] = [transfer('done', 'completed')];
+      startAccount();
       await pumpEventQueue();
 
       expect(store.byId('done')?.phase, TransferPhase.completed);
@@ -161,8 +156,8 @@ void main() {
         answer = Completer<void>();
         native
           ..gates['transfer_list'] = answer
-          ..responses['transfer_list'] = [transfer('t', 'downloading')]
-          ..emit('session_restored', true);
+          ..responses['transfer_list'] = [transfer('t', 'downloading')];
+        startAccount();
         await pumpEventQueue();
       });
 

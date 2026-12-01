@@ -10,7 +10,6 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:meta/meta.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/generated/event_names.g.dart';
 
 /// Low-level FFI bindings to the `hub` Rust crate (`native/hub/src/ffi`).
@@ -48,12 +47,11 @@ class MeteorNative {
     _instance ??= MeteorNative._();
   }
 
-  /// A stand-in is a Rust of its own, so the session that ran on the one it
-  /// replaces has ended.
+  /// A stand-in is a Rust of its own: what the app keeps of a session goes
+  /// with the instance it came from.
   @visibleForTesting
   static set instanceForTesting(MeteorNative? instance) {
     _instance = instance;
-    AccountSession.end();
   }
 
   /// [foregroundAccountId] where this isolate runs the app, `null` where it
@@ -79,6 +77,9 @@ class MeteorNative {
   static const _foregroundAccountEvent = HubEventNames.foregroundAccount;
 
   final bool _isStandIn;
+
+  /// Whether this is a stand-in of a test rather than the Rust library.
+  bool get isStandIn => _isStandIn;
   final ReceivePort _port = ReceivePort('meteor_native');
   final Map<int, Completer<NativeCommandResult>> _pendingCommands = {};
   final StreamController<NativeEvent> _events = StreamController.broadcast();

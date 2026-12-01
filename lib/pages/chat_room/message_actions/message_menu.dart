@@ -16,9 +16,9 @@ extension _MessageMenu on ChatMessageActions {
     try {
       switch (action) {
         case UnsentMessageAction.retry:
-          await Hub.retryMessage(transactionId);
+          await _parts.hub.retryMessage(transactionId);
         case UnsentMessageAction.discard:
-          await Hub.discardUnsentMessage(transactionId);
+          await _parts.hub.discardUnsentMessage(transactionId);
       }
     } on HubException catch (error) {
       if (!_isDisposed) {
@@ -45,11 +45,10 @@ extension _MessageMenu on ChatMessageActions {
       return;
     }
     final reports = _effects.lastingReports;
-    final session = AccountSession.current;
     final roomId = this.roomId;
     final description = packDescriptionOf(message, image);
     try {
-      final packs = await Hub.addMessageImageToUserPack(
+      final packs = await _parts.hub.addMessageImageToUserPack(
         source: image.source,
         image: ImagePackImage(
           shortcode: shortcodeSuggestion(description),
@@ -63,7 +62,7 @@ extension _MessageMenu on ChatMessageActions {
         ),
         roomId: roomId,
       );
-      ImagePackStore.instance.store(roomId, packs, requestedIn: session);
+      _parts.account.part(ImagePackStore.of).store(roomId, packs);
       reports.showNotice(RoomNotice.addedToStickers);
     } on HubException catch (error) {
       reports.reportFailure(RoomFailure.addToStickers, error: error);
@@ -77,9 +76,9 @@ extension _MessageMenu on ChatMessageActions {
     }
     try {
       if (isPinned) {
-        await Hub.pinMessage(roomId, eventId);
+        await _parts.hub.pinMessage(roomId, eventId);
       } else {
-        await Hub.unpinMessage(roomId, eventId);
+        await _parts.hub.unpinMessage(roomId, eventId);
       }
     } on HubException catch (error) {
       if (!_isDisposed) {
@@ -108,7 +107,7 @@ extension _MessageMenu on ChatMessageActions {
     }
     final reports = _effects.lastingReports;
     final saveLabel = _effects.saveLabel;
-    final download = FileDownloads.instance.of(
+    final download = _parts.account.downloads.of(
       roomId: roomId,
       source: image.source,
       fileName: imageSaveFileName(
@@ -181,9 +180,9 @@ extension _MessageMenu on ChatMessageActions {
     final String directRoomId;
     final MatrixRoomLink quotedEvent;
     try {
-      final target = await Hub.roomPermalink(roomId);
+      final target = await _parts.hub.roomPermalink(roomId);
       quotedEvent = MatrixRoomLink.toEvent(target, eventId);
-      directRoomId = await Hub.createDirectChat(message.senderId);
+      directRoomId = await _parts.hub.createDirectChat(message.senderId);
     } on HubException catch (error) {
       reports.reportFailure(RoomFailure.createDirectChat, error: error);
       return;
@@ -193,7 +192,7 @@ extension _MessageMenu on ChatMessageActions {
       permalink: quotedEvent.toMatrixToUrl(),
       content: content,
     );
-    await ComposerDraftRegistry.instance.appendToMessage(
+    await _parts.account.drafts.appendToMessage(
       directRoomId,
       null,
       composerDraftOf(quote),
@@ -209,7 +208,7 @@ extension _MessageMenu on ChatMessageActions {
     }
     final reports = _effects.lastingReports;
     try {
-      final target = await Hub.roomPermalink(roomId);
+      final target = await _parts.hub.roomPermalink(roomId);
       final link = MatrixRoomLink.toEvent(target, eventId).toMatrixToUrl();
       await Clipboard.setData(ClipboardData(text: link));
       reports.showNotice(RoomNotice.permalinkCopied);
@@ -231,7 +230,7 @@ extension _MessageMenu on ChatMessageActions {
 
     HubException? error;
     try {
-      await Hub.reportMessage(
+      await _parts.hub.reportMessage(
         roomId: roomId,
         eventId: eventId,
         reason: reason.isEmpty ? null : reason,
@@ -256,7 +255,7 @@ extension _MessageMenu on ChatMessageActions {
     }
     await _effects.showEditHistory(
       pendingEdit: message.hasPendingEdit ? message : null,
-      load: () => Hub.messageEditHistory(
+      load: () => _parts.hub.messageEditHistory(
         roomId,
         eventId,
         shownEditEventId: message.latestEditEventId,

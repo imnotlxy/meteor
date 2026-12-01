@@ -2,8 +2,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/test_settings.dart';
@@ -114,7 +114,7 @@ final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 void main() {
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
   });
 
   testWidgets('a slash lists every command with what it does, filtered as '

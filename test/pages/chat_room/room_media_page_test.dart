@@ -13,9 +13,9 @@ import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/theme/motion.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/message_image_repository.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/silent_native.dart';
@@ -420,10 +420,9 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Image image0.png'));
     await tester.pumpAndSettle();
-    MediaPreviewPolicy.instance.config.value = const MediaPreviewConfig(
-      mediaPreviews: MediaPreviewMode.off,
-    );
-    MediaPreviewPolicy.instance.takeRooms(const [
+    AccountScope.forTesting.mediaPreviews.config.value =
+        const MediaPreviewConfig(mediaPreviews: MediaPreviewMode.off);
+    AccountScope.forTesting.mediaPreviews.takeRooms(const [
       RoomSummary(id: _roomId, name: 'Media', showsMediaPreviews: false),
     ]);
     await tester.pump();

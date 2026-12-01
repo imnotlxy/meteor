@@ -12,6 +12,7 @@ import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:meteor/widgets/focus_return.dart';
 import 'package:meteor/widgets/back_scope.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Opens [url] outside the app, telling whether a browser took it.
 typedef OpenApprovalUrl = Future<bool> Function(Uri url);
@@ -64,7 +65,8 @@ enum _Stage {
   failed,
 }
 
-class _IdentityResetDialogState extends State<IdentityResetDialog> {
+class _IdentityResetDialogState extends State<IdentityResetDialog>
+    with AccountScoped {
   final _passwordController = TextEditingController();
 
   late final AppLifecycleListener _lifecycleListener;
@@ -96,7 +98,7 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
 
   @override
   void dispose() {
-    if (_awaitsAuthentication) unawaited(Hub.cancelIdentityReset());
+    if (_awaitsAuthentication) _giveUp();
     _lifecycleListener.dispose();
     _passwordController.dispose();
     super.dispose();
@@ -108,7 +110,7 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
   }
 
   void _failReset(HubException error) {
-    if (!mounted) return;
+    if (!mounted || error.isSessionEnd) return;
     setState(() {
       _stage = _Stage.failed;
       _error = hubErrorMessage(
@@ -121,7 +123,7 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
   }
 
   void _failRecoveryKey(HubException error) {
-    if (!mounted) return;
+    if (!mounted || error.isSessionEnd) return;
     setState(() {
       _stage = _Stage.failed;
       _error = hubErrorMessage(
@@ -133,10 +135,34 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
     });
   }
 
+  /// Gives up a reset that waits for the user in Rust, which nobody waits
+  /// for the answer of.
+  void _giveUp() => hub.windDown((account) => account.cancelIdentityReset());
+
+  /// A step of the reset that a session which ended meanwhile, or a dialog
+  /// that went, no longer shows: one that waits for the user would wait in
+  /// Rust for good, so it is given up.
+  Future<IdentityResetStep> _step(
+    Future<IdentityResetStep> Function(AccountHub account) ask,
+  ) async {
+    void giveUpWaiting(IdentityResetStep step) {
+      if (step is IdentityResetPasswordRequired ||
+          step is IdentityResetApprovalRequired) {
+        _giveUp();
+      }
+    }
+
+    final step = await hub.acquire(ask, release: giveUpWaiting);
+    if (!mounted) {
+      giveUpWaiting(step);
+    }
+    return step;
+  }
+
   Future<void> _startReset() async {
     _setStage(_Stage.resetting);
     try {
-      _apply(await Hub.startIdentityReset());
+      _apply(await _step((account) => account.startIdentityReset()));
     } on HubException catch (error) {
       _failReset(error);
     }
@@ -173,7 +199,7 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
   }
 
   void _rejectApprovalPage() {
-    unawaited(Hub.cancelIdentityReset());
+    _giveUp();
     setState(() {
       _stage = _Stage.failed;
       _error = context.l10n.encryptionResetIdentityApprovalLinkInvalid;
@@ -189,7 +215,9 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
       _passwordRejected = false;
     });
     try {
-      final step = await Hub.submitIdentityResetPassword(password);
+      final step = await _step(
+        (account) => account.submitIdentityResetPassword(password),
+      );
       if (step is IdentityResetPasswordRequired) _passwordController.clear();
       _apply(step);
     } on HubException catch (error) {
@@ -207,7 +235,7 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
 
   Future<void> _awaitApproval() async {
     try {
-      _apply(await Hub.awaitIdentityResetApproval());
+      _apply(await _step((account) => account.awaitIdentityResetApproval()));
     } on HubException catch (error) {
       if (_stage != _Stage.approval) return;
       _failReset(error);
@@ -215,21 +243,30 @@ class _IdentityResetDialogState extends State<IdentityResetDialog> {
   }
 
   void _retryApproval() {
-    if (_stage == _Stage.approval) unawaited(Hub.retryIdentityResetApproval());
+    if (_stage == _Stage.approval) {
+      hub.windDown((account) => account.retryIdentityResetApproval());
+    }
   }
 
   /// Leaving the password prompt or the browser approval abandons the reset
   /// on the Rust side too; the dialog closes when the wait reports it.
   Future<void> _cancel() async {
     final waitsForApproval = _stage == _Stage.approval;
-    await Hub.cancelIdentityReset();
+    try {
+      await hub.cancelIdentityReset();
+    } on HubException catch (error) {
+      // The reset is given up all the same, and the dialog goes with its
+      // session.
+      if (error.isSessionEnd) return;
+      rethrow;
+    }
     if (!waitsForApproval && mounted) Navigator.of(context).pop();
   }
 
   Future<void> _createRecoveryKey() async {
     _setStage(_Stage.creatingRecoveryKey);
     try {
-      final recoveryKey = await Hub.enableBackup();
+      final recoveryKey = await hub.enableBackup();
       if (!mounted) return;
       setState(() {
         _stage = _Stage.recoveryKey;

@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/discovery.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 typedef RoomPreviewLoad = Future<RoomPreview> Function(
   String roomIdOrAlias, {
@@ -67,15 +67,17 @@ class RoomPreviewDetails extends StatefulWidget {
   /// The room the messages are of, for their media; [roomIdOrAlias] until
   /// it is known.
   final String roomId;
-  final RoomPreviewLoad load;
 
-  RoomPreviewDetails({
+  /// That of the account when null.
+  final RoomPreviewLoad? load;
+
+  const RoomPreviewDetails({
     super.key,
     required this.roomIdOrAlias,
     required this.roomId,
     this.via = const [],
-    RoomPreviewLoad? load,
-  }) : load = load ?? Hub.previewRoom;
+    this.load,
+  });
 
   @override
   State<RoomPreviewDetails> createState() => _RoomPreviewDetailsState();
@@ -83,10 +85,11 @@ class RoomPreviewDetails extends StatefulWidget {
 
 class _RoomPreviewDetailsState extends State<RoomPreviewDetails> {
   /// A failed load leaves the snapshot without data, so it shows nothing.
-  late final Future<RoomPreview> _preview = widget.load(
-    widget.roomIdOrAlias,
-    via: widget.via,
-  );
+  late final Future<RoomPreview> _preview =
+      (widget.load ?? context.account.hub.previewRoom)(
+        widget.roomIdOrAlias,
+        via: widget.via,
+      );
 
   @override
   Widget build(BuildContext context) {

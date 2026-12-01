@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/room_members.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
 import '../../support/builders.dart';
@@ -68,6 +69,7 @@ void main() {
 
   ChatRoomMembers open() {
     final members = ChatRoomMembers(
+      account: AccountScope.forTesting,
       roomId: _roomId,
       isMentionListOpen: () => isMentionListOpen,
       onLoaded: () => loaded++,
@@ -232,6 +234,7 @@ void main() {
   test('members that come once the page is gone tell nobody', () async {
     final answer = native.gates['room_members'] = Completer<void>();
     final members = ChatRoomMembers(
+      account: AccountScope.forTesting,
       roomId: _roomId,
       isMentionListOpen: () => isMentionListOpen,
       onLoaded: () => loaded++,

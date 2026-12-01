@@ -21,17 +21,7 @@ class _Jumps {
   bool get _isDisposed => _view._isDisposed;
   ChatTimelineEffects get _effects => _view._effects;
 
-  /// Whether the homeserver can find a room's event by date, per session,
-  /// once asked; see [clearChatRoomCaches]. Asked on the first jump to a
-  /// date rather than up front, as most rooms never jump to one.
-  static ({AccountSession session, Future<bool> isSupported})?
-  _jumpToDateSupport;
-  static ({AccountSession session, bool isSupported})? _knownJumpToDateSupport;
-
-  static bool? get _isJumpToDateSupported {
-    final known = _knownJumpToDateSupport;
-    return known != null && known.session.isCurrent ? known.isSupported : null;
-  }
+  _TimelineMemory get _memory => _view._memory;
 
   final List<_ReturnPoint> _returnPoints = [];
 
@@ -52,7 +42,7 @@ class _Jumps {
   bool _isListingMentions = false;
   bool _areListedMentionsStale = false;
 
-  bool _canJumpToDate = _isJumpToDateSupported ?? true;
+  late bool _canJumpToDate = _memory.isJumpToDateSupported ?? true;
   final _datePicker = OneAtATime();
 
   bool get _hasReturnPoints => _returnPoints.isNotEmpty;
@@ -61,11 +51,6 @@ class _Jumps {
     for (final eventId in _unreadMentionEventIds)
       if (!_visitedMentionEventIds.contains(eventId)) eventId,
   ];
-
-  static void _forgetJumpToDateSupport() {
-    _jumpToDateSupport = null;
-    _knownJumpToDateSupport = null;
-  }
 
   void _initJumps(int unreadMentionsCount) {
     if (_view._isThread) {
@@ -113,7 +98,7 @@ class _Jumps {
     _areListedMentionsStale = false;
     List<String>? eventIds;
     try {
-      eventIds = await Hub.roomUnreadMentions(_view.roomId);
+      eventIds = await _view._hub.roomUnreadMentions(_view.roomId);
     } on HubException {
       // The list is asked for again on the room's next change.
     } finally {
@@ -247,45 +232,38 @@ class _Jumps {
   /// Whether the homeserver can find a room's event by date; when it
   /// cannot, the room's menu drops the entry and says so once.
   ///
-  /// The answer belongs to the account that asked: one arriving after that
-  /// account signed out says nothing about the next.
+  /// The answer is kept with the account that asked.
   Future<bool> _checkJumpToDateSupport() async {
-    if (_isJumpToDateSupported case final isSupported?) {
+    final memory = _memory;
+    if (memory.isJumpToDateSupported case final isSupported?) {
       return isSupported;
     }
-    final session = AccountSession.current;
-    final pending = _jumpToDateSupport;
-    final probe = pending != null && pending.session.isCurrent
-        ? pending
-        : (session: session, isSupported: Hub.jumpToDateSupported());
-    _jumpToDateSupport = probe;
+    final probe = memory.jumpToDateSupportProbe ??= _view._hub
+        .jumpToDateSupported();
     final bool isSupported;
     try {
-      isSupported = await probe.isSupported;
+      isSupported = await probe;
     } on HubException catch (error) {
-      if (identical(_jumpToDateSupport, probe)) {
-        _jumpToDateSupport = null;
+      if (identical(memory.jumpToDateSupportProbe, probe)) {
+        memory.jumpToDateSupportProbe = null;
       }
-      if (!_isDisposed && session.isCurrent) {
+      if (!_isDisposed && !_view._parts.account.isDisposed) {
         _effects.reportFailure(RoomFailure.jumpToDate, error: error);
       }
       return false;
     }
-    if (!session.isCurrent) {
-      return false;
-    }
-    _knownJumpToDateSupport = (session: session, isSupported: isSupported);
+    memory.isJumpToDateSupported = isSupported;
     if (!isSupported && !_isDisposed) {
-      _onJumpToDateUnsupported(session);
+      _onJumpToDateUnsupported();
     }
     return isSupported;
   }
 
-  void _onJumpToDateUnsupported(AccountSession session) {
-    if (!session.isCurrent) {
+  void _onJumpToDateUnsupported() {
+    if (_view._parts.account.isDisposed) {
       return;
     }
-    _knownJumpToDateSupport = (session: session, isSupported: false);
+    _memory.isJumpToDateSupported = false;
     _view._update(() => _canJumpToDate = false);
     _effects.showNotice(RoomNotice.jumpToDateUnsupported);
   }
@@ -324,7 +302,6 @@ class _Jumps {
   /// Shows the first message from [day] on, or the newest messages when
   /// none came since.
   Future<void> _jumpToDate(DateTime day) async {
-    final session = AccountSession.current;
     _view._reading._settleReadingStartByUser();
     final returnPoint = _currentReturnPoint();
     void leave(void Function() go) {
@@ -348,13 +325,13 @@ class _Jumps {
     }
     final String? eventId;
     try {
-      eventId = await Hub.roomEventAt(_view.roomId, day);
+      eventId = await _view._hub.roomEventAt(_view.roomId, day);
     } on HubException catch (error) {
       if (_isDisposed) {
         return;
       }
       if (error.code == HubErrorCode.unsupported) {
-        _onJumpToDateUnsupported(session);
+        _onJumpToDateUnsupported();
         return;
       }
       if (generation == _view._focusRequestGeneration) {

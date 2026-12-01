@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:meteor/pages/room_upgrade_model.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/room_details.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Asks before upgrading [roomId] as [offer] describes, spelling out what an
 /// upgrade does to the room and its members, and upgrades it once confirmed.
@@ -36,43 +37,31 @@ class RoomUpgradeDialog extends StatefulWidget {
   State<RoomUpgradeDialog> createState() => _RoomUpgradeDialogState();
 }
 
-class _RoomUpgradeDialogState extends State<RoomUpgradeDialog> {
-  bool _isUpgrading = false;
-  HubException? _failure;
+class _RoomUpgradeDialogState extends State<RoomUpgradeDialog>
+    with AccountScoped {
+  late final RoomUpgradeModel _model;
 
-  Future<void> _upgrade() async {
-    setState(() {
-      _isUpgrading = true;
-      _failure = null;
-    });
-    try {
-      final replacementRoomId = await Hub.upgradeRoom(widget.roomId);
-      if (mounted) {
-        Navigator.of(context).pop(replacementRoomId);
-      }
-    } on HubException catch (error) {
-      if (!mounted) {
-        return;
-      }
-      if (error.code == HubErrorCode.sessionEnded) {
-        // A signed out session is already leaving for the login page.
-        Navigator.of(context).pop();
-        return;
-      }
-      setState(() {
-        _isUpgrading = false;
-        _failure = error;
-      });
-    }
+  @override
+  void initState() {
+    super.initState();
+    _model = RoomUpgradeModel(hub, widget.roomId)
+      ..addListener(() => setState(() {}))
+      ..onReport = (end, _) => Navigator.of(context).pop(end.replacementRoomId);
+  }
+
+  @override
+  void dispose() {
+    _model.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final failure = _failure;
+    final failure = _model.failure;
 
     return PopScope(
-      canPop: !_isUpgrading,
+      canPop: !_model.isUpgrading,
       child: AlertDialog(
         title: Text(l10n.roomUpgradeTitle),
         scrollable: true,
@@ -111,12 +100,16 @@ class _RoomUpgradeDialogState extends State<RoomUpgradeDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _isUpgrading ? null : () => Navigator.of(context).pop(),
+            onPressed: _model.isUpgrading
+                ? null
+                : () => Navigator.of(context).pop(),
             child: Text(l10n.cancel),
           ),
           FilledButton(
-            onPressed: _isUpgrading ? null : () => unawaited(_upgrade()),
-            child: _isUpgrading
+            onPressed: _model.isUpgrading
+                ? null
+                : () => unawaited(_model.upgrade()),
+            child: _model.isUpgrading
                 ? const SizedBox.square(
                     dimension: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),

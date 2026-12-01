@@ -1,12 +1,12 @@
-import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/room_summary.dart';
+import 'package:meteor/pages/spaces/add_space_rooms_model.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Picks joined rooms and spaces to add to [space] as children. Direct chats
 /// are left out: they belong to two people, not to a community.
@@ -28,84 +28,30 @@ class AddSpaceRoomsPage extends StatefulWidget {
   State<AddSpaceRoomsPage> createState() => _AddSpaceRoomsPageState();
 }
 
-class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
-  late List<RoomSummary> _candidates;
-  final Set<String> _selectedIds = <String>{};
-  String _query = '';
-  bool _isAdding = false;
+class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage>
+    with AccountScoped {
+  late final AddSpaceRoomsModel _model;
 
   @override
   void initState() {
     super.initState();
-    _candidates =
-        (Hub.roomList() ?? const [])
-            .where(
-              (room) =>
-                  !room.isInvited &&
-                  !room.isDirect &&
-                  room.id != widget.space.roomId &&
-                  !widget.existingChildIds.contains(room.id),
-            )
-            .toList()
-          ..sort(_compareCandidates);
+    _model =
+        AddSpaceRoomsModel(
+            hub,
+            spaceId: widget.space.roomId,
+            existingChildIds: widget.existingChildIds,
+          )
+          ..addListener(() => setState(() {}))
+          ..onReport = (report, error) => switch (report) {
+            AddSpaceRoomsReport.added => Navigator.of(context).pop(true),
+            AddSpaceRoomsReport.addFailed => _showAddFailure(error!),
+          };
   }
 
-  /// Rooms come first, since nesting spaces is the rarer case.
-  static int _compareCandidates(RoomSummary a, RoomSummary b) {
-    if (a.isSpace != b.isSpace) {
-      return a.isSpace ? 1 : -1;
-    }
-    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-  }
-
-  List<RoomSummary> get _visibleCandidates {
-    final candidates = _candidates;
-    final query = _query.trim().toLowerCase();
-    if (query.isEmpty) {
-      return candidates;
-    }
-    return candidates
-        .where((room) => room.name.toLowerCase().contains(query))
-        .toList(growable: false);
-  }
-
-  void _toggle(String roomId) {
-    setState(() {
-      if (!_selectedIds.remove(roomId)) {
-        _selectedIds.add(roomId);
-      }
-    });
-  }
-
-  Future<void> _addSelected() async {
-    setState(() => _isAdding = true);
-    try {
-      final result = await Hub.addRoomsToSpace(
-        widget.space.roomId,
-        _selectedIds.toList(),
-      );
-      if (!mounted) return;
-      final error = result.error;
-      if (error == null) {
-        Navigator.of(context).pop(true);
-        return;
-      }
-      // Only the rooms that failed stay selected, so retrying does not add
-      // the others again.
-      final added = result.addedRoomIds.toSet();
-      setState(() {
-        _isAdding = false;
-        _selectedIds.removeAll(added);
-        _candidates = _candidates
-            .where((room) => !added.contains(room.id))
-            .toList(growable: false);
-      });
-      _showAddFailure(error);
-    } on HubException catch (error) {
-      if (!mounted) return;
-      setState(() => _isAdding = false);
-      _showAddFailure(error);
-    }
+  @override
+  void dispose() {
+    _model.dispose();
+    super.dispose();
   }
 
   void _showAddFailure(HubException error) {
@@ -128,15 +74,15 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
           Padding(
             padding: const EdgeInsetsDirectional.only(end: 12),
             child: FilledButton(
-              onPressed: _selectedIds.isEmpty || _isAdding
+              onPressed: _model.selectedCount == 0 || _model.isAdding
                   ? null
-                  : _addSelected,
-              child: _isAdding
+                  : _model.addSelected,
+              child: _model.isAdding
                   ? const SizedBox.square(
                       dimension: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : Text(l10n.spaceAddRoomsAction(_selectedIds.length)),
+                  : Text(l10n.spaceAddRoomsAction(_model.selectedCount)),
             ),
           ),
         ],
@@ -148,7 +94,7 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
             child: SearchBar(
               hintText: l10n.roomSearchHint,
               leading: const Icon(Icons.search),
-              onChanged: (query) => setState(() => _query = query),
+              onChanged: (query) => _model.query = query,
             ),
           ),
           Expanded(child: _buildList(l10n)),
@@ -158,7 +104,7 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
   }
 
   Widget _buildList(AppLocalizations l10n) {
-    final rooms = _visibleCandidates;
+    final rooms = _model.visibleCandidates;
     if (rooms.isEmpty) {
       return Center(
         child: Padding(
@@ -180,8 +126,8 @@ class _AddSpaceRoomsPageState extends State<AddSpaceRoomsPage> {
         final room = rooms[index];
         return CheckboxListTile(
           key: ValueKey(room.id),
-          value: _selectedIds.contains(room.id),
-          onChanged: _isAdding ? null : (_) => _toggle(room.id),
+          value: _model.isSelected(room.id),
+          onChanged: _model.isAdding ? null : (_) => _model.toggle(room.id),
           secondary: Avatar(
             name: room.name,
             avatarUrl: room.avatarUrl,

@@ -3,6 +3,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/user_presence.dart';
 import 'package:meteor/services/presence_store.dart';
 import 'package:meteor/theme/app_theme.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Rebuilds [builder] whenever [userId]'s presence changes.
 class UserPresenceBuilder extends StatelessWidget {
@@ -18,7 +19,7 @@ class UserPresenceBuilder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
-      valueListenable: PresenceStore.instance.watch(userId),
+      valueListenable: context.account.presence.watch(userId),
       builder: (context, presence, _) => builder(context, presence),
     );
   }

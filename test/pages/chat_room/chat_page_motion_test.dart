@@ -16,6 +16,7 @@ import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/veil_transition.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
@@ -157,7 +158,7 @@ void main() {
   });
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    clearTimelineCaches();
+    AccountScope.endForTesting();
   });
 
   /// What the page is told about reduced motion, to change it while open.

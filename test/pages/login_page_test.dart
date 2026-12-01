@@ -44,6 +44,8 @@ Future<void> _submit(WidgetTester tester) async {
 }
 
 void main() {
+  outsideOfAnySession();
+
   late FakeNative native;
 
   setUp(() {

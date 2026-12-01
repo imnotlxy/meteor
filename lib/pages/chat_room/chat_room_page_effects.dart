@@ -37,6 +37,7 @@ import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/formatting_text_field.dart';
 import 'package:meteor/widgets/report_message_dialog.dart';
 import 'package:meteor/widgets/route_on_top.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The [ChatRoomEffects] of a chat room page: what its parts ask for
 /// happens in the page's place on screen.
@@ -378,9 +379,9 @@ class ChatRoomPageEffects implements ChatRoomEffects {
       builder: (context) => RoomMessageSearchPage(
         roomId: roomId,
         isRoomEncrypted: (roomId) async =>
-            (await Hub.roomDetails(roomId)).isEncrypted,
-        loadIndexCoverage: Hub.searchIndexCoverage,
-        indexCoverageChanges: HubEvents.searchIndexCoverage,
+            (await context.account.hub.roomDetails(roomId)).isEncrypted,
+        loadIndexCoverage: context.account.hub.searchIndexCoverage,
+        indexCoverageChanges: context.account.events.searchIndexCoverage,
         prepareResult: prepareResult,
         discardPreparedResult: discardPreparedResult,
       ),

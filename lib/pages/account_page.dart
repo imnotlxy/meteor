@@ -1,13 +1,13 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Account-level security actions: changing the password and permanently
 /// deactivating the account. Both are confirmed with the current password
@@ -19,8 +19,8 @@ class AccountPage extends StatefulWidget {
   State<AccountPage> createState() => _AccountPageState();
 }
 
-class _AccountPageState extends State<AccountPage> {
-  String? _matrixId = AccountInfoStore.instance.profile?.matrixId;
+class _AccountPageState extends State<AccountPage> with AccountScoped {
+  late String? _matrixId = account.accountInfo.profile?.matrixId;
 
   @override
   void initState() {
@@ -32,7 +32,7 @@ class _AccountPageState extends State<AccountPage> {
 
   Future<void> _loadMatrixId() async {
     try {
-      final profile = await AccountInfoStore.instance.fetch();
+      final profile = await account.accountInfo.fetch();
       if (!mounted || profile == null) return;
       setState(() {
         _matrixId = profile.matrixId;
@@ -65,7 +65,8 @@ class _ChangePasswordGroup extends StatefulWidget {
   State<_ChangePasswordGroup> createState() => _ChangePasswordGroupState();
 }
 
-class _ChangePasswordGroupState extends State<_ChangePasswordGroup> {
+class _ChangePasswordGroupState extends State<_ChangePasswordGroup>
+    with AccountScoped {
   final _formKey = GlobalKey<FormState>();
   final _currentPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
@@ -91,12 +92,12 @@ class _ChangePasswordGroupState extends State<_ChangePasswordGroup> {
       _errorMessage = null;
     });
     try {
-      await Hub.changePassword(
+      await hub.changePassword(
         currentPassword: _currentPasswordController.text,
         newPassword: _newPasswordController.text,
       );
     } on HubException catch (error) {
-      if (!mounted) return;
+      if (!mounted || error.isSessionEnd) return;
       setState(() {
         _isSaving = false;
         _errorMessage = switch (error.code) {
@@ -325,7 +326,8 @@ class _DeactivateAccountDialog extends StatefulWidget {
       _DeactivateAccountDialogState();
 }
 
-class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
+class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog>
+    with AccountScoped {
   final _confirmationController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isDeactivating = false;
@@ -367,9 +369,9 @@ class _DeactivateAccountDialogState extends State<_DeactivateAccountDialog> {
     // the app back to the login screen and clears the account's caches and
     // push registration like any other logout.
     try {
-      await Hub.deactivateAccount(password: _passwordController.text);
+      await hub.deactivateAccount(password: _passwordController.text);
     } on HubException catch (error) {
-      if (!mounted) return;
+      if (!mounted || error.isSessionEnd) return;
       setState(() {
         _isDeactivating = false;
         _errorMessage = _describePasswordAuthError(

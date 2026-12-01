@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/unicode/emoji_catalog.dart';
 
@@ -10,12 +9,15 @@ import 'package:meteor/unicode/emoji_catalog.dart';
 /// follow the account across devices and Element clients, and pushes every
 /// change here.
 class EmojiPreferences {
-  EmojiPreferences._();
+  EmojiPreferences(this._hub, this._events);
 
   @visibleForTesting
-  EmojiPreferences.forTesting();
+  EmojiPreferences.forTesting()
+    : _hub = const AccountHub(null),
+      _events = const AccountEvents(null);
 
-  static final EmojiPreferences instance = EmojiPreferences._();
+  final AccountCommands _hub;
+  final AccountEventStreams _events;
 
   /// How many quick reactions the message menu shows.
   static const quickReactionCount = 6;
@@ -36,32 +38,26 @@ class EmojiPreferences {
   StreamSubscription<List<String>>? _recentChanges;
 
   void start() {
-    _recentChanges ??= HubEvents.recentEmoji.listen(
+    _recentChanges ??= _events.recentEmoji.listen(
       (emoji) => recentEmoji.value = emoji,
     );
   }
 
-  void stop() {
+  /// Stops following the account and forgets its emoji.
+  void dispose() {
     unawaited(_recentChanges?.cancel());
     _recentChanges = null;
+    recentEmoji.value = const [];
   }
 
   /// Loads what sync last stored once a session is running; later changes
   /// arrive as events.
   Future<void> reload() async {
-    final session = AccountSession.current;
     try {
-      final recent = await Hub.recentEmoji();
-      if (session.isCurrent) {
-        recentEmoji.value = recent;
-      }
+      recentEmoji.value = await _hub.recentEmoji();
     } on HubException {
       // A convenience; the picker shows no recent emoji until the next change.
     }
-  }
-
-  void clear() {
-    recentEmoji.value = const [];
   }
 
   /// Counts a reaction the user added.
@@ -79,7 +75,7 @@ class EmojiPreferences {
     if (emoji.isEmpty) {
       return;
     }
-    Hub.recordRecentEmoji(emoji.toList()).catchError((Object _) {}).ignore();
+    _hub.recordRecentEmoji(emoji.toList()).catchError((Object _) {}).ignore();
   }
 }
 

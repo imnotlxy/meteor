@@ -1,12 +1,11 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_animated_size.dart';
 import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_switcher.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/animation_controller_watch.dart';
 import '../../support/fake_native.dart';
@@ -101,8 +100,8 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_recorderChannel, null);
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
-    clearTimelineCaches();
+    AccountScope.endForTesting();
+    AccountScope.endForTesting();
   });
 
   Future<FakeNative> openRoom(

@@ -9,6 +9,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Removing, banning or unbanning a member: each needs a confirmation that
 /// names the member and what the action does to them.
@@ -74,7 +75,8 @@ class MemberModerationDialog extends StatefulWidget {
   State<MemberModerationDialog> createState() => _MemberModerationDialogState();
 }
 
-class _MemberModerationDialogState extends State<MemberModerationDialog> {
+class _MemberModerationDialogState extends State<MemberModerationDialog>
+    with AccountScoped {
   final TextEditingController _reasonController = TextEditingController();
   bool _isSubmitting = false;
   String? _error;
@@ -110,17 +112,17 @@ class _MemberModerationDialogState extends State<MemberModerationDialog> {
     final userId = widget.member.userId;
     final reason = _reasonController.text;
     final error = await _attempt(switch (widget.action) {
-      MemberModerationAction.kick => () => Hub.kickRoomMember(
+      MemberModerationAction.kick => () => hub.kickRoomMember(
         roomId,
         userId,
         reason: reason,
       ),
-      MemberModerationAction.ban => () => Hub.banRoomMember(
+      MemberModerationAction.ban => () => hub.banRoomMember(
         roomId,
         userId,
         reason: reason,
       ),
-      MemberModerationAction.unban => () => Hub.unbanRoomMember(roomId, userId),
+      MemberModerationAction.unban => () => hub.unbanRoomMember(roomId, userId),
     });
     if (!mounted) return;
     if (error == null || error.code == HubErrorCode.sessionEnded) {
@@ -251,7 +253,8 @@ class ChangeMemberRoleDialog extends StatefulWidget {
   State<ChangeMemberRoleDialog> createState() => _ChangeMemberRoleDialogState();
 }
 
-class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog> {
+class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog>
+    with AccountScoped {
   static const _administratorLevel = 100;
   static const _moderatorLevel = 50;
 
@@ -333,7 +336,7 @@ class _ChangeMemberRoleDialogState extends State<ChangeMemberRoleDialog> {
       _error = null;
     });
     final error = await _attempt(
-      () => Hub.setRoomMemberPowerLevel(
+      () => hub.setRoomMemberPowerLevel(
         widget.roomId,
         widget.member.userId,
         newLevel,

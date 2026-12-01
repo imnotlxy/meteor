@@ -163,7 +163,7 @@ class _CreatePollDialogState extends State<CreatePollDialog> {
     try {
       outcome = await widget.onSave(draft);
     } on HubException catch (error) {
-      if (mounted) {
+      if (mounted && !error.isSessionEnd) {
         setState(() {
           _isSaving = false;
           _saveError = hubErrorMessage(

@@ -4,11 +4,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_background.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/widgets/chat_background.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/settings_group.dart';
+import 'package:meteor/services/account_scope.dart';
 
 const _tileWidth = 104.0;
 const _tileHeight = 144.0;
@@ -27,7 +27,7 @@ class ChatBackgroundPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final store = ChatBackgroundStore.instance;
+    final store = context.account.chatBackgrounds;
     final solidPresets = ChatBackgroundPreset.values.where(
       (preset) => !preset.isGradient,
     );
@@ -56,7 +56,7 @@ class ChatBackgroundPage extends StatelessWidget {
                   ? l10n.chatBackgroundGradientLabel(number)
                   : l10n.chatBackgroundSolidColorLabel(number),
               isSelected: isSelected(background),
-              onTap: whenReady(() => _apply(background)),
+              onTap: whenReady(() => _apply(store, background)),
             );
           }
 
@@ -79,7 +79,9 @@ class ChatBackgroundPage extends StatelessWidget {
                     background: const PlainChatBackground(),
                     label: l10n.chatBackgroundNone,
                     isSelected: isSelected(const PlainChatBackground()),
-                    onTap: whenReady(() => _apply(const PlainChatBackground())),
+                    onTap: whenReady(
+                      () => _apply(store, const PlainChatBackground()),
+                    ),
                   ),
                   _ImageTile(
                     selected: switch (selected) {
@@ -113,8 +115,7 @@ class ChatBackgroundPage extends StatelessWidget {
     );
   }
 
-  void _apply(ChatBackground background) {
-    final store = ChatBackgroundStore.instance;
+  void _apply(ChatBackgroundStore store, ChatBackground background) {
     final roomId = this.roomId;
     unawaited(
       roomId == null
@@ -128,7 +129,7 @@ class ChatBackgroundPage extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     // The picker can stay open for as long as the user likes, and an account
     // can end meanwhile, also without the user's doing.
-    final session = AccountSession.current;
+    final account = context.account;
     bool isWanted() => context.mounted;
 
     try {
@@ -139,14 +140,13 @@ class ChatBackgroundPage extends StatelessWidget {
       if (image == null) {
         return;
       }
-      await ChatBackgroundStore.instance.adoptImage(
+      await account.chatBackgrounds.adoptImage(
         image,
-        session: session,
         isWanted: isWanted,
         roomId: roomId,
       );
     } on Exception catch (error) {
-      if (session.isCurrent) {
+      if (!account.isDisposed) {
         showErrorSnackBarOn(
           messenger,
           unreadable,
@@ -194,7 +194,7 @@ class _ImageScrimSlider extends StatelessWidget {
     final l10n = context.l10n;
     final textTheme = Theme.of(context).textTheme;
     final brightness = Theme.of(context).colorScheme.brightness;
-    final store = ChatBackgroundStore.instance;
+    final store = context.account.chatBackgrounds;
     final title = switch (brightness) {
       Brightness.dark => l10n.chatBackgroundImageDimming,
       Brightness.light => l10n.chatBackgroundImageFading,

@@ -19,6 +19,7 @@ import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/user_presence.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/close_menu_on_back.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Shows the members of a Matrix room grouped by membership (active, banned,
 /// left) along with their room-level roles, and offers moderators the
@@ -41,7 +42,7 @@ class RoomMembersPage extends StatefulWidget {
   State<RoomMembersPage> createState() => _RoomMembersPageState();
 }
 
-class _RoomMembersPageState extends State<RoomMembersPage> {
+class _RoomMembersPageState extends State<RoomMembersPage> with AccountScoped {
   final TextEditingController _searchController = TextEditingController();
   late final StreamSubscription<String> _stateChanges;
   late final StreamSubscription<UserIdentitiesChanged> _identityChanges;
@@ -61,13 +62,13 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
   @override
   void initState() {
     super.initState();
-    _stateChanges = HubEvents.roomDetailsChanged
+    _stateChanges = hubEvents.roomDetailsChanged
         .where((roomId) => roomId == widget.roomId)
         .listen((_) => unawaited(_requestMembers(showLoading: false)));
     // Verifying a member changes no warning, so the room's warnings alone
     // would miss it. Until the first list arrives, any change may concern
     // it.
-    _identityChanges = HubEvents.userIdentitiesChanged
+    _identityChanges = hubEvents.userIdentitiesChanged
         .where(
           (changes) =>
               _members.isEmpty ||
@@ -144,13 +145,17 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     RoomMembers? roomMembers;
     HubException? error;
     try {
-      roomMembers = await Hub.roomMembers(widget.roomId);
+      roomMembers = await hub.roomMembers(widget.roomId);
     } on HubException catch (exception) {
       error = exception;
     }
     // Refreshes overlap when sync reports changes in quick succession; an
     // earlier one finishing last must not bring back an older list.
-    if (!mounted || request != _latestRequest) return;
+    if (!mounted ||
+        request != _latestRequest ||
+        (error?.isSessionEnd ?? false)) {
+      return;
+    }
     // A failed background refresh keeps showing the last known list.
     if (roomMembers == null && !_isLoading && _error == null) return;
     setState(() {
@@ -197,18 +202,18 @@ class _RoomMembersPageState extends State<RoomMembersPage> {
     HubException? failure;
     try {
       if (isVerifying) {
-        await Hub.startUserVerification(
+        await hub.startUserVerification(
           userId,
           canScanQrCode: await canScanQrCodes(),
         );
       } else {
-        await Hub.acknowledgeIdentityChange(userId);
+        await hub.acknowledgeIdentityChange(userId);
       }
     } on HubException catch (error) {
       failure = error;
     }
     _identityActionUserIds.remove(userId);
-    if (!mounted) return;
+    if (!mounted || (failure?.isSessionEnd ?? false)) return;
     final l10n = context.l10n;
     setState(() {
       if (failure != null) {

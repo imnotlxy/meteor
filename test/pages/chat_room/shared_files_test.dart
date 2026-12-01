@@ -5,9 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
@@ -49,7 +49,7 @@ void main() {
       ..setMockMethodCallHandler(_channel, null)
       ..setMockMethodCallHandler(_recorderChannel, null);
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
     files.deleteSync(recursive: true);
   });
 
@@ -120,7 +120,12 @@ void main() {
   Future<void> deliver(WidgetTester tester, SharedContent content) async {
     shares.receive(content);
     await tester.runAsync(
-      () => shares.deliver(content, accountId: null, roomId: _roomId),
+      () => shares.deliver(
+        content,
+        accountId: null,
+        roomId: _roomId,
+        drafts: AccountScope.forTesting.drafts,
+      ),
     );
     await pumpUntil(
       tester,
@@ -232,7 +237,12 @@ void main() {
 
     final second = share(['b.txt', 'c.txt'], id: 'second');
     await tester.runAsync(
-      () => shares.deliver(second, accountId: null, roomId: _roomId),
+      () => shares.deliver(
+        second,
+        accountId: null,
+        roomId: _roomId,
+        drafts: AccountScope.forTesting.drafts,
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text('Send 2 attachments'), findsNothing);
@@ -256,6 +266,7 @@ void main() {
         const SharedContent(id: 'link', text: 'https://a.example'),
         accountId: null,
         roomId: _roomId,
+        drafts: AccountScope.forTesting.drafts,
       ),
     );
     await pumpUntil(

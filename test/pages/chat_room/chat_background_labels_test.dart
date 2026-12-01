@@ -5,9 +5,10 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/chat_background.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
-import 'package:meteor/services/chat_backgrounds.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/chat_background.dart';
+import 'package:meteor/services/account_scope.dart';
+import 'package:meteor/services/chat_backgrounds.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
@@ -16,15 +17,15 @@ import '../../support/builders.dart';
 
 void main() {
   late Directory dataDir;
-  final store = ChatBackgroundStore.instance;
+  ChatBackgroundStore store() => AccountScope.forTesting.chatBackgrounds;
 
   setUp(() async {
     MeteorNative.instanceForTesting = FakeNative(responses: chatRoomResponses);
     dataDir = await Directory.systemTemp.createTemp('chat_background_labels');
-    await store.reload(directory: () async => dataDir.path);
+    await store().reload(directory: () async => dataDir.path);
   });
   tearDown(() async {
-    store.clear();
+    AccountScope.endForTesting();
     MeteorNative.instanceForTesting = null;
     await dataDir.delete(recursive: true);
   });
@@ -33,7 +34,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(
-      () => store.setAccountBackground(
+      () => store().setAccountBackground(
         const PresetChatBackground(ChatBackgroundPreset.primary),
       ),
     );

@@ -14,6 +14,7 @@ import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/recovery_key_dialog_content.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Shows the encryption status, manages key backup and lets the user verify
 /// this device with a recovery key. Device-to-device verification lives in
@@ -35,7 +36,7 @@ class _BackupResult {
   bool get success => error == null;
 }
 
-class _EncryptionPageState extends State<EncryptionPage> {
+class _EncryptionPageState extends State<EncryptionPage> with AccountScoped {
   final _recoveryKeyController = TextEditingController();
   late final StreamSubscription<VerificationStatus> _statusSubscription;
   late final Timer _statusRefreshTimer;
@@ -51,7 +52,7 @@ class _EncryptionPageState extends State<EncryptionPage> {
   @override
   void initState() {
     super.initState();
-    _statusSubscription = HubEvents.verificationStatus.listen(_applyStatus);
+    _statusSubscription = hubEvents.verificationStatus.listen(_applyStatus);
     _refresh();
     _statusRefreshTimer = Timer.periodic(const Duration(seconds: 10), (_) {
       if (!mounted) return;
@@ -150,9 +151,9 @@ class _EncryptionPageState extends State<EncryptionPage> {
 
   Future<void> _refresh() async {
     try {
-      _applyStatus(await Hub.verificationStatus());
+      _applyStatus(await hub.verificationStatus());
     } on HubException catch (error) {
-      _showStatusErrorSnackBar(error.details);
+      if (!error.isSessionEnd) _showStatusErrorSnackBar(error.details);
     }
   }
 
@@ -193,11 +194,11 @@ class _EncryptionPageState extends State<EncryptionPage> {
     });
     HubException? error;
     try {
-      await Hub.recoverWithKey(recoveryKey);
+      await hub.recoverWithKey(recoveryKey);
     } on HubException catch (exception) {
       error = exception;
     }
-    if (!mounted) return;
+    if (!mounted || (error?.isSessionEnd ?? false)) return;
     setState(() {
       _isRecovering = false;
       _recoveryError = switch (error) {
@@ -347,8 +348,9 @@ class _EncryptionPageState extends State<EncryptionPage> {
       _isEnablingBackup = true;
     });
     try {
-      return _BackupResult(recoveryKey: await Hub.enableBackup());
+      return _BackupResult(recoveryKey: await hub.enableBackup());
     } on HubException catch (error) {
+      if (error.isSessionEnd) return const _BackupResult();
       return _BackupResult(
         error: hubErrorMessage(
           context.l10n,
@@ -371,8 +373,9 @@ class _EncryptionPageState extends State<EncryptionPage> {
       _isResettingBackup = true;
     });
     try {
-      return _BackupResult(recoveryKey: await Hub.resetBackup());
+      return _BackupResult(recoveryKey: await hub.resetBackup());
     } on HubException catch (error) {
+      if (error.isSessionEnd) return const _BackupResult();
       return _BackupResult(
         error: hubErrorMessage(
           context.l10n,

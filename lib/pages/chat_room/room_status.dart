@@ -7,6 +7,7 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/own_membership.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// What the chat room was opened with, before sync reported anything newer.
 typedef OpenedRoom = ({
@@ -21,17 +22,21 @@ typedef OpenedRoom = ({
 /// download got.
 class ChatRoomStatus extends ChangeNotifier {
   ChatRoomStatus({
+    required AccountScope account,
     required this.roomId,
     required this.isThread,
     required this._opened,
     required this._onUnreadMentionsCount,
-  }) : _listedAtOpen = Hub.roomList()
+  }) : _hub = account.hub,
+       _events = account.events,
+       _listedAtOpen = account.hub
+           .roomList()
            ?.where((room) => room.id == roomId)
            .firstOrNull {
-    _keyDownloadSubscription = HubEvents.roomKeyDownload.listen(
+    _keyDownloadSubscription = _events.roomKeyDownload.listen(
       _onRoomKeyDownload,
     );
-    _typingUsersSubscription = HubEvents.typingUsers.listen((typing) {
+    _typingUsersSubscription = _events.typingUsers.listen((typing) {
       if (!_isDisposed && !isThread && typing.roomId == roomId) {
         _hasTypingUsersUpdate = true;
         _typingUsers = typing.displayNames;
@@ -39,11 +44,13 @@ class ChatRoomStatus extends ChangeNotifier {
       }
     });
     _listenToRoomUpdates();
-    _ownMembership = OwnMembershipNotifier(roomId)
+    _ownMembership = OwnMembershipNotifier(roomId, account: _hub)
       ..addListener(_onOwnMembershipChanged);
     unawaited(_loadTypingUsers());
   }
 
+  final AccountHub _hub;
+  final AccountEventStreams _events;
   final String roomId;
   final bool isThread;
   bool _isDisposed = false;
@@ -159,7 +166,7 @@ class ChatRoomStatus extends ChangeNotifier {
   }
 
   void _listenToRoomUpdates() {
-    _roomUpdatesSubscription = HubEvents.roomUpdates(roomId).listen((room) {
+    _roomUpdatesSubscription = _events.roomUpdates(roomId).listen((room) {
       if (_isDisposed) {
         return;
       }
@@ -199,7 +206,7 @@ class ChatRoomStatus extends ChangeNotifier {
       return;
     }
     try {
-      final typing = await Hub.typingUsers(roomId);
+      final typing = await _hub.typingUsers(roomId);
       if (!_isDisposed && !_hasTypingUsersUpdate) {
         _typingUsers = typing.displayNames;
         notifyListeners();
@@ -212,7 +219,7 @@ class ChatRoomStatus extends ChangeNotifier {
   Future<void> _loadEncryption() async {
     final question = _encryptionQuestion;
     try {
-      final isEncrypted = await Hub.roomEncryption(roomId);
+      final isEncrypted = await _hub.roomEncryption(roomId);
       if (!_isDisposed && question == _encryptionQuestion) {
         _isEncryptedByServer = isEncrypted;
         notifyListeners();
@@ -236,11 +243,11 @@ class ChatRoomStatus extends ChangeNotifier {
     HubException? error;
     try {
       // On success the outcome arrives as a `roomKeyDownload` event.
-      await Hub.retryRoomDecryption(roomId);
+      await _hub.retryRoomDecryption(roomId);
     } on HubException catch (exception) {
       error = exception;
     }
-    if (_isDisposed) {
+    if (_isDisposed || (error?.isSessionEnd ?? false)) {
       return;
     }
     _isRetryingDecryption = false;

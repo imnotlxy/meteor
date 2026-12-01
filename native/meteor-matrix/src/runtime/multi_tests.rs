@@ -1374,3 +1374,103 @@ async fn on_a_desktop_the_account_behind_repeats_its_presence_too() {
     until_presence_sent_to(&two.app.server, 3).await;
     until_presence_sent_to(&two.other, 3).await;
 }
+
+fn device_of(account: &Account) -> String {
+    let session = std::fs::read(account.dir().path().join("meteor_session.json"));
+    let session: Value = match session.map(|session| serde_json::from_slice(&session)) {
+        Ok(Ok(session)) => session,
+        failed => panic!("{failed:?}"),
+    };
+    match session["session"]["Matrix"]["device_id"].as_str() {
+        Some(device) => device.to_owned(),
+        None => panic!("{session}"),
+    }
+}
+
+const SWITCHED_FLOW: &str = "switched-away-flow";
+
+/// Another device of alice asks hers to verify it, and the request is up
+/// before her.
+async fn alice_asked_to_verify(two: &TwoAccounts, alice: &Account) {
+    let second = TestDevice::new(&two.app.server, ALICE, "SECOND").await;
+    let uploaded = second.outgoing.send_pending().await;
+    assert!(uploaded.is_ok(), "{uploaded:?}");
+    let request = json!({
+        "from_device": "SECOND",
+        "methods": ["m.sas.v1"],
+        "timestamp": ruma::MilliSecondsSinceUnixEpoch::now(),
+        "transaction_id": SWITCHED_FLOW,
+    });
+    let device = device_of(alice);
+    two.app.server.state().deliver(
+        (ALICE, &device),
+        ALICE,
+        "m.key.verification.request",
+        request,
+    );
+    let id = alice.id().clone();
+    two.app
+        .heard
+        .until(|heard| {
+            heard.iter().any(|heard| {
+                heard.name == "verification_status"
+                    && heard.account.as_ref() == Some(&id)
+                    && heard.data["flows"].as_array().is_some_and(|flows| {
+                        flows.iter().any(|flow| flow["flowId"] == SWITCHED_FLOW)
+                    })
+            })
+        })
+        .await;
+}
+
+fn verification_cancels(server: &TestServer) -> Vec<Value> {
+    server
+        .state()
+        .requests
+        .iter()
+        .filter(|(line, _)| line.contains("/sendToDevice/m.key.verification.cancel/"))
+        .map(|(_, body)| body.clone())
+        .collect()
+}
+
+/// A phone stops the account it switches away from, and with it the flows
+/// it was verifying, so the other side is told before that rather than left
+/// waiting for its own time to run out.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn on_a_phone_a_switch_cancels_the_verifications_of_the_account_it_leaves_before_it_stops() {
+    let two = two_accounts("phone-switch-verifying", SyncPolicy::ForegroundOnly).await;
+    two.switch_to(two.alice.id()).await;
+    let alice = two.app.foreground();
+    alice_asked_to_verify(&two, &alice).await;
+
+    two.switch_to(two.bob.id()).await;
+
+    assert!(!alice.is_running());
+    let cancels = verification_cancels(&two.app.server);
+    assert_eq!(cancels.len(), 1, "{cancels:?}");
+    let cancel = &cancels[0]["messages"][ALICE]["SECOND"];
+    assert_eq!(cancel["code"], "m.user", "{cancel}");
+    assert_eq!(cancel["transaction_id"], SWITCHED_FLOW, "{cancel}");
+}
+
+/// The user asked for the other account, and gets it however long the
+/// server of this one keeps the cancel waiting.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn on_a_phone_a_cancel_the_server_keeps_waiting_does_not_hold_up_the_switch() {
+    let two = two_accounts("phone-switch-cancel-held", SyncPolicy::ForegroundOnly).await;
+    two.switch_to(two.alice.id()).await;
+    let alice = two.app.foreground();
+    alice_asked_to_verify(&two, &alice).await;
+    let held = HeldAnswers::default();
+    let mut kept_waiting = Route::ok(json!({}));
+    kept_waiting.held = Some(held.clone());
+    let cancel = "/sendToDevice/m.key.verification.cancel/".to_owned();
+    two.app.server.state().outages.push((cancel, kept_waiting));
+
+    two.switch_to(two.bob.id()).await;
+
+    held.until_arrived().await;
+    assert!(!alice.is_running());
+    assert_eq!(two.app.foreground().id(), two.bob.id());
+    held.release();
+}

@@ -10,6 +10,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/own_membership.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/decline_invite_dialog.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// What became of an invite opened in its preview.
 enum InviteAnswer { accepted, declined }
@@ -31,7 +32,7 @@ Future<InviteAnswer?> showInvitePreviewSheet(
   RoomSummary room, {
   RoomPreviewLoad? previewRoom,
 }) {
-  final account = Hub.current;
+  final account = context.account.hub;
   return showModalBottomSheet<InviteAnswer>(
     context: context,
     showDragHandle: true,
@@ -142,12 +143,11 @@ class _InvitePreviewSheetState extends State<_InvitePreviewSheet> {
     try {
       await action();
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (mounted) {
         setState(() {
           _pending = null;
-          _failure = error.code == HubErrorCode.sessionEnded
-              ? null
-              : (answer, error);
+          _failure = (answer, error);
         });
         _closeOnceNoLongerInvited();
       }

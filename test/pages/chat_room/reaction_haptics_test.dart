@@ -3,8 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/emoji_picker.dart';
-import 'package:meteor/services/emoji_preferences.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/fake_timeline.dart';
@@ -30,7 +30,7 @@ void main() {
 
   setUp(() {
     haptics = [];
-    EmojiPreferences.instance.clear();
+    AccountScope.endForTesting();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
           if (call.method == 'HapticFeedback.vibrate') {
@@ -44,7 +44,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
     MeteorNative.instanceForTesting = null;
-    EmojiPreferences.instance.clear();
+    AccountScope.endForTesting();
   });
 
   Future<void> openRoom(WidgetTester tester, ChatMessage message) async {

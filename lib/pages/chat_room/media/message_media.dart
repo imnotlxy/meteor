@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/widgets/media_preview_gate.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/gallery/gallery_thumbnails.dart';
@@ -27,6 +26,7 @@ import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'dart:math' as math;
 
 import 'package:meteor/pages/chat_room/media/file_download.dart';
+import 'package:meteor/services/account_scope.dart';
 
 part 'message_file.dart';
 
@@ -223,7 +223,7 @@ class VideoMessageContent extends StatelessWidget {
 
   void _open(BuildContext context) {
     // Opening it is asking for it, so settings that tighten later leave it.
-    MediaPreviewPolicy.instance.reveal(message.id);
+    context.account.mediaPreviews.reveal(message.id);
     MessageAudioPlaybackController.instance.stop();
     unawaited(
       VideoPlayerPage.open(context, video: _playable, messageId: message.id),

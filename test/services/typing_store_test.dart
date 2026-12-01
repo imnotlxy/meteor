@@ -64,7 +64,7 @@ void main() {
   test('clear empties every list', () {
     store.apply(TypingUsers.fromJson(_typing('!a:localhost', ['bob'])));
     final watched = store.watch('!a:localhost');
-    store.clear();
+    store.dispose();
     expect(watched.value, isEmpty);
   });
 }

@@ -8,6 +8,7 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/widgets/inline_error.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Stands in for the composer of a room that was upgraded: nothing can be
 /// sent there any more, so it explains why and leads to the room that
@@ -26,7 +27,8 @@ class RoomReplacedBanner extends StatefulWidget {
   State<RoomReplacedBanner> createState() => _RoomReplacedBannerState();
 }
 
-class _RoomReplacedBannerState extends State<RoomReplacedBanner> {
+class _RoomReplacedBannerState extends State<RoomReplacedBanner>
+    with AccountScoped {
   bool _isJoining = false;
   HubException? _failure;
 
@@ -36,13 +38,14 @@ class _RoomReplacedBannerState extends State<RoomReplacedBanner> {
       _failure = null;
     });
     try {
-      final successorId = await Hub.joinSuccessorRoom(widget.roomId);
+      final successorId = await hub.joinSuccessorRoom(widget.roomId);
       if (!mounted) {
         return;
       }
       setState(() => _isJoining = false);
       MatrixLinkRouter.instance.open(MatrixRoomLink(successorId));
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (mounted) {
         setState(() {
           _isJoining = false;

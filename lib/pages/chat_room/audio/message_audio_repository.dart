@@ -5,6 +5,9 @@ part of 'message_audio.dart';
 /// Local copies of audio messages, which Rust downloads, decrypts and keeps
 /// in its media cache. Only their paths are held here; what plays one holds
 /// a lease on it, which keeps the cache from evicting it meanwhile.
+///
+/// One for the app like the player it feeds, which plays on whatever page
+/// shows, and emptied by [clear] when the session ends.
 class MessageAudioRepository {
   static const Duration retryDelay = Duration(seconds: 10);
   static const Duration pendingTimeout = Duration(seconds: 70);
@@ -28,9 +31,14 @@ class MessageAudioRepository {
   final Set<String> _preloadingKeys = <String>{};
   final KeyedListeners _listeners = KeyedListeners();
 
+  /// Bumped by [clear], so that a file asked for before it is not kept for
+  /// the session after it.
+  int _clears = 0;
+
   MessageAudioRepository._();
 
   void clear() {
+    _clears++;
     _paths.clear();
     _pendingAtByKey.clear();
     _failedAtByKey.clear();
@@ -64,7 +72,7 @@ class MessageAudioRepository {
       return null;
     }
     final key = buildKey(roomId, audioSource);
-    final session = AccountSession.current;
+    final clears = _clears;
     MediaFileLease? lease;
     try {
       lease = await Hub.mediaFile(
@@ -77,7 +85,7 @@ class MessageAudioRepository {
     } on HubException {
       lease = null;
     }
-    if (!session.isCurrent) {
+    if (clears != _clears) {
       lease?.release();
       return null;
     }
@@ -169,7 +177,7 @@ class MessageAudioRepository {
     }
     _schedulePendingTimeout(key, now);
     _listeners.notify(key);
-    final session = AccountSession.current;
+    final clears = _clears;
 
     String? path;
     try {
@@ -189,7 +197,7 @@ class MessageAudioRepository {
     }
     // A logout, the pending timeout or a newer request already resolved
     // this key.
-    if (!session.isCurrent || _pendingAtByKey[key] != now) {
+    if (clears != _clears || _pendingAtByKey[key] != now) {
       return;
     }
     _pendingAtByKey.remove(key);

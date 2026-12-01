@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/composer/voice_recorder.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/message_document_reader.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
@@ -17,6 +16,7 @@ import '../../support/fake_native.dart';
 import '../../support/immediate_disk.dart';
 
 import 'package:meteor/shortcuts/send_message_shortcut.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:record/record.dart';
 
 import '../../support/app_harness.dart';
@@ -254,7 +254,7 @@ Future<void> _letPreviewClose(WidgetTester tester) async {
 void main() {
   tearDown(() {
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
   });
 
   testWidgets('a message whose send fails comes back in front of the text '

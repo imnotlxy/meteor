@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:meteor/models/room_member.dart';
 import 'package:meteor/models/room_member_profile.dart';
-import 'package:meteor/services/account_session.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// The names and avatars of the members a room's pages show by user id,
@@ -15,22 +15,32 @@ import 'package:meteor/services/native/hub.dart';
 /// threads): [acquire] it and [release] it once done; the last release
 /// forgets the profiles, so reopening the room shows renamed members anew.
 class RoomMemberProfileStore extends ChangeNotifier {
-  RoomMemberProfileStore._(this.roomId);
+  RoomMemberProfileStore._(this._hub, this._open, this.roomId);
 
   /// A store of its own, not shared with the room's pages, e.g. for tests.
-  RoomMemberProfileStore.detached(this.roomId) : _holders = 1;
+  RoomMemberProfileStore.detached(this.roomId)
+    : _hub = const AccountHub(null),
+      _open = {},
+      _holders = 1;
 
-  static final Map<String, RoomMemberProfileStore> _open = {};
+  /// The stores of an account's rooms that are in use.
+  static final _openOf = AccountPart<Map<String, RoomMemberProfileStore>>(
+    (_) => {},
+  );
 
-  static RoomMemberProfileStore acquire(String roomId) {
-    final store = _open.putIfAbsent(
+  /// The store of [roomId] of [account], shared by all who hold it.
+  static RoomMemberProfileStore acquire(AccountScope account, String roomId) {
+    final open = account.part(_openOf);
+    final store = open.putIfAbsent(
       roomId,
-      () => RoomMemberProfileStore._(roomId),
+      () => RoomMemberProfileStore._(account.hub, open, roomId),
     );
     store._holders++;
     return store;
   }
 
+  final AccountCommands _hub;
+  final Map<String, RoomMemberProfileStore> _open;
   final String roomId;
   int _holders = 0;
   bool _isDisposed = false;
@@ -115,10 +125,9 @@ class RoomMemberProfileStore extends ChangeNotifier {
   }
 
   Future<void> _lookUp(List<String> userIds) async {
-    final session = AccountSession.current;
     try {
-      final result = await Hub.roomMemberProfiles(roomId, userIds);
-      if (_isDisposed || !session.isCurrent) {
+      final result = await _hub.roomMemberProfiles(roomId, userIds);
+      if (_isDisposed) {
         return;
       }
       for (final profile in result.profiles) {
@@ -157,6 +166,9 @@ class RoomMemberProfileStore extends ChangeNotifier {
 ///
 /// Owned by the page that searches: [dispose] releases the stores.
 class SearchSenderProfiles extends ChangeNotifier {
+  SearchSenderProfiles(this._account);
+
+  final AccountScope _account;
   final Map<String, String> _roomOf = {};
   final Map<String, RoomMemberProfileStore> _stores = {};
   final Set<String> _asked = {};
@@ -187,7 +199,7 @@ class SearchSenderProfiles extends ChangeNotifier {
         .putIfAbsent(
           roomId,
           () =>
-              RoomMemberProfileStore.acquire(roomId)
+              RoomMemberProfileStore.acquire(_account, roomId)
                 ..addListener(notifyListeners),
         )
         .requestShown(userId);

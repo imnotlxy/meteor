@@ -9,6 +9,7 @@ import 'package:meteor/pages/video_player_page.dart';
 import 'package:meteor/services/media_autoplay.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:video_player/video_player.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Hands out the few inline video players the timeline may run at once (see
 /// [MediaAutoplay.maxInlineVideos]). A slot stays taken from the moment its
@@ -98,14 +99,15 @@ typedef InlineVideoControllerFactory = VideoPlayerController Function(
   String path,
 );
 
-Future<MediaFileLease> _loadFromHub(PlayableVideo video) => Hub.mediaFile(
-  roomId: video.roomId,
-  mediaSource: video.source,
-  fileName: video.fileName,
-  mimeType: video.mimeType,
-  declaredSize: video.size,
-  maxBytes: MediaAutoplay.maxUntappedDownloadBytes,
-);
+Future<MediaFileLease> _loadFrom(AccountHub hub, PlayableVideo video) =>
+    hub.mediaFile(
+      roomId: video.roomId,
+      mediaSource: video.source,
+      fileName: video.fileName,
+      mimeType: video.mimeType,
+      declaredSize: video.size,
+      maxBytes: MediaAutoplay.maxUntappedDownloadBytes,
+    );
 
 /// Inline clips are muted, so they must not take audio focus from music or
 /// a call the user is listening to.
@@ -126,7 +128,7 @@ class InlineLoopingVideo extends StatefulWidget {
   final Widget still;
 
   /// Replaceable so widget tests can run without Rust or a real player.
-  final VideoFileLoader loadFile;
+  final VideoFileLoader? loadFile;
   final InlineVideoControllerFactory createController;
   final InlineVideoSlots? slots;
 
@@ -135,7 +137,7 @@ class InlineLoopingVideo extends StatefulWidget {
     required this.video,
     required this.plays,
     required this.still,
-    this.loadFile = _loadFromHub,
+    this.loadFile,
     this.createController = _mutedControllerForFile,
     this.slots,
   });
@@ -144,7 +146,8 @@ class InlineLoopingVideo extends StatefulWidget {
   State<InlineLoopingVideo> createState() => _InlineLoopingVideoState();
 }
 
-class _InlineLoopingVideoState extends State<InlineLoopingVideo> {
+class _InlineLoopingVideoState extends State<InlineLoopingVideo>
+    with AccountScoped {
   VideoPlayerController? _controller;
   MediaFileLease? _lease;
   InlineVideoSlotRequest? _slotRequest;
@@ -207,7 +210,9 @@ class _InlineLoopingVideoState extends State<InlineLoopingVideo> {
   Future<void> _open(int generation) async {
     final MediaFileLease lease;
     try {
-      lease = await widget.loadFile(widget.video);
+      lease =
+          await (widget.loadFile?.call(widget.video) ??
+              _loadFrom(hub, widget.video));
     } on HubException {
       _fail(generation);
       return;

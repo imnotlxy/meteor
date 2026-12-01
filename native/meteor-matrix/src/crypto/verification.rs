@@ -1556,6 +1556,65 @@ impl Security {
         Ok(())
     }
 
+    /// Cancels every flow under way as the user would, for an account about
+    /// to stop: a flow lives only in the memory of the machine, and so do
+    /// cancels owed to the other side, which stop with the account's sending.
+    /// So they are sent here, and this returns once they are through or
+    /// `within` is over, whichever comes first; what is left then is owed as
+    /// ever, to go out while the account still runs.
+    pub async fn cancel_flows_before_stopping(&self, within: Duration) {
+        let cancels = self
+            .under_flow_steps(|| {
+                let flows = self.verification.flows().clone();
+                flows
+                    .into_iter()
+                    .filter(|flow| flow.outcome.is_none() && !flow.request.is_cancelled())
+                    .filter_map(|flow| {
+                        let verification = self.verification_of(&flow.request);
+                        let cancel = cancel_now(verification, &flow.request, CancelCode::User)?;
+                        Some((flow.request.other_user().to_owned(), cancel))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await;
+        let cancels = match cancels {
+            Ok(cancels) => cancels,
+            Err(error) => {
+                eprintln!("meteor: cancelling verifications failed: {}", error.message);
+                return;
+            }
+        };
+        if cancels.is_empty() {
+            return;
+        }
+        let sending = cancels.iter().map(|(other_user, cancel)| {
+            self.outgoing
+                .send_for_flow(cancel.clone().into(), other_user)
+        });
+        let through: Vec<bool> =
+            match tokio::time::timeout(within, futures_util::future::join_all(sending)).await {
+                Ok(sent) => sent
+                    .into_iter()
+                    .map(|sent| match sent {
+                        Ok(()) => true,
+                        Err(error) => {
+                            eprintln!("meteor: a verification cancel did not get through: {error}");
+                            false
+                        }
+                    })
+                    .collect(),
+                Err(_) => {
+                    eprintln!("meteor: verification cancels took too long to get through");
+                    vec![false; cancels.len()]
+                }
+            };
+        for ((other_user, cancel), through) in cancels.into_iter().zip(through) {
+            if !through {
+                self.send_cancel(&other_user, Some(cancel));
+            }
+        }
+    }
+
     pub async fn confirm_sas(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let flow = self.flow(user_id, flow_id)?;
         self.hold_on_for(&flow).await?;

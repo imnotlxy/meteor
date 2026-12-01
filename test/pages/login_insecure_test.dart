@@ -27,6 +27,8 @@ final _dialogTitle = find.text('Connection without encryption');
 final _goOn = find.text('Continue without encryption');
 
 void main() {
+  outsideOfAnySession();
+
   late FakeNative native;
   late AppSettingsController settings;
 

@@ -7,21 +7,24 @@ import 'package:meteor/models/room_member.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/room_member_profiles.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The chat room's members, loaded when the composer's @mentions or the
 /// timeline's read receipts first need them and again once sync changed the
 /// room's state, and the read receipts named from them.
 class ChatRoomMembers extends ChangeNotifier {
   ChatRoomMembers({
+    required this._account,
     required this.roomId,
     required this._isMentionListOpen,
     required this._onLoaded,
   }) {
-    _roomStateSubscription = HubEvents.roomDetailsChanged.listen(
+    _roomStateSubscription = _account.events.roomDetailsChanged.listen(
       _onRoomStateChanged,
     );
   }
 
+  final AccountScope _account;
   final String roomId;
   bool _isDisposed = false;
   final bool Function() _isMentionListOpen;
@@ -41,6 +44,7 @@ class ChatRoomMembers extends ChangeNotifier {
   /// Who reacted is named from these, not [members], whose full load
   /// is slow in big rooms.
   late final RoomMemberProfileStore profiles = RoomMemberProfileStore.acquire(
+    _account,
     roomId,
   );
 
@@ -97,7 +101,7 @@ class ChatRoomMembers extends ChangeNotifier {
     _roomMembersStale = false;
     final RoomMembers roomMembers;
     try {
-      roomMembers = await Hub.roomMembers(roomId);
+      roomMembers = await _account.hub.roomMembers(roomId);
     } on HubException {
       // Read receipts and mentions degrade gracefully without members; the
       // next request for them tries again.

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/space.dart';
 import 'package:meteor/pages/chat_room/room_status.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
@@ -45,6 +46,7 @@ void main() {
     RoomSuccessor? successor,
   }) {
     final status = ChatRoomStatus(
+      account: AccountScope.forTesting,
       roomId: _roomId,
       isThread: isThread,
       opened: (
@@ -305,6 +307,7 @@ void main() {
   test('an answer that comes once the page is gone tells nobody', () async {
     final answer = native.gates['retry_room_decryption'] = Completer<void>();
     final status = ChatRoomStatus(
+      account: AccountScope.forTesting,
       roomId: _roomId,
       isThread: false,
       opened: (

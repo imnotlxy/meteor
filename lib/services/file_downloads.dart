@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart' as file_selector;
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/transfer.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/counted_listeners.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/transfers.dart';
@@ -63,15 +62,13 @@ typedef DownloadExporter = Future<bool> Function({
 /// to the platform exporter, and removed afterwards.
 class FileDownloads {
   FileDownloads({
-    TransferStore? store,
+    required this._store,
     DownloadLocationPicker? pickLocation,
-    DownloadStarter? startDownload,
+    required this._startDownload,
     DownloadExporter? export,
     Future<Directory> Function()? temporaryDirectory,
     bool? exportsDownloads,
-  }) : _store = store ?? TransferStore.instance,
-       _pickLocation = pickLocation ?? _pickSaveLocation,
-       _startDownload = startDownload ?? Hub.startFileDownload,
+  }) : _pickLocation = pickLocation ?? _pickSaveLocation,
        _export = export ?? FileExporter.exportFile,
        _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
        exportsDownloads =
@@ -80,8 +77,6 @@ class FileDownloads {
              TargetPlatform.android || TargetPlatform.iOS => true,
              _ => false,
            };
-
-  static FileDownloads instance = FileDownloads();
 
   final TransferStore _store;
   final DownloadLocationPicker _pickLocation;
@@ -94,8 +89,8 @@ class FileDownloads {
   final bool exportsDownloads;
 
   final Map<String, FileDownload> _downloads = {};
-  int _nextRequest = 1;
   bool _releaseScheduled = false;
+  bool _isDisposed = false;
 
   TransferStore get store => _store;
 
@@ -127,8 +122,10 @@ class FileDownloads {
     return download;
   }
 
-  /// Forgets the downloads of the account that signed out.
-  void clear() {
+  /// Forgets the downloads of the account, whose session ended: none of
+  /// them starts anything any more.
+  void dispose() {
+    _isDisposed = true;
     for (final download in _downloads.values) {
       download._detach();
     }
@@ -179,16 +176,16 @@ class FileDownloads {
     return download;
   }
 
+  /// In a directory made for this one file, which nothing else is given:
+  /// the downloads of two sessions, each with files of its own to remove,
+  /// can be under way at once.
   Future<String> _temporaryDestination(String fileName) async {
     final temporary = await _temporaryDirectory();
-    final request = Directory(
-      [
-        temporary.path,
-        'meteor-downloads',
-        '${_nextRequest++}',
-      ].join(Platform.pathSeparator),
+    final downloads = Directory(
+      [temporary.path, 'meteor-downloads'].join(Platform.pathSeparator),
     );
-    await request.create(recursive: true);
+    await downloads.create(recursive: true);
+    final request = await downloads.createTemp();
     return '${request.path}${Platform.pathSeparator}$fileName';
   }
 
@@ -226,8 +223,6 @@ class FileDownload extends ChangeNotifier with CountedListeners {
   final int? declaredSize;
   final ValueListenable<Transfer?> _watcher;
 
-  final AccountSession _session = AccountSession.current;
-
   FileDownloadStage _stage = FileDownloadStage.idle;
   String? _transferId;
   String? _temporaryPath;
@@ -236,8 +231,8 @@ class FileDownload extends ChangeNotifier with CountedListeners {
   bool _attached = false;
   bool _detached = false;
 
-  /// Of an account that signed out, so it must not start anything.
-  bool get _isStale => _detached || !_session.isCurrent;
+  /// Of a session that ended, so it must not start anything.
+  bool get _isStale => _detached || _owner._isDisposed;
 
   bool get _isUnused => !isListenedTo && !isBusy;
 

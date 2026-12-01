@@ -4,7 +4,6 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/media_preview_config.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/services/account_session.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Decides whether an image or video shows before the user asks for it
@@ -15,12 +14,15 @@ import 'package:meteor/services/native/hub.dart';
 /// What is hidden is never fetched: the placeholder stands in for the media
 /// until the user taps it.
 class MediaPreviewPolicy extends ChangeNotifier {
-  MediaPreviewPolicy._();
+  MediaPreviewPolicy(this._hub, this._events);
 
   @visibleForTesting
-  MediaPreviewPolicy.forTesting();
+  MediaPreviewPolicy.forTesting()
+    : _hub = const AccountHub(null),
+      _events = const AccountEvents(null);
 
-  static final MediaPreviewPolicy instance = MediaPreviewPolicy._();
+  final AccountCommands _hub;
+  final AccountEventStreams _events;
 
   /// A reveal holds for the app session; scrolled-away bubbles are rebuilt,
   /// so it cannot live in widget state.
@@ -33,14 +35,19 @@ class MediaPreviewPolicy extends ChangeNotifier {
   final LinkedHashSet<String> _revealed = LinkedHashSet<String>();
   final List<StreamSubscription<Object?>> _subscriptions = [];
 
+  /// Follows the account, and takes the rooms it has by now: Rust may have
+  /// told of them before this session had anyone to hear it, and a room
+  /// that is not known here goes by the account's setting, which may show
+  /// what the room hides.
   void start() {
     if (_subscriptions.isNotEmpty) {
       return;
     }
     _subscriptions
-      ..add(HubEvents.mediaPreviewConfig.listen(_takeConfig))
-      ..add(HubEvents.roomList.listen(takeRooms))
-      ..add(HubEvents.roomSummary.listen((room) => takeRooms([room])));
+      ..add(_events.mediaPreviewConfig.listen(_takeConfig))
+      ..add(_events.roomList.listen(takeRooms))
+      ..add(_events.roomSummary.listen((room) => takeRooms([room])));
+    takeRooms(_hub.roomList() ?? const []);
   }
 
   void stop() {
@@ -50,15 +57,21 @@ class MediaPreviewPolicy extends ChangeNotifier {
     _subscriptions.clear();
   }
 
+  /// Stops following the account and forgets its answers, so that what is
+  /// still on screen hides its media again.
+  void end() {
+    stop();
+    config.value = null;
+    _roomShows.clear();
+    _revealed.clear();
+    notifyListeners();
+  }
+
   /// Loads what sync last stored once a session is running; later changes
   /// arrive as events.
   Future<void> reload() async {
-    final session = AccountSession.current;
     try {
-      final loaded = await Hub.mediaPreviewConfig();
-      if (session.isCurrent) {
-        _takeConfig(loaded);
-      }
+      _takeConfig(await _hub.mediaPreviewConfig());
     } on HubException {
       // Rooms the list knows have their answer already; others keep their
       // media hidden until the next change.
@@ -72,13 +85,6 @@ class MediaPreviewPolicy extends ChangeNotifier {
     }
     config.dispose();
     super.dispose();
-  }
-
-  void clear() {
-    config.value = null;
-    _roomShows.clear();
-    _revealed.clear();
-    notifyListeners();
   }
 
   void _takeConfig(MediaPreviewConfig loaded) {
@@ -121,8 +127,8 @@ class MediaPreviewPolicy extends ChangeNotifier {
   }
 
   Future<void> setMediaPreviews(MediaPreviewMode value) =>
-      Hub.setMediaPreviewConfig(mediaPreviews: value);
+      _hub.setMediaPreviewConfig(mediaPreviews: value);
 
   Future<void> setHidesInviteAvatars(bool hides) =>
-      Hub.setMediaPreviewConfig(hidesInviteAvatars: hides);
+      _hub.setMediaPreviewConfig(hidesInviteAvatars: hides);
 }

@@ -601,7 +601,7 @@ void main() {
 
     testWidgets('a failed acceptance is explained on the card', (tester) async {
       native.members[1] = _member(_bobId, 'Bob', verification: 'pinViolation');
-      native.moderationResults.add(Future.value(_sessionEnded));
+      native.moderationResults.add(Future.value(_forbidden));
       await tester.pumpWidget(_app());
       await tester.pumpAndSettle();
       await _openActions(tester, _bobId);

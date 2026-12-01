@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/knock_requests.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/services/page_model.dart';
 
 /// How a request was answered.
 enum KnockAnswer { accept, decline, ban }
@@ -30,13 +30,15 @@ class KnockRequestsSource {
     required this.markSeen,
   });
 
-  static final KnockRequestsSource hub = KnockRequestsSource(
-    load: Hub.knockRequests,
-    updates: () => HubEvents.knockRequests,
-    accept: Hub.acceptKnockRequest,
-    decline: Hub.declineKnockRequest,
-    markSeen: Hub.markKnockRequestsSeen,
-  );
+  /// The requests of [account].
+  KnockRequestsSource.of(AccountHub account)
+    : this(
+        load: account.knockRequests,
+        updates: () => account.events.knockRequests,
+        accept: account.acceptKnockRequest,
+        decline: account.declineKnockRequest,
+        markSeen: account.markKnockRequestsSeen,
+      );
 }
 
 /// The pending requests to join one room, kept current by Rust's knock
@@ -45,54 +47,43 @@ class KnockRequestsSource {
 /// An answered request stays hidden until the update that drops it arrives,
 /// so a slow sync cannot offer it again; a new knock by the same user is a
 /// new request and shows up anew.
-class KnockRequestsController extends ChangeNotifier {
+class KnockRequestsController extends PageModel<Never> {
   final String roomId;
   final KnockRequestsSource source;
-  late final StreamSubscription<KnockRequests> _subscription;
-  KnockRequests _requests;
-  bool _hasUpdate = false;
-  bool _isDisposed = false;
   final Set<String> _answeredEventIds = {};
 
   /// Marked as seen here, until Rust's update confirms it.
   final Set<String> _seenEventIds = {};
-  final Set<String> _busyEventIds = {};
   final Map<String, (KnockAnswer, HubException)> _failures = {};
 
-  KnockRequestsController(this.roomId, {KnockRequestsSource? source})
-    : source = source ?? KnockRequestsSource.hub,
-      _requests = KnockRequests(roomId: roomId) {
-    _subscription = this.source
-        .updates()
-        .where((update) => update.roomId == roomId)
-        .listen((update) {
-          _hasUpdate = true;
-          _apply(update);
-        });
-    unawaited(_load());
+  /// A failed load leaves the list empty, which shows up with the next
+  /// update; one that answers after an update no longer counts.
+  late final Loaded<KnockRequests> _loaded = loaded(
+    () => source.load(roomId),
+    onLoaded: _forgetAllBut,
+  );
+
+  /// The requests being answered, by event ID.
+  late final PendingChanges<String> _busy = pendingChanges();
+
+  KnockRequestsController(this.roomId, {required this.source}) {
+    follow(source.updates().where((update) => update.roomId == roomId), (
+      update,
+    ) {
+      _forgetAllBut(update);
+      _loaded.take(update);
+    });
+    unawaited(_loaded.load());
   }
 
-  Future<void> _load() async {
-    try {
-      final current = await source.load(roomId);
-      if (!_isDisposed && !_hasUpdate) {
-        _apply(current);
-      }
-    } on HubException {
-      // The list shows up with the next update.
-    }
-  }
+  KnockRequests get _requests => _loaded.value ?? KnockRequests(roomId: roomId);
 
-  void _apply(KnockRequests update) {
-    if (_isDisposed) {
-      return;
-    }
+  /// Drops what was kept of requests that are no longer pending.
+  void _forgetAllBut(KnockRequests update) {
     final pending = {for (final request in update.requests) request.eventId};
     _answeredEventIds.retainAll(pending);
     _seenEventIds.retainAll(pending);
     _failures.removeWhere((eventId, _) => !pending.contains(eventId));
-    _requests = update;
-    notifyListeners();
   }
 
   /// The requests the user may answer, newest first.
@@ -107,7 +98,7 @@ class KnockRequestsController extends ChangeNotifier {
       )
       .toList();
 
-  bool isBusy(KnockRequest request) => _busyEventIds.contains(request.eventId);
+  bool isBusy(KnockRequest request) => _busy.contains(request.eventId);
 
   (KnockAnswer, HubException)? failureOf(KnockRequest request) =>
       _failures[request.eventId];
@@ -120,15 +111,13 @@ class KnockRequestsController extends ChangeNotifier {
     String? reason,
   }) async {
     final eventId = request.eventId;
-    if (_busyEventIds.contains(eventId)) {
+    if (isBusy(request)) {
       return null;
     }
-    _busyEventIds.add(eventId);
     _failures.remove(eventId);
-    notifyListeners();
-    HubException? error;
-    try {
-      await switch (answer) {
+    final outcome = await _busy.run(
+      eventId,
+      () => switch (answer) {
         KnockAnswer.accept => source.accept(roomId, request.userId),
         KnockAnswer.decline => source.decline(
           roomId,
@@ -141,20 +130,19 @@ class KnockRequestsController extends ChangeNotifier {
           reason: reason,
           ban: true,
         ),
-      };
-    } on HubException catch (exception) {
-      error = exception;
+      },
+    );
+    if (outcome.wasDropped) {
+      return null;
     }
-    if (_isDisposed) {
-      return error;
-    }
-    _busyEventIds.remove(eventId);
-    if (error == null) {
-      _answeredEventIds.add(eventId);
-    } else if (error.code != HubErrorCode.sessionEnded) {
-      _failures[eventId] = (answer, error);
-    }
-    notifyListeners();
+    final error = outcome.error;
+    update(() {
+      if (error == null) {
+        _answeredEventIds.add(eventId);
+      } else {
+        _failures[eventId] = (answer, error);
+      }
+    });
     return error;
   }
 
@@ -169,7 +157,7 @@ class KnockRequestsController extends ChangeNotifier {
     if (newlySeen.isEmpty) {
       return;
     }
-    notifyListeners();
+    update(() {});
     final userIds = [for (final request in newlySeen) request.userId];
     try {
       await source.markSeen(roomId, userIds);
@@ -181,12 +169,5 @@ class KnockRequestsController extends ChangeNotifier {
         for (final request in newlySeen) request.eventId,
       ]);
     }
-  }
-
-  @override
-  void dispose() {
-    _isDisposed = true;
-    unawaited(_subscription.cancel());
-    super.dispose();
   }
 }

@@ -67,8 +67,20 @@ abstract interface class ChatTimelineSource {
 /// - [changes] emits the snapshot revision whenever Rust publishes a new one;
 ///   the payload is deliberately not included, callers pull it instead.
 class NativeTimeline implements ChatTimelineSource {
-  NativeTimeline(this.roomId, {this.threadRootEventId, this.focusedEventId})
-    : _accountUtf8 = NativeUtf8(Hub.accountId ?? ''),
+  /// Of the account of [hub], or without one of the account in front now.
+  NativeTimeline(
+    String roomId, {
+    String? threadRootEventId,
+    String? focusedEventId,
+    AccountHub? hub,
+  }) : this._(roomId, threadRootEventId, focusedEventId, hub ?? Hub.current);
+
+  NativeTimeline._(
+    this.roomId,
+    this.threadRootEventId,
+    this.focusedEventId,
+    this._hub,
+  ) : _accountUtf8 = NativeUtf8(_hub.accountId ?? ''),
       _keyUtf8 = NativeUtf8(_key(roomId, threadRootEventId, focusedEventId));
 
   static final _jsonUtf8 = const Utf8Decoder().fuse(const JsonDecoder());
@@ -83,7 +95,7 @@ class NativeTimeline implements ChatTimelineSource {
   /// the live end; it then gets no new messages from sync.
   @override
   final String? focusedEventId;
-  final AccountHub _hub = Hub.current;
+  final AccountHub _hub;
   final NativeUtf8 _accountUtf8;
   final NativeUtf8 _keyUtf8;
   bool _opened = false;

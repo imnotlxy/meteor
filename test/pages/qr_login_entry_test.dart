@@ -101,6 +101,8 @@ void main() {
       tester.widget<QrLoginPage>(find.byType(QrLoginPage));
 
   group('the login page', () {
+    outsideOfAnySession();
+
     testWidgets('offers no QR code where the server lacks what it takes', (
       tester,
     ) async {

@@ -5,40 +5,49 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/hub_errors.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/sync_state.dart';
-import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/sync_indicator.dart';
 import 'package:meteor/theme/motion.dart';
+import 'package:meteor/services/account_scope.dart';
 
-/// Shared by the single- and two-pane headers so switching layouts neither
-/// restarts the grace period nor loses the current status. One per
-/// [MeteorNative], as it follows the events of that one: the app has only
-/// one, tests one each.
-final _syncIndicators = Expando<SyncIndicatorDebouncer>();
+/// Shared by the single- and two-pane headers of an account so switching
+/// layouts neither restarts the grace period nor loses the current status.
+final _syncIndicatorOf = AccountPart<_FollowedSync>(
+  _FollowedSync.new,
+  dispose: (followed) => followed.end(),
+);
 
-SyncIndicatorDebouncer get _syncIndicator =>
-    _syncIndicators[MeteorNative.instance] ??= _followSync();
+class _FollowedSync {
+  _FollowedSync(AccountScope account) {
+    var receivedEvent = false;
+    changes = account.events.syncState.listen((status) {
+      receivedEvent = true;
+      debouncer.add(status);
+    });
+    unawaited(
+      account.hub.syncState().then(
+        (status) {
+          if (!receivedEvent) {
+            debouncer.add(status);
+          }
+        },
+        // The pushed `sync_state` stream will catch up.
+        onError: (Object _) {},
+      ),
+    );
+  }
 
-SyncIndicatorDebouncer _followSync() {
   final debouncer = SyncIndicatorDebouncer();
-  var receivedEvent = false;
-  HubEvents.syncState.listen((status) {
-    receivedEvent = true;
-    debouncer.add(status);
-  });
-  unawaited(
-    Hub.syncState().then(
-      (status) {
-        if (!receivedEvent) {
-          debouncer.add(status);
-        }
-      },
-      // The pushed `sync_state` stream will catch up.
-      onError: (Object _) {},
-    ),
-  );
-  return debouncer;
+  late final StreamSubscription<SyncStatus> changes;
+
+  /// The title of a session that ended stays as it is until it is gone.
+  void end() {
+    unawaited(changes.cancel());
+    debouncer.stop();
+  }
 }
+
+SyncIndicatorDebouncer _syncIndicatorIn(BuildContext context) =>
+    context.account.part(_syncIndicatorOf).debouncer;
 
 /// Room list header title that doubles as a sync indicator, Telegram-style:
 /// "Chats" when sync is idle, otherwise a small neutral spinner with
@@ -53,7 +62,7 @@ class SyncStatusTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<SyncStatus>(
-      valueListenable: _syncIndicator,
+      valueListenable: _syncIndicatorIn(context),
       builder: (context, status, _) {
         final indicator = SyncIndicator.of(status);
         return AnimatedSwitcher(
@@ -143,8 +152,11 @@ class _SyncDetailsDialog extends StatefulWidget {
   State<_SyncDetailsDialog> createState() => _SyncDetailsDialogState();
 }
 
-class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
+class _SyncDetailsDialogState extends State<_SyncDetailsDialog>
+    with AccountScoped {
   late final Timer _countdownTimer;
+
+  late final SyncIndicatorDebouncer _syncIndicator = _syncIndicatorIn(context);
 
   @override
   void initState() {
@@ -242,7 +254,7 @@ class _SyncDetailsDialogState extends State<_SyncDetailsDialog> {
           child: Text(l10n.close),
         ),
         FilledButton(
-          onPressed: () => unawaited(Hub.retrySyncNow()),
+          onPressed: () => hub.windDown((account) => account.retrySyncNow()),
           child: Text(
             indicator == SyncIndicator.notSyncing
                 ? l10n.syncCheckAgain

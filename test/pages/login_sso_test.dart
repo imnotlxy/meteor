@@ -94,6 +94,8 @@ Map<String, Object?> _loginUrl(
 };
 
 void main() {
+  outsideOfAnySession();
+
   late FakeNative native;
   late _Browser browser;
   late _SignInSession session;

@@ -24,7 +24,7 @@ class FileMessageContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final download = FileDownloads.instance.of(
+    final download = context.account.downloads.of(
       roomId: roomId,
       source: file.source,
       fileName: file.name,

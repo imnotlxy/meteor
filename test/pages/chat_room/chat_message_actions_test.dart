@@ -9,11 +9,10 @@ import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_effects.dart';
 import 'package:meteor/pages/chat_room/chat_room_parts.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
-import 'package:meteor/services/composer_drafts.dart';
-import 'package:meteor/services/media_preview_policy.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/builders.dart';
 import '../../support/chat_room_parts.dart';
@@ -439,7 +438,7 @@ void main() {
       MatrixLinkRouter.instance.attach(links);
       addTearDown(() {
         MatrixLinkRouter.instance.detach(links);
-        return ComposerDraftRegistry.instance.clear();
+        return AccountScope.endForTesting();
       });
       final parts = await open(tester, messages: [_message(0), photo]);
       native.responses
@@ -656,8 +655,9 @@ void main() {
 
     testChatRoomParts('opens in a gallery of the pictures shown, at itself '
         'and out of the thumbnails the rows registered', (tester) async {
-      MediaPreviewPolicy.instance.config.value = const MediaPreviewConfig();
-      addTearDown(MediaPreviewPolicy.instance.clear);
+      AccountScope.forTesting.mediaPreviews.config.value =
+          const MediaPreviewConfig();
+      addTearDown(AccountScope.endForTesting);
       final parts = await open(
         tester,
         messages: [picture(0), _message(1), picture(2)],

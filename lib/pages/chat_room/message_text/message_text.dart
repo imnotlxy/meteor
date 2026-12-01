@@ -32,6 +32,7 @@ import 'package:meteor/widgets/inline_code_background.dart';
 import 'package:meteor/widgets/line_selection_highlight.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+import 'package:meteor/services/account_scope.dart';
 
 part 'message_document.dart';
 part 'message_document_data.dart';
@@ -299,10 +300,12 @@ class _MessageParagraphState extends State<_MessageParagraph> {
   AppFonts? _fonts;
   CodeColors? _codeColors;
 
+  late final SpoilerReveals _reveals = context.account.part(SpoilerReveals.of);
+
   @override
   void initState() {
     super.initState();
-    SpoilerReveals.instance.addListener(_handleSpoilerRevealsChanged);
+    _reveals.addListener(_handleSpoilerRevealsChanged);
   }
 
   @override
@@ -337,7 +340,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
 
   @override
   void dispose() {
-    SpoilerReveals.instance.removeListener(_handleSpoilerRevealsChanged);
+    _reveals.removeListener(_handleSpoilerRevealsChanged);
     _forgetAwaitedHighlights();
     _disposeRecognizers();
     super.dispose();
@@ -352,7 +355,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     return {
       for (final spoiler in _content.spoilerRanges)
         if (_locallyRevealedSpoilers.contains(spoiler.index) ||
-            SpoilerReveals.instance.isRevealed(_spoilerKey(spoiler.index)))
+            _reveals.isRevealed(_spoilerKey(spoiler.index)))
           spoiler.index,
     };
   }
@@ -372,7 +375,7 @@ class _MessageParagraphState extends State<_MessageParagraph> {
     _locallyRevealedSpoilers.add(index);
     final key = _spoilerKey(index);
     if (key != null) {
-      SpoilerReveals.instance.reveal(key);
+      _reveals.reveal(key);
     }
     if (mounted && !_revealedSpoilers.contains(index)) {
       setState(_rebuild);
@@ -1933,22 +1936,18 @@ class MessageDetailsScope {
   int get hashCode => Object.hash(roomId, eventId, transactionId, messageId);
 }
 
-/// `<details>` the user expanded during this app session, by message and
+/// `<details>` the user expanded during this session of the account, by message and
 /// [_MessageDetailsData.identity], so they stay open when the bubble is
 /// rebuilt after scrolling out of view and every bubble showing the same
 /// message follows a toggle.
 class ExpandedDetails extends ChangeNotifier {
   static const int _maxMessages = 2048;
-  static final ExpandedDetails instance = ExpandedDetails._();
+  static final of = AccountPart<ExpandedDetails>((_) => ExpandedDetails._());
 
   final LinkedHashMap<String, Set<String>> _expanded =
       LinkedHashMap<String, Set<String>>();
 
   ExpandedDetails._();
-
-  void clear() {
-    _expanded.clear();
-  }
 
   bool isExpanded(MessageDetailsScope scope, String identity) =>
       _expanded[scope._primaryKey]?.contains(identity) ?? false;
@@ -2020,11 +2019,11 @@ class _MessageDetailsBlock extends StatefulWidget {
 
 class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
   late bool _expanded;
+  late final ExpandedDetails _stored = context.account.part(ExpandedDetails.of);
 
   bool get _storedExpanded {
     final scope = widget.detailsScope;
-    return scope != null &&
-        ExpandedDetails.instance.isExpanded(scope, widget.details.identity);
+    return scope != null && _stored.isExpanded(scope, widget.details.identity);
   }
 
   @override
@@ -2032,7 +2031,7 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
     super.initState();
     _adoptLocalEcho();
     _expanded = _storedExpanded;
-    ExpandedDetails.instance.addListener(_handleStoredChange);
+    _stored.addListener(_handleStoredChange);
   }
 
   @override
@@ -2047,13 +2046,13 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
 
   void _adoptLocalEcho() {
     if (widget.detailsScope case final scope?) {
-      ExpandedDetails.instance.adoptLocalEcho(scope);
+      _stored.adoptLocalEcho(scope);
     }
   }
 
   @override
   void dispose() {
-    ExpandedDetails.instance.removeListener(_handleStoredChange);
+    _stored.removeListener(_handleStoredChange);
     super.dispose();
   }
 
@@ -2073,11 +2072,7 @@ class _MessageDetailsBlockState extends State<_MessageDetailsBlock> {
     final expanded = !_expanded;
     final scope = widget.detailsScope;
     if (scope != null) {
-      ExpandedDetails.instance.setExpanded(
-        scope,
-        widget.details.identity,
-        expanded,
-      );
+      _stored.setExpanded(scope, widget.details.identity, expanded);
     }
     _setExpanded(expanded);
   }

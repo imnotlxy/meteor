@@ -6,11 +6,11 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/bubble/reaction_motion.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/message_list/message_list.dart';
-import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/motion_presence.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/animation_controller_watch.dart';
 import '../../support/fake_native.dart';
@@ -280,7 +280,7 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_recorderChannel, null);
     MeteorNative.instanceForTesting = null;
-    clearTimelineCaches();
+    AccountScope.endForTesting();
   });
 
   /// What the page is told about reduced motion, to change it while open.

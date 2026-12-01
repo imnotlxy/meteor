@@ -17,6 +17,7 @@ import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/search_clear_button.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Discover page for finding public rooms and spaces from Matrix room
 /// directories, or one by its address or ID. A room opens in a preview first,
@@ -38,49 +39,40 @@ class DiscoverPage extends StatefulWidget {
     required String query,
     required bool spacesOnly,
     CommandCancellation? cancellation,
-  })
+  })?
   discoverRooms;
 
   @visibleForTesting
-  final Future<DiscoverRoomEntry?> Function(String query) lookupRoomAddress;
+  final Future<DiscoverRoomEntry?> Function(String query)? lookupRoomAddress;
 
   @visibleForTesting
-  final RoomLinkJoin joinRoom;
+  final RoomLinkJoin? joinRoom;
 
   @visibleForTesting
-  final KnockRoom knockRoom;
+  final KnockRoom? knockRoom;
 
   @visibleForTesting
-  final OwnKnocks Function() ownKnocks;
+  final OwnKnocks Function()? ownKnocks;
 
   @visibleForTesting
   final RoomPreviewLoad? previewRoom;
 
-  DiscoverPage({
+  const DiscoverPage({
     super.key,
     this.spacesOnly = false,
-    Future<List<DiscoverRoomEntry>> Function({
-      required String homeserver,
-      required String query,
-      required bool spacesOnly,
-      CommandCancellation? cancellation,
-    })?
-    discoverRooms,
-    Future<DiscoverRoomEntry?> Function(String query)? lookupRoomAddress,
-    RoomLinkJoin? joinRoom,
-    KnockRoom? knockRoom,
-    this.ownKnocks = OwnKnocks.new,
+    this.discoverRooms,
+    this.lookupRoomAddress,
+    this.joinRoom,
+    this.knockRoom,
+    this.ownKnocks,
     this.previewRoom,
-  }) : discoverRooms = discoverRooms ?? Hub.discoverRooms,
-       lookupRoomAddress = lookupRoomAddress ?? Hub.lookupRoomAddress,
-       joinRoom = joinRoom ?? Hub.joinDiscoveredRoom,
-       knockRoom = knockRoom ?? Hub.knockRoom;
+  });
 
   @override
   State<DiscoverPage> createState() => _DiscoverPageState();
 }
 
-class _DiscoverPageState extends State<DiscoverPage> {
+class _DiscoverPageState extends State<DiscoverPage> with AccountScoped {
   /// The search bar's own maximum width.
   static const double _maxContentWidth = 800;
 
@@ -101,7 +93,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     super.initState();
     _homeserverController = TextEditingController();
     _queryController = TextEditingController();
-    _ownKnocks = widget.ownKnocks();
+    _ownKnocks = widget.ownKnocks?.call() ?? OwnKnocks(account: hub);
     _homeserverFocusNode = FocusNode()
       ..addListener(() {
         if (!_homeserverFocusNode.hasFocus) {
@@ -144,13 +136,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void _sendDiscoverRequest() {
     final (homeserver, query) = _searchedInputs = _inputs();
     _search.search(
-      directory: (cancellation) => widget.discoverRooms(
+      directory: (cancellation) => (widget.discoverRooms ?? hub.discoverRooms)(
         homeserver: homeserver,
         query: query,
         spacesOnly: widget.spacesOnly,
         cancellation: cancellation,
       ),
-      lookup: () => widget.lookupRoomAddress(query),
+      lookup: () => (widget.lookupRoomAddress ?? hub.lookupRoomAddress)(query),
     );
   }
 
@@ -159,8 +151,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
       context,
       room,
       ownKnocks: _ownKnocks,
-      join: widget.joinRoom,
-      knock: widget.knockRoom,
+      join: widget.joinRoom ?? hub.joinDiscoveredRoom,
+      knock: widget.knockRoom ?? hub.knockRoom,
       previewRoom: widget.previewRoom,
     );
     if (!mounted || joined == null) {

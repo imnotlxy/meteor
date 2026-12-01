@@ -1,13 +1,12 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/composer_draft.dart';
 import 'package:meteor/pages/login_page.dart';
 import 'package:meteor/services/accounts.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/account_switcher.dart';
 import 'package:meteor/widgets/avatar.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../support/fake_native.dart';
 import '../support/test_settings.dart';
@@ -55,7 +54,7 @@ void main() {
       required width,
       required height,
     }) async => null;
-    AccountInfoStore.instance.clear();
+    AccountScope.endForTesting();
   });
 
   tearDown(() {
@@ -294,8 +293,8 @@ void main() {
 
   testWidgets('stores what was just typed before the switch', (tester) async {
     await pumpSwitcherButton(tester);
-    final attachment = ComposerDraftRegistry.instance.attach('!room:x', null);
-    addTearDown(ComposerDraftRegistry.instance.clear);
+    final attachment = AccountScope.forTesting.drafts.attach('!room:x', null);
+    addTearDown(AccountScope.endForTesting);
     await tester.pumpAndSettle();
     attachment.controller.updateShown(
       const ComposerDraft(plainText: 'typed just now'),
@@ -317,8 +316,8 @@ void main() {
     tester,
   ) async {
     await pumpSwitcherButton(tester);
-    final attachment = ComposerDraftRegistry.instance.attach('!room:x', null);
-    addTearDown(ComposerDraftRegistry.instance.clear);
+    final attachment = AccountScope.forTesting.drafts.attach('!room:x', null);
+    addTearDown(AccountScope.endForTesting);
     await tester.pumpAndSettle();
     attachment.controller.updateShown(
       const ComposerDraft(plainText: 'typed just now'),

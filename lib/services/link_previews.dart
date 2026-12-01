@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 import 'package:meteor/models/link_preview.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/hub.dart';
 
 /// Asks Rust about a page linked to in a message of a room; see
@@ -18,14 +19,17 @@ typedef LinkPreviewFetcher = Future<LinkPreviewAnswer> Function(
 /// The account's store keeps every answer for as long as it holds; this keeps
 /// the latest ones in memory for as long too, so that a message scrolled back
 /// to shows its card at once, and asks once for a page however many messages
-/// show it at the same time.
+/// show it at the same time. They say what the account's rooms linked to, so
+/// they go with its session.
 class LinkPreviews {
   static const int _maxEntries = 256;
-  static final LinkPreviews instance = LinkPreviews._();
+  static final of = AccountPart<LinkPreviews>(
+    (account) => LinkPreviews._(account.hub),
+  );
 
   /// Asks for a preview; replaceable so widget tests can run without Rust.
   @visibleForTesting
-  LinkPreviewFetcher fetcher = Hub.linkPreview;
+  LinkPreviewFetcher fetcher;
 
   /// The time answers are fresh against; replaceable so tests can let them
   /// age.
@@ -36,11 +40,7 @@ class LinkPreviews {
       LinkedHashMap<String, _Answer>();
   final Map<String, Future<LinkPreview?>> _asking = {};
 
-  /// Bumped by [clear], so that an answer for the previous account is not
-  /// kept for the next one.
-  int _generation = 0;
-
-  LinkPreviews._();
+  LinkPreviews._(AccountCommands hub) : fetcher = hub.linkPreview;
 
   /// Whether the page at [url] was asked about and answered, even if the
   /// answer no longer holds; see [isFresh].
@@ -82,7 +82,6 @@ class LinkPreviews {
     String url,
     bool inEncryptedRooms,
   ) async {
-    final generation = _generation;
     try {
       final answer = await fetcher(
         roomId,
@@ -90,20 +89,16 @@ class LinkPreviews {
         inEncryptedRooms: inEncryptedRooms,
       );
       final freshUntil = answer.freshUntil;
-      if (generation == _generation) {
-        if (freshUntil == null) {
-          _answers.remove(url);
-        } else {
-          _remember(url, _Answer(answer.preview, freshUntil));
-        }
+      if (freshUntil == null) {
+        _answers.remove(url);
+      } else {
+        _remember(url, _Answer(answer.preview, freshUntil));
       }
       return answer.preview;
     } on HubException {
       return null;
     } finally {
-      if (generation == _generation) {
-        _asking.remove(url);
-      }
+      _asking.remove(url);
     }
   }
 
@@ -114,14 +109,6 @@ class LinkPreviews {
     while (_answers.length > _maxEntries) {
       _answers.remove(_answers.keys.first);
     }
-  }
-
-  /// Forgets the previews of the account signed out of or switched away
-  /// from, which say what its rooms linked to.
-  void clear() {
-    _generation++;
-    _answers.clear();
-    _asking.clear();
   }
 }
 

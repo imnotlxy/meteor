@@ -91,12 +91,19 @@ void showHubErrorSnackBar(
 }
 
 /// Like [showHubErrorSnackBar], for a captured [ScaffoldMessengerState].
+///
+/// Says nothing of a command the end of its session cut short: its answer
+/// was dropped, which tells nothing of what the account did, and the user
+/// is looking at another account or the sign-in page by then.
 void showHubErrorSnackBarOn(
   ScaffoldMessengerState messenger,
   String action,
   HubException error, {
   ErrorVisibility kind = ErrorVisibility.visible,
 }) {
+  if (error.isSessionEnd) {
+    return;
+  }
   showErrorSnackBarOn(
     messenger,
     hubErrorMessage(AppLocalizations.of(messenger.context), action, error),

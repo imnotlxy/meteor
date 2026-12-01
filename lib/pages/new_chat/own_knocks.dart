@@ -9,6 +9,7 @@ import 'package:meteor/models/space.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Where the user's own request to join a room stands.
 enum OwnKnockStatus {
@@ -50,11 +51,13 @@ class OwnKnocks extends ChangeNotifier {
   final Map<String, HubException> _withdrawFailures = {};
   final Future<void> Function(String roomId) retract;
 
+  /// Of [account], unless both [changes] and [retract] stand in for it.
   OwnKnocks({
+    AccountHub? account,
     Stream<OwnMembershipChange>? changes,
     Future<void> Function(String roomId)? retract,
-  }) : retract = retract ?? Hub.retractKnock {
-    _subscription = (changes ?? HubEvents.ownMembershipChanged).listen((
+  }) : retract = retract ?? account?.retractKnock ?? _retractWithoutAccount {
+    _subscription = (changes ?? account!.events.ownMembershipChanged).listen((
       change,
     ) {
       _memberships[change.roomId] = change.membership;
@@ -133,9 +136,10 @@ class OwnKnocks extends ChangeNotifier {
       _withdrawnRoomIds.add(roomId);
       _memberships[roomId] = SpaceRoomMembership.left;
     } on HubException catch (error) {
-      if (error.code != HubErrorCode.sessionEnded) {
-        _withdrawFailures[roomId] = error;
+      if (error.isSessionEnd) {
+        return;
       }
+      _withdrawFailures[roomId] = error;
     }
     _busyRoomIds.remove(roomId);
     if (!_isDisposed) {
@@ -170,7 +174,7 @@ Future<KnockOutcome?> showKnockDialog(
       room: room,
       roomIdOrAlias: roomIdOrAlias,
       via: via,
-      knock: knock ?? Hub.knockRoom,
+      knock: knock ?? context.account.hub.knockRoom,
     ),
   );
 }
@@ -306,3 +310,6 @@ String? ownKnockStatusLabel(AppLocalizations l10n, OwnKnockStatus status) {
     OwnKnockStatus.banned => l10n.knockBanned,
   };
 }
+
+Future<void> _retractWithoutAccount(String roomId) =>
+    throw StateError('OwnKnocks was given no account to retract a request in');

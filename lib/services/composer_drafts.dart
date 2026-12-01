@@ -102,16 +102,22 @@ abstract interface class ComposerDraftBackend {
   Future<void> keep(String accountId, List<LeftComposerDraft> drafts);
 }
 
-class _HubComposerDraftBackend implements ComposerDraftBackend {
-  const _HubComposerDraftBackend();
+/// The drafts as Rust stores them for the account of [_hub].
+class HubComposerDraftBackend implements ComposerDraftBackend {
+  const HubComposerDraftBackend(this._hub);
+
+  final AccountHub _hub;
 
   @override
   Future<ComposerDraft?> load(
     String roomId,
     String? threadRootEventId,
     ComposerDraftSlot slot,
-  ) =>
-      Hub.loadComposerDraft(roomId, slot, threadRootEventId: threadRootEventId);
+  ) => _hub.loadComposerDraft(
+    roomId,
+    slot,
+    threadRootEventId: threadRootEventId,
+  );
 
   @override
   Future<void> save(
@@ -119,7 +125,7 @@ class _HubComposerDraftBackend implements ComposerDraftBackend {
     String? threadRootEventId,
     ComposerDraftSlot slot,
     ComposerDraft draft,
-  ) => Hub.saveComposerDraft(
+  ) => _hub.saveComposerDraft(
     roomId,
     slot,
     draft,
@@ -127,7 +133,7 @@ class _HubComposerDraftBackend implements ComposerDraftBackend {
   );
 
   @override
-  String? get accountId => Hub.accountId;
+  String? get accountId => _hub.accountId;
 
   @override
   Future<void> keep(String accountId, List<LeftComposerDraft> drafts) =>
@@ -162,7 +168,7 @@ String _htmlOf(ComposerDraft draft) =>
 
 typedef _DraftLocation = (String roomId, String? threadRootEventId);
 
-/// The draft controllers of the signed-in account, one per room or thread.
+/// The draft controllers of an account, one per room or thread.
 ///
 /// A controller outlives the chat pages that show it, so that what is typed,
 /// sends still in flight and queued writes do not depend on a page staying
@@ -172,10 +178,6 @@ class ComposerDraftRegistry {
     this._backend, {
     this.debounce = const Duration(milliseconds: 500),
   });
-
-  static final ComposerDraftRegistry instance = ComposerDraftRegistry(
-    const _HubComposerDraftBackend(),
-  );
 
   final ComposerDraftBackend _backend;
 

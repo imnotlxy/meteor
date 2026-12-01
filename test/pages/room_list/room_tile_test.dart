@@ -10,10 +10,10 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/typing_users.dart';
 import 'package:meteor/pages/room_list/room_tile.dart';
 import 'package:meteor/services/message_image_repository.dart';
-import 'package:meteor/services/typing_store.dart';
 import 'package:meteor/widgets/animated_ellipsis.dart';
 import 'package:meteor/widgets/message_image_preview.dart';
 import 'package:meteor/widgets/mxc_image.dart';
+import 'package:meteor/services/account_scope.dart';
 
 import '../../support/fake_native.dart';
 import '../../support/app_harness.dart';
@@ -566,10 +566,12 @@ void main() {
     TypingUser user(String name) =>
         TypingUser(userId: '@$name:localhost', displayName: name);
 
-    void typing(List<TypingUser> users, {String id = roomId}) =>
-        TypingStore.instance.apply(TypingUsers(roomId: id, users: users));
+    void typing(List<TypingUser> users, {String id = roomId}) => AccountScope
+        .forTesting
+        .typing
+        .apply(TypingUsers(roomId: id, users: users));
 
-    tearDown(TypingStore.instance.clear);
+    tearDown(AccountScope.endForTesting);
 
     testWidgets('replaces the preview while someone types', (tester) async {
       await tester.runAsync(() => pumpTile(tester, room));

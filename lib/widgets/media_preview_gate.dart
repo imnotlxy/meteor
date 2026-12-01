@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/media_preview_policy.dart';
+import 'package:meteor/services/account_scope.dart';
 
 enum HiddenMediaKind { image, video }
 
@@ -38,7 +39,7 @@ class MediaPreviewGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final policy = this.policy ?? MediaPreviewPolicy.instance;
+    final policy = this.policy ?? context.account.mediaPreviews;
     return ListenableBuilder(
       listenable: policy,
       builder: (context, _) {

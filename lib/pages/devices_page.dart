@@ -2,10 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/device_info.dart';
-import 'package:meteor/models/verification.dart';
+import 'package:meteor/pages/devices_model.dart';
 import 'package:meteor/pages/qr_login_page.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/request_generation.dart';
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -16,8 +15,8 @@ import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/menu_icon_button.dart';
 import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/status_view.dart';
-import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 enum _DeviceSort { name, lastSeen }
 
@@ -30,45 +29,22 @@ class DevicesPage extends StatefulWidget {
   State<DevicesPage> createState() => _DevicesPageState();
 }
 
-class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
-  late final StreamSubscription<VerificationStatus> _statusSubscription;
-
-  List<DeviceInfo>? _devices;
-  String? _loadError;
+class _DevicesPageState extends State<DevicesPage>
+    with WidgetsBindingObserver, AccountScoped {
+  late final DevicesModel _model;
   _DeviceSort _sort = _DeviceSort.name;
-  final Set<String> _busyDeviceIds = {};
-  final Set<String> _finishedFlowIds = {};
-
-  /// How this device can let a new one in; nothing until the server said.
-  ({bool canScan, bool canShow})? _letIn;
-
-  /// Resuming, finished verifications and device actions all reload, and an
-  /// older list answering last would bring back a logged-out device.
-  final RequestGeneration _deviceRequests = RequestGeneration();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _statusSubscription = HubEvents.verificationStatus.listen(_applyStatus);
-    unawaited(_loadDevices());
-    unawaited(_loadLetIn());
-  }
-
-  /// A failure leaves the entry out, as on a server without the feature.
-  Future<void> _loadLetIn() async {
-    try {
-      final support = await Hub.qrLoginSupport();
-      final canScan = support.canScan && await canScanQrCodes();
-      if (!mounted || !(canScan || support.canShow)) return;
-      setState(() => _letIn = (canScan: canScan, canShow: support.canShow));
-    } on HubException {
-      return;
-    }
+    _model = DevicesModel(hub, hubEvents)
+      ..addListener(() => setState(() {}))
+      ..onReport = _report;
   }
 
   Future<void> _letInNewDevice() async {
-    final letIn = _letIn;
+    final letIn = _model.letIn;
     if (letIn == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -76,13 +52,13 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
             QrLoginPage.letIn(canScan: letIn.canScan, canShow: letIn.canShow),
       ),
     );
-    if (mounted) unawaited(_loadDevices());
+    if (mounted) unawaited(_model.devices.load());
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _statusSubscription.cancel();
+    _model.dispose();
     super.dispose();
   }
 
@@ -90,39 +66,28 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Devices logged out on the server's account management page only show
     // up after coming back from the browser.
-    if (state == AppLifecycleState.resumed) unawaited(_loadDevices());
+    if (state == AppLifecycleState.resumed) unawaited(_model.devices.load());
   }
 
-  Future<void> _loadDevices() async {
-    final request = _deviceRequests.begin();
-    try {
-      final devices = await Hub.listDevices();
-      if (!mounted || !request.isCurrent) return;
-      setState(() {
-        _devices = devices;
-        _loadError = null;
-      });
-    } on HubException catch (error) {
-      if (!mounted || !request.isCurrent) return;
-      setState(() {
-        _loadError = hubErrorMessage(
-          context.l10n,
-          context.l10n.devicesLoadFailed,
-          error,
+  /// A failed rename or log out stays quiet by default: the reloaded list
+  /// still shows the device as it was.
+  void _report(DevicesReport report, HubException? error) {
+    final l10n = context.l10n;
+    switch (report) {
+      case DevicesReport.renamed:
+        _showSnackBar(l10n.devicesRenamed);
+      case DevicesReport.renameFailed:
+        showHubErrorSnackBar(context, l10n.devicesRenameFailed, error!);
+      case DevicesReport.logOutFailed:
+        showHubErrorSnackBar(context, l10n.devicesLogOutFailed, error!);
+      case DevicesReport.verificationFailed:
+        showHubErrorSnackBar(
+          context,
+          l10n.devicesStartVerificationFailed,
+          error!,
+          kind: ErrorVisibility.essential,
         );
-      });
     }
-  }
-
-  /// A finished verification changes trust flags; reload to reflect them.
-  void _applyStatus(VerificationStatus status) {
-    if (!mounted) return;
-    final newlyFinished = status.flows.where(
-      (flow) =>
-          flow.state == VerificationFlowState.done &&
-          _finishedFlowIds.add(flow.flowId),
-    );
-    if (newlyFinished.isNotEmpty) unawaited(_loadDevices());
   }
 
   List<DeviceInfo> _sortedOtherDevices(List<DeviceInfo> devices) {
@@ -168,7 +133,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
           ),
           IconButton(
             tooltip: l10n.devicesRefresh,
-            onPressed: _loadDevices,
+            onPressed: _model.devices.load,
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -178,11 +143,18 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Widget _buildBody(BuildContext context) {
-    final devices = _devices;
-    final loadError = _loadError;
+    final devices = _model.devices.value;
+    final loadError = _model.devices.error;
     if (devices == null) {
       if (loadError != null) {
-        return StatusView.error(message: loadError, onRetry: _loadDevices);
+        return StatusView.error(
+          message: hubErrorMessage(
+            context.l10n,
+            context.l10n.devicesLoadFailed,
+            loadError,
+          ),
+          onRetry: _model.devices.load,
+        );
       }
       return const DelayedProgressIndicator();
     }
@@ -193,13 +165,13 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     final otherDevices = _sortedOtherDevices(devices);
 
     return RefreshIndicator(
-      onRefresh: _loadDevices,
+      onRefresh: _model.devices.load,
       child: SettingsSliverView(
         slivers: [
           if (currentDevice != null)
             SliverSettingsGroup(
               title: context.l10n.devicesThisDevice,
-              itemCount: _letIn == null ? 1 : 2,
+              itemCount: _model.letIn == null ? 1 : 2,
               itemBuilder: (context, index) => index == 1
                   ? ListTile(
                       leading: const Icon(Icons.qr_code_2_rounded),
@@ -209,7 +181,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
                     )
                   : _DeviceTile(
                       device: currentDevice,
-                      isBusy: _busyDeviceIds.contains(currentDevice.deviceId),
+                      isBusy: _model.busy.contains(currentDevice.deviceId),
                       onVerify: null,
                       onRename: () => _showRenameDialog(currentDevice),
                       onLogout: _logoutCurrentDevice,
@@ -224,9 +196,9 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
               final device = otherDevices[index];
               return _DeviceTile(
                 device: device,
-                isBusy: _busyDeviceIds.contains(device.deviceId),
+                isBusy: _model.busy.contains(device.deviceId),
                 onVerify: device.hasEncryptionKeys && !device.isVerified
-                    ? () => _verifyDevice(device)
+                    ? () => _model.verify(device.deviceId)
                     : null,
                 onRename: () => _showRenameDialog(device),
                 onLogout: () => _logoutDevice(device),
@@ -239,7 +211,6 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
   }
 
   Future<void> _showRenameDialog(DeviceInfo device) async {
-    final l10n = context.l10n;
     final newName = await showDialog<String>(
       context: context,
       builder: (dialogContext) => _RenameDeviceDialog(device: device),
@@ -250,10 +221,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     if (trimmed == null || trimmed == (device.displayName ?? '').trim()) {
       return;
     }
-    await _runDeviceAction(device.deviceId, l10n.devicesRenameFailed, () async {
-      await Hub.renameDevice(deviceId: device.deviceId, displayName: trimmed);
-      _showSnackBar(l10n.devicesRenamed);
-    });
+    await _model.rename(device.deviceId, trimmed);
   }
 
   Future<void> _logoutDevice(DeviceInfo device) async {
@@ -264,8 +232,8 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     );
     if (!confirmed) return;
 
-    await _runDeviceAction(device.deviceId, l10n.devicesLogOutFailed, () async {
-      final outcome = await Hub.deleteDevice(deviceId: device.deviceId);
+    await _model.act(device.deviceId, DevicesReport.logOutFailed, () async {
+      final outcome = await _model.delete(device.deviceId);
       await _handleDeleteOutcome(device, outcome);
     });
   }
@@ -279,8 +247,7 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
         if (mounted) _showSnackBar(context.l10n.devicesLoggedOut);
       case DevicePasswordRequired():
         final retry = await _promptPassword(
-          (password) =>
-              Hub.deleteDevice(deviceId: device.deviceId, password: password),
+          (password) => _model.delete(device.deviceId, password: password),
         );
         if (retry == null || !mounted) return;
         await _handleDeleteOutcome(device, retry);
@@ -387,56 +354,6 @@ class _DevicesPageState extends State<DevicesPage> with WidgetsBindingObserver {
     return confirmed == true && mounted;
   }
 
-  /// A failure stays quiet by default: the reloaded list still shows the
-  /// device under its old name.
-  Future<void> _runDeviceAction(
-    String deviceId,
-    String failureMessage,
-    Future<void> Function() action,
-  ) async {
-    if (_busyDeviceIds.contains(deviceId)) return;
-    setState(() => _busyDeviceIds.add(deviceId));
-    try {
-      await action();
-    } on HubException catch (error) {
-      if (mounted) {
-        showHubErrorSnackBar(context, failureMessage, error);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _busyDeviceIds.remove(deviceId));
-        unawaited(_loadDevices());
-      }
-    }
-  }
-
-  /// The app-wide verification dialog takes over once the flow exists. A
-  /// second request to the same device would make the crypto library cancel
-  /// both, so the device stays busy until the first one is out.
-  Future<void> _verifyDevice(DeviceInfo device) async {
-    final deviceId = device.deviceId;
-    if (_busyDeviceIds.contains(deviceId)) return;
-    setState(() => _busyDeviceIds.add(deviceId));
-    try {
-      await Hub.startSasVerification(
-        deviceId,
-        canScanQrCode: await canScanQrCodes(),
-      );
-    } on HubException catch (error) {
-      if (mounted) {
-        showHubErrorSnackBar(
-          context,
-          context.l10n.devicesStartVerificationFailed,
-          error,
-          kind: ErrorVisibility.essential,
-        );
-      }
-    } finally {
-      _busyDeviceIds.remove(deviceId);
-      if (mounted) setState(() {});
-    }
-  }
-
   void _showSnackBar(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -530,6 +447,7 @@ class _PasswordPromptDialogState extends State<_PasswordPromptDialog> {
       final outcome = await widget.submit(_controller.text);
       if (mounted) Navigator.of(context).pop(outcome);
     } on HubException catch (error) {
+      if (error.isSessionEnd) return;
       if (!mounted) return;
       setState(() {
         _submitting = false;

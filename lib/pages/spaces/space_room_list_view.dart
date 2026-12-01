@@ -16,6 +16,7 @@ import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/status_view.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The rooms and subspaces of one space, loaded page by page from the
 /// server's `/hierarchy` (Element X's space screen).
@@ -51,7 +52,8 @@ class SpaceRoomListView extends StatefulWidget {
   State<SpaceRoomListView> createState() => _SpaceRoomListViewState();
 }
 
-class _SpaceRoomListViewState extends State<SpaceRoomListView> {
+class _SpaceRoomListViewState extends State<SpaceRoomListView>
+    with AccountScoped {
   late final StreamSubscription<SpaceRoomListSnapshot> _subscription;
   SpaceRoomListSnapshot? _snapshot;
   HubException? _error;
@@ -93,7 +95,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   @override
   void initState() {
     super.initState();
-    _subscription = HubEvents.spaceRoomList
+    _subscription = hubEvents.spaceRoomList
         .where((snapshot) => snapshot.spaceId == _spaceId)
         .listen(_applySnapshot);
     _scrollController.addListener(_updateHeroNameVisibility);
@@ -105,7 +107,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     _scrollController.dispose();
     _isHeroNameScrolledAway.dispose();
     _subscription.cancel();
-    unawaited(Hub.closeSpaceRoomList(_spaceId).catchError((_) {}));
+    unawaited(hub.closeSpaceRoomList(_spaceId).catchError((_) {}));
     super.dispose();
   }
 
@@ -128,9 +130,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
 
   Future<void> _open() async {
     try {
-      _applySnapshot(await Hub.openSpaceRoomList(_spaceId));
+      _applySnapshot(await hub.openSpaceRoomList(_spaceId));
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && !exception.isSessionEnd) {
         setState(() => _error = exception);
       }
     }
@@ -149,9 +151,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     }
     _isPaginating = true;
     try {
-      await Hub.paginateSpaceRoomList(_spaceId);
+      await hub.paginateSpaceRoomList(_spaceId);
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && !exception.isSessionEnd) {
         setState(() => _error = exception);
       }
     } finally {
@@ -162,9 +164,9 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   Future<void> _reload() async {
     setState(() => _error = null);
     try {
-      await Hub.reloadSpaceRoomList(_spaceId);
+      await hub.reloadSpaceRoomList(_spaceId);
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && !exception.isSessionEnd) {
         setState(() => _error = exception);
       }
     }
@@ -186,9 +188,10 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
     setState(() => _pendingJoinRoomIds.add(room.roomId));
     try {
       final outcome = room.membership == SpaceRoomMembership.invited
-          ? await Hub.acceptRoomInvite(room.roomId)
+          ? await hub
+                .acceptRoomInvite(room.roomId)
                 .then((_) => JoinSpaceRoomOutcome.joined)
-          : await Hub.joinSpaceRoom(room);
+          : await hub.joinSpaceRoom(room);
       if (!mounted) {
         return;
       }
@@ -231,7 +234,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
   Future<void> _declineSpaceInvite() async {
     setState(() => _isDeclinePending = true);
     try {
-      await Hub.rejectRoomInvite(_spaceId);
+      await hub.rejectRoomInvite(_spaceId);
       widget.onLeftSpace();
     } on HubException catch (exception) {
       if (mounted) {

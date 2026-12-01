@@ -5,6 +5,7 @@ import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/widgets/avatar.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Announces new requests to join below the room header to the members who
 /// may answer them. Dismissing it marks the requests as seen, as opening the
@@ -24,7 +25,7 @@ class KnockRequestsBanner extends StatefulWidget {
 class _KnockRequestsBannerState extends State<KnockRequestsBanner> {
   late final KnockRequestsController _controller = KnockRequestsController(
     widget.roomId,
-    source: widget.source,
+    source: widget.source ?? KnockRequestsSource.of(context.account.hub),
   );
 
   @override

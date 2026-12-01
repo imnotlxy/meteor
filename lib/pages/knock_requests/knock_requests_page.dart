@@ -11,6 +11,7 @@ import 'package:meteor/widgets/content_width.dart';
 import 'package:meteor/widgets/relative_timestamp.dart';
 import 'package:meteor/widgets/inline_error.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// Lists a room's pending requests to join for the members who may answer
 /// them: who asks and why, with accepting (an invite), declining and
@@ -33,7 +34,7 @@ class KnockRequestsPage extends StatefulWidget {
 class _KnockRequestsPageState extends State<KnockRequestsPage> {
   late final KnockRequestsController _controller = KnockRequestsController(
     widget.roomId,
-    source: widget.source,
+    source: widget.source ?? KnockRequestsSource.of(context.account.hub),
   )..addListener(_markShownAsSeen);
 
   @override

@@ -30,7 +30,6 @@ import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/one_at_a_time.dart';
-import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/permalinks/matrix_link.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/pages/room_list/detail_pane_navigator.dart';
@@ -65,6 +64,7 @@ import 'package:meteor/widgets/status_view.dart';
 import 'package:meteor/widgets/transfers_button.dart';
 import 'package:meteor/widgets/veil_transition.dart';
 import 'package:meteor/widgets/back_scope.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// The main room list entry page with responsive single-pane and two-pane modes.
 ///
@@ -78,13 +78,13 @@ import 'package:meteor/widgets/back_scope.dart';
 class RoomListPage extends StatefulWidget {
   const RoomListPage({
     this.pendingNotificationTarget,
-    this.timelineFactory = NativeTimeline.new,
+    this.timelineFactory,
     this.shares,
     super.key,
   });
 
   final ValueNotifier<NotificationTarget?>? pendingNotificationTarget;
-  final ChatTimelineFactory timelineFactory;
+  final ChatTimelineFactory? timelineFactory;
 
   /// [IncomingShares.instance] unless a test passes its own.
   final IncomingShares? shares;
@@ -94,7 +94,7 @@ class RoomListPage extends StatefulWidget {
 }
 
 class _RoomListPageState extends State<RoomListPage>
-    with SingleTickerProviderStateMixin
+    with SingleTickerProviderStateMixin, AccountScoped
     implements MatrixLinkHandler, OpenRoomHost {
   static const int _leftPaneFlex = 32;
   static const int _rightPaneFlex = 68;
@@ -119,8 +119,8 @@ class _RoomListPageState extends State<RoomListPage>
   );
   final Map<String, Route<Object?>> _leaveRoomRoutesToPop = {};
   late final RoomListModel _model = RoomListModel(
-    commands: Hub,
-    events: HubEvents,
+    commands: hub,
+    events: hubEvents,
   );
 
   /// The rows as they were when a favourite was lifted, shown until it is
@@ -148,7 +148,7 @@ class _RoomListPageState extends State<RoomListPage>
   late final OpenRoomCoordinator _nav = OpenRoomCoordinator(
     host: this,
     rooms: _model,
-    ownMembershipChanges: HubEvents.ownMembershipChanged,
+    ownMembershipChanges: hubEvents.ownMembershipChanged,
     setActiveRoom: (roomId) => _notificationCoordinator?.setActiveRoom(roomId),
     pendingTarget: widget.pendingNotificationTarget,
   );
@@ -181,7 +181,7 @@ class _RoomListPageState extends State<RoomListPage>
       ..onRoomChanged = _nav.roomChanged
       ..onFavouriteOrdersFailed = _onFavouriteOrdersFailed;
     _nav.addListener(_onNavigationChanged);
-    _callLogSubscription = HubEvents.callLogChanged.listen(
+    _callLogSubscription = hubEvents.callLogChanged.listen(
       _onUnseenMissedCalls,
     );
     unawaited(_loadUnseenMissedCalls());
@@ -719,7 +719,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   Future<void> _loadUnseenMissedCalls() async {
     try {
-      _onUnseenMissedCalls(await Hub.unseenMissedCalls());
+      _onUnseenMissedCalls(await hub.unseenMissedCalls());
     } on HubException {
       // The next change of the call log tells the count again.
     }
@@ -738,7 +738,7 @@ class _RoomListPageState extends State<RoomListPage>
 
   Future<void> _markMissedCallsSeen() async {
     try {
-      await Hub.markMissedCallsSeen();
+      await hub.markMissedCallsSeen();
     } on HubException {
       // The badge stays until the calls are opened again.
     }
@@ -1340,13 +1340,13 @@ class _RoomListPageState extends State<RoomListPage>
 
   Future<void> _acceptInvite(String roomId) => _runInviteAction(
     roomId,
-    Hub.acceptRoomInvite,
+    hub.acceptRoomInvite,
     failureMessage: (l10n) => l10n.roomListAcceptInviteFailed,
   );
 
   Future<bool> _rejectInvite(String roomId) => _runInviteAction(
     roomId,
-    Hub.rejectRoomInvite,
+    hub.rejectRoomInvite,
     failureMessage: (l10n) => l10n.roomListRejectInviteFailed,
   );
 
@@ -1415,7 +1415,7 @@ class _RoomListPageState extends State<RoomListPage>
     });
     HubException? error;
     try {
-      await Hub.leaveRoom(room.id);
+      await hub.leaveRoom(room.id);
     } on HubException catch (exception) {
       error = exception;
     }
@@ -1490,7 +1490,12 @@ class _RoomListPageState extends State<RoomListPage>
       room,
       focusComposer: content.text?.trim().isNotEmpty ?? false,
     );
-    await _shares.deliver(content, accountId: Hub.accountId, roomId: room.id);
+    await _shares.deliver(
+      content,
+      accountId: hub.accountId,
+      roomId: room.id,
+      drafts: account.drafts,
+    );
     _handlePendingShare();
   }
 
@@ -1894,7 +1899,7 @@ class _RoomListPageState extends State<RoomListPage>
   /// said when asking fails: the editor then opens as usual.
   Future<InterruptedRoomFolderSave?> _interruptedFolderSave(String name) async {
     try {
-      return await Hub.interruptedRoomFolderSave(name);
+      return await hub.interruptedRoomFolderSave(name);
     } on HubException {
       return null;
     }

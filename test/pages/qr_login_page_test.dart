@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/pages/qr_login_page.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor/widgets/qr_scanner/qr_scanner_view.dart';
@@ -302,6 +303,30 @@ void main() {
     expect(cancelled(), [1, 2]);
   });
 
+  testWidgets('a device that is not signed in opens it without an account, '
+      'scanning or showing', (tester) async {
+    AccountScope.lendsToTests = false;
+    addTearDown(() => AccountScope.lendsToTests = true);
+
+    await show(tester, signInScanning);
+    expect(tester.takeException(), isNull);
+    expect(find.byType(QrScannerView), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await routeSettles(tester);
+
+    await tester.tap(find.text('open'));
+    await routeSettles(tester);
+    await tester.pumpWidget(const SizedBox());
+    await show(tester, signInShowing);
+    expect(tester.takeException(), isNull);
+    expect(native.commands.single.name, 'qr_login_start');
+    await progress(tester, _progress(1, 'showingQr', qr: true));
+    expect(
+      find.textContaining('Scan this code with a device that is already'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a failure says why, and trying again starts anew', (
     tester,
   ) async {
@@ -506,6 +531,32 @@ void main() {
         findsOneWidget,
       );
       expect(find.byType(QrScannerView), findsOneWidget);
+    });
+
+    testWidgets('gives up an attempt that Rust made as the session ended, '
+        'and shows nothing of it', (tester) async {
+      final answer = native.gates['qr_login_grant'] = Completer();
+      await show(tester, letIn(canScan: false));
+      expect(native.commands.single.name, 'qr_login_grant');
+
+      // The page is still there when the answer comes.
+      AccountScope.endForTesting();
+      answer.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(cancelled(), [1]);
+      expect(tester.takeException(), isNull);
+      expect(find.text('Could not sign in with the QR code'), findsNothing);
+
+      await progress(tester, _progress(1, 'showingQr', qr: true));
+      expect(
+        find.text('Scan this code with the device you want to sign in.'),
+        findsNothing,
+      );
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await routeSettles(tester);
+      expect(cancelled(), [1]);
     });
   });
 }

@@ -9,6 +9,7 @@ import 'package:meteor/services/app_lock/app_lock_controller.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/theme/app_fonts.dart';
 
+import 'support/app_harness.dart';
 import 'support/fake_app_lock.dart';
 import 'support/fake_native.dart';
 import 'support/test_settings.dart';
@@ -18,6 +19,8 @@ const _pin = '2580';
 /// The lock as the whole app has it: over every page, in front of the back
 /// button, and finishing a sign-out the last run owed.
 void main() {
+  outsideOfAnySession();
+
   late MemoryAppLockStore store;
   late FakeNative native;
   late List<String> platformCalls;

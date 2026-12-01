@@ -5,6 +5,7 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/widgets/error_snack_bar.dart';
 import 'package:meteor/widgets/focus_return.dart';
+import 'package:meteor/services/account_scope.dart';
 
 /// What the user chose in a room report that went through.
 class ReportRoomOutcome {
@@ -77,7 +78,8 @@ class _ReportRoomDialog extends StatefulWidget {
   State<_ReportRoomDialog> createState() => _ReportRoomDialogState();
 }
 
-class _ReportRoomDialogState extends State<_ReportRoomDialog> {
+class _ReportRoomDialogState extends State<_ReportRoomDialog>
+    with AccountScoped {
   final _reasonController = TextEditingController();
   bool _leave = false;
   bool _isSending = false;
@@ -92,7 +94,7 @@ class _ReportRoomDialogState extends State<_ReportRoomDialog> {
     setState(() => _isSending = true);
     HubException? error;
     try {
-      await Hub.reportRoom(
+      await hub.reportRoom(
         roomId: widget.roomId,
         reason: _reasonController.text.trim(),
       );

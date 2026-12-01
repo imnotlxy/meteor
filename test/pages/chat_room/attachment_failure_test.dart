@@ -5,9 +5,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/models/chat_message.dart';
-import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor_files/meteor_files.dart';
 
 import '../../support/fake_native.dart';
@@ -149,7 +149,7 @@ void main() {
       ..setMockMethodCallHandler(_fileSelectorChannel, null)
       ..setMockMethodCallHandler(_recorderChannel, null);
     MeteorNative.instanceForTesting = null;
-    ComposerDraftRegistry.instance.clear();
+    AccountScope.endForTesting();
   });
 
   testWidgets('a copied image that cannot be read is reported beside the '

@@ -1,21 +1,17 @@
 part of 'message_text.dart';
 
-/// Spoilers the user has revealed during this app session.
+/// Spoilers the user has revealed during this session of the account.
 ///
 /// Message bubbles are rebuilt whenever they scroll back into view, so the
 /// reveal state lives here, keyed by message, instead of in widget state. It
 /// is deliberately not persisted: spoilers are masked again after a restart.
 class SpoilerReveals extends ChangeNotifier {
   static const int _maxEntries = 4096;
-  static final SpoilerReveals instance = SpoilerReveals._();
+  static final of = AccountPart<SpoilerReveals>((_) => SpoilerReveals._());
 
   final LinkedHashSet<String> _revealed = LinkedHashSet<String>();
 
   SpoilerReveals._();
-
-  void clear() {
-    _revealed.clear();
-  }
 
   bool isRevealed(String? key) => key != null && _revealed.contains(key);
 
@@ -34,25 +30,22 @@ String textSpoilerScope(ChatMessage message) => '${message.id}/text';
 
 String _mediaSpoilerKey(String messageId) => '$messageId/media';
 
-bool isMediaSpoilerHidden({
+bool isMediaSpoilerHidden(
+  SpoilerReveals reveals, {
   required String messageId,
   required bool isSpoiler,
 }) {
-  return isSpoiler &&
-      !SpoilerReveals.instance.isRevealed(_mediaSpoilerKey(messageId));
+  return isSpoiler && !reveals.isRevealed(_mediaSpoilerKey(messageId));
 }
 
 /// Media that [MediaPreviewPolicy] keeps behind a placeholder; the gallery
 /// leaves it out like a hidden spoiler.
-bool isMediaPreviewHidden({
+bool isMediaPreviewHidden(
+  MediaPreviewPolicy policy, {
   required String roomId,
   required String messageId,
   required bool isOwn,
-}) => !MediaPreviewPolicy.instance.shows(
-  roomId: roomId,
-  messageId: messageId,
-  isOwn: isOwn,
-);
+}) => !policy.shows(roomId: roomId, messageId: messageId, isOwn: isOwn);
 
 String _spoilerSemanticsLabel(
   AppLocalizations l10n,
@@ -179,10 +172,12 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover>
   ui.Image? _coverPicture;
   AnimationController? _fade;
 
+  late final SpoilerReveals _reveals = context.account.part(SpoilerReveals.of);
+
   @override
   void initState() {
     super.initState();
-    SpoilerReveals.instance.addListener(_handleRevealsChanged);
+    _reveals.addListener(_handleRevealsChanged);
   }
 
   @override
@@ -195,7 +190,7 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover>
 
   @override
   void dispose() {
-    SpoilerReveals.instance.removeListener(_handleRevealsChanged);
+    _reveals.removeListener(_handleRevealsChanged);
     _release();
     super.dispose();
   }
@@ -207,6 +202,7 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover>
   }
 
   bool get _isHidden => isMediaSpoilerHidden(
+    _reveals,
     messageId: widget.messageId,
     isSpoiler: widget.isSpoiler,
   );
@@ -294,7 +290,7 @@ class _MediaSpoilerCoverState extends State<MediaSpoilerCover>
 
   void _reveal() {
     _fadeOutCover();
-    SpoilerReveals.instance.reveal(_mediaSpoilerKey(widget.messageId));
+    _reveals.reveal(_mediaSpoilerKey(widget.messageId));
   }
 
   void _fadeOutCover() {

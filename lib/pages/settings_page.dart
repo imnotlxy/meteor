@@ -8,7 +8,6 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/pages/about_page.dart';
 import 'package:meteor/pages/app_lock/app_lock_settings_page.dart';
-import 'package:meteor/models/account_info_store.dart';
 import 'package:meteor/models/account_profile.dart';
 import 'package:meteor/pages/chat_background_page.dart';
 import 'package:meteor/pages/account_page.dart';
@@ -42,6 +41,7 @@ import 'package:meteor/widgets/settings_group.dart';
 import 'package:meteor/widgets/unified_push_settings.dart';
 import 'package:meteor/widgets/unsaved_settings_notice.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:meteor/services/account_scope.dart';
 
 Future<bool> _openInBrowser(Uri url) =>
     launchUrl(url, mode: LaunchMode.externalApplication);
@@ -58,7 +58,7 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> with AccountScoped {
   AccountProfile? _accountInfo;
   bool _hasLoadedAccountInfo = false;
   bool _isLoggingOut = false;
@@ -71,7 +71,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     unawaited(_accountManagement);
-    final cachedProfile = AccountInfoStore.instance.profile;
+    final cachedProfile = account.accountInfo.profile;
     _accountInfo = cachedProfile;
     _hasLoadedAccountInfo = cachedProfile != null;
     unawaited(_loadAccountInfo());
@@ -82,7 +82,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<AccountManagement> _loadAccountManagement() async {
     AccountManagement management;
     try {
-      management = await Hub.accountManagement();
+      management = await hub.accountManagement();
     } on HubException {
       management = const AccountManagement(isExternal: false);
     }
@@ -118,7 +118,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadAccountInfo() async {
     if (!_hasLoadedAccountInfo) {
-      final cachedProfile = await AccountInfoStore.instance.loadCached();
+      final cachedProfile = await account.accountInfo.loadCached();
       if (!mounted) {
         return;
       }
@@ -132,7 +132,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
     final AccountProfile? profile;
     try {
-      profile = await AccountInfoStore.instance.fetch();
+      profile = await account.accountInfo.fetch();
     } on HubException {
       return;
     }

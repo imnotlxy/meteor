@@ -17,7 +17,7 @@ class _QuickReactionMenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final preferences = EmojiPreferences.instance;
+    final preferences = context.account.emoji;
     return ValueListenableBuilder(
       valueListenable: preferences.recentEmoji,
       builder: (context, _, _) =>
@@ -100,7 +100,7 @@ class _EmojiPickerMenu extends StatelessWidget {
           Expanded(
             child: EmojiPicker(
               customEmoji: settings?.customEmoji,
-              recentEmoji: EmojiPreferences.instance.recentEmoji,
+              recentEmoji: context.account.emoji.recentEmoji,
               skinTone: settings?.emojiSkinTone ?? EmojiSkinTone.none,
               isEnabled: (emoji) => !isReactionPending(emoji),
               onSelected: (emoji) =>

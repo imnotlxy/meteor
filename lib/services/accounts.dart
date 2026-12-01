@@ -6,15 +6,14 @@ import 'package:meteor/services/composer_drafts.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 
-/// Stores what was typed in the running account's composers, which only it
-/// can write. Call before anything replaces that account: its end discards
-/// whatever the debounce still holds back.
-Future<void> keepDraftsOfRunningAccount() =>
-    ComposerDraftRegistry.instance.flushAll();
-
-/// Replaces the running account with [accountId]'s.
-Future<void> switchToAccount(String accountId) async {
-  await keepDraftsOfRunningAccount();
+/// Replaces the running account with [accountId]'s, after storing what was
+/// typed in the composers of the running account, whose [drafts] only it can
+/// write: its end discards whatever the debounce still holds back.
+Future<void> switchToAccount(
+  String accountId, {
+  ComposerDraftRegistry? drafts,
+}) async {
+  await drafts?.flushAll();
   await Hub.switchAccount(accountId);
 }
 

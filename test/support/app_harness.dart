@@ -11,6 +11,7 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
 import 'package:meteor/pages/chat_room/timeline/chat_timeline.dart';
 import 'package:meteor/pages/room_list/room_list_page.dart';
+import 'package:meteor/services/account_scope.dart';
 import 'package:meteor/services/incoming_shares.dart';
 import 'package:meteor/services/native/native_timeline.dart';
 import 'package:meteor/services/notification_coordinator.dart';
@@ -140,7 +141,7 @@ Future<void> pumpRoomList(
   AppSettingsController? settings,
   NotificationCoordinator? coordinator,
   ValueNotifier<NotificationTarget?>? pendingNotificationTarget,
-  ChatTimelineFactory timelineFactory = NativeTimeline.new,
+  ChatTimelineFactory? timelineFactory,
   IncomingShares? shares,
   Locale? locale,
   ThemeData? theme,
@@ -204,4 +205,13 @@ Future<void> pumpChatRoom(
     disableAnimations: disableAnimations,
     builder: builder,
   );
+}
+
+/// Runs the tests of the file or group it is called in as the app shows
+/// what is there outside of any session: no widget is lent the scope tests
+/// otherwise get, so one that asks for an account without need throws, as
+/// it would on a device nobody is signed in on.
+void outsideOfAnySession() {
+  setUp(() => AccountScope.lendsToTests = false);
+  tearDown(() => AccountScope.lendsToTests = true);
 }
