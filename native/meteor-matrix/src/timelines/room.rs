@@ -1701,7 +1701,7 @@ pub(super) fn thread_window(
     Ok(events)
 }
 
-fn timeline_event(event: &StoredEvent) -> TimelineEvent {
+pub(crate) fn timeline_event(event: &StoredEvent) -> TimelineEvent {
     TimelineEvent {
         raw: effective_raw(event).clone(),
         encryption: if is_undecrypted(event) {

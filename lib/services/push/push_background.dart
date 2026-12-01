@@ -146,7 +146,9 @@ bool _passes(PushNotificationContent content, {required bool mentionsOnly}) {
 
 /// Before its key an event can't tell whether it mentions the user, so that
 /// what was held back for that setting comes out here. Nor whether it rings,
-/// which the system tells of in place of what was [shown] of it.
+/// which the system tells of in place of what was [shown] of it, nor whether
+/// it is anything to tell of at all: what was [shown] of a reaction, of a
+/// verification request or of an event redacted since is taken back.
 Future<void> _showWhenReadable(
   Future<PushNotificationContent> reading,
   PushMessage push,
@@ -166,9 +168,15 @@ Future<void> _showWhenReadable(
     await ring(content);
     return;
   }
-  if (content.awaitingKey ||
-      content.status != PushNotificationStatus.event ||
-      !_passes(content, mentionsOnly: mentionsOnly)) {
+  // Nothing more is known than before: the key is still missing, or the
+  // event could not be looked at again.
+  if (content.awaitingKey || content.status == PushNotificationStatus.failed) {
+    return;
+  }
+  if (!_passes(content, mentionsOnly: mentionsOnly)) {
+    if (shown != null) {
+      await notifications.withdrawMessage(shown);
+    }
     return;
   }
   final notification = _notificationOf(content, push, l10n, moment);

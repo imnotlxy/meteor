@@ -1910,3 +1910,31 @@ async fn the_room_keys_to_back_up_get_their_index_with_the_first_look_for_them()
         "{counts:?}"
     );
 }
+
+/// Nothing that parses the event takes one naming two types, so it is not
+/// acted on as the second.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_to_device_event_under_a_repeated_type_asks_for_nothing() {
+    let server = TestServer::start().await;
+    let account = Account::new(&server, ALICE, "ALICE").await;
+    let wire = |event: &str| match serde_json::value::RawValue::from_string(event.to_owned()) {
+        Ok(json) => matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent::PlainText(
+            Raw::from_json(json),
+        ),
+        Err(error) => panic!("{error}"),
+    };
+    let content = r#""content":{"action":"request","name":"m.megolm_backup.v1"}"#;
+
+    let repeated = format!(r#"{{"type":"com.example.other","type":"m.secret.request",{content}}}"#);
+    account
+        .security
+        .on_to_device_events(&[wire(&repeated)])
+        .await;
+    let asked = account.security.backup_key_requested().now_or_never();
+    assert!(asked.is_none());
+
+    let once = format!(r#"{{"type":"m.secret.request",{content}}}"#);
+    account.security.on_to_device_events(&[wire(&once)]).await;
+    let asked = account.security.backup_key_requested().now_or_never();
+    assert!(asked.is_some());
+}

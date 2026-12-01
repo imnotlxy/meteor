@@ -1,11 +1,11 @@
 //! What the actions need to know of existing events, wherever those are.
 
 use super::{queue::SendQueue, request::QueuedRequest};
-use crate::rooms::{effective_raw, is_known_clear};
+use crate::rooms::{effective_raw, event_log::valid_edits, is_known_clear};
 use crate::runtime::Session;
 use matrix_sdk_crypto::{DecryptionSettings, TrustRequirement};
 use meteor_dto::{ErrorCode, HubError};
-use meteor_rules::edits::{EditCandidate, EditEvent, valid_edits_latest_first};
+use meteor_rules::{edits::EditEvent, raw::has_type};
 use meteor_store::{ReadTx, SendStage, StoreError, StoredEvent};
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, RoomId,
@@ -197,12 +197,7 @@ async fn readable_event(
     event_id: &EventId,
     raw: Raw<AnySyncTimelineEvent>,
 ) -> Result<KnownEvent, HubError> {
-    let is_encrypted = raw
-        .get_field::<String>("type")
-        .ok()
-        .flatten()
-        .is_some_and(|event_type| event_type == "m.room.encrypted");
-    let (raw, encrypted) = match is_encrypted {
+    let (raw, encrypted) = match has_type(&raw, "m.room.encrypted") {
         true => (decrypted(session, room_id, raw).await?, true),
         false => (raw, false),
     };
@@ -243,18 +238,10 @@ pub(super) fn latest_content(
         &original.event_id,
         Some(&RelationType::Replacement),
     )?;
-    let unredacted: Vec<KnownEvent> = edits
-        .iter()
-        .filter(|edit| !edit.redacted)
-        .filter_map(KnownEvent::of_stored)
-        .collect();
-    let latest =
-        valid_edits_latest_first(original.edit_event(), &unredacted, |edit| EditCandidate {
-            event: edit.edit_event(),
-            ts: edit.timestamp,
-            event_id: &edit.event_id,
-        })
-        .next();
-    let new_content = latest.and_then(|edit| edit.content.get("m.new_content"));
-    Ok(new_content.unwrap_or(&original.content).clone())
+    let unredacted = edits.iter().filter(|edit| !edit.redacted);
+    let new_content = valid_edits(original.edit_event(), unredacted)
+        .next()
+        .and_then(|edit| effective_raw(edit).get_field::<Value>("content").ok()?)
+        .and_then(|mut content| content.get_mut("m.new_content").map(Value::take));
+    Ok(new_content.unwrap_or_else(|| original.content.clone()))
 }

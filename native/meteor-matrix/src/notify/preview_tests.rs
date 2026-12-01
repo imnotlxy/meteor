@@ -1,4 +1,5 @@
 use super::*;
+use meteor_dto::MessagePreviewData;
 use serde_json::json;
 
 fn preview_of(event_type: &str) -> Option<MessagePreviewData> {
@@ -9,11 +10,14 @@ fn preview_of(event_type: &str) -> Option<MessagePreviewData> {
         "origin_server_ts": 1,
         "content": { "notification_type": "ring", "sender_ts": 1, "lifetime": 90_000 },
     });
+    let raw: Raw<AnySyncTimelineEvent> = Raw::new(&event)
+        .unwrap_or_else(|error| panic!("{error}"))
+        .cast_unchecked();
     let event: AnySyncTimelineEvent =
         serde_json::from_value(event).unwrap_or_else(|error| panic!("{error}"));
-    match describe(&event, false)? {
-        PreviewDraft::Ready(preview) => Some(preview),
-        PreviewDraft::RoomEvent(_) => panic!("a call notification is no room event"),
+    match describe(&raw, &event, false)? {
+        EventPreview::Message(preview) => Some(preview),
+        EventPreview::RoomEvent(_) => panic!("a call notification is no room event"),
     }
 }
 

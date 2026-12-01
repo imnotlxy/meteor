@@ -2,51 +2,27 @@
 //! both agree on what shows and how it reads: a preview is what the bubble
 //! would say, down to which edits count.
 
-use super::event_log::effective_raw;
-use meteor_dto::MessagePreviewData;
+use super::event_log::{edit_event, effective_raw, valid_edits};
 use meteor_rules::{
-    calls::{CallIntent, invite_of, is_notification_type},
-    content::{MediaPreviewHints, poll_start_question, room_preview_from_msgtype, sticker_preview},
-    edits::{EditCandidate, EditEvent, check_replacement, valid_edits_latest_first},
-    room_events::{RoomEventDraft, sync_state_event},
-    unknown_msgtypes::hides_msgtype,
+    edits::check_replacement,
+    preview::{AppliedEdit, Audience, EventPreview, PreviewOptions, event_preview},
 };
 use meteor_store::StoredEvent;
 use meteor_timeline::event::read_event;
-use ruma::{
-    MilliSecondsSinceUnixEpoch,
-    events::{
-        AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
-        room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
-    },
-    serde::{JsonObject, Raw},
+use ruma::events::{
+    AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+    room::message::{MessageType, OriginalSyncRoomMessageEvent, Relation},
 };
-use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One line of a stored draft of the room's main timeline. The composer owns
 /// what a draft's bytes mean.
 pub type DraftWording = fn(&[u8]) -> Option<String>;
 
-/// How an event reads in the room list.
-pub(crate) enum RenderedPreview {
-    Message(MessagePreviewData),
-    /// Names the sender, whose display name is only looked up for the event
-    /// that ends up shown.
-    RoomEvent(RoomEventDraft),
-}
-
 /// What the room list goes by besides the room's own data.
 pub struct RoomRules {
     hide_unknown_msgtypes: AtomicBool,
     draft_wording: DraftWording,
-}
-
-fn edit_event(event: &StoredEvent) -> EditEvent<'_> {
-    EditEvent {
-        raw: effective_raw(event),
-        encrypted: event.decrypted.is_some(),
-    }
 }
 
 fn original_message(event: &StoredEvent) -> Option<OriginalSyncRoomMessageEvent> {
@@ -56,21 +32,6 @@ fn original_message(event: &StoredEvent) -> Option<OriginalSyncRoomMessageEvent>
         )) => Some(message),
         _ => None,
     }
-}
-
-/// A call shows in the room list by the notification that rang others in:
-/// its memberships say nothing on their own of whether they started it.
-fn call_preview(raw: &Raw<AnySyncTimelineEvent>) -> Option<MessagePreviewData> {
-    #[derive(Deserialize)]
-    struct Notification {
-        origin_server_ts: MilliSecondsSinceUnixEpoch,
-        content: JsonObject,
-    }
-    let event: Notification = raw.deserialize_as_unchecked().ok()?;
-    let invite = invite_of(&event.content, event.origin_server_ts)?;
-    Some(MessagePreviewData::Call {
-        is_video: invite.intent == Some(CallIntent::Video),
-    })
 }
 
 fn replacement_msgtype(edit: &StoredEvent) -> Option<MessageType> {
@@ -102,48 +63,21 @@ impl RoomRules {
         &self,
         event: &StoredEvent,
         edit: Option<&StoredEvent>,
-    ) -> Option<RenderedPreview> {
-        let preview = match read_event(effective_raw(event)).ok()? {
-            AnySyncTimelineEvent::State(state) => {
-                return sync_state_event(&state).map(RenderedPreview::RoomEvent);
-            }
-            AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
-                SyncMessageLikeEvent::Original(message),
-            )) => self.message_preview(event, message.content.msgtype, edit)?,
-            AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(
-                SyncMessageLikeEvent::Original(sticker),
-            )) => sticker_preview(&sticker.content),
-            AnySyncTimelineEvent::MessageLike(other)
-                if is_notification_type(&other.event_type().to_string()) =>
-            {
-                call_preview(effective_raw(event))?
-            }
-            AnySyncTimelineEvent::MessageLike(other) => MessagePreviewData::Poll {
-                question: poll_start_question(&other)?,
-            },
+    ) -> Option<EventPreview> {
+        let raw = effective_raw(event);
+        let parsed = read_event(raw).ok()?;
+        let edit_in_effect = || {
+            let edit = edit?;
+            Some(AppliedEdit {
+                raw: effective_raw(edit),
+                new_msgtype: replacement_msgtype(edit)?,
+            })
         };
-        Some(RenderedPreview::Message(preview))
-    }
-
-    fn message_preview(
-        &self,
-        event: &StoredEvent,
-        msgtype: MessageType,
-        edit: Option<&StoredEvent>,
-    ) -> Option<MessagePreviewData> {
-        let hidden = self.hide_unknown_msgtypes.load(Ordering::SeqCst);
-        if matches!(msgtype, MessageType::VerificationRequest(_)) || hides_msgtype(&msgtype, hidden)
-        {
-            return None;
-        }
-        let replaced = edit.and_then(|edit| Some((edit, replacement_msgtype(edit)?)));
-        let hints = MediaPreviewHints::for_event(
-            effective_raw(event),
-            replaced.as_ref().map(|(edit, _)| effective_raw(edit)),
-        );
-        let is_edited = replaced.is_some();
-        let shown = replaced.map_or(msgtype, |(_, msgtype)| msgtype);
-        Some(room_preview_from_msgtype(&shown, is_edited, &hints))
+        let options = PreviewOptions {
+            audience: Audience::RoomList,
+            hide_unknown_msgtypes: self.hides_unknown_msgtypes(),
+        };
+        event_preview(raw, &parsed, edit_in_effect, &options)
     }
 
     /// Whether `edit` is a valid replacement of `original`.
@@ -159,14 +93,7 @@ impl RoomRules {
         original: &'e StoredEvent,
         edits: impl IntoIterator<Item = &'e StoredEvent>,
     ) -> Option<&'e StoredEvent> {
-        valid_edits_latest_first(edit_event(original), edits, |edit: &StoredEvent| {
-            EditCandidate {
-                event: edit_event(edit),
-                ts: edit.ts,
-                event_id: &edit.event_id,
-            }
-        })
-        .find(|edit| replacement_msgtype(edit).is_some())
+        valid_edits(edit_event(original), edits).find(|edit| replacement_msgtype(edit).is_some())
     }
 
     pub(crate) fn draft_preview(&self, draft: &[u8]) -> Option<String> {

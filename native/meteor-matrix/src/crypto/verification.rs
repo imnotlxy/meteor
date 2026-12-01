@@ -59,7 +59,7 @@
 use super::{
     driver::{CryptoDriver, CryptoError, VerificationHold},
     outgoing::OutgoingRequests,
-    security::{Security, ToDeviceHead},
+    security::Security,
     security_error::SecurityError,
     verification_timeout,
 };
@@ -424,9 +424,9 @@ impl Security {
     pub(super) async fn on_verification_to_device(
         self: &Arc<Self>,
         raw: &Raw<AnyToDeviceEvent>,
-        head: &ToDeviceHead,
+        event_type: &str,
     ) {
-        if !matches!(head.event_type.as_str(), REQUEST_TO_DEVICE | READY) {
+        if !matches!(event_type, REQUEST_TO_DEVICE | READY) {
             return;
         }
         let Ok(event) = raw.deserialize_as_unchecked::<ToDeviceEvent>() else {
@@ -435,7 +435,7 @@ impl Security {
         let Some(flow_id) = event.content.transaction_id else {
             return;
         };
-        if head.event_type == READY {
+        if event_type == READY {
             self.start_own_request(&event.sender, &flow_id).await;
         } else {
             let device_id = event.content.from_device.unwrap_or_default();

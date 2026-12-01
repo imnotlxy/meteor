@@ -17,6 +17,7 @@ use super::{
 };
 use crate::crypto::changes_key_recipients;
 use meteor_rules::calls::CALL_MEMBER;
+use meteor_rules::raw::TypeHead;
 use meteor_store::{
     HeroRow, MemberRow, ReadTx, ReceiptRow, ReplayableTx, RoomEncryption, RoomRow as StoredRoom,
     Staleness, StateRow, StoreError, StoredEvent, StrippedStateRow,
@@ -123,12 +124,6 @@ struct StateHead {
     event_type: StateEventType,
     state_key: String,
     event_id: Option<OwnedEventId>,
-}
-
-#[derive(Deserialize)]
-struct AccountDataHead {
-    #[serde(rename = "type")]
-    event_type: String,
 }
 
 pub fn apply_batch(
@@ -242,10 +237,10 @@ fn apply_account_data(
 ) -> Result<Vec<GlobalAccountDataEventType>, StoreError> {
     let mut changed = Vec::new();
     for raw in &batch.account_data {
-        let Ok(head) = raw.deserialize_as_unchecked::<AccountDataHead>() else {
+        let Some(head) = TypeHead::of(raw) else {
             continue;
         };
-        let event_type = GlobalAccountDataEventType::from(head.event_type.as_str());
+        let event_type = GlobalAccountDataEventType::from(head.event_type);
         let stored = tx.account_data(&event_type)?;
         if stored.is_none_or(|stored| stored.json().get() != raw.json().get()) {
             tx.put_account_data(&event_type, raw)?;
@@ -974,8 +969,8 @@ fn apply_room_account_data(
 ) -> Result<bool, StoreError> {
     let mut stored = false;
     for raw in &batch.account_data {
-        if let Ok(head) = raw.deserialize_as_unchecked::<AccountDataHead>() {
-            let event_type = RoomAccountDataEventType::from(head.event_type.as_str());
+        if let Some(head) = TypeHead::of(raw) {
+            let event_type = RoomAccountDataEventType::from(head.event_type);
             tx.put_room_account_data(room_id, &event_type, raw)?;
             stored = true;
         }

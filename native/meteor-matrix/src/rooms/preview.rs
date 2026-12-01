@@ -14,18 +14,21 @@
 use super::{
     account::AccountView,
     event_log::{
-        Walked, effective_raw, effective_type, is_undecrypted, is_undecrypted_reaction,
-        redaction_target, walk_newest_first,
+        Walked, effective_raw, effective_type, is_undecrypted, redaction_target, stored_facts,
+        walk_newest_first,
     },
     push::RoomPush,
     row::encoded,
-    rules::{RenderedPreview, RoomRules},
+    rules::RoomRules,
 };
 use crate::ops::{now, ringing_kind};
 use meteor_dto::{MessagePreviewData, RoomMessageBriefData};
 use meteor_rules::{
-    highlights::current_event, names::name_without_profile,
+    highlights::current_event,
+    names::name_without_profile,
+    preview::EventPreview,
     reactions::shortcode_from_reaction_content,
+    verdict::{Role, judge},
 };
 use meteor_store::{
     MemberRow, PreviewStatus, ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError, StoredEvent,
@@ -207,8 +210,8 @@ fn reacted_message(
     )?;
     let edit = rules.latest_edit(target, edits.iter().filter(|edit| !edit.redacted));
     Ok(match rules.preview(target, edit) {
-        Some(RenderedPreview::Message(preview)) => Some(preview),
-        Some(RenderedPreview::RoomEvent(_)) | None => None,
+        Some(EventPreview::Message(preview)) => Some(preview),
+        Some(EventPreview::RoomEvent(_)) | None => None,
     })
 }
 
@@ -245,24 +248,23 @@ impl Scan {
         account: &AccountView,
     ) -> Result<Option<PreviewSource>, StoreError> {
         self.orphans.remove(&event.event_id);
-        if let Some(target) = redaction_target(event) {
+        let redacts = redaction_target(event);
+        let verdict = judge(stored_facts(
+            event,
+            redacts.is_some(),
+            self.redacted.contains(&event.event_id),
+            account.ignored.contains(&event.sender),
+        ));
+        if let Some(target) = redacts {
             self.redacted.insert(target);
             return Ok(None);
         }
-        if account.ignored.contains(&event.sender) {
+        if verdict.is_out_of_sight() {
             return Ok(None);
         }
-        if self.redacted.contains(&event.event_id) || event.redacted {
-            return Ok(None);
-        }
-        if event.thread_root.is_some() {
-            return Ok(None);
-        }
-        if is_undecrypted_reaction(event) {
-            return Ok(None);
-        }
-        if effective_type(event) == TimelineEventType::Reaction {
-            if event.sender != account.user_id
+        if verdict.role == Role::Reaction {
+            if !verdict.undecrypted
+                && event.sender != account.user_id
                 && reaction_key(event).is_some()
                 && let Some(target) = event.relates_to.clone()
             {
@@ -275,15 +277,13 @@ impl Scan {
         }
         // An edit's relation is in the clear too: it goes to what it edits
         // whether or not its key has come.
-        let undecrypted = is_undecrypted(event);
-        let is_message = undecrypted || effective_type(event) == TimelineEventType::RoomMessage;
-        if is_message && event.rel_type == Some(RelationType::Replacement) {
+        if verdict.edits_a_message() {
             if let Some(target) = event.relates_to.clone() {
                 self.note_orphan(target, event);
             }
             return Ok(None);
         }
-        if undecrypted {
+        if verdict.undecrypted {
             return Ok(Some(PreviewSource::Message {
                 event_id: event.event_id.clone(),
                 edit: None,
@@ -299,10 +299,10 @@ impl Scan {
             .filter(|edit| !self.redacted.contains(&edit.event_id));
         let edit = rules.latest_edit(event, countable);
         Ok(rules.preview(event, edit).map(|preview| match preview {
-            RenderedPreview::RoomEvent(_) => PreviewSource::State {
+            EventPreview::RoomEvent(_) => PreviewSource::State {
                 event_id: event.event_id.clone(),
             },
-            RenderedPreview::Message(_) => PreviewSource::Message {
+            EventPreview::Message(_) => PreviewSource::Message {
                 event_id: event.event_id.clone(),
                 edit: edit.map(|edit| edit.event_id.clone()),
             },
@@ -497,6 +497,7 @@ fn kept_source(
     let Some(event) = tx.event(&room.room_id, event_id)? else {
         return Ok(None);
     };
+    // Neither asks what the event reads as, so its type is not read for it.
     let is_gone = event.redacted
         || scan.redacted.contains(event_id)
         || account.ignored.contains(&event.sender);
@@ -795,8 +796,8 @@ fn event_brief(
     }
     let (preview, is_system) = match rules.preview(event, edit) {
         None => return Ok(None),
-        Some(RenderedPreview::Message(preview)) => (preview, false),
-        Some(RenderedPreview::RoomEvent(draft)) => {
+        Some(EventPreview::Message(preview)) => (preview, false),
+        Some(EventPreview::RoomEvent(draft)) => {
             let member = tx.member(&event.room_id, &event.sender)?;
             let (sender_name, _) = sender_identity(member.as_ref(), &event.sender);
             let event =

@@ -2,6 +2,10 @@
 //! counts and previews from.
 
 use super::{account::AccountView, push::RoomPush};
+use meteor_rules::{
+    edits::{EditCandidate, EditEvent, valid_edits_latest_first},
+    verdict::{EventFacts, RelationKind, TypeKind},
+};
 use meteor_store::{
     ChunkEventPosition, ChunkRow, ReadTx, ReplayableTx, StoreError, StoredEvent, ThreadCountRow,
 };
@@ -156,11 +160,47 @@ pub(crate) fn is_undecrypted(event: &StoredEvent) -> bool {
     event.event_type == TimelineEventType::RoomEncrypted && event.decrypted.is_none()
 }
 
-/// An undecrypted reaction. The relation stays in the clear, so it is known
-/// for a reaction before its key arrives, and no more a message than once
-/// decrypted.
-pub(crate) fn is_undecrypted_reaction(event: &StoredEvent) -> bool {
-    is_undecrypted(event) && event.rel_type == Some(RelationType::Annotation)
+/// What judging `event` takes, read off the store's form of it. `redacts`
+/// is whether [`redaction_target`] names something, and `known_redacted`
+/// what the reader knows beyond the stored copy, such as a redaction it met
+/// on its way to the event.
+pub(crate) fn stored_facts(
+    event: &StoredEvent,
+    redacts: bool,
+    known_redacted: bool,
+    sender_ignored: bool,
+) -> EventFacts {
+    EventFacts {
+        kind: TypeKind::of(&effective_type(event)),
+        undecrypted: is_undecrypted(event),
+        relation: event.rel_type.as_ref().map(RelationKind::of),
+        redacts,
+        redacted: event.redacted || known_redacted,
+        in_thread: event.thread_root.is_some(),
+        sender_ignored,
+    }
+}
+
+/// The event as the rules for edits take it.
+pub(crate) fn edit_event(event: &StoredEvent) -> EditEvent<'_> {
+    EditEvent {
+        raw: effective_raw(event),
+        encrypted: event.decrypted.is_some(),
+    }
+}
+
+/// Those of `standing` that are valid edits of `original`, the latest
+/// first, by the same choice as the timeline's. `standing` leaves out what
+/// a redaction took back.
+pub(crate) fn valid_edits<'e>(
+    original: EditEvent<'_>,
+    standing: impl IntoIterator<Item = &'e StoredEvent>,
+) -> impl Iterator<Item = &'e StoredEvent> {
+    valid_edits_latest_first(original, standing, |edit: &StoredEvent| EditCandidate {
+        event: edit_event(edit),
+        ts: edit.ts,
+        event_id: &edit.event_id,
+    })
 }
 
 /// The event a redaction takes away.

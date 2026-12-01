@@ -2,6 +2,7 @@
 //! a tag than `order`, and a write must not cost them that.
 
 use super::{RoomsModel, accepted::TagWrite, state::RoomStateView, upgrades};
+use meteor_rules::raw::event_type;
 use meteor_store::{ReadTx, ReplayableTx, RoomRow as StoredRoom, StoreError};
 use ruma::{
     OwnedRoomId, RoomId,
@@ -43,7 +44,7 @@ pub(super) fn stored_tags(tx: &ReadTx<'_>, room_id: &RoomId) -> Result<Tags, Sto
 
 /// The tags of an `m.tag` event, none for any other.
 pub(super) fn tags_in(raw: &Raw<AnyRoomAccountDataEvent>) -> Option<Tags> {
-    let event_type = raw.get_field::<String>("type").ok().flatten()?;
+    let event_type = event_type(raw)?;
     if RoomAccountDataEventType::from(event_type.as_str()) != RoomAccountDataEventType::Tag {
         return None;
     }

@@ -3,7 +3,7 @@
 //! ever needed for what a [`crate::item::DirtySet`] names.
 
 use crate::{
-    calls::{CallOutcome, CallSession},
+    calls::CallOutcome,
     item::{CallItem, ItemContent, ItemId, ItemModel, LocalSendState, ReactionGroup},
 };
 use meteor_dto::{
@@ -15,6 +15,7 @@ use meteor_dto::{
     MessagePreviewData, RoomMediaHistoryItemData, RoomMediaKind, ThreadEventPreviewData,
     plain_chat_message,
 };
+use meteor_rules::reply_quote::without_plain_reply_quote;
 use meteor_rules::{
     animation::media_animation_hints,
     blurhash::{media_blurhash, valid_blurhash},
@@ -22,12 +23,13 @@ use meteor_rules::{
     content::{
         MediaPreviewHints, VisualMedia, custom_formatted_body, duration_millis_u32,
         media_source_json, message_type_is_forwardable, message_type_supports_edit,
-        room_preview_from_msgtype, sticker_preview, visual_media,
+        room_preview_from_msgtype, visual_media,
     },
     html::{is_plain_text_html, shown_body_and_html},
     link_previews::bundled_link_previews,
     names::name_without_profile,
     polls::ResolvedPoll,
+    preview::Shown,
     redactions::{Redaction, chat_redaction},
     spoilers::{media_spoiler_from_event_json, spoiler_safe_body},
 };
@@ -41,7 +43,7 @@ use ruma::{
             MediaSource,
             message::{
                 AudioMessageEventContent, FileMessageEventContent, FormattedBody, MessageType,
-                Relation, sanitize::remove_plain_reply_fallback,
+                Relation,
             },
             power_levels::RoomPowerLevels,
         },
@@ -180,37 +182,29 @@ pub fn project(item: &ItemModel, ctx: &ProjectionContext<'_>) -> ChatMessageData
 }
 
 fn fill_content(data: &mut ChatMessageData, item: &ItemModel, ctx: &ProjectionContext<'_>) {
+    let mut media = MediaPreviewHints::default();
     match &item.content {
-        ItemContent::Message(msgtype) => fill_message(data, item, msgtype),
+        ItemContent::Message(msgtype) => media = fill_message(data, item, msgtype),
         ItemContent::Sticker(sticker) => {
             data.body = sticker.body.clone();
             data.content = sticker_content(sticker);
-            data.preview = sticker_preview(sticker);
         }
         ItemContent::Poll(poll) => {
             data.body = poll.content.question.clone();
             data.content = MessageContent::Poll {
                 poll: chat_poll_data(poll, ctx.own_user_id),
             };
-            data.preview = MessagePreviewData::Poll {
-                question: poll.content.question.clone(),
-            };
         }
-        ItemContent::UnableToDecrypt => {
-            data.content = MessageContent::UnableToDecrypt;
-            data.preview = MessagePreviewData::UnableToDecrypt;
-        }
+        ItemContent::UnableToDecrypt => data.content = MessageContent::UnableToDecrypt,
         ItemContent::Redacted(redaction) => {
             data.content = MessageContent::Redacted {
                 redaction: redaction_data(redaction.as_ref(), ctx),
             };
-            data.preview = MessagePreviewData::Deleted;
         }
         ItemContent::Call(call) => {
             data.content = MessageContent::Call {
                 call: chat_call_data(call, ctx),
             };
-            data.preview = call_preview(&call.session);
         }
         ItemContent::RoomEvent(draft) => {
             let event = draft.clone().into_data(
@@ -224,6 +218,35 @@ fn fill_content(data: &mut ChatMessageData, item: &ItemModel, ctx: &ProjectionCo
             data.content = MessageContent::RoomEvent { event };
         }
     }
+    if let Some(shown) = shown(item, media) {
+        data.preview = shown.preview();
+    }
+}
+
+/// What `item` shows, for [`Shown::preview`] to word, `media` being what
+/// filling in a message found of its media. `None` for a room event, whose
+/// wording takes who sent it.
+fn shown(item: &ItemModel, media: MediaPreviewHints) -> Option<Shown<'_>> {
+    Some(match &item.content {
+        ItemContent::Message(msgtype) => Shown::Message {
+            msgtype,
+            is_edited: item.is_edited,
+            hints: MediaPreviewHints {
+                has_reply_fallback: keeps_reply_fallback(item, msgtype),
+                ..media
+            },
+        },
+        ItemContent::Sticker(sticker) => Shown::Sticker(sticker),
+        ItemContent::Poll(poll) => Shown::Poll {
+            question: poll.content.question.clone(),
+        },
+        ItemContent::UnableToDecrypt => Shown::UnableToDecrypt,
+        ItemContent::Redacted(_) => Shown::Deleted,
+        ItemContent::Call(call) => Shown::Call {
+            is_video: call.session.intent == Some(CallIntent::Video),
+        },
+        ItemContent::RoomEvent(_) => return None,
+    })
 }
 
 fn redaction_data(
@@ -236,7 +259,12 @@ fn redaction_data(
     chat_redaction(redaction, name, ctx.own_user_id)
 }
 
-fn fill_message(data: &mut ChatMessageData, item: &ItemModel, msgtype: &MessageType) {
+/// Returns what the preview shows of the message's media.
+fn fill_message(
+    data: &mut ChatMessageData,
+    item: &ItemModel,
+    msgtype: &MessageType,
+) -> MediaPreviewHints {
     fill_msgtype(data, msgtype, shows_a_reply(item));
     data.formatted_body = data
         .formatted_body
@@ -251,14 +279,7 @@ fn fill_message(data: &mut ChatMessageData, item: &ItemModel, msgtype: &MessageT
         events_newest_first,
     );
     data.link_previews = bundled_previews(item);
-    data.preview = room_preview_from_msgtype(
-        msgtype,
-        item.is_edited,
-        &MediaPreviewHints {
-            has_reply_fallback: keeps_reply_fallback(item, msgtype),
-            ..media
-        },
-    );
+    media
 }
 
 /// An edit's new content leaves out the quote a reply starts with.
@@ -452,31 +473,11 @@ pub fn thread_event_preview(item: &ItemModel, profiles: &dyn Profiles) -> Thread
     }
 }
 
-/// Preview of an event shown outside the timeline.
+/// Preview of an event shown outside the timeline, where a room event is
+/// one more message: nothing there words it by its sender.
 fn content_preview(item: &ItemModel) -> MessagePreviewData {
-    match &item.content {
-        ItemContent::Message(msgtype) => {
-            let hints = MediaPreviewHints {
-                has_reply_fallback: keeps_reply_fallback(item, msgtype),
-                ..MediaPreviewHints::default()
-            };
-            room_preview_from_msgtype(msgtype, item.is_edited, &hints)
-        }
-        ItemContent::Poll(poll) => MessagePreviewData::Poll {
-            question: poll.content.question.clone(),
-        },
-        ItemContent::UnableToDecrypt => MessagePreviewData::UnableToDecrypt,
-        ItemContent::Redacted(_) => MessagePreviewData::Deleted,
-        ItemContent::Sticker(sticker) => sticker_preview(sticker),
-        ItemContent::RoomEvent(_) => MessagePreviewData::Message,
-        ItemContent::Call(call) => call_preview(&call.session),
-    }
-}
-
-fn call_preview(session: &CallSession) -> MessagePreviewData {
-    MessagePreviewData::Call {
-        is_video: session.intent == Some(CallIntent::Video),
-    }
+    shown(item, MediaPreviewHints::default())
+        .map_or(MessagePreviewData::Message, |shown| shown.preview())
 }
 
 fn chat_call_data(call: &CallItem, ctx: &ProjectionContext<'_>) -> ChatCallData {
@@ -595,7 +596,7 @@ fn fill_msgtype(data: &mut ChatMessageData, msgtype: &MessageType, is_reply: boo
                 RemoveReplyFallback::No
             };
             let body = if is_reply {
-                remove_plain_reply_fallback(other.body())
+                without_plain_reply_quote(other.body())
             } else {
                 other.body()
             };
@@ -659,7 +660,7 @@ pub fn search_result_to_chat_message(
     fill_msgtype(&mut data, msgtype, false);
     // Unlike the timeline, raw events still carry their reply fallback.
     if is_reply {
-        data.body = remove_plain_reply_fallback(&data.body).to_owned();
+        data.body = without_plain_reply_quote(&data.body).to_owned();
     }
     data.body = spoiler_safe_body(&data.body, data.formatted_body.as_deref());
     // Search results show plain text only.

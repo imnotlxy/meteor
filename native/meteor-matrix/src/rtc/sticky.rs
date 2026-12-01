@@ -14,6 +14,7 @@ use matrix_sdk_crypto::{
     types::events::room::encrypted::EncryptedEvent,
 };
 use meteor_net::{Net, NetError};
+use meteor_rules::raw::event_type;
 use meteor_store::{StickyEventRow, Store, StoreError};
 use meteor_sync::sticky::{
     Arrival, EphemeralKey, STICKY_DURATION_PARAMETER, StickyEvent, ephemeral_map, next_expiry,
@@ -452,7 +453,7 @@ async fn decrypt(machine: &OlmMachine, row: &StickyEventRow) -> Decryption {
         .await;
     match result {
         Ok(RoomEventDecryptionResult::Decrypted(clear)) => {
-            let event_type = clear.event.get_field::<String>("type").ok().flatten();
+            let event_type = event_type(&clear.event);
             let content = clear
                 .event
                 .get_field::<Box<RawValue>>("content")

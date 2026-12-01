@@ -25,6 +25,7 @@
 
 use super::verification::VERIFICATION_LIFETIME;
 use matrix_sdk_common::deserialized_responses::ProcessedToDeviceEvent;
+use meteor_rules::raw::event_type;
 use ruma::{OwnedDeviceId, OwnedUserId, events::AnyToDeviceEvent, serde::Raw};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -51,11 +52,7 @@ impl Waiting {
 }
 
 pub(super) fn is_verification(event: &Raw<AnyToDeviceEvent>) -> bool {
-    event
-        .get_field::<String>("type")
-        .ok()
-        .flatten()
-        .is_some_and(|event_type| event_type.starts_with(VERIFICATION_PREFIX))
+    event_type(event).is_some_and(|event_type| event_type.starts_with(VERIFICATION_PREFIX))
 }
 
 /// By what the JSON says, as a server may write an event out anew each time.

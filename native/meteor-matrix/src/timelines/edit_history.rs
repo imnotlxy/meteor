@@ -5,6 +5,7 @@
 use super::{Timelines, pagination::store_error};
 use meteor_dto::{HubError, HubResult, MessageEditHistoryData, MessageVersionData};
 use meteor_rules::html::{is_plain_text_html, shown_body_and_html};
+use meteor_rules::reply_quote::without_plain_reply_quote;
 use meteor_store::StoredEvent;
 use meteor_timeline::event::read_event;
 use ruma::{
@@ -13,9 +14,7 @@ use ruma::{
     events::{
         AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
         relation::RelationType,
-        room::message::{
-            FormattedBody, MessageType, Relation, sanitize::remove_plain_reply_fallback,
-        },
+        room::message::{FormattedBody, MessageType, Relation},
     },
     html::RemoveReplyFallback,
     serde::Raw,
@@ -270,7 +269,7 @@ fn version(
 ) -> MessageVersionData {
     let (body, formatted) = text_of(msgtype);
     let body = if reply_fallback == RemoveReplyFallback::Yes && is_text_like(msgtype) {
-        remove_plain_reply_fallback(body)
+        without_plain_reply_quote(body)
     } else {
         body
     };

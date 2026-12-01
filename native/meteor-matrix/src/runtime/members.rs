@@ -7,6 +7,7 @@ use crate::{
     rooms::MembersAsked,
 };
 use meteor_net::{NetError, SendOptions};
+use meteor_rules::raw::RawHead;
 use meteor_store::StoreError;
 use meteor_sync::SyncBatch;
 use ruma::{
@@ -24,7 +25,6 @@ use ruma::{
     },
     serde::Raw,
 };
-use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -39,13 +39,6 @@ pub(crate) enum MembersError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Net(#[from] NetError),
-}
-
-#[derive(Deserialize)]
-struct Head {
-    #[serde(rename = "type")]
-    event_type: TimelineEventType,
-    state_key: Option<String>,
 }
 
 /// What a response says of the members of one room.
@@ -73,10 +66,10 @@ fn membership_in<T>(raw: &Raw<T>) -> Option<MembershipState> {
 fn members_of<T>(required_state: &[Raw<T>], timeline: &[Raw<impl Sized>]) -> RoomMembers {
     let mut members = RoomMembers::default();
     for raw in required_state {
-        let Ok(head) = raw.deserialize_as_unchecked::<Head>() else {
+        let Some(head) = RawHead::of(raw) else {
             continue;
         };
-        match (head.event_type, head.state_key) {
+        match (TimelineEventType::from(head.event_type), head.state_key) {
             (TimelineEventType::RoomEncryption, _) => members.turns_encrypted = true,
             (TimelineEventType::RoomMember, Some(state_key)) => {
                 let Ok(user_id) = UserId::parse(&state_key) else {
@@ -94,13 +87,16 @@ fn members_of<T>(required_state: &[Raw<T>], timeline: &[Raw<impl Sized>]) -> Roo
         }
     }
     for raw in timeline {
-        let Ok(Head {
-            event_type: TimelineEventType::RoomMember,
+        let Some(RawHead {
+            event_type,
             state_key: Some(state_key),
-        }) = raw.deserialize_as_unchecked::<Head>()
+        }) = RawHead::of(raw)
         else {
             continue;
         };
+        if TimelineEventType::from(event_type) != TimelineEventType::RoomMember {
+            continue;
+        }
         if let (Ok(user_id), Some(membership)) = (UserId::parse(&state_key), membership_in(raw)) {
             if is_active(Some(&membership)) {
                 members.changed.insert(user_id.clone());

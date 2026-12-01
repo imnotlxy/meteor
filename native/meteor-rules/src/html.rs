@@ -4,14 +4,13 @@
 //! their text: the source of a `<script>` or `<style>` would show up as
 //! message text, so such elements go along with their content.
 
+use crate::reply_quote::without_plain_reply_quote;
 use crate::{
     html_budget,
     spoilers::{may_hide_spoiler, spoiler_fallback},
 };
 use ruma::{
-    events::room::message::{
-        FormattedBody, MessageFormat, MessageType, sanitize::remove_plain_reply_fallback,
-    },
+    events::room::message::{FormattedBody, MessageFormat, MessageType},
     html::{
         Html, HtmlSanitizerMode, ListBehavior, NodeData, PropertiesNames, RemoveReplyFallback,
         SanitizerConfig, StrTendril,
@@ -147,7 +146,7 @@ pub fn sanitize_msgtype(msgtype: &mut MessageType, reply_fallback: RemoveReplyFa
         *formatted = shown_html.map(FormattedBody::html);
     }
     if body_has_reply_fallback && reply_fallback == RemoveReplyFallback::Yes {
-        *body = remove_plain_reply_fallback(body).to_owned();
+        *body = without_plain_reply_quote(body).to_owned();
     }
 }
 

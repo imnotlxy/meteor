@@ -1,5 +1,5 @@
 row revision 1
-summary revision 1
+summary revision 2
 == rows
 {"direct":false,"highlights":0,"marked_unread":false,"name":"Bob","notifications":0,"predecessor":null,"preview":"{\"kind\":\"invite\",\"inviter\":\"@bob:localhost\",\"at\":5}","preview_status":"Known","read_up_to":null,"room":"!invite:localhost","space":false,"successor":null,"unread_messages":0}
 {"direct":false,"highlights":0,"marked_unread":false,"name":"Bob","notifications":0,"predecessor":"!old:localhost","preview":"{\"kind\":\"message\",\"event_id\":\"$new\",\"edit\":null}","preview_status":"Known","read_up_to":"$new","room":"!new:localhost","space":false,"successor":null,"unread_messages":0}

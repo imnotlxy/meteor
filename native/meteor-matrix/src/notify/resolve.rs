@@ -1,7 +1,7 @@
 //! From an event and what the account knows to what the notification shows.
 //! Both ways of getting at the event end here, so that they can't disagree.
 
-use super::preview::{PreviewDraft, describe};
+use super::preview::describe;
 use crate::ops::notification_ringing;
 use crate::rooms::{
     RoomsModel,
@@ -10,6 +10,7 @@ use crate::rooms::{
 use crate::rtc::is_notification_type;
 use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use meteor_net::{Net, NetError};
+use meteor_rules::{preview::EventPreview, raw::event_type};
 use meteor_store::{Store, StoredEvent};
 use ruma::{
     EventId, OwnedEventId, OwnedRoomId, RoomId,
@@ -110,12 +111,12 @@ pub(super) async fn present_event(
         }
     }
     let draft = if is_undecrypted(event) {
-        Some(PreviewDraft::Ready(MessagePreviewData::Encrypted))
+        Some(EventPreview::Message(MessagePreviewData::Encrypted))
     } else {
         let parsed: AnySyncTimelineEvent = raw
             .deserialize()
             .map_err(|error| format!("Invalid event: {error}"))?;
-        describe(&parsed, rooms.hides_unknown_msgtypes())
+        describe(&raw, &parsed, rooms.hides_unknown_msgtypes())
     };
     let Some(draft) = draft else {
         return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
@@ -149,10 +150,7 @@ pub(super) async fn present_event(
 /// Whether `event` can be read and tells of a call.
 pub(super) fn is_call_notification(event: &StoredEvent) -> bool {
     !is_undecrypted(event)
-        && effective_raw(event)
-            .get_field::<String>("type")
-            .ok()
-            .flatten()
+        && event_type(effective_raw(event))
             .is_some_and(|event_type| is_notification_type(&event_type))
 }
 

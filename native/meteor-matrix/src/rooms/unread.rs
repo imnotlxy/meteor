@@ -17,18 +17,15 @@
 
 use super::{
     account::AccountView,
-    event_log::{
-        Walked, effective_raw, effective_type, is_undecrypted_reaction, redaction_target,
-        walk_newest_first,
-    },
+    event_log::{Walked, effective_raw, redaction_target, stored_facts, walk_newest_first},
     push::{RoomPush, Verdict},
     rules::RoomRules,
 };
+use meteor_rules::verdict::{Verdict as Reading, judge};
 use meteor_store::{ReadTx, RoomRow as StoredRoom, StoreError, StoredEvent};
 use ruma::{
     EventId, OwnedEventId, RoomId, UserId,
     events::{
-        TimelineEventType,
         receipt::{ReceiptThread, ReceiptType},
         relation::RelationType,
     },
@@ -98,21 +95,6 @@ fn own_receipts(
     Ok(read)
 }
 
-/// The messages that can leave a room unread; reactions and the like do not.
-fn is_message_like_unread(event_type: &TimelineEventType) -> bool {
-    matches!(
-        event_type,
-        TimelineEventType::RoomMessage
-            | TimelineEventType::RoomEncrypted
-            | TimelineEventType::Sticker
-            | TimelineEventType::Message
-            | TimelineEventType::PollStart
-            | TimelineEventType::UnstablePollStart
-            | TimelineEventType::PollEnd
-            | TimelineEventType::UnstablePollEnd
-    )
-}
-
 /// One pass over what the user has not read yet.
 #[derive(Default)]
 pub(crate) struct UnreadWalk {
@@ -163,16 +145,19 @@ impl UnreadPass<'_> {
             return ControlFlow::Break(Some(event.event_id.clone()));
         }
         self.silent |= self.notifies_after == Some(event.event_id.as_ref());
-        if let Some(target) = redaction_target(event) {
-            self.redacted.insert(target);
-        }
-        let taken_back = self.redacted.contains(&event.event_id) || event.redacted;
-        let counts = event.thread_root.is_none()
-            && !self.account.ignored.contains(&event.sender)
-            && !is_undecrypted_reaction(event);
+        let redacts = redaction_target(event);
+        let is_redaction = redacts.is_some();
+        self.redacted.extend(redacts);
+        let reading = judge(stored_facts(
+            event,
+            is_redaction,
+            self.redacted.contains(&event.event_id),
+            self.account.ignored.contains(&event.sender),
+        ));
+        let counts = !reading.in_thread && !reading.sender_ignored && !reading.is_unread_reaction();
         if counts {
             self.walk
-                .count(event, taken_back, (!self.silent).then_some(self.push));
+                .count(event, &reading, (!self.silent).then_some(self.push));
         }
         if self.floor == Some(event.event_id.as_ref()) {
             return ControlFlow::Break(None);
@@ -227,9 +212,8 @@ impl UnreadWalk {
     /// Without `push` the event only counts as a message. A message taken
     /// back is none, and nothing to lead the user to, but what the user was
     /// notified of stays counted until read.
-    fn count(&mut self, event: &StoredEvent, taken_back: bool, push: Option<&RoomPush<'_>>) {
-        let is_edit = event.rel_type == Some(RelationType::Replacement);
-        if !is_edit && !taken_back && is_message_like_unread(&effective_type(event)) {
+    fn count(&mut self, event: &StoredEvent, reading: &Reading, push: Option<&RoomPush<'_>>) {
+        if reading.counts_as_message() {
             self.messages += 1;
         }
         let Some(push) = push else {
@@ -238,7 +222,7 @@ impl UnreadWalk {
         let verdict = Verdict::kept_of(event).unwrap_or_else(|| push.verdict(effective_raw(event)));
         self.notifications += u64::from(verdict.notifies);
         self.highlights += u64::from(verdict.highlights);
-        if verdict.highlights && !taken_back {
+        if verdict.highlights && !reading.redacted {
             self.mentions.push(event.clone());
         }
     }

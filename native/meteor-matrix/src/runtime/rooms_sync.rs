@@ -18,6 +18,7 @@ use crate::timelines::Commit;
 use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::SendOptions;
 use meteor_rules::calls::CALL_MEMBER;
+use meteor_rules::raw::{event_type, has_type, is_state};
 use meteor_store::SyncConnection;
 use meteor_sync::{
     Connection, Generation, Recovery, RequestInput, RequestToken, SubscriptionChange, SyncBatch,
@@ -302,8 +303,7 @@ async fn follow_security(running: &Running, batch: &SyncBatch) {
     let default_key_changed = batch
         .account_data
         .iter()
-        .filter_map(|event| event.get_field::<String>("type").ok().flatten())
-        .any(|event_type| event_type == DEFAULT_KEY);
+        .any(|event| has_type(event, DEFAULT_KEY));
     if default_key_changed {
         security.recheck_recovery();
     }
@@ -325,9 +325,7 @@ async fn follow_security(running: &Running, batch: &SyncBatch) {
 }
 
 fn has_member_event<T>(events: &[Raw<T>]) -> bool {
-    events.iter().any(|event| {
-        event.get_field::<String>("type").ok().flatten().as_deref() == Some(MEMBER_EVENT)
-    })
+    events.iter().any(|event| has_type(event, MEMBER_EVENT))
 }
 
 /// The state a room comes with tells nothing new, nor does the history a
@@ -388,17 +386,15 @@ fn synced_changes(batch: &SyncBatch, resumed: bool) -> SyncedChanges {
 
 /// Events of calls, and redactions, which may take one back.
 fn may_change_calls(event: &Raw<AnySyncTimelineEvent>) -> bool {
-    matches!(
-        event.get_field::<String>("type"),
-        Ok(Some(event_type))
-            if meteor_timeline::calls::is_call_type(&event_type) || event_type == "m.room.redaction"
-    )
+    event_type(event).is_some_and(|event_type| {
+        meteor_timeline::calls::is_call_type(&event_type) || event_type == "m.room.redaction"
+    })
 }
 
 /// The call log reads the current call memberships too, which a sync that
 /// skips events brings only as state.
 fn is_call_membership<T>(event: &Raw<T>) -> bool {
-    event.get_field::<String>("type").ok().flatten().as_deref() == Some(CALL_MEMBER)
+    has_type(event, CALL_MEMBER)
 }
 
 /// A redaction carries no state key, yet redacting the current name, topic or
@@ -406,24 +402,18 @@ fn is_call_membership<T>(event: &Raw<T>) -> bool {
 /// store lookup per sync, so every redaction counts: a needless reload of an
 /// open details page is cheap.
 fn may_change_room_state(event: &Raw<AnySyncTimelineEvent>) -> bool {
-    let is_state = matches!(event.get_field::<String>("state_key"), Ok(Some(_)));
-    is_state
-        || matches!(
-            event.get_field::<String>("type"),
-            Ok(Some(event_type)) if event_type == "m.room.redaction"
-        )
+    is_state(event) || has_type(event, "m.room.redaction")
 }
 
 /// Notifications and declines, and what may hide one: an encrypted event,
 /// or a redaction that takes one back.
 fn may_ring(event: &Raw<AnySyncTimelineEvent>) -> bool {
-    matches!(
-        event.get_field::<String>("type"),
-        Ok(Some(event_type)) if is_notification_type(&event_type)
+    event_type(event).is_some_and(|event_type| {
+        is_notification_type(&event_type)
             || is_decline_type(&event_type)
             || event_type == "m.room.encrypted"
             || event_type == "m.room.redaction"
-    )
+    })
 }
 
 fn membership_data(membership: &MembershipState) -> SpaceRoomMembershipData {

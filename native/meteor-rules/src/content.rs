@@ -3,6 +3,7 @@
 //! room media grid. Reading a message in one place keeps them from drifting
 //! apart, e.g. on which blurhash an image gets.
 
+use crate::reply_quote::without_plain_reply_quote;
 use crate::{
     blurhash::{media_blurhash, valid_blurhash},
     emoticons::{emoticon_spans, spans_plain_text},
@@ -17,7 +18,7 @@ use ruma::{
         poll::unstable_start::UnstablePollStartEventContent,
         room::{
             MediaSource,
-            message::{FormattedBody, MessageType, sanitize::remove_plain_reply_fallback},
+            message::{FormattedBody, MessageType},
         },
         sticker::StickerEventContent,
     },
@@ -334,7 +335,7 @@ fn shown_text(
     hints: &MediaPreviewHints,
 ) -> (String, Option<String>) {
     let (body, reply_fallback) = if hints.has_reply_fallback {
-        (remove_plain_reply_fallback(body), RemoveReplyFallback::Yes)
+        (without_plain_reply_quote(body), RemoveReplyFallback::Yes)
     } else {
         (body, RemoveReplyFallback::No)
     };

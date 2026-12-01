@@ -97,6 +97,7 @@ use crate::crypto::pause;
 use accepted::AcceptedWrite;
 use account::AccountView;
 use meteor_dto::{AccountUnreadData, MessagePreviewData, RoomMessageBriefData, RoomSummaryData};
+use meteor_rules::raw::has_type;
 use meteor_store::{
     MetaKey, PreviewStatus, ReadTx, ReplayableTx, Staleness, Store, StoreError, StoredEvent,
     SyncConnection,
@@ -170,7 +171,7 @@ pub(crate) const ROW_REVISION: u32 = 1;
 /// such as for a field `RoomSummaryData` gained, renamed or words another
 /// way. Summaries stored under another number are encoded anew on the next
 /// start, from rows that stand. The same test holds this one.
-pub(crate) const SUMMARY_REVISION: u32 = 1;
+pub(crate) const SUMMARY_REVISION: u32 = 2;
 
 /// What the stored rows were made by: the two revisions, and the settings
 /// that decide what shows.
@@ -1181,10 +1182,8 @@ impl RoomsModel {
 }
 
 fn brings_encrypted(room: &RoomBatch) -> bool {
-    let timeline = room.room.iter().flat_map(|room| &room.timeline);
-    timeline
-        .filter_map(|event| event.get_field::<String>("type").ok().flatten())
-        .any(|event_type| event_type == "m.room.encrypted")
+    let mut timeline = room.room.iter().flat_map(|room| &room.timeline);
+    timeline.any(|event| has_type(event, "m.room.encrypted"))
 }
 
 fn note_awaited_key(summary: &mut RoomSummaryData) {

@@ -3,6 +3,7 @@
 //! real thing.
 
 mod accepted;
+mod agreement;
 mod backfill;
 mod cost;
 mod golden;
@@ -15,6 +16,7 @@ mod preview;
 mod publish;
 mod reaction_preview;
 mod redacted_copies;
+mod repeated_keys;
 mod state;
 mod sticky;
 mod tape;

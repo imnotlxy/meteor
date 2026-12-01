@@ -665,6 +665,25 @@ async fn a_reply_previews_what_it_says_rather_than_what_it_quotes() -> TestResul
     Ok(())
 }
 
+/// A reply need not start with the quote older clients put there.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_reply_keeps_a_first_line_that_quotes_no_user() -> TestResult {
+    let reply = message(
+        "$a",
+        json!({
+            "msgtype": "m.text",
+            "body": "> <button> is the tag I mean\nkeep this line",
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$q" } },
+        }),
+    );
+    let preview = shown("reply-own-quote", vec![reply]).await?;
+    assert_eq!(
+        preview["body"],
+        json!("> <button> is the tag I mean keep this line")
+    );
+    Ok(())
+}
+
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn emotes_preview_as_emotes() -> TestResult {
     let emote = message("$a", json!({ "msgtype": "m.emote", "body": "waves" }));

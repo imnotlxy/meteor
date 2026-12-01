@@ -39,6 +39,7 @@ use crate::search::{BackfillTurns, ForegroundWork, IndexInbox};
 use crate::send::{SendQueue, SendUpdate};
 use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::Net;
+use meteor_rules::raw::StateKeyHead;
 use meteor_store::{ReadTx, Store, StoreError};
 use meteor_sync::{RoomBatch, SyncBatch};
 use meteor_timeline::snapshot::SnapshotStore;
@@ -47,7 +48,6 @@ use ruma::{
     events::{room::member::MembershipState, typing::SyncTypingEvent},
     serde::Raw,
 };
-use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     sync::{Arc, Mutex, PoisonError, Weak},
@@ -133,11 +133,6 @@ struct RoomCommit {
     typing: Option<Raw<SyncTypingEvent>>,
 }
 
-#[derive(Deserialize)]
-struct StateHead {
-    state_key: Option<String>,
-}
-
 impl Commit {
     /// Sums up a stored response, so that the task after it reads no more of
     /// the response than this.
@@ -190,19 +185,15 @@ fn note_state_of(batch: &RoomBatch, change: &mut RoomChange) {
     let Some(room) = &batch.room else {
         return;
     };
-    let state = room
-        .required_state
-        .iter()
-        .map(|raw| raw.deserialize_as_unchecked::<StateHead>());
-    let timeline = room
-        .timeline
-        .iter()
-        .map(|raw| raw.deserialize_as_unchecked::<StateHead>());
-    change.facts |= state
-        .chain(timeline)
-        .flatten()
-        .any(|head| head.state_key.is_some());
+    change.facts |= room.required_state.iter().any(StateKeyHead::is_state)
+        || room.timeline.iter().any(StateKeyHead::is_state);
 }
+
+#[cfg(test)]
+pub(crate) use {
+    index_source::{effect_of, message_state},
+    room::timeline_event,
+};
 
 /// What is open of an account's rooms. See the module's introduction.
 #[derive(Clone)]

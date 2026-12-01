@@ -240,3 +240,33 @@ mod highlights {
         assert_eq!(highlighted(&chat, &target), ["a needle here"]);
     }
 }
+
+/// A state key given twice is none to anything that parses the event, so
+/// the room's facts are not read anew for it.
+#[test]
+fn an_event_repeating_its_state_key_is_no_state() {
+    use crate::timelines::{RoomChange, note_state_of};
+    use meteor_sync::RoomBatch;
+    use ruma::{api::client::sync::sync_events::v5, serde::Raw};
+    use serde_json::value::RawValue;
+
+    let noted = |event: &str| {
+        let mut room = v5::response::Room::new();
+        room.timeline
+            .push(Raw::from_json(must(RawValue::from_string(
+                event.to_owned(),
+            ))));
+        let batch = RoomBatch {
+            room: Some(room),
+            ..RoomBatch::default()
+        };
+        let mut change = RoomChange::default();
+        note_state_of(&batch, &mut change);
+        change.facts
+    };
+    assert!(noted(r#"{"type":"m.room.name","state_key":""}"#));
+    assert!(!noted(r#"{"type":"m.room.message"}"#));
+    assert!(!noted(
+        r#"{"type":"m.room.name","state_key":"a","state_key":""}"#
+    ));
+}

@@ -7,6 +7,7 @@ use crate::crypto::CryptoDriver;
 use matrix_sdk_crypto::{DecryptionSettings, TrustRequirement};
 use meteor_dto::{HubError, RoomMediaHistoryPageData};
 use meteor_net::SendOptions;
+use meteor_rules::raw::has_type;
 use meteor_timeline::project::room_media_history_item;
 use ruma::{
     RoomId, UInt,
@@ -75,7 +76,7 @@ async fn readable(
     room_id: &RoomId,
     event: &Raw<AnyTimelineEvent>,
 ) -> Option<Raw<AnySyncTimelineEvent>> {
-    if event.get_field::<String>("type").ok().flatten().as_deref() != Some("m.room.encrypted") {
+    if !has_type(event, "m.room.encrypted") {
         return Some(event.clone().cast_unchecked());
     }
     let settings = DecryptionSettings {

@@ -83,12 +83,31 @@ void main() {
               ),
       );
 
+  PushNotificationContent showsNothing(PushNotificationStatus status) =>
+      PushNotificationContent(status: status, roomId: room, eventId: r'$call');
+
+  PushNotificationContent message({
+    bool isMention = false,
+    bool awaitingKey = false,
+  }) => PushNotificationContent(
+    status: PushNotificationStatus.event,
+    roomId: room,
+    eventId: r'$call',
+    roomName: 'Bob',
+    preview: awaitingKey
+        ? const MessagePreview(type: MessagePreviewType.encrypted)
+        : const MessagePreview(type: MessagePreviewType.text, body: 'hello'),
+    isMention: isMention,
+    awaitingKey: awaitingKey,
+  );
+
   /// Presents [push] with [read] as what its key brings, and waits for that
   /// too.
   Future<void> present(
     PushNotificationContent first,
     Future<PushNotificationContent> read, {
     bool callsEnabled = true,
+    bool mentionsOnly = false,
   }) async {
     final later = <Future<void>>[];
     await presentPush(
@@ -96,7 +115,7 @@ void main() {
       fetch: ({required waitForKey}) async => waitForKey ? read : first,
       notifications: notifications,
       l10n: l10n,
-      mentionsOnly: false,
+      mentionsOnly: mentionsOnly,
       callsEnabled: callsEnabled,
       ringsInSystem: (content) =>
           content.ringing?.kind == IncomingCallKind.ring,
@@ -163,5 +182,77 @@ void main() {
     expect(log.first, 'show ${l10n.messagePreviewUnableToDecrypt}');
     expect(log.last, startsWith('replace '));
     expect(log.last, isNot('replace ${l10n.messagePreviewUnableToDecrypt}'));
+  });
+
+  // A verification request in a room, a reaction, a call that no longer
+  // rings: with the key they turn out to be nothing to tell of.
+  for (final status in [
+    PushNotificationStatus.filteredOut,
+    PushNotificationStatus.redacted,
+    PushNotificationStatus.notFound,
+  ]) {
+    test('what was shown before the key is taken back once the event turns '
+        'out to show nothing: ${status.name}', () async {
+      await present(unreadable(), Future.value(showsNothing(status)));
+
+      expect(log, [
+        'show ${l10n.messagePreviewUnableToDecrypt}',
+        'withdraw ${l10n.messagePreviewUnableToDecrypt}',
+      ]);
+    });
+
+    test(
+      'nothing is taken back that was never shown: ${status.name}',
+      () async {
+        await present(
+          unreadable(),
+          Future.value(showsNothing(status)),
+          mentionsOnly: true,
+        );
+
+        expect(log, isEmpty);
+      },
+    );
+  }
+
+  test('what was shown before the key stays while the key is still '
+      'missing', () async {
+    await present(unreadable(), Future.value(unreadable()));
+
+    expect(log, ['show ${l10n.messagePreviewUnableToDecrypt}']);
+  });
+
+  test('what was shown before the key stays when reading it again '
+      'fails', () async {
+    await present(
+      unreadable(),
+      Future.value(showsNothing(PushNotificationStatus.failed)),
+    );
+
+    expect(log, ['show ${l10n.messagePreviewUnableToDecrypt}']);
+  });
+
+  test('with mentions only, what passed for a mention before its key is '
+      'taken back when it reads as none', () async {
+    await present(
+      message(isMention: true, awaitingKey: true),
+      Future.value(message()),
+      mentionsOnly: true,
+    );
+
+    expect(log, hasLength(2));
+    expect(log.first, startsWith('show '));
+    expect(log.last, startsWith('withdraw '));
+  });
+
+  test('with mentions only, a mention its key shows comes out then', () async {
+    await present(
+      message(awaitingKey: true),
+      Future.value(message(isMention: true)),
+      mentionsOnly: true,
+    );
+
+    expect(log, hasLength(1));
+    expect(log.single, startsWith('show '));
   });
 }

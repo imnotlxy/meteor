@@ -3,7 +3,7 @@
 //! search of the index lives here too, as it reads events the way a timeline
 //! does.
 
-use super::index_source::latest_version;
+use super::index_source::{latest_version, standing_edits};
 use super::pagination::{CARRIED_HISTORY_BATCH, OlderEnd, store_error};
 use super::server_search::SenderProfiles;
 use super::{TimelineTarget, Timelines, lock};
@@ -12,7 +12,7 @@ use crate::search::MessageSearchCriteria;
 use meteor_dto::{ChatMessageData, HubError, HubResult};
 use meteor_store::StoredEvent;
 use meteor_timeline::project::search_result_to_chat_message;
-use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, events::relation::RelationType};
+use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tokio_util::sync::CancellationToken;
 
@@ -220,17 +220,7 @@ impl Timelines {
                 if message.redacted || !tx.event_stands(&wanted_room, &wanted_event)? {
                     return Ok(None);
                 }
-                let mut edits = Vec::new();
-                let related = tx.related_events(
-                    &wanted_room,
-                    &wanted_event,
-                    Some(&RelationType::Replacement),
-                )?;
-                for edit in related {
-                    if tx.event_stands(&wanted_room, &edit.event_id)? {
-                        edits.push(edit);
-                    }
-                }
+                let edits = standing_edits(tx, &wanted_room, &message)?;
                 Ok(Some((message, edits)))
             })
             .await

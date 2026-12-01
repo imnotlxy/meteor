@@ -227,6 +227,23 @@ async fn the_original_loses_its_reply_fallback_and_unsafe_html() {
     assert_eq!(original.formatted_body.as_deref(), Some("<b>answer</b>"));
 }
 
+/// A reply need not start with the quote older clients put there.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn the_original_of_a_reply_keeps_a_first_line_that_quotes_no_user() {
+    let body = "> <button> is the tag I mean\nkeep this line";
+    let chat = room_with(
+        original(json!({
+            "msgtype": "m.text",
+            "body": body,
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$quoted" } },
+        })),
+        vec![Vec::new()],
+    )
+    .await;
+
+    assert_eq!(bodies(&history(&chat).await), [body]);
+}
+
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn media_versions_show_their_caption() {
     let chat = room_with(

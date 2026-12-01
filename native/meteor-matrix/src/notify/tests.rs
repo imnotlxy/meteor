@@ -24,7 +24,14 @@ use matrix_sdk_crypto::EncryptionSettings;
 use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use meteor_net::testing::{HeldAnswers, Route};
 use meteor_store::Store;
-use ruma::{OwnedDeviceId, events::room::message::RoomMessageEventContent, owned_room_id};
+use ruma::{
+    OwnedDeviceId,
+    events::{
+        key::verification::VerificationMethod,
+        room::message::{KeyVerificationRequestEventContent, MessageType, RoomMessageEventContent},
+    },
+    owned_device_id, owned_room_id,
+};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc};
 use tokio_util::sync::CancellationToken;
@@ -345,6 +352,68 @@ async fn a_message_type_the_settings_hide_shows_nothing() {
     assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
 }
 
+/// The timeline and the room list show nothing of a verification request:
+/// the request itself is what the app tells of. Its body only says that the
+/// client can't verify, for clients that can't.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_verification_request_shows_nothing() {
+    let gone = signed_in_and_gone("notify-verification").await;
+    let mut event = message(
+        EVENT,
+        BOB,
+        "Bob wants to verify, which your client can't do.",
+    );
+    event["content"]["msgtype"] = json!("m.key.verification.request");
+    event["content"]["from_device"] = json!("BOBDEVICE");
+    event["content"]["methods"] = json!(["m.sas.v1"]);
+    event["content"]["to"] = json!(ALICE);
+    let room = room_with(vec![event]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    assert_status(&gone.fetch().await, PushNotificationStatus::FilteredOut);
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_reply_shows_without_the_quote_it_starts_with() {
+    let gone = signed_in_and_gone("notify-reply").await;
+    let mut event = message(EVENT, BOB, "> <@alice:localhost> earlier\n\nlater");
+    event["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$earlier" } });
+    let room = room_with(vec![event]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let data = gone.fetch().await;
+
+    assert_status(&data, PushNotificationStatus::Event);
+    assert_eq!(body_of(&data), Some("later"));
+}
+
+/// A reply need not start with the quote older clients put there.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_reply_keeps_a_first_line_that_quotes_no_user() {
+    let gone = signed_in_and_gone("notify-reply-own-quote").await;
+    let mut event = message(EVENT, BOB, "> <button> is the tag I mean\nkeep this line");
+    event["content"]["m.relates_to"] = json!({ "m.in_reply_to": { "event_id": "$q" } });
+    let room = room_with(vec![event]);
+    gone.server
+        .state()
+        .push_room_responses
+        .push_back(push_response(room));
+
+    let data = gone.fetch().await;
+
+    assert_status(&data, PushNotificationStatus::Event);
+    assert_eq!(
+        body_of(&data),
+        Some("> <button> is the tag I mean keep this line")
+    );
+}
+
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_failing_sync_fails_the_push() {
     let gone = signed_in_and_gone("notify-failed").await;
@@ -446,13 +515,16 @@ impl Sender {
 
     /// The event of `body`, as a sync brings it.
     async fn encrypted(&self, body: &str) -> Value {
+        self.encrypted_message(RoomMessageEventContent::text_plain(body))
+            .await
+    }
+
+    async fn encrypted_message(&self, content: RoomMessageEventContent) -> Value {
         let guard = match self.device.driver.guard().await {
             Ok(guard) => guard,
             Err(error) => panic!("{error}"),
         };
-        let encrypted = guard
-            .encrypt_room_event(&room_id(), RoomMessageEventContent::text_plain(body))
-            .await;
+        let encrypted = guard.encrypt_room_event(&room_id(), content).await;
         let encrypted = match encrypted {
             Ok(encrypted) => encrypted,
             Err(error) => panic!("{error}"),
@@ -545,6 +617,47 @@ async fn a_message_whose_key_never_comes_still_notifies() {
     assert_status(&data, PushNotificationStatus::Event);
     assert!(matches!(data.preview, Some(MessagePreviewData::Encrypted)));
     assert!(data.awaiting_key);
+}
+
+/// What Android goes through for a request whose key comes after it: the
+/// first look can only tell of something encrypted, which the second one,
+/// with the key, has to say shows nothing after all.
+#[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
+async fn a_verification_request_whose_key_comes_later_shows_nothing_once_read() {
+    let (gone, _) = device_up_and_gone("notify-late-verification").await;
+    let sender = Sender::of(&gone).await;
+    sender.share_key().await;
+    let request = KeyVerificationRequestEventContent::new(
+        "Bob wants to verify, which your client can't do.".to_owned(),
+        vec![VerificationMethod::SasV1],
+        owned_device_id!("BOB"),
+        owned_user(ALICE),
+    );
+    let content = RoomMessageEventContent::new(MessageType::VerificationRequest(request));
+    let event = sender.encrypted_message(content).await;
+    let response = push_response(encrypted_room(vec![event]));
+    for _ in 0..2 {
+        let response = response.clone();
+        gone.server.state().push_room_responses.push_back(response);
+    }
+
+    gone.server.state().to_device_limit = Some(0);
+    let before_the_key = gone.fetch().await;
+    assert_status(&before_the_key, PushNotificationStatus::Event);
+    assert!(matches!(
+        before_the_key.preview,
+        Some(MessagePreviewData::Encrypted)
+    ));
+    assert!(before_the_key.awaiting_key);
+
+    gone.server.state().to_device_limit = None;
+    let waiting = Resolving {
+        waits_for_key: true,
+        ..Resolving::default()
+    };
+    let with_the_key = fetch(gone.scope(), ROOM, EVENT, waiting, &|_| None).await;
+    assert_status(&with_the_key, PushNotificationStatus::FilteredOut);
+    assert!(!with_the_key.awaiting_key);
 }
 
 /// The store's other user, standing for a main app in another process: it

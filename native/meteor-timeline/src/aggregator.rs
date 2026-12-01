@@ -32,6 +32,7 @@ use meteor_rules::{
     redactions::{Redaction, redaction_from_event_json},
     room_events::{redacted_state_event, sync_state_event},
     unknown_msgtypes::hides_msgtype,
+    verdict::{EventFacts, RelationKind, Role, TypeKind, Verdict, judge},
 };
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedTransactionId, OwnedUserId, UserId,
@@ -697,11 +698,11 @@ impl Aggregator {
                 (&local.entry, Some(local.send_state.clone()))
             }
         };
-        // As servers filter it: state goes on showing what became of the room.
-        if !entry.header.is_state && ctx.is_ignored(&entry.header.sender) {
+        let verdict = self.verdict(id, entry, ctx);
+        if verdict.sender_ignored {
             return None;
         }
-        let resolved = self.resolve(id, entry, ctx)?;
+        let resolved = self.resolve(id, entry, &verdict, ctx)?;
         let is_highlighted = entry.header.sender != ctx.own_user_id
             && !matches!(
                 resolved.content,
@@ -744,9 +745,37 @@ impl Aggregator {
         })
     }
 
-    fn resolve(&self, id: &ItemId, entry: &Entry, ctx: &RoomContext<'_>) -> Option<Resolved> {
+    /// What the event reads as, by the judgement the room list and the
+    /// unread counts go by. A view only holds the events of its own thread,
+    /// so none is out of sight for being in one.
+    fn verdict(&self, id: &ItemId, entry: &Entry, ctx: &RoomContext<'_>) -> Verdict {
         let header = &entry.header;
-        if header.event_type == REACTION_TYPE {
+        let relation = header.relation.as_ref();
+        judge(EventFacts {
+            kind: TypeKind::of_name(&header.event_type),
+            undecrypted: header.event_type == ENCRYPTED_TYPE,
+            relation: relation.map(|relation| RelationKind::of_name(&relation.rel_type)),
+            // A redaction that does its work shows nothing, one stripped of
+            // its target is like any other stripped event.
+            redacts: header.event_type == REDACTION_TYPE
+                && (header.redacts.is_some() || !header.is_stripped),
+            redacted: self.is_redacted(id, entry),
+            in_thread: false,
+            // As servers filter it: state goes on showing what became of the
+            // room.
+            sender_ignored: !header.is_state && ctx.is_ignored(&header.sender),
+        })
+    }
+
+    fn resolve(
+        &self,
+        id: &ItemId,
+        entry: &Entry,
+        verdict: &Verdict,
+        ctx: &RoomContext<'_>,
+    ) -> Option<Resolved> {
+        let header = &entry.header;
+        if verdict.role == Role::Reaction && !verdict.undecrypted {
             return None;
         }
         if let ItemId::Event(event_id) = id
@@ -754,18 +783,12 @@ impl Aggregator {
         {
             return self.call_item(event_id, ctx);
         }
-        // A redaction that does its work shows nothing, one stripped of its
-        // target is like any other stripped event.
-        if header.event_type == REDACTION_TYPE && (header.redacts.is_some() || !header.is_stripped)
-        {
-            return None;
-        }
         // An edit still encrypted is not known to be one; it says so itself
         // once decrypted.
-        if header.relates_as(REPLACE).is_some() && header.event_type != ENCRYPTED_TYPE {
+        if verdict.role == Role::Redaction || verdict.is_read_aggregation() {
             return None;
         }
-        let is_redacted = self.is_redacted(id, entry);
+        let is_redacted = verdict.redacted;
         if header.is_state {
             let AnySyncTimelineEvent::State(state) = entry.read()? else {
                 return None;

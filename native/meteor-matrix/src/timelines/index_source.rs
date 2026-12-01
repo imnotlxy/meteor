@@ -3,7 +3,7 @@
 
 use super::Timelines;
 use crate::rooms::event_log::{
-    effective_raw, effective_type, is_undecrypted, place_history_page, redaction_target,
+    effective_raw, is_undecrypted, place_history_page, redaction_target, stored_facts,
 };
 use crate::rooms::{RoomRules, is_known_encrypted};
 use crate::search::{
@@ -11,36 +11,38 @@ use crate::search::{
     SourceEvent, SourcePage,
 };
 use async_trait::async_trait;
+use meteor_rules::verdict::judge;
 use meteor_store::{ChunkRow, ReadTx, StoreError, StoredEvent};
 use meteor_timeline::project::search_result_to_chat_message;
 use ruma::{
     OwnedEventId, RoomId, UserId,
     api::Direction,
-    events::{
-        AnySyncTimelineEvent, TimelineEventType, relation::RelationType,
-        room::member::MembershipState,
-    },
+    events::{AnySyncTimelineEvent, relation::RelationType, room::member::MembershipState},
     serde::Raw,
 };
 use serde_json::Value;
 
-pub(super) fn effect_of(event: &StoredEvent) -> EventEffect {
+pub(crate) fn effect_of(event: &StoredEvent) -> EventEffect {
+    let redacts = redaction_target(event);
+    let verdict = judge(stored_facts(event, redacts.is_some(), false, false));
     // What a redacted copy says of itself no longer holds.
-    if event.redacted {
+    if verdict.redacted {
         return EventEffect::Redacts(event.event_id.clone());
     }
-    if is_undecrypted(event) {
+    if verdict.undecrypted {
         return EventEffect::Undecrypted;
     }
-    if let Some(target) = redaction_target(event) {
+    if let Some(target) = redacts {
         return EventEffect::Redacts(target);
     }
-    if effective_type(event) != TimelineEventType::RoomMessage {
-        return EventEffect::None;
+    if verdict.is_readable_message() {
+        return EventEffect::Message;
     }
-    match (&event.rel_type, &event.relates_to) {
-        (Some(RelationType::Replacement), Some(target)) => EventEffect::Replaces(target.clone()),
-        _ => EventEffect::Message,
+    match &event.relates_to {
+        Some(target) if verdict.edits_a_message() => EventEffect::Replaces(target.clone()),
+        // Nothing says what it would replace, so it reads as it stands.
+        None if verdict.edits_a_message() => EventEffect::Message,
+        _ => EventEffect::None,
     }
 }
 
@@ -117,7 +119,7 @@ pub(super) fn latest_version(
     with_edit(message, rules.latest_edit(message, readable))
 }
 
-fn message_state(
+pub(crate) fn message_state(
     tx: &ReadTx<'_>,
     rules: &RoomRules,
     own_user_id: &UserId,

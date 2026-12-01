@@ -31,6 +31,7 @@ use meteor_dto::{
     VerificationStatusResponse,
 };
 use meteor_net::Net;
+use meteor_rules::raw::TypeHead;
 use meteor_store::Store;
 use ruma::{
     OwnedUserId, UserId,
@@ -296,14 +297,14 @@ impl Security {
             else {
                 continue;
             };
-            let Ok(head) = raw.deserialize_as_unchecked::<ToDeviceHead>() else {
+            let Some(TypeHead { event_type }) = TypeHead::of(raw) else {
                 continue;
             };
-            match head.event_type.as_str() {
+            match event_type.as_str() {
                 SECRET_SEND | SECRET_PUSH => secret_arrived = true,
                 SECRET_REQUEST => self.note_secret_request(raw),
                 ROOM_KEY | FORWARDED_ROOM_KEY => room_key_arrived = true,
-                _ => self.on_verification_to_device(raw, &head).await,
+                _ => self.on_verification_to_device(raw, &event_type).await,
             }
         }
         if secret_arrived {
@@ -536,10 +537,4 @@ struct SecretRequestContent {
     action: String,
     #[serde(default)]
     name: String,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ToDeviceHead {
-    #[serde(rename = "type")]
-    pub(super) event_type: String,
 }

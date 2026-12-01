@@ -581,6 +581,31 @@ fn a_reply_loses_its_fallback_in_text_and_html() {
     ));
 }
 
+/// A reply need not start with the quote older clients put there: what
+/// names no user is the sender's own first line.
+#[test]
+fn a_reply_keeps_a_first_line_that_quotes_no_user() {
+    let body = "> <button> is the tag I mean\nkeep this line";
+    let reply = |msgtype: &str| {
+        json!({
+            "msgtype": msgtype,
+            "body": body,
+            "m.relates_to": { "m.in_reply_to": { "event_id": "$q" } },
+        })
+    };
+    for msgtype in ["m.text", "m.notice", "m.emote", "org.example.weather"] {
+        let message = shown(reply(msgtype));
+        assert_eq!(message.body, body, "{msgtype}");
+        assert_eq!(
+            preview_text(&message),
+            "> <button> is the tag I mean keep this line",
+            "{msgtype}"
+        );
+        assert_eq!(message.reply_to_event_id.as_deref(), Some("$q"));
+        assert_eq!(found(reply(msgtype)).body, body, "{msgtype}");
+    }
+}
+
 #[test]
 fn a_message_that_only_looks_like_a_reply_keeps_its_quote() {
     let body = "> just a quote\n\nmine";
