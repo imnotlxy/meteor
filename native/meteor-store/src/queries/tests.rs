@@ -3,8 +3,10 @@
 use super::{
     chunks::{EVENT_POSITION_SQL, gap_with_token_sql, last_chunk_sql},
     events::{
-        call_events_sql, events_missing_session_sql, messages_newest_first_sql, related_events_sql,
-        rooms_with_call_events_sql, thread_events_sql,
+        THREAD_ROOTS_AMONG_SQL, UNDECRYPTED_AMONG_SQL, aggregated_events_of_many_sql,
+        call_events_sql, events_among_sql, events_missing_session_sql, messages_newest_first_sql,
+        related_events_of_many_sql, related_events_sql, rooms_with_call_events_sql,
+        thread_events_sql,
     },
     members::{MESSAGES_SENT_LAST_SQL, MESSAGES_TELLING_OF_CONTACT},
     rooms::{ROOMS_NEEDING_BACKFILL_SQL, ROOMS_UPGRADED_FROM_SQL, ROOMS_UPGRADED_TO_SQL},
@@ -841,6 +843,196 @@ async fn relations_and_threads_are_found_from_their_target() -> TestResult {
     assert_eq!(edits[0].rel_type, Some(RelationType::Replacement));
     assert_eq!(all.len(), 2);
     assert_eq!(thread.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lookups_of_many_events_say_what_the_lookups_of_each_say() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let related = |id: &str, target: &str, rel_type: RelationType| {
+        Ok::<_, Box<dyn std::error::Error>>(StoredEvent {
+            relates_to: Some(target.try_into()?),
+            rel_type: Some(rel_type),
+            ..event(room, id)?
+        })
+    };
+    let reply = StoredEvent {
+        thread_root: Some(owned_event_id!("$root")),
+        ..related("$reply", "$root", RelationType::Thread)?
+    };
+    let stored = [
+        event(room, "$target")?,
+        event(room, "$other")?,
+        event(room_id!("!elsewhere:server"), "$target")?,
+        related("$edit", "$target", RelationType::Replacement)?,
+        related("$reaction", "$target", RelationType::Annotation)?,
+        related("$another", "$other", RelationType::Annotation)?,
+        related("$elsewhere", "$target", RelationType::Annotation).map(|event| StoredEvent {
+            room_id: owned_room_id!("!elsewhere:server"),
+            ..event
+        })?,
+        reply,
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| stored.iter().try_for_each(|event| tx.put_event(event)))
+        .await?;
+    let asked = vec![
+        owned_event_id!("$other"),
+        owned_event_id!("$missing"),
+        owned_event_id!("$target"),
+        owned_event_id!("$root"),
+        owned_event_id!("$other"),
+    ];
+    let ids = |events: &[StoredEvent]| -> Vec<String> {
+        let ids = events.iter().map(|event| event.event_id.to_string());
+        ids.collect()
+    };
+
+    let (each, among, related_to_each, related_to_many, aggregated, roots) = fixture
+        .store
+        .read(move |tx| {
+            let room = room_id!("!room:server");
+            let mut each = Vec::new();
+            let mut related_to_each = Vec::new();
+            for id in &asked {
+                each.extend(tx.event(room, id)?);
+                related_to_each.extend(tx.related_events(room, id, None)?);
+            }
+            Ok((
+                each,
+                tx.events_among(room, &asked)?,
+                related_to_each,
+                tx.related_events_of_many(room, &asked)?,
+                tx.aggregated_events_of_many(room, &asked)?,
+                tx.thread_roots_among(room, &asked)?,
+            ))
+        })
+        .await?;
+
+    assert_eq!(ids(&among), ["$other", "$target", "$other"]);
+    assert_eq!(ids(&among), ids(&each));
+    assert!(among.iter().all(|event| event.room_id == room));
+    assert_eq!(
+        ids(&related_to_many),
+        ["$another", "$reaction", "$edit", "$reply", "$another"]
+    );
+    assert_eq!(ids(&related_to_many), ids(&related_to_each));
+    assert!(related_to_many.iter().all(|event| event.room_id == room));
+    assert_eq!(
+        ids(&aggregated),
+        ["$another", "$reaction", "$edit", "$another"]
+    );
+    assert_eq!(roots.into_iter().collect::<Vec<_>>(), ["$root"]);
+    Ok(())
+}
+
+/// A relation of a kind unknown here, or of none, is no reply in a thread.
+#[tokio::test]
+async fn only_replies_in_threads_are_left_out_of_what_is_part_of_its_target() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let on_target = |id: &str, rel_type: Option<&str>| {
+        Ok::<_, Box<dyn std::error::Error>>(StoredEvent {
+            relates_to: Some(owned_event_id!("$target")),
+            rel_type: rel_type.map(RelationType::from),
+            ..event(room, id)?
+        })
+    };
+    let stored = [
+        on_target("$untyped", None)?,
+        on_target("$reference", Some("m.reference"))?,
+        on_target("$custom", Some("org.example.custom"))?,
+        on_target("$reply", Some("m.thread"))?,
+    ];
+    fixture
+        .store
+        .write_replayable(move |tx| stored.iter().try_for_each(|event| tx.put_event(event)))
+        .await?;
+
+    let aggregated = fixture
+        .store
+        .read(move |tx| tx.aggregated_events_of_many(room, &[owned_event_id!("$target")]))
+        .await?;
+
+    let mut ids: Vec<&str> = aggregated.iter().map(|e| e.event_id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["$custom", "$reference", "$untyped"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_events_without_their_key_are_read_as_lacking_one() -> TestResult {
+    let fixture = fixture().await?;
+    let room = room_id!("!room:server");
+    let plain = StoredEvent {
+        event_type: TimelineEventType::RoomMessage,
+        raw: raw(r#"{"type":"m.room.message"}"#)?,
+        ..event(room, "$plain")?
+    };
+    let decrypted = StoredEvent {
+        decrypted: Some(raw(r#"{"type":"m.room.message"}"#)?),
+        ..event(room, "$decrypted")?
+    };
+    let lacking = StoredEvent {
+        raw: raw(r#"{"type":"m.room.encrypted","event_id":"$lacking"}"#)?,
+        ..event(room, "$lacking")?
+    };
+    let elsewhere = event(room_id!("!elsewhere:server"), "$plain")?;
+    let stored = [plain, decrypted, lacking, elsewhere];
+    fixture
+        .store
+        .write_replayable(move |tx| stored.iter().try_for_each(|event| tx.put_event(event)))
+        .await?;
+    let readable = vec![owned_event_id!("$plain"), owned_event_id!("$decrypted")];
+    let mut all = readable.clone();
+    all.extend([owned_event_id!("$lacking"), owned_event_id!("$missing")]);
+
+    let (of_readable, of_all) = fixture
+        .store
+        .read(move |tx| {
+            Ok((
+                tx.undecrypted_among(room, &readable)?,
+                tx.undecrypted_among(room, &all)?,
+            ))
+        })
+        .await?;
+
+    assert!(of_readable.is_empty());
+    let ids = of_all.iter().map(|raw| raw.get_field::<String>("event_id"));
+    assert_eq!(
+        ids.map(|id| id.ok().flatten()).collect::<Vec<_>>(),
+        [Some("$lacking".to_owned())]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_thread_known_by_its_count_alone_is_a_thread() -> TestResult {
+    let fixture = fixture().await?;
+    let count = crate::ThreadCountRow {
+        room_id: owned_room_id!("!room:server"),
+        thread_root: owned_event_id!("$counted"),
+        replies: 3,
+        until: None,
+        redacted: None,
+        listed: Vec::new(),
+    };
+    fixture
+        .store
+        .write_replayable(move |tx| tx.put_thread_count(&count))
+        .await?;
+
+    let roots = fixture
+        .store
+        .read(|tx| {
+            let asked = [owned_event_id!("$plain"), owned_event_id!("$counted")];
+            tx.thread_roots_among(room_id!("!room:server"), &asked)
+        })
+        .await?;
+
+    assert_eq!(roots.into_iter().collect::<Vec<_>>(), ["$counted"]);
     Ok(())
 }
 
@@ -1747,6 +1939,42 @@ async fn the_hot_lookups_use_their_index() -> TestResult {
         let unbound = vec![Value::Null; statement.parameter_count()];
         let plan: String = statement.query_row(params_from_iter(unbound), |row| row.get(3))?;
         assert!(plan.contains(index), "{query}: {plan}");
+    }
+    Ok(())
+}
+
+/// A lookup of many walks the IDs it was given and finds what belongs to
+/// each by an index, so it reads no more of a room than the lookups of each.
+#[tokio::test]
+async fn the_lookups_of_many_use_an_index_for_each_one_looked_up() -> TestResult {
+    let fixture = fixture().await?;
+    let connection = Connection::open(&fixture.path)?;
+    for (query, indexes) in [
+        (events_among_sql(), vec!["sqlite_autoindex_events_1"]),
+        (
+            UNDECRYPTED_AMONG_SQL.to_owned(),
+            vec!["sqlite_autoindex_events_1"],
+        ),
+        (related_events_of_many_sql(), vec!["events_rel"]),
+        (aggregated_events_of_many_sql(), vec!["events_rel"]),
+        (
+            THREAD_ROOTS_AMONG_SQL.to_owned(),
+            vec!["events_thread", "thread_counts USING PRIMARY KEY"],
+        ),
+    ] {
+        let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {query}"))?;
+        let unbound = vec![Value::Null; statement.parameter_count()];
+        let steps = statement.query_map(params_from_iter(unbound), |row| row.get(3))?;
+        let steps = steps.collect::<Result<Vec<String>, _>>()?;
+        for index in indexes {
+            let uses_index = |step: &String| step.starts_with("SEARCH") && step.contains(index);
+            assert!(steps.iter().any(uses_index), "{query}: {steps:?}");
+        }
+        let mut scans = steps.iter().filter(|step| step.starts_with("SCAN"));
+        assert!(
+            scans.all(|scan| scan.starts_with("SCAN wanted")),
+            "{query}: {steps:?}"
+        );
     }
     Ok(())
 }

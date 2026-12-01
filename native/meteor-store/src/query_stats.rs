@@ -12,7 +12,7 @@ use rusqlite::{
     trace::{TraceEvent, TraceEventCodes},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -28,6 +28,8 @@ pub struct QueryCounts {
 
 thread_local! {
     static COUNTED_IN: RefCell<Option<Arc<QueryCounts>>> = const { RefCell::new(None) };
+    /// What this thread alone ran since [`count_apart`], while it runs.
+    static APART: Cell<Option<QueryStats>> = const { Cell::new(None) };
 }
 
 /// Has what this thread runs from now on count toward `counts`.
@@ -49,11 +51,19 @@ pub struct QueryStats {
 
 fn count(event: TraceEvent<'_>) {
     let counts = this_threads_counts();
-    match event {
-        TraceEvent::Stmt(..) => counts.statements.fetch_add(1, Ordering::Relaxed),
-        TraceEvent::Row(..) => counts.rows.fetch_add(1, Ordering::Relaxed),
-        _ => 0,
+    let (statements, rows) = match event {
+        TraceEvent::Stmt(..) => (1, 0),
+        TraceEvent::Row(..) => (0, 1),
+        _ => return,
     };
+    counts.statements.fetch_add(statements, Ordering::Relaxed);
+    counts.rows.fetch_add(rows, Ordering::Relaxed);
+    if let Some(apart) = APART.get() {
+        APART.set(Some(QueryStats {
+            statements: apart.statements + statements,
+            rows: apart.rows + rows,
+        }));
+    }
 }
 
 pub(crate) fn watch(connection: &Connection) {
@@ -61,6 +71,39 @@ pub(crate) fn watch(connection: &Connection) {
         TraceEventCodes::SQLITE_TRACE_STMT | TraceEventCodes::SQLITE_TRACE_ROW,
         Some(count),
     );
+}
+
+/// What a thread runs between [`count_apart`] and [`Apart::finish`].
+pub struct Apart {
+    outer: Option<QueryStats>,
+}
+
+/// Counts what this thread runs from now on by itself as well, whatever the
+/// threads it shares its counts with run meanwhile.
+pub fn count_apart() -> Apart {
+    let nothing = QueryStats {
+        statements: 0,
+        rows: 0,
+    };
+    Apart {
+        outer: APART.replace(Some(nothing)),
+    }
+}
+
+impl Apart {
+    /// Returns what the thread ran since.
+    pub fn finish(self) -> QueryStats {
+        let nothing = QueryStats {
+            statements: 0,
+            rows: 0,
+        };
+        let stats = APART.get().unwrap_or(nothing);
+        APART.set(self.outer.map(|outer| QueryStats {
+            statements: outer.statements + stats.statements,
+            rows: outer.rows + stats.rows,
+        }));
+        stats
+    }
 }
 
 /// Returns the counts of this thread and starts them over.

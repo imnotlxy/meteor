@@ -903,6 +903,44 @@ impl Timelines {
             .map_or(0, |core| std::mem::take(&mut lock(&core).largest_refresh))
     }
 
+    /// What each commit the room took in since the last call cost the store.
+    #[cfg(test)]
+    pub(super) fn take_change_costs(
+        &self,
+        room_id: &RoomId,
+    ) -> Vec<meteor_store::query_stats::QueryStats> {
+        self.existing_core(room_id).map_or_else(Vec::new, |core| {
+            std::mem::take(&mut lock(&core).change_costs)
+        })
+    }
+
+    /// What `work` on the room costs the store.
+    #[cfg(test)]
+    pub(super) async fn cost_of<T: Send + 'static>(
+        &self,
+        room_id: &RoomId,
+        work: impl FnOnce(
+            &mut super::room::RoomCore,
+            &meteor_store::ReadTx<'_>,
+            &super::Sink,
+        ) -> Result<T, meteor_store::StoreError>
+        + Send
+        + 'static,
+    ) -> meteor_store::query_stats::QueryStats {
+        let cost = self
+            .with_core(room_id, |core, tx, sink| {
+                let cost = meteor_store::query_stats::count_apart();
+                let worked = work(core, tx, sink);
+                let cost = cost.finish();
+                worked.map(|_| cost)
+            })
+            .await;
+        match cost {
+            Ok(cost) => cost,
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+
     /// The threads the room asked the server about, in the order it asked.
     #[cfg(test)]
     pub(super) fn bounds_sent(&self, room_id: &RoomId) -> Vec<ruma::OwnedEventId> {

@@ -24,7 +24,6 @@ use crate::{
 };
 use meteor_dto::ChatSendFailureData;
 use meteor_rules::{
-    content::reply_to_event_id,
     edits::{EditCandidate, EditEvent, check_replacement, valid_edits_latest_first},
     highlights::{PushEvaluator, current_event},
     html::sanitize_msgtype,
@@ -48,7 +47,10 @@ use ruma::{
     serde::Raw,
 };
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::OnceLock,
+};
 
 const REPLACE: &str = "m.replace";
 const ANNOTATION: &str = "m.annotation";
@@ -127,14 +129,35 @@ pub enum LocalAggregation {
     PollEnd,
 }
 
-#[derive(Clone, Debug)]
 struct Entry {
     header: Header,
     raw: Raw<AnySyncTimelineEvent>,
     encryption: Encryption,
+    /// `raw` read in full, the first time an item needs it: items are read
+    /// far more often than events change. It belongs to this copy of the
+    /// event and goes with it when a better one takes its place, be that a
+    /// decrypted or a stripped one; an edit, a reaction or a redaction is an
+    /// event of its own and leaves what this one says alone.
+    read: OnceLock<Option<Box<AnySyncTimelineEvent>>>,
 }
 
 impl Entry {
+    fn new(header: Header, raw: Raw<AnySyncTimelineEvent>, encryption: Encryption) -> Self {
+        Self {
+            header,
+            raw,
+            encryption,
+            read: OnceLock::new(),
+        }
+    }
+
+    /// The event as [`read_event`] reads it, `None` if that fails.
+    fn read(&self) -> Option<&AnySyncTimelineEvent> {
+        self.read
+            .get_or_init(|| read_event(&self.raw).ok().map(Box::new))
+            .as_deref()
+    }
+
     /// Which copy of an event to keep: a redaction's stripped form is final,
     /// and a clear event beats one still encrypted. Identical ranks fall to
     /// the JSON, so that even copies differing in `unsigned` settle the same
@@ -270,11 +293,7 @@ impl Aggregator {
         if let Some(transaction_id) = &header.transaction_id {
             self.link_echo(transaction_id.clone(), &event_id);
         }
-        let incoming = Entry {
-            header,
-            raw: event.raw,
-            encryption: event.encryption,
-        };
+        let incoming = Entry::new(header, event.raw, event.encryption);
         match self.events.get_mut(&event_id) {
             Some(known) => {
                 // A stripped copy has lost what it pointed at, which still
@@ -437,11 +456,11 @@ impl Aggregator {
         let id = ItemId::Local(event.transaction_id.clone());
         let raw = local_event_json(&event);
         let entry = Raw::new(&raw).ok().and_then(|stored| {
-            Some(Entry {
-                header: Header::parse(&raw)?,
-                raw: stored.cast_unchecked(),
-                encryption: Encryption::Plain,
-            })
+            Some(Entry::new(
+                Header::parse(&raw)?,
+                stored.cast_unchecked(),
+                Encryption::Plain,
+            ))
         });
         let Some(entry) = entry else {
             return DirtySet::new();
@@ -748,13 +767,13 @@ impl Aggregator {
         }
         let is_redacted = self.is_redacted(id, entry);
         if header.is_state {
-            let AnySyncTimelineEvent::State(state) = read_event(&entry.raw).ok()? else {
+            let AnySyncTimelineEvent::State(state) = entry.read()? else {
                 return None;
             };
             let draft = if is_redacted {
-                redacted_state_event(&state)
+                redacted_state_event(state)
             } else {
-                sync_state_event(&state)
+                sync_state_event(state)
             };
             return Some(Resolved::new(ItemContent::RoomEvent(draft?)));
         }
@@ -765,32 +784,32 @@ impl Aggregator {
         }
         if header.event_type == ENCRYPTED_TYPE {
             return Some(Resolved {
-                reply_to: reply_to_of(entry),
+                reply_to: entry.header.reply_to.clone(),
                 ..Resolved::new(ItemContent::UnableToDecrypt)
             });
         }
-        let AnySyncTimelineEvent::MessageLike(event) = read_event(&entry.raw).ok()? else {
+        let AnySyncTimelineEvent::MessageLike(event) = entry.read()? else {
             return None;
         };
         match event {
             AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(message)) => {
-                self.resolve_message(id, entry, message.content.msgtype, ctx)
+                self.resolve_message(id, entry, &message.content.msgtype, ctx)
             }
             AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
                 Some(Resolved {
-                    reply_to: reply_to_of(entry),
-                    ..Resolved::new(ItemContent::Sticker(Box::new(sticker.content)))
+                    reply_to: entry.header.reply_to.clone(),
+                    ..Resolved::new(ItemContent::Sticker(Box::new(sticker.content.clone())))
                 })
             }
             AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(start)) => {
-                let UnstablePollStartEventContent::New(poll) = start.content else {
+                let UnstablePollStartEventContent::New(poll) = &start.content else {
                     return None;
                 };
                 let relations = self.poll_relations(id, entry, ctx);
                 let resolved = resolve_poll(&poll.poll_start, &relations);
                 Some(Resolved {
                     is_edited: resolved.content.is_edited,
-                    reply_to: reply_to_of(entry),
+                    reply_to: entry.header.reply_to.clone(),
                     ..Resolved::new(ItemContent::Poll(Box::new(resolved)))
                 })
             }
@@ -812,15 +831,15 @@ impl Aggregator {
         &self,
         id: &ItemId,
         entry: &Entry,
-        mut msgtype: MessageType,
+        original: &MessageType,
         ctx: &RoomContext<'_>,
     ) -> Option<Resolved> {
-        if matches!(msgtype, MessageType::VerificationRequest(_))
-            || hides_msgtype(&msgtype, ctx.hide_unknown_msgtypes)
+        if matches!(original, MessageType::VerificationRequest(_))
+            || hides_msgtype(original, ctx.hide_unknown_msgtypes)
         {
             return None;
         }
-        let reply_to = reply_to_of(entry);
+        let reply_to = entry.header.reply_to.clone();
         let local_edit = self
             .local(id)
             .rev()
@@ -840,14 +859,12 @@ impl Aggregator {
             (None, None) => (None, None),
         };
         let is_edited = replaced.is_some();
-        match replaced {
-            Some(content) => {
-                msgtype = content.msgtype;
-                sanitize_msgtype(&mut msgtype, RemoveReplyFallback::No);
-            }
-            None if reply_to.is_some() => sanitize_msgtype(&mut msgtype, RemoveReplyFallback::Yes),
-            None => sanitize_msgtype(&mut msgtype, RemoveReplyFallback::No),
-        }
+        let (mut msgtype, fallback) = match replaced {
+            Some(content) => (content.msgtype, RemoveReplyFallback::No),
+            None if reply_to.is_some() => (original.clone(), RemoveReplyFallback::Yes),
+            None => (original.clone(), RemoveReplyFallback::No),
+        };
+        sanitize_msgtype(&mut msgtype, fallback);
         Some(Resolved {
             latest_edit,
             is_edited,
@@ -1024,28 +1041,28 @@ impl Aggregator {
             if self.is_event_redacted(entry) {
                 continue;
             }
-            let Ok(AnySyncTimelineEvent::MessageLike(event)) = read_event(&entry.raw) else {
+            let Some(AnySyncTimelineEvent::MessageLike(event)) = entry.read() else {
                 continue;
             };
             match event {
                 AnySyncMessageLikeEvent::UnstablePollStart(SyncMessageLikeEvent::Original(
                     edit,
                 )) => {
-                    if let UnstablePollStartEventContent::Replacement(replacement) = edit.content
+                    if let UnstablePollStartEventContent::Replacement(replacement) = &edit.content
                         && check_replacement(poll.edit_event(), entry.edit_event()).is_ok()
                     {
                         relations.edits.push(PollEdit {
                             timestamp: edit.origin_server_ts,
-                            poll: replacement.relates_to.new_content.poll_start,
+                            poll: replacement.relates_to.new_content.poll_start.clone(),
                         });
                     }
                 }
                 AnySyncMessageLikeEvent::UnstablePollResponse(SyncMessageLikeEvent::Original(
                     response,
                 )) if !ctx.is_ignored(&response.sender) => relations.responses.push(PollResponse {
-                    sender: response.sender,
+                    sender: response.sender.clone(),
                     timestamp: response.origin_server_ts,
-                    answers: response.content.poll_response.answers,
+                    answers: response.content.poll_response.answers.clone(),
                 }),
                 AnySyncMessageLikeEvent::UnstablePollEnd(SyncMessageLikeEvent::Original(end)) => {
                     let accepted = self
@@ -1167,20 +1184,15 @@ fn shortcode_of(entry: &Entry, key: &str) -> Option<String> {
     shortcode_from_reaction_content(&content)
 }
 
-fn reply_to_of(entry: &Entry) -> Option<String> {
-    let content = entry.raw.get_field::<Value>("content").ok().flatten()?;
-    reply_to_event_id(&content)
-}
-
 fn new_message_content(edit: &Entry) -> Option<RoomMessageEventContentWithoutRelation> {
-    let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
+    let Some(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(
         SyncMessageLikeEvent::Original(event),
-    ))) = read_event(&edit.raw)
+    ))) = edit.read()
     else {
         return None;
     };
-    match event.content.relates_to {
-        Some(Relation::Replacement(replacement)) => Some(replacement.new_content),
+    match &event.content.relates_to {
+        Some(Relation::Replacement(replacement)) => Some(replacement.new_content.clone()),
         _ => None,
     }
 }

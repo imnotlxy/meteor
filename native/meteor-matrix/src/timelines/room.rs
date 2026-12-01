@@ -49,10 +49,14 @@ use ruma::{
         relation::RelationType,
         room::{pinned_events::RoomPinnedEventsEventContent, power_levels::RoomPowerLevels},
     },
-    push::PushConditionRoomCtx,
+    push::{AnyPushRuleRef, PushCondition, PushConditionRoomCtx, Ruleset},
     serde::Raw,
 };
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    ops::RangeBounds,
+};
 
 /// As many events as a timeline opens with, read from the store.
 pub(super) const INITIAL_EVENTS: usize = 128;
@@ -81,10 +85,17 @@ pub(super) struct Facts {
     pub(super) send_queue_paused: bool,
 }
 
-/// A change of these takes projecting every item again.
-#[derive(PartialEq)]
+/// A change of these takes projecting every item again, but for
+/// `member_count`, which only the push rules read: see
+/// [`tells_member_counts_apart`].
+#[derive(Clone, PartialEq)]
 struct ReadFacts {
+    /// Without the room there are no power levels at all, and none of what
+    /// follows from them.
+    is_known: bool,
     power_levels: Option<String>,
+    /// The room's version and creators decide what its power levels mean.
+    create: Option<String>,
     push_rules: String,
     own_name: String,
     member_count: u64,
@@ -93,6 +104,16 @@ struct ReadFacts {
     hide_unknown_msgtypes: bool,
     is_direct: bool,
     ignored: BTreeSet<OwnedUserId>,
+}
+
+impl ReadFacts {
+    /// Whether the power levels in effect are those of `other`:
+    /// [`state::power_levels`] reads nothing else.
+    fn gives_the_power_of(&self, other: &Self) -> bool {
+        self.is_known == other.is_known
+            && self.power_levels == other.power_levels
+            && self.create == other.create
+    }
 }
 
 impl Facts {
@@ -139,6 +160,18 @@ impl Entry {
 
     fn follows_read_marker(&self) -> bool {
         !self.is_thread()
+    }
+
+    /// Takes those of the room's receipts that are for this timeline.
+    fn set_receipts(&mut self, of_room: &[ReceiptRow]) {
+        let mut receipts = Receipts::default();
+        for row in of_room {
+            if applies_to(row, self.target.thread_root.as_deref()) {
+                receipts.apply(&row.user_id, &row.event_id, row.ts);
+            }
+        }
+        self.receipts = receipts;
+        self.view.note_receipts_changed();
     }
 }
 
@@ -187,6 +220,11 @@ pub(super) struct RoomCore {
     /// to confirm it.
     bounds_asked: HashSet<OwnedEventId>,
     summaries: HashMap<OwnedEventId, ChatThreadSummaryData>,
+    /// The items that showed a member's name or avatar, whatever for: as
+    /// their sender, in a quote, in the summary of a thread, as who deleted
+    /// them or was in their call. Kept as [`StoredProfiles`] is asked, so
+    /// nothing that shows a profile can be missing here.
+    shows_profile_of: HashMap<OwnedUserId, BTreeSet<ItemId>>,
     pub(super) facts: Facts,
     read_facts: Option<ReadFacts>,
     /// The facts changed and the views don't show that yet.
@@ -196,6 +234,9 @@ pub(super) struct RoomCore {
     pub(super) largest_refresh: usize,
     #[cfg(test)]
     pub(super) bounds_sent: Vec<OwnedEventId>,
+    /// What each commit taken in cost the store.
+    #[cfg(test)]
+    pub(super) change_costs: Vec<meteor_store::query_stats::QueryStats>,
     /// After an in-thread `m.fully_read` event: the first event that comes
     /// after it outside of threads. No view of the main timeline holds the
     /// event itself.
@@ -218,6 +259,7 @@ impl RoomCore {
             reply_fetches: HashMap::new(),
             bounds_asked: HashSet::new(),
             summaries: HashMap::new(),
+            shows_profile_of: HashMap::new(),
             facts: Facts::default(),
             read_facts: None,
             facts_stale: false,
@@ -226,6 +268,8 @@ impl RoomCore {
             largest_refresh: 0,
             #[cfg(test)]
             bounds_sent: Vec::new(),
+            #[cfg(test)]
+            change_costs: Vec::new(),
             thread_anchor_successor: None,
             views: BTreeMap::new(),
         }
@@ -238,18 +282,64 @@ impl RoomCore {
         tx: &ReadTx<'_>,
         event: &StoredEvent,
     ) -> Result<DirtySet, StoreError> {
+        let mut relations = self.relations_of_new(tx, std::slice::from_ref(event))?;
+        self.take_in_with(tx, event, &mut relations)
+    }
+
+    /// What relates to those of `events` that are new here, to what relates
+    /// to them, and so on: all that taking them in reads of relations, in a
+    /// statement for each step away from them rather than one for each event.
+    fn relations_of_new(
+        &self,
+        tx: &ReadTx<'_>,
+        events: &[StoredEvent],
+    ) -> Result<Relations, StoreError> {
+        let mut relations = Relations::new();
+        let mut asked = Vec::new();
+        for event in events {
+            let id = &event.event_id;
+            if !self.known.contains(id) && !relations.contains_key(id) {
+                relations.insert(id.clone(), Vec::new());
+                asked.push(id.clone());
+            }
+        }
+        while !asked.is_empty() {
+            let found = tx.aggregated_events_of_many(&self.room_id, &asked)?;
+            asked.clear();
+            for related in found {
+                let id = &related.event_id;
+                if !self.known.contains(id) && !relations.contains_key(id) {
+                    relations.insert(id.clone(), Vec::new());
+                    asked.push(id.clone());
+                }
+                if let Some(target) = related.relates_to.clone() {
+                    relations.entry(target).or_default().push(related);
+                }
+            }
+        }
+        Ok(relations)
+    }
+
+    /// [`Self::take_in`] with what relates to the events new here read ahead
+    /// by [`Self::relations_of_new`], which leaves each event's relations in
+    /// the order the store gives them one by one.
+    fn take_in_with(
+        &mut self,
+        tx: &ReadTx<'_>,
+        event: &StoredEvent,
+        relations: &mut Relations,
+    ) -> Result<DirtySet, StoreError> {
         let mut dirty = DirtySet::new();
         let mut pending = vec![event.clone()];
         while let Some(event) = pending.pop() {
             if self.known.insert(event.event_id.clone()) {
-                pending.extend(
-                    tx.related_events(&self.room_id, &event.event_id, None)?
-                        .into_iter()
-                        .filter(|related| {
-                            related.rel_type != Some(RelationType::Thread)
-                                && !self.known.contains(&related.event_id)
-                        }),
-                );
+                let related = match relations.remove(&event.event_id) {
+                    Some(related) => related,
+                    None => tx.related_events(&self.room_id, &event.event_id, None)?,
+                };
+                pending.extend(related.into_iter().filter(|related| {
+                    aggregates(related) && !self.known.contains(&related.event_id)
+                }));
             }
             self.note(&event);
             let timeline_event = timeline_event(&event);
@@ -276,7 +366,9 @@ impl RoomCore {
     }
 
     /// Reads the facts again, and returns whether all items are to be
-    /// projected again for them.
+    /// projected again for them. A room that only grew or shrank takes that
+    /// just when [`tells_member_counts_apart`]: busy rooms do so all the
+    /// time, with all their loaded history to project.
     pub(super) fn read_facts(
         &mut self,
         tx: &ReadTx<'_>,
@@ -306,10 +398,14 @@ impl RoomCore {
         let is_encrypted = tx
             .state_event(&room_id, &StateEventType::RoomEncryption, "")?
             .is_some();
+        let raw_state = |event_type: StateEventType| -> Result<Option<String>, StoreError> {
+            let row = tx.state_event(&room_id, &event_type, "")?;
+            Ok(row.map(|row| row.raw.json().get().to_owned()))
+        };
         let read = ReadFacts {
-            power_levels: tx
-                .state_event(&room_id, &StateEventType::RoomPowerLevels, "")?
-                .map(|row| row.raw.json().get().to_owned()),
+            is_known: room.is_some(),
+            power_levels: raw_state(StateEventType::RoomPowerLevels)?,
+            create: raw_state(StateEventType::RoomCreate)?,
             push_rules: serde_json::to_string(&account.ruleset).unwrap_or_default(),
             own_name: own_name.clone(),
             member_count,
@@ -323,10 +419,11 @@ impl RoomCore {
         if self.read_facts.as_ref() == Some(&read) {
             return Ok(false);
         }
-        let power_levels_changed = self
+        let reads_the_same = self.only_member_count_differs(&read);
+        let power_changed = self
             .read_facts
             .as_ref()
-            .is_none_or(|facts| facts.power_levels != read.power_levels);
+            .is_none_or(|facts| !facts.gives_the_power_of(&read));
         self.facts.push = power_levels.clone().map(|power_levels| {
             let mut context = PushConditionRoomCtx::new(
                 room_id.clone(),
@@ -351,12 +448,29 @@ impl RoomCore {
         self.facts.is_direct = read.is_direct;
         self.facts.ignored = read.ignored.clone();
         self.read_facts = Some(read);
-        if power_levels_changed {
+        if power_changed {
             // An end of a poll by someone who may close it only now counts.
             self.aggregator
                 .settle_poll_ends(&self.facts.context(&own_user_id));
         }
-        Ok(true)
+        Ok(!reads_the_same)
+    }
+
+    /// Whether `read` differs from the facts read before in nothing but a
+    /// member count that no push rule tells from the one before. No item
+    /// reads differently then: the count only ever decides which rules apply.
+    fn only_member_count_differs(&self, read: &ReadFacts) -> bool {
+        let Some(known) = &self.read_facts else {
+            return false;
+        };
+        let with_known_count = ReadFacts {
+            member_count: known.member_count,
+            ..read.clone()
+        };
+        with_known_count == *known
+            && self.facts.push.as_ref().is_none_or(|push| {
+                !tells_member_counts_apart(&push.ruleset, known.member_count, read.member_count)
+            })
     }
 
     /// What places the read marker, which moves with any commit and with what
@@ -452,8 +566,9 @@ impl RoomCore {
         dirty: &mut DirtySet,
     ) -> Result<Vec<OwnedEventId>, StoreError> {
         let mut ids = Vec::with_capacity(events.len());
+        let mut relations = self.relations_of_new(tx, &events)?;
         for event in events {
-            dirty.extend(self.take_in(tx, &event)?);
+            dirty.extend(self.take_in_with(tx, &event, &mut relations)?);
             dirty.insert(ItemId::Event(event.event_id.clone()));
             ids.push(event.event_id);
         }
@@ -466,10 +581,7 @@ impl RoomCore {
         ids: Vec<OwnedEventId>,
         dirty: &mut DirtySet,
     ) -> Result<Vec<OwnedEventId>, StoreError> {
-        let mut events = Vec::with_capacity(ids.len());
-        for id in ids {
-            events.extend(tx.event(&self.room_id, &id)?);
-        }
+        let events = tx.events_among(&self.room_id, &ids)?;
         self.take_all_in(tx, events, dirty)
     }
 
@@ -521,19 +633,16 @@ impl RoomCore {
         main_shown: bool,
     ) -> Result<Vec<Raw<EncryptedEvent>>, StoreError> {
         let mut seen = HashSet::new();
-        let mut lacking = Vec::new();
         let views = self.views.values();
-        for entry in views.filter(|entry| main_shown || !entry.target.is_live_main()) {
-            for event_id in entry.view.order() {
-                if !seen.insert(event_id) {
-                    continue;
-                }
-                if let Some(event) = tx.event(&self.room_id, event_id)? {
-                    lacking.extend(lacking_keys(std::slice::from_ref(&event)));
-                }
-            }
-        }
-        Ok(lacking)
+        let shown: Vec<OwnedEventId> = views
+            .filter(|entry| main_shown || !entry.target.is_live_main())
+            .flat_map(|entry| entry.view.order())
+            .filter(|event_id| seen.insert(*event_id))
+            .cloned()
+            .collect();
+        let lacking = tx.undecrypted_among(&self.room_id, &shown)?;
+        let lacking = lacking.into_iter().map(Raw::cast_unchecked);
+        Ok(lacking.collect())
     }
 
     fn has_item(&self, event_id: &EventId) -> bool {
@@ -640,6 +749,21 @@ impl RoomCore {
         hide_unknown: bool,
         sink: &Sink,
     ) -> Result<Vec<String>, StoreError> {
+        #[cfg(test)]
+        let cost = meteor_store::query_stats::count_apart();
+        let gaps = self.take_counted_change(tx, change, hide_unknown, sink);
+        #[cfg(test)]
+        self.change_costs.push(cost.finish());
+        gaps
+    }
+
+    fn take_counted_change(
+        &mut self,
+        tx: &ReadTx<'_>,
+        change: &RoomChange,
+        hide_unknown: bool,
+        sink: &Sink,
+    ) -> Result<Vec<String>, StoreError> {
         let mut dirty = DirtySet::new();
         let facts_changed = change.facts && self.read_facts(tx, hide_unknown)?;
         self.read_marker_facts(tx)?;
@@ -664,34 +788,18 @@ impl RoomCore {
                 }
             }
         }
-        if change.receipts {
-            let mut views = std::mem::take(&mut self.views);
-            let loaded = views
-                .values_mut()
-                .try_for_each(|entry| self.load_receipts(tx, entry));
-            self.views = views;
-            loaded?;
+        if change.receipts && !self.views.is_empty() {
+            let receipts = tx.room_receipts(&self.room_id)?;
+            for entry in self.views.values_mut() {
+                entry.set_receipts(&receipts);
+            }
         }
         if facts_changed {
             dirty = self.all_items();
         } else if !change.members.is_empty() {
-            let is_member = |user_id: &str| {
-                <&UserId>::try_from(user_id).is_ok_and(|user_id| change.members.contains(user_id))
-            };
-            let of_members: Vec<ItemId> = self
-                .views
-                .values()
-                .flat_map(|entry| entry.view.shown())
-                .filter(|(_, message)| {
-                    let deleter = message
-                        .content
-                        .redaction()
-                        .and_then(|redaction| redaction.redacted_by_id.as_deref());
-                    is_member(&message.sender_id) || deleter.is_some_and(is_member)
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
-            dirty.extend(of_members);
+            let members = change.members.iter();
+            let showing = members.filter_map(|member| self.shows_profile_of.get(member));
+            dirty.extend(showing.flatten().cloned());
         }
         let live_main: Vec<String> = self
             .views
@@ -927,17 +1035,25 @@ impl RoomCore {
         {
             self.largest_refresh = self.largest_refresh.max(dirty.len());
         }
-        self.prepare(tx, &dirty, sink)?;
+        let profiles = StoredProfiles::new(tx, &self.room_id);
+        self.prepare(tx, &dirty, sink, &profiles)?;
         let mut views = std::mem::take(&mut self.views);
         let refused: Vec<String> = views
             .iter_mut()
             .filter_map(|(key, entry)| {
-                let RepeatedId(id) = self.refresh_view(tx, key, entry, &dirty, sink).err()?;
+                let refreshed = self.refresh_view(key, entry, &dirty, sink, &profiles);
+                let RepeatedId(id) = refreshed.err()?;
                 let items = entry.view.items_with_id(&id);
                 Some(format!("{key}: {items:?} share the id {id}"))
             })
             .collect();
         self.views = views;
+        for (user_id, items) in profiles.into_shown() {
+            self.shows_profile_of
+                .entry(user_id)
+                .or_default()
+                .extend(items);
+        }
         for refusal in &refused {
             eprintln!("meteor: not publishing timeline {refusal}");
         }
@@ -970,8 +1086,17 @@ impl RoomCore {
         tx: &ReadTx<'_>,
         dirty: &DirtySet,
         sink: &Sink,
+        profiles: &StoredProfiles<'_>,
     ) -> Result<(), StoreError> {
         let mut unbounded = Vec::new();
+        let events: Vec<OwnedEventId> = dirty
+            .iter()
+            .filter_map(|id| match id {
+                ItemId::Event(event_id) => Some(event_id.clone()),
+                ItemId::Local(_) => None,
+            })
+            .collect();
+        let roots = tx.thread_roots_among(&self.room_id, &events)?;
         for id in dirty {
             let item = self
                 .aggregator
@@ -989,8 +1114,15 @@ impl RoomCore {
                     self.take_in(tx, &event)?;
                 }
             }
-            if let ItemId::Event(event_id) = id
-                && self.refresh_summary(tx, event_id)?
+            let ItemId::Event(event_id) = id else {
+                continue;
+            };
+            // The store knows no thread of it, so it has nothing to sum up.
+            if !roots.contains(event_id) {
+                self.summaries.remove(event_id);
+                continue;
+            }
+            if self.refresh_summary(tx, event_id, profiles)?
                 && self
                     .views
                     .values()
@@ -1013,7 +1145,12 @@ impl RoomCore {
     }
 
     /// Gives whether only the server can tell the count.
-    fn refresh_summary(&mut self, tx: &ReadTx<'_>, root: &EventId) -> Result<bool, StoreError> {
+    fn refresh_summary(
+        &mut self,
+        tx: &ReadTx<'_>,
+        root: &EventId,
+        profiles: &StoredProfiles<'_>,
+    ) -> Result<bool, StoreError> {
         let stated = tx.thread_count(&self.room_id, root)?;
         let until = stated.as_ref().and_then(|stated| stated.until);
         let (latest, newer) = self.thread_as_shown(tx, root, until)?;
@@ -1049,20 +1186,13 @@ impl RoomCore {
         let latest_reply = match latest {
             Some(latest) => {
                 self.take_in(tx, &latest)?;
+                profiles.show_on(&ItemId::Event(root.to_owned()));
                 self.aggregator
                     .item(
                         &ItemId::Event(latest.event_id),
                         &self.facts.context(&self.own_user_id),
                     )
-                    .map(|item| {
-                        thread_event_preview(
-                            &item,
-                            &StoredProfiles {
-                                tx,
-                                room_id: &self.room_id,
-                            },
-                        )
-                    })
+                    .map(|item| thread_event_preview(&item, profiles))
             }
             None => None,
         };
@@ -1131,22 +1261,22 @@ impl RoomCore {
 
     fn refresh_view(
         &self,
-        tx: &ReadTx<'_>,
         key: &str,
         entry: &mut Entry,
         dirty: &DirtySet,
         sink: &Sink,
+        profiles: &StoredProfiles<'_>,
     ) -> Result<(), RepeatedId> {
         for id in dirty {
             if self.is_in_range(entry, id) {
-                let message = self.message(tx, entry, id);
+                let message = self.message(entry, id, profiles);
                 entry.view.place(id, message);
             }
         }
-        self.hand_over_settled_rows(tx, entry);
+        self.hand_over_settled_rows(entry, profiles);
         if entry.view.take_reshaped() {
             for id in self.place_receipts(entry) {
-                let message = self.message(tx, entry, &id);
+                let message = self.message(entry, &id, profiles);
                 entry.view.place(&id, message);
             }
             // Taking out what moved may have reshaped the view, which only
@@ -1168,7 +1298,7 @@ impl RoomCore {
     /// they went on to refresh, so this looks at the rows themselves. A row
     /// shows its event for as long as the view doesn't hold that, and gives
     /// way to it in the same snapshot.
-    fn hand_over_settled_rows(&self, tx: &ReadTx<'_>, entry: &mut Entry) {
+    fn hand_over_settled_rows(&self, entry: &mut Entry, profiles: &StoredProfiles<'_>) {
         for transaction_id in entry.view.local_rows() {
             let Some(event_id) = self.aggregator.settled_as(&transaction_id) else {
                 continue;
@@ -1176,10 +1306,10 @@ impl RoomCore {
             let row = ItemId::Local(transaction_id);
             if entry.view.contains(event_id) {
                 let event = ItemId::Event(event_id.clone());
-                let message = self.message(tx, entry, &event);
+                let message = self.message(entry, &event, profiles);
                 entry.view.place(&event, message);
             }
-            let message = self.message(tx, entry, &row);
+            let message = self.message(entry, &row, profiles);
             entry.view.place(&row, message);
         }
     }
@@ -1202,14 +1332,19 @@ impl RoomCore {
             && matches!(id, ItemId::Event(event_id) if self.thread_roots.contains_key(event_id))
     }
 
-    fn message(&self, tx: &ReadTx<'_>, entry: &Entry, id: &ItemId) -> Option<ChatMessageData> {
+    fn message(
+        &self,
+        entry: &Entry,
+        id: &ItemId,
+        profiles: &StoredProfiles<'_>,
+    ) -> Option<ChatMessageData> {
         if let ItemId::Local(transaction_id) = id
             && let Some(event_id) = self.aggregator.settled_as(transaction_id)
         {
             return if entry.view.contains(event_id) {
                 None
             } else {
-                self.message(tx, entry, &ItemId::Event(event_id.clone()))
+                self.message(entry, &ItemId::Event(event_id.clone()), profiles)
             };
         }
         if self.is_hidden_from(entry, id) {
@@ -1218,18 +1353,20 @@ impl RoomCore {
         let item = self
             .aggregator
             .item(id, &self.facts.context(&self.own_user_id))?;
-        Some(self.project_item(tx, entry, &item))
+        Some(self.project_item(entry, &item, profiles))
     }
 
-    fn project_item(&self, tx: &ReadTx<'_>, entry: &Entry, item: &ItemModel) -> ChatMessageData {
-        let profiles = StoredProfiles {
-            tx,
-            room_id: &self.room_id,
-        };
+    fn project_item(
+        &self,
+        entry: &Entry,
+        item: &ItemModel,
+        profiles: &StoredProfiles<'_>,
+    ) -> ChatMessageData {
+        profiles.show_on(&item.id);
         let details = Details {
             core: self,
             entry,
-            profiles: &profiles,
+            profiles,
         };
         let context = ProjectionContext {
             own_user_id: &self.own_user_id,
@@ -1239,7 +1376,7 @@ impl RoomCore {
                 .unwrap_or_else(RoomMessagePermissions::of_plain_member),
             pinned_event_ids: &self.facts.pinned_ids,
             send_queue_paused: self.is_held_back(&item.id),
-            profiles: &profiles,
+            profiles,
             details: &details,
         };
         let mut message = project(item, &context);
@@ -1271,14 +1408,7 @@ impl RoomCore {
     }
 
     fn load_receipts(&self, tx: &ReadTx<'_>, entry: &mut Entry) -> Result<(), StoreError> {
-        let mut receipts = Receipts::default();
-        for row in tx.room_receipts(&self.room_id)? {
-            if applies_to(&row, entry.target.thread_root.as_deref()) {
-                receipts.apply(&row.user_id, &row.event_id, row.ts);
-            }
-        }
-        entry.receipts = receipts;
-        entry.view.note_receipts_changed();
+        entry.set_receipts(&tx.room_receipts(&self.room_id)?);
         Ok(())
     }
 
@@ -1401,13 +1531,8 @@ impl RoomCore {
         let Some(item) = self.take_in_stored(tx, event_id)? else {
             return Ok(None);
         };
-        Ok(Some(thread_event_preview(
-            &item,
-            &StoredProfiles {
-                tx,
-                room_id: &self.room_id,
-            },
-        )))
+        let profiles = StoredProfiles::new(tx, &self.room_id);
+        Ok(Some(thread_event_preview(&item, &profiles)))
     }
 
     pub(super) fn can_pin(&self) -> bool {
@@ -1445,6 +1570,7 @@ impl RoomCore {
         let entry = Entry::new(TimelineTarget::room(&self.room_id));
         let mut seen = HashSet::new();
         let mut messages = Vec::with_capacity(pinned.len());
+        let profiles = StoredProfiles::new(tx, &self.room_id);
         for event_id in pinned.iter().filter(|id| seen.insert(*id)) {
             let item = self.take_in_stored(tx, event_id)?;
             let is_redacted =
@@ -1453,7 +1579,7 @@ impl RoomCore {
                 event_id: event_id.to_string(),
                 message: item
                     .filter(|_| !is_redacted)
-                    .map(|item| self.project_item(tx, &entry, &item)),
+                    .map(|item| self.project_item(&entry, &item, &profiles)),
                 is_redacted,
             });
         }
@@ -1477,6 +1603,9 @@ fn newer_than_shown<'a>(
     view: &View,
     fresh: &'a [OwnedEventId],
 ) -> Result<Vec<&'a OwnedEventId>, StoreError> {
+    if fresh.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut end = None;
     for id in view.order().iter().rev() {
         end = tx.event_position(room_id, id)?;
@@ -1513,6 +1642,40 @@ fn chunks_after(
         next = tx.chunk(room_id, chunk_id)?.and_then(|chunk| chunk.next);
     }
     Ok(later)
+}
+
+/// Whether some rule has a condition on the room's size that holds for one
+/// of the counts and not for the other: only then can a rule apply to an
+/// event under one of them and not under the other.
+fn tells_member_counts_apart(ruleset: &Ruleset, before: u64, after: u64) -> bool {
+    let count = |count: u64| UInt::try_from(count).unwrap_or(UInt::MAX);
+    let (before, after) = (count(before), count(after));
+    ruleset.iter().any(|rule| {
+        let conditions = match rule {
+            AnyPushRuleRef::Override(rule)
+            | AnyPushRuleRef::PostContent(rule)
+            | AnyPushRuleRef::Underride(rule) => &rule.conditions,
+            AnyPushRuleRef::Content(_) | AnyPushRuleRef::Room(_) | AnyPushRuleRef::Sender(_) => {
+                return false;
+            }
+            // A kind of rule not known here may read anything.
+            _ => return true,
+        };
+        conditions.iter().any(|condition| match condition {
+            PushCondition::RoomMemberCount(condition) => {
+                condition.is.contains(&before) != condition.is.contains(&after)
+            }
+            _ => false,
+        })
+    })
+}
+
+/// What relates to events, by the event it relates to.
+type Relations = HashMap<OwnedEventId, Vec<StoredEvent>>;
+
+/// A reply in a thread is an event of its own rather than part of its root.
+fn aggregates(related: &StoredEvent) -> bool {
+    related.rel_type != Some(RelationType::Thread)
 }
 
 fn applies_to(row: &ReceiptRow, thread_root: Option<&EventId>) -> bool {
@@ -1574,19 +1737,62 @@ fn thread_root_of_content(content: &serde_json::Value) -> Option<OwnedEventId> {
         .flatten()
 }
 
-/// Names and avatars as of the transaction.
+/// Names and avatars as of the transaction, each read once however many
+/// items show it. Remembers which item each was read for, as that item reads
+/// differently once the profile changes.
 struct StoredProfiles<'a> {
     tx: &'a ReadTx<'a>,
-    room_id: &'a RoomId,
+    room_id: OwnedRoomId,
+    read: RefCell<HashMap<OwnedUserId, Option<Profile>>>,
+    shown_on: RefCell<Option<ItemId>>,
+    shown: RefCell<HashMap<OwnedUserId, BTreeSet<ItemId>>>,
 }
 
-impl Profiles for StoredProfiles<'_> {
-    fn profile(&self, user_id: &UserId) -> Option<Profile> {
-        let member = self.tx.member(self.room_id, user_id).ok()??;
+impl<'a> StoredProfiles<'a> {
+    fn new(tx: &'a ReadTx<'a>, room_id: &RoomId) -> Self {
+        Self {
+            tx,
+            room_id: room_id.to_owned(),
+            read: RefCell::default(),
+            shown_on: RefCell::default(),
+            shown: RefCell::default(),
+        }
+    }
+
+    /// The profiles asked for from now on show on `item`.
+    fn show_on(&self, item: &ItemId) {
+        *self.shown_on.borrow_mut() = Some(item.clone());
+    }
+
+    /// Whose profile was read, with the items it was read for.
+    fn into_shown(self) -> HashMap<OwnedUserId, BTreeSet<ItemId>> {
+        self.shown.into_inner()
+    }
+
+    fn stored(&self, user_id: &UserId) -> Option<Profile> {
+        let member = self.tx.member(&self.room_id, user_id).ok()??;
         Some(Profile {
             display_name: member.display_name,
             avatar_url: member.avatar.map(|avatar| avatar.to_string()),
         })
+    }
+}
+
+impl Profiles for StoredProfiles<'_> {
+    fn profile(&self, user_id: &UserId) -> Option<Profile> {
+        if let Some(item) = &*self.shown_on.borrow() {
+            let mut shown = self.shown.borrow_mut();
+            let items = shown.entry(user_id.to_owned()).or_default();
+            items.insert(item.clone());
+        }
+        if let Some(read) = self.read.borrow().get(user_id) {
+            return read.clone();
+        }
+        let profile = self.stored(user_id);
+        self.read
+            .borrow_mut()
+            .insert(user_id.to_owned(), profile.clone());
+        profile
     }
 }
 

@@ -87,6 +87,63 @@ pub(crate) fn related_events_sql() -> String {
     )
 }
 
+fn event_columns_of_events() -> String {
+    EVENT_COLUMNS
+        .split(',')
+        .map(|column| format!("events.{}", column.trim()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `?2` is a JSON array of event IDs, as for the other lookups of many.
+/// `CROSS JOIN` has SQLite walk the IDs and look up each: left to choose, it
+/// may walk the room's events instead.
+pub(crate) fn events_among_sql() -> String {
+    format!(
+        "SELECT {} FROM json_each(?2) AS wanted
+         CROSS JOIN events ON events.room_id = ?1 AND events.event_id = wanted.value
+         ORDER BY wanted.key",
+        event_columns_of_events()
+    )
+}
+
+/// The condition matches what an event without a key is everywhere else:
+/// one still of the encrypted type with nothing decrypted beside it.
+pub(crate) const UNDECRYPTED_AMONG_SQL: &str = "SELECT events.raw FROM json_each(?2) AS wanted
+     CROSS JOIN events ON events.room_id = ?1 AND events.event_id = wanted.value
+     WHERE events.type = 'm.room.encrypted' AND events.decrypted IS NULL
+     ORDER BY wanted.key";
+
+pub(crate) fn related_events_of_many_sql() -> String {
+    related_events_of_many_where("")
+}
+
+/// A reply in a thread is the only relation that makes its event no part of
+/// the one it relates to.
+pub(crate) fn aggregated_events_of_many_sql() -> String {
+    related_events_of_many_where("AND (events.rel_type IS NULL OR events.rel_type != 'm.thread')")
+}
+
+fn related_events_of_many_where(condition: &str) -> String {
+    format!(
+        "SELECT {} FROM json_each(?2) AS wanted
+         CROSS JOIN events INDEXED BY events_rel
+            ON events.room_id = ?1 AND events.relates_to = wanted.value {condition}
+         ORDER BY wanted.key, events.rel_type, events.rowid",
+        event_columns_of_events()
+    )
+}
+
+pub(crate) const THREAD_ROOTS_AMONG_SQL: &str = "SELECT wanted.value FROM json_each(?2) AS wanted
+     WHERE EXISTS (SELECT 1 FROM events
+            WHERE events.room_id = ?1 AND events.thread_root = wanted.value)
+        OR EXISTS (SELECT 1 FROM thread_counts
+            WHERE thread_counts.room_id = ?1 AND thread_counts.thread_root = wanted.value)";
+
+fn json_ids(event_ids: &[OwnedEventId]) -> Result<String, StoreError> {
+    serde_json::to_string(event_ids).map_err(|error| StoreError::Io(error.into()))
+}
+
 pub(crate) fn messages_newest_first_sql() -> String {
     format!(
         "SELECT {EVENT_COLUMNS} FROM events
@@ -208,6 +265,42 @@ impl ReadTx<'_> {
             .optional()?)
     }
 
+    /// Those of `event_ids` that are stored, in their order: [`Self::event`]
+    /// of each in one statement.
+    pub fn events_among(
+        &self,
+        room_id: &RoomId,
+        event_ids: &[OwnedEventId],
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        if event_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare_cached(&events_among_sql())?;
+        let rows = statement.query_map(
+            params![room_id.as_str(), json_ids(event_ids)?],
+            stored_event,
+        )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Those of `event_ids` that are stored without the key to them, in
+    /// their order and as the server sent them. Reads nothing of the others,
+    /// which in most rooms is all of them.
+    pub fn undecrypted_among(
+        &self,
+        room_id: &RoomId,
+        event_ids: &[OwnedEventId],
+    ) -> Result<Vec<Raw<AnySyncTimelineEvent>>, StoreError> {
+        if event_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare_cached(UNDECRYPTED_AMONG_SQL)?;
+        let rows = statement.query_map(params![room_id.as_str(), json_ids(event_ids)?], |row| {
+            Ok(row.get::<_, Json<_>>(0)?.0)
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// A stored redaction of the event.
     pub fn redaction_of(
         &self,
@@ -320,6 +413,61 @@ impl ReadTx<'_> {
             ],
             stored_event,
         )?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The events relating to any of `targets`, those of one target together:
+    /// [`Self::related_events`] of each in one statement.
+    pub fn related_events_of_many(
+        &self,
+        room_id: &RoomId,
+        targets: &[OwnedEventId],
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare_cached(&related_events_of_many_sql())?;
+        let rows =
+            statement.query_map(params![room_id.as_str(), json_ids(targets)?], stored_event)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// [`Self::related_events_of_many`] without the replies in threads,
+    /// which are events of their own rather than part of their target: a
+    /// page of roots has any number of them.
+    pub fn aggregated_events_of_many(
+        &self,
+        room_id: &RoomId,
+        targets: &[OwnedEventId],
+    ) -> Result<Vec<StoredEvent>, StoreError> {
+        if targets.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self
+            .connection
+            .prepare_cached(&aggregated_events_of_many_sql())?;
+        let rows =
+            statement.query_map(params![room_id.as_str(), json_ids(targets)?], stored_event)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Those of `event_ids` the store knows a thread of: a reply, or what
+    /// the server said of its size. Of any other, [`Self::thread_count`],
+    /// [`Self::thread_latest`] and [`Self::thread_events`] have nothing.
+    pub fn thread_roots_among(
+        &self,
+        room_id: &RoomId,
+        event_ids: &[OwnedEventId],
+    ) -> Result<BTreeSet<OwnedEventId>, StoreError> {
+        if event_ids.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut statement = self.connection.prepare_cached(THREAD_ROOTS_AMONG_SQL)?;
+        let rows = statement.query_map(params![room_id.as_str(), json_ids(event_ids)?], |row| {
+            Ok(row.get::<_, Parsed<_>>(0)?.0)
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

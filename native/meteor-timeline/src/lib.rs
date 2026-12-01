@@ -16,6 +16,8 @@ pub mod snapshot;
 #[cfg(test)]
 mod aggregator_tests;
 #[cfg(test)]
+mod cache_tests;
+#[cfg(test)]
 mod calls_tests;
 #[cfg(test)]
 mod malformed_tests;

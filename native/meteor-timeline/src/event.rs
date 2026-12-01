@@ -47,6 +47,8 @@ pub(crate) struct Header {
     pub(crate) is_state: bool,
     pub(crate) relation: Option<Relation>,
     pub(crate) redacts: Option<OwnedEventId>,
+    /// The event a reply quotes.
+    pub(crate) reply_to: Option<String>,
     pub(crate) transaction_id: Option<OwnedTransactionId>,
     /// The homeserver stripped this event for a redaction.
     pub(crate) is_stripped: bool,
@@ -69,6 +71,7 @@ impl Header {
             relation: content.and_then(relation_of),
             redacts: event_id_at(event.get("redacts"))
                 .or_else(|| event_id_at(content?.get("redacts"))),
+            reply_to: content.and_then(meteor_rules::content::reply_to_event_id),
             transaction_id: unsigned
                 .and_then(|unsigned| unsigned.get("transaction_id")?.as_str())
                 .map(Into::into),
@@ -109,6 +112,8 @@ fn relation_of(content: &Value) -> Option<Relation> {
 /// may be short of what ruma insists on, such as `current_user_participated`
 /// of a thread, which then costs that summary and not the event.
 pub fn read_event(raw: &Raw<AnySyncTimelineEvent>) -> serde_json::Result<AnySyncTimelineEvent> {
+    #[cfg(test)]
+    READS.with(|reads| reads.set(reads.get() + 1));
     raw.deserialize().or_else(|_| {
         let mut event: Value = raw.deserialize_as_unchecked()?;
         if let Some(unsigned) = event.get_mut("unsigned").and_then(Value::as_object_mut) {
@@ -116,4 +121,15 @@ pub fn read_event(raw: &Raw<AnySyncTimelineEvent>) -> serde_json::Result<AnySync
         }
         Raw::<AnySyncTimelineEvent>::from_json_string(event.to_string())?.deserialize()
     })
+}
+
+#[cfg(test)]
+thread_local! {
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread read an event in full since the last call.
+#[cfg(test)]
+pub(crate) fn take_reads() -> usize {
+    READS.with(std::cell::Cell::take)
 }

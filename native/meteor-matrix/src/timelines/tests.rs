@@ -3,6 +3,7 @@
 
 mod cost;
 mod decryption;
+mod dependencies;
 mod edit_history;
 mod event_source;
 mod facts;
