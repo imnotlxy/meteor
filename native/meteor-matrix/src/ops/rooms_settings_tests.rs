@@ -2,7 +2,7 @@ use super::*;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
 use meteor_dto::DirectPartnerData;
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
 use ruma::room_version_id;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -1343,4 +1343,57 @@ async fn a_replaced_room_offers_no_further_upgrade() {
 
     assert!(details(&app, &account).await.upgrade.is_none());
     assert!(requests(&app, "/capabilities").is_empty());
+}
+
+/// An operation that ends with its account as a whole says the same as its
+/// request does: the request is asked first and has its own answer by then.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_account_ending_while_the_room_is_upgraded_says_that_the_session_ended() {
+    let (app, account) = room_with(
+        "an_account_ending_while_the_room_is_upgraded",
+        vec![levels(100), create_event("9")],
+    )
+    .await;
+    let route = || capabilities("11", json!({ "9": "stable", "11": "stable" }));
+    answer(&app, "/capabilities", route());
+    let seen = details_changes(&app);
+    details(&app, &account).await;
+    until_details_changed(&app, &account, seen).await;
+    answer(&app, "/capabilities", route());
+    let held = HeldAnswers::default();
+    let replaced = Route::ok(json!({ "replacement_room": NEW_ROOM }));
+    answer(&app, "/upgrade", replaced.held_by(&held));
+    let account_ending = async {
+        held.until_arrived().await;
+        account.tasks().token().cancel();
+    };
+
+    let (upgraded, ()) = tokio::join!(upgrade_room(&account, ROOM), account_ending);
+
+    assert_eq!(
+        upgraded,
+        Err(OpError::new(ErrorCode::SessionEnded, "Not logged in"))
+    );
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_upgrade_the_server_refuses_is_forbidden() {
+    let (app, account) = room_with(
+        "an_upgrade_the_server_refuses_is_forbidden",
+        vec![levels(100), create_event("9")],
+    )
+    .await;
+    let route = || capabilities("11", json!({ "9": "stable", "11": "stable" }));
+    answer(&app, "/capabilities", route());
+    let seen = details_changes(&app);
+    details(&app, &account).await;
+    until_details_changed(&app, &account, seen).await;
+    answer(&app, "/capabilities", route());
+    answer(&app, "/upgrade", forbidden());
+
+    let upgraded = upgrade_room(&account, ROOM).await;
+
+    let said = "Failed to upgrade the room: the server returned an error: \
+                [403 / M_FORBIDDEN] no";
+    assert_eq!(upgraded, Err(OpError::new(ErrorCode::Forbidden, said)));
 }

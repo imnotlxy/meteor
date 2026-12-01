@@ -3,14 +3,12 @@
 //! and unread counts follow it and it carries over to the user's other
 //! clients.
 
-use super::{
-    account_data::ask,
-    support::{session_of, store_failure},
-};
+use super::support::session_of;
 use crate::accounts::Account;
+use crate::error::OpError;
 use crate::rooms::user_defined_mode;
 use crate::runtime::Session;
-use meteor_dto::{ErrorCode, HubError, RoomNotificationModeData};
+use meteor_dto::{ErrorCode, RoomNotificationModeData};
 use ruma::{
     OwnedDeviceId, OwnedRoomId, RoomId,
     api::client::{
@@ -47,7 +45,7 @@ pub struct NewPusher {
     pub lang: String,
 }
 
-pub async fn set_pusher(account: &Account, pusher: NewPusher) -> Result<(), HubError> {
+pub async fn set_pusher(account: &Account, pusher: NewPusher) -> Result<(), OpError> {
     let session = session_of(account)?;
     let device_display_name = match pusher.device_display_name {
         Some(name) if !name.trim().is_empty() => name,
@@ -84,7 +82,8 @@ pub async fn set_pusher(account: &Account, pusher: NewPusher) -> Result<(), HubE
     if let PusherAction::Post(post) = &mut request.action {
         post.append = true;
     }
-    ask(account, &session, request, "Failed to register pusher")
+    session
+        .ask(request, "Failed to register pusher")
         .await
         .map(|_| ())
 }
@@ -93,10 +92,11 @@ pub async fn delete_pusher(
     account: &Account,
     pushkey: String,
     app_id: String,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let request = set_pusher::v3::Request::delete(PusherIds::new(pushkey, app_id));
-    ask(account, &session, request, "Failed to delete pusher")
+    session
+        .ask(request, "Failed to delete pusher")
         .await
         .map(|_| ())
 }
@@ -114,39 +114,37 @@ pub async fn set_room_notification_mode(
     account: &Account,
     room_id: &str,
     mode: RoomNotificationModeData,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
-    let ruleset = session.rooms.ruleset().await.map_err(store_failure)?;
+    let ruleset = session.rooms.ruleset().await?;
     if user_defined_mode(&ruleset, &room_id) == Some(mode) {
         return Ok(());
     }
 
     let change = ModeChange::of(&ruleset, &room_id, mode);
     let request = set_pushrule::v3::Request::new(change.new_rule.clone());
-    ask(account, &session, request, MODE_FAILURE).await?;
+    session.ask(request, MODE_FAILURE).await?;
     for (kind, rule_id) in &change.replaced {
         let request = delete_pushrule::v3::Request::new(kind.clone(), rule_id.clone());
-        ask(account, &session, request, MODE_FAILURE).await?;
+        session.ask(request, MODE_FAILURE).await?;
     }
-    session
+    Ok(session
         .rooms
         .accept_ruleset(room_id, move |ruleset| change.applied_to(ruleset))
-        .await
-        .map_err(store_failure)
+        .await?)
 }
 
-async fn joined_room(session: &Session, room_id: &str) -> Result<OwnedRoomId, HubError> {
+async fn joined_room(session: &Session, room_id: &str) -> Result<OwnedRoomId, OpError> {
     let room_id = RoomId::parse(room_id)
-        .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))?;
     let membership = session
         .rooms
         .membership(room_id.clone())
-        .await
-        .map_err(store_failure)?
-        .ok_or_else(|| HubError::not_found(format!("Room {room_id} is not known")))?;
+        .await?
+        .ok_or_else(|| OpError::not_found(format!("Room {room_id} is not known")))?;
     if membership != ruma::events::room::member::MembershipState::Join {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             format!("Not joined to room {room_id}"),
         ));

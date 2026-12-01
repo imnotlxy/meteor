@@ -10,8 +10,9 @@ use super::{
     transfers::Step,
 };
 use crate::accounts::events::MediaFileProgress;
+use crate::error::OpError;
 use futures_util::future::{BoxFuture, FutureExt, Shared};
-use meteor_dto::{ErrorCode, HubError, MediaFileLease};
+use meteor_dto::{ErrorCode, MediaFileLease};
 use ruma::events::room::MediaSource;
 use std::{
     path::{Path, PathBuf},
@@ -30,7 +31,7 @@ const MAX_UNASKED_DOWNLOADS: usize = 2;
 /// outgrows what it has, and not for every chunk of it.
 const UNSIZED_STEP: u64 = 1024 * 1024;
 
-type Pending = Shared<BoxFuture<'static, Result<PathBuf, HubError>>>;
+type Pending = Shared<BoxFuture<'static, Result<PathBuf, OpError>>>;
 
 /// Downloads in flight, by file and size limit: a file asked for twice is
 /// fetched once, and never cut short for a request without a limit by one
@@ -79,15 +80,15 @@ pub struct FileRequest {
     pub port: Option<u32>,
 }
 
-fn too_large() -> HubError {
-    HubError::new(
+fn too_large() -> OpError {
+    OpError::new(
         ErrorCode::TooLarge,
         "The file is larger than the media cache",
     )
 }
 
-fn no_room() -> HubError {
-    HubError::new(
+fn no_room() -> OpError {
+    OpError::new(
         ErrorCode::TooLarge,
         "The media cache has no room for the file",
     )
@@ -103,15 +104,15 @@ fn peak_of(source: &MediaSource, size: u64) -> u64 {
 }
 
 /// A full disk is told apart from the rest by the kind of the error.
-fn local_error(context: &str, error: &std::io::Error) -> HubError {
-    HubError::new(
+fn local_error(context: &str, error: &std::io::Error) -> OpError {
+    OpError::new(
         fetch::local_failure(error).into(),
         format!("{context}: {error}"),
     )
 }
 
-fn session_ended() -> HubError {
-    HubError::new(ErrorCode::SessionEnded, "The account has ended")
+fn session_ended() -> OpError {
+    OpError::new(ErrorCode::SessionEnded, "The account has ended")
 }
 
 impl Media {
@@ -122,14 +123,14 @@ impl Media {
     /// limit that the downloads under way leave no room for in the cache.
     /// Without a limit it is what the user waits for, which copies go for
     /// and which only a full disk stops.
-    pub async fn media_file(&self, request: FileRequest) -> Result<MediaFileLease, HubError> {
+    pub async fn media_file(&self, request: FileRequest) -> Result<MediaFileLease, OpError> {
         let cache = &self.inner.files;
         let name = cache_name(
             &request.source,
             request.file_name.as_deref(),
             request.mime_type.as_deref(),
         )
-        .ok_or_else(|| HubError::invalid("Invalid media address"))?;
+        .ok_or_else(|| OpError::invalid("Invalid media address"))?;
         let max_bytes = request
             .size_limit
             .map_or(cache.budget(), |limit| limit.min(cache.budget()));
@@ -163,7 +164,7 @@ impl Media {
         request: FileRequest,
         name: String,
         max_bytes: u64,
-    ) -> Result<PathBuf, HubError> {
+    ) -> Result<PathBuf, OpError> {
         let path = self.inner.files.path_of(&name);
         if path.is_file() {
             touch(&path);
@@ -211,7 +212,7 @@ impl Media {
         request: FileRequest,
         name: String,
         max_bytes: u64,
-    ) -> Result<PathBuf, HubError> {
+    ) -> Result<PathBuf, OpError> {
         let cancelled = self.inner.tasks.token().clone();
         let download = self.download_in_turn(request, name, max_bytes);
         cancelled
@@ -225,7 +226,7 @@ impl Media {
         request: FileRequest,
         name: String,
         max_bytes: u64,
-    ) -> Result<PathBuf, HubError> {
+    ) -> Result<PathBuf, OpError> {
         let cache = self.inner.files.clone();
         let path = cache.path_of(&name);
         // Before the turn: a request for the same file that the user waits
@@ -330,11 +331,11 @@ struct CacheRoom<'a> {
     reserved: Reserved,
     source: &'a MediaSource,
     max_bytes: u64,
-    stopped: Option<HubError>,
+    stopped: Option<OpError>,
 }
 
 impl CacheRoom<'_> {
-    fn stop(&mut self, why: HubError) -> Result<(), DownloadError> {
+    fn stop(&mut self, why: OpError) -> Result<(), DownloadError> {
         self.stopped = Some(why);
         Err(DownloadError::Stopped)
     }
@@ -375,7 +376,7 @@ fn land(
     source: &MediaSource,
     path: &Path,
     reserved: Reserved,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let fetched = cache.fetched_path_of(name);
     let plain = match source {
         MediaSource::Plain(_) => fetched.clone(),
@@ -400,7 +401,7 @@ fn land(
     Ok(())
 }
 
-fn hub_error(error: DownloadError) -> HubError {
+fn hub_error(error: DownloadError) -> OpError {
     match error {
         // A file too large is told apart before this, which leaves the end of
         // the account.

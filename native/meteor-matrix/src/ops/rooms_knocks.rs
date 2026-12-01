@@ -4,12 +4,13 @@
 use super::rooms_members::forbidden;
 use super::support::{
     complete_members, known_membership, own_user, parse_room, parse_user, reload_after_change,
-    session_of, store_failure,
+    session_of,
 };
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
 use crate::rooms::{PendingKnock, RoomKnocks};
 use crate::runtime::Session;
-use meteor_dto::{HubError, KnockRequestData, KnockRequestsData};
+use meteor_dto::{KnockRequestData, KnockRequestsData};
 use meteor_rules::text::trimmed_non_empty;
 use ruma::{
     OwnedRoomId, OwnedUserId, RoomId, UserId,
@@ -109,15 +110,15 @@ async fn current_requests(
     account: &Account,
     session: &Session,
     room_id: &RoomId,
-) -> Result<KnockRequestsData, HubError> {
+) -> Result<KnockRequestsData, OpError> {
     let own_user_id = own_user(session)?;
-    let knocks = session.rooms.knocks(room_id).await.map_err(store_failure)?;
+    let knocks = session.rooms.knocks(room_id).await?;
     if !is_followed(&knocks, &own_user_id) {
         return Ok(requests_of(knocks, &own_user_id, room_id));
     }
     let failure = "Failed to load the requests to join";
     complete_members(account, session, room_id, failure).await?;
-    let knocks = session.rooms.knocks(room_id).await.map_err(store_failure)?;
+    let knocks = session.rooms.knocks(room_id).await?;
     Ok(requests_of(knocks, &own_user_id, room_id))
 }
 
@@ -126,7 +127,7 @@ async fn current_requests(
 pub async fn room_knock_requests(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<KnockRequestsData, HubError> {
+) -> Result<KnockRequestsData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let mut watched = session.knocks.0.lock().await;
@@ -168,11 +169,11 @@ async fn pending_request(
     session: &Session,
     room_id: &RoomId,
     user_id: &UserId,
-) -> Result<KnockActions, HubError> {
+) -> Result<KnockActions, OpError> {
     known_membership(session, room_id).await?;
-    let knocks = session.rooms.knocks(room_id).await.map_err(store_failure)?;
+    let knocks = session.rooms.knocks(room_id).await?;
     if !knocks.pending.iter().any(|knock| knock.user_id == user_id) {
-        return Err(HubError::not_found(
+        return Err(OpError::not_found(
             "The request to join is no longer pending",
         ));
     }
@@ -189,7 +190,7 @@ pub async fn accept_knock_request(
     account: &Arc<Account>,
     room_id: &str,
     user_id: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let user = parse_user(user_id)?;
@@ -200,9 +201,11 @@ pub async fn accept_knock_request(
     let recipient =
         invite_user::v3::InvitationRecipient::UserId(invite_user::v3::InviteUserId::new(user));
     session
-        .send_waiting_out_limits(invite_user::v3::Request::new(room.clone(), recipient))
-        .await
-        .map_err(|error| error.to_hub("Failed to accept the request to join"))?;
+        .ask(
+            invite_user::v3::Request::new(room.clone(), recipient),
+            "Failed to accept the request to join",
+        )
+        .await?;
     after_answer(account, &session, room).await;
     Ok(())
 }
@@ -213,7 +216,7 @@ pub async fn decline_knock_request(
     user_id: &str,
     reason: Option<String>,
     ban: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let user = parse_user(user_id)?;
@@ -225,10 +228,7 @@ pub async fn decline_knock_request(
         }
         let mut request = ban_user::v3::Request::new(room.clone(), user);
         request.reason = reason;
-        session
-            .send_waiting_out_limits(request)
-            .await
-            .map_err(|error| error.to_hub("Failed to decline and ban"))?;
+        session.ask(request, "Failed to decline and ban").await?;
     } else {
         if !actions.can_decline {
             return Err(forbidden("decline requests to join"));
@@ -236,9 +236,8 @@ pub async fn decline_knock_request(
         let mut request = kick_user::v3::Request::new(room.clone(), user);
         request.reason = reason;
         session
-            .send_waiting_out_limits(request)
-            .await
-            .map_err(|error| error.to_hub("Failed to decline the request to join"))?;
+            .ask(request, "Failed to decline the request to join")
+            .await?;
     }
     after_answer(account, &session, room).await;
     Ok(())
@@ -250,18 +249,14 @@ pub async fn mark_knock_requests_seen(
     account: &Arc<Account>,
     room_id: &str,
     user_ids: &[String],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let users: BTreeSet<OwnedUserId> = user_ids
         .iter()
         .filter_map(|user_id| UserId::parse(user_id).ok())
         .collect();
-    session
-        .rooms
-        .mark_knocks_seen(&room, users)
-        .await
-        .map_err(store_failure)?;
+    session.rooms.mark_knocks_seen(&room, users).await?;
     publish_knock_requests(account, &session, &BTreeSet::from([room])).await;
     Ok(())
 }

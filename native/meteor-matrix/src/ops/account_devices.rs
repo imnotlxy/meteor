@@ -1,13 +1,14 @@
 //! Session (device) management: listing, renaming and logging out devices.
 
 use super::{
-    account_data::ask,
     account_profile::uses_oauth,
-    support::{own_user, session_of, while_running},
+    support::{own_user, session_of},
 };
 use crate::accounts::Account;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
-use meteor_dto::{DeleteDeviceOutcome, DeviceInfoData, HubError};
+use meteor_dto::{DeleteDeviceOutcome, DeviceInfoData};
 use meteor_net::{
     SendOptions,
     auth::device_delete_url,
@@ -24,10 +25,11 @@ use std::collections::HashMap;
 
 const DELETE_FAILURE: &str = "Failed to log out device";
 
-pub async fn list_devices(account: &Account) -> Result<Vec<DeviceInfoData>, HubError> {
+pub async fn list_devices(account: &Account) -> Result<Vec<DeviceInfoData>, OpError> {
     let session = session_of(account)?;
     let request = get_devices::v3::Request::new();
-    let server_devices = ask(account, &session, request, "Failed to load devices")
+    let server_devices = session
+        .ask(request, "Failed to load devices")
         .await?
         .devices;
     let current_device = session.net.meta().map(|meta| meta.device_id.clone());
@@ -56,7 +58,7 @@ pub async fn list_devices(account: &Account) -> Result<Vec<DeviceInfoData>, HubE
 /// devices just show as unverified.
 async fn crypto_devices(
     session: &Session,
-) -> Result<HashMap<OwnedDeviceId, (bool, bool)>, HubError> {
+) -> Result<HashMap<OwnedDeviceId, (bool, bool)>, OpError> {
     let user_id = own_user(session)?;
     let machine = session.crypto.machine();
     let Ok(devices) = machine.get_user_devices(&user_id, None).await else {
@@ -77,11 +79,12 @@ pub async fn rename_device(
     account: &Account,
     device_id: &str,
     display_name: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let mut request = update_device::v3::Request::new(OwnedDeviceId::from(device_id));
     request.display_name = Some(display_name.trim().to_owned());
-    ask(account, &session, request, "Failed to rename device")
+    session
+        .ask(request, "Failed to rename device")
         .await
         .map(|_| ())
 }
@@ -92,7 +95,7 @@ pub async fn delete_device(
     account: &Account,
     device_id: &str,
     password: Option<String>,
-) -> Result<DeleteDeviceOutcome, HubError> {
+) -> Result<DeleteDeviceOutcome, OpError> {
     let session = session_of(account)?;
 
     // OAuth-authenticated sessions are forbidden from `/delete_devices`
@@ -108,7 +111,7 @@ pub async fn delete_device(
         Ok(()) => return Ok(DeleteDeviceOutcome::Deleted),
         Err(error) => match error.uiaa() {
             Some(challenge) => challenge.clone(),
-            None => return Err(error.to_hub(DELETE_FAILURE)),
+            None => return Err(error.failed(DELETE_FAILURE)),
         },
     };
 
@@ -129,15 +132,15 @@ pub async fn delete_device(
 }
 
 async fn send_delete(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     device_id: &str,
     auth: Option<AuthData>,
-) -> Result<Result<(), meteor_net::NetError>, HubError> {
+) -> Result<Result<(), meteor_net::NetError>, OpError> {
     let mut request = delete_devices::v3::Request::new(vec![OwnedDeviceId::from(device_id)]);
     request.auth = auth;
     let options = SendOptions::waiting_out_rate_limits();
-    let sent = while_running(account, session.net.send_with(request, options)).await?;
+    let sent = session.answer(request, options).await?;
     Ok(sent.map(|_| ()))
 }
 

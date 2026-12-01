@@ -174,7 +174,7 @@ mod on_the_account {
     /// Ending the account drops the writer where it waits, so nothing is
     /// written after the end and the edit lock is nobody's.
     #[tokio::test(crate = "crate::testing::scoped")]
-    async fn the_writer_stops_when_its_account_ends() -> Result<(), HubError> {
+    async fn the_writer_stops_when_its_account_ends() -> Result<(), OpError> {
         let (app, account) = signed_in("emoji_writer_stops").await;
         let running = session(&account);
         let edit = running.account.edits.lock().await;
@@ -189,7 +189,7 @@ mod on_the_account {
     }
 
     #[tokio::test(crate = "crate::testing::scoped")]
-    async fn a_use_is_written_to_both_types_merged_like_element_web() -> Result<(), HubError> {
+    async fn a_use_is_written_to_both_types_merged_like_element_web() -> Result<(), OpError> {
         let (app, account) = signed_in("emoji_both_types").await;
         let stable = json!({
             "recent_emoji": [{"emoji": "🎉", "total": 2, "x": 1}],
@@ -222,7 +222,7 @@ mod on_the_account {
     /// Element Web has stopped writing the legacy type; an account that never
     /// had it does not get it.
     #[tokio::test(crate = "crate::testing::scoped")]
-    async fn the_legacy_type_is_only_kept_up_to_date_where_it_exists() -> Result<(), HubError> {
+    async fn the_legacy_type_is_only_kept_up_to_date_where_it_exists() -> Result<(), OpError> {
         let (app, account) = signed_in("emoji_legacy").await;
 
         write_recent_emoji(&account, &session(&account), &["😀".to_owned()]).await?;

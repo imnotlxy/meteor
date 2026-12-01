@@ -6,8 +6,9 @@ use super::analyzer::query_groups;
 use super::criteria::MessageSearchCriteria;
 use super::index::{HitPosition, IndexHit};
 use super::{MessageSearchRequest, Search};
+use crate::error::{OpError, OpResult};
 use crate::timelines::{HitLoader, Timelines};
-use meteor_dto::{ChatMessageData, HubError, HubResult, MessageSearchPage};
+use meteor_dto::{ChatMessageData, MessageSearchPage};
 use ruma::{EventId, RoomId};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -36,7 +37,7 @@ impl Search {
         room_id: &RoomId,
         request: &MessageSearchRequest,
         cancel: &CancellationToken,
-    ) -> HubResult<Option<MessageSearchPage>> {
+    ) -> OpResult<Option<MessageSearchPage>> {
         let query = request.query.trim();
         let groups = query_groups(query);
         let criteria = MessageSearchCriteria::new(query, &request.filter);
@@ -80,7 +81,7 @@ impl Search {
                     break;
                 }
             }
-            Ok::<_, HubError>(Some(pages.finish()))
+            Ok::<_, OpError>(Some(pages.finish()))
         };
         cancel
             .run_until_cancelled(search)

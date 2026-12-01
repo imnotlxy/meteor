@@ -38,12 +38,14 @@ Future<ReportRoomOutcome?> reportRoom(
 
   final error = result.error;
   if (error != null) {
-    showHubErrorSnackBar(
-      context,
-      context.l10n.roomReportFailed,
-      error,
-      kind: ErrorVisibility.essential,
-    );
+    if (error.code != HubErrorCode.sessionEnded) {
+      showHubErrorSnackBar(
+        context,
+        context.l10n.roomReportFailed,
+        error,
+        kind: ErrorVisibility.essential,
+      );
+    }
     return null;
   }
   ScaffoldMessenger.of(context)

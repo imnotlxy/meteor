@@ -6,14 +6,17 @@
 use super::rooms_membership::finish_join;
 use super::support::{
     StepError, avatar_mime, joined_room, known_membership, members_failure, own_user, parse_room,
-    send_state, session_of, store_failure, upload_avatar, while_running,
+    send_state, session_of, upload_avatar, while_running,
 };
 use crate::accounts::{Account, AccountEvent};
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::rooms::{RoomAddresses, RoomDetails, stored_encryption};
 use crate::runtime::{Session, settle_room_encryption};
 use futures_util::future::join3;
 use meteor_dto::{
-    AddedRoomAliasData, ErrorCode, HistoryVisibilityData, HubError, JoinRuleData, RoomDetailsData,
+    AddedRoomAliasData, ErrorCode, HistoryVisibilityData, JoinRuleData, RoomDetailsData,
     RoomSecuritySettingsData, RoomUpgradeOfferData,
 };
 use meteor_net::SendOptions;
@@ -67,12 +70,12 @@ async fn ensure_can_send_state(
     session: &Session,
     room_id: &RoomId,
     event_type: StateEventType,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let allowed = session.rooms.may_send_state(room_id, event_type.clone());
-    if allowed.await.map_err(store_failure)? {
+    if allowed.await? {
         return Ok(());
     }
-    Err(HubError::new(
+    Err(OpError::new(
         ErrorCode::Forbidden,
         format!("Your power level does not allow sending {event_type} in this room"),
     ))
@@ -86,22 +89,22 @@ async fn change_state(
     event_type: StateEventType,
     content: &impl Serialize,
     failure: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     ensure_can_send_state(session, room_id, event_type.clone()).await?;
     let content =
-        serde_json::to_value(content).map_err(|error| StepError::from(error).to_hub(failure))?;
+        serde_json::to_value(content).map_err(|error| StepError::from(error).failed(failure))?;
     send_state(session, room_id, event_type, "", content)
         .await
         .map(|_| ())
-        .map_err(|error| error.to_hub(failure))
+        .context(failure)
 }
 
-async fn global_display_name(session: &Session) -> Result<Option<String>, HubError> {
+async fn global_display_name(session: &Session) -> Result<Option<String>, OpError> {
     let request = get_profile::v3::Request::new(own_user(session)?);
     match session.send_until_answered(request).await {
         Ok(profile) => Ok(profile.get_static::<DisplayName>().ok().flatten()),
         Err(error) if matches!(error.api_kind(), Some(ErrorKind::NotFound)) => Ok(None),
-        Err(error) => Err(error.to_hub("Failed to load account display name")),
+        Err(error) => Err(error.failed("Failed to load account display name")),
     }
 }
 
@@ -194,13 +197,12 @@ fn fetch_room_versions_for(account: &Arc<Account>, session: &Arc<Session>, room_
 pub async fn room_details(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<RoomDetailsData, HubError> {
+) -> Result<RoomDetailsData, OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let details = session.rooms.room_details(room_id.clone()).await;
-    let details = details
-        .map_err(store_failure)?
-        .ok_or_else(|| HubError::not_found(format!("Room {room_id} is not known")))?;
+    let details =
+        details?.ok_or_else(|| OpError::not_found(format!("Room {room_id} is not known")))?;
     let known_versions = session.room_versions.known();
     if details.upgradable_version.is_some() && known_versions.is_none() {
         fetch_room_versions_for(account, &session, &room_id);
@@ -285,7 +287,7 @@ pub async fn set_my_room_nickname(
     account: &Account,
     room_id: &str,
     nickname: Option<String>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     while_running(account, write_nickname(&session, &room_id, nickname)).await?
@@ -295,18 +297,16 @@ async fn write_nickname(
     session: &Session,
     room_id: &RoomId,
     nickname: Option<String>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let failure = "Failed to update nickname";
     let nickname = match trimmed_non_empty(nickname) {
         Some(nickname) => Some(nickname),
         None => global_display_name(session).await?,
     };
     let stored = session.rooms.own_member_content(room_id.to_owned()).await;
-    let mut content = stored
-        .map_err(store_failure)?
-        .unwrap_or_else(|| json!({"membership": "join"}));
+    let mut content = stored?.unwrap_or_else(|| json!({"membership": "join"}));
     if content["membership"] != "join" {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             format!("Not joined to room {room_id}"),
         ));
@@ -327,12 +327,12 @@ async fn write_nickname(
     )
     .await
     .map(|_| ())
-    .map_err(|error| error.to_hub(failure))
+    .context(failure)
 }
 
 /// An empty name removes the room's own name, so clients fall back to one
 /// computed from its members, as Element does.
-pub async fn set_room_name(account: &Account, room_id: &str, name: &str) -> Result<(), HubError> {
+pub async fn set_room_name(account: &Account, room_id: &str, name: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let content = RoomNameEventContent::new(name.trim().to_owned());
@@ -352,7 +352,7 @@ pub async fn set_room_topic(
     account: &Account,
     room_id: &str,
     topic: Option<&str>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let topic = topic.map(str::trim).unwrap_or_default().to_owned();
@@ -370,7 +370,7 @@ pub async fn room_avatar(
     avatar_url: &str,
     width: u32,
     height: u32,
-) -> Result<Option<Vec<u8>>, HubError> {
+) -> Result<Option<Vec<u8>>, OpError> {
     let session = session_of(account)?;
     session.known_room(room_id).await?;
     let image = session.media.avatar_image(avatar_url, width, height);
@@ -382,11 +382,11 @@ pub async fn set_room_avatar(
     room_id: &str,
     content_type: Option<&str>,
     data: Vec<u8>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     if data.is_empty() {
-        return Err(HubError::invalid("Selected avatar is empty"));
+        return Err(OpError::invalid("Selected avatar is empty"));
     }
     let mime = avatar_mime(content_type)?;
     while_running(account, async {
@@ -406,7 +406,7 @@ pub async fn set_room_avatar(
     .await?
 }
 
-pub async fn remove_room_avatar(account: &Account, room_id: &str) -> Result<(), HubError> {
+pub async fn remove_room_avatar(account: &Account, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let content = RoomAvatarEventContent::new();
@@ -419,13 +419,12 @@ pub async fn remove_room_avatar(account: &Account, room_id: &str) -> Result<(), 
 pub async fn room_security_settings(
     account: &Account,
     room_id: &str,
-) -> Result<RoomSecuritySettingsData, HubError> {
+) -> Result<RoomSecuritySettingsData, OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let security = session.rooms.room_security(room_id.clone()).await;
-    let security = security
-        .map_err(store_failure)?
-        .ok_or_else(|| HubError::not_found(format!("Room {room_id} is not known")))?;
+    let security =
+        security?.ok_or_else(|| OpError::not_found(format!("Room {room_id} is not known")))?;
     let (is_published_in_directory, local_aliases, is_encrypted) = while_running(
         account,
         join3(
@@ -466,7 +465,7 @@ pub async fn room_security_settings(
 /// Whether the room is encrypted, asked of the server while the store
 /// cannot tell yet, as right after joining. What would reveal the room's
 /// content to the homeserver waits for this rather than take it for clear.
-pub async fn room_encryption(account: &Account, room_id: &str) -> Result<bool, HubError> {
+pub async fn room_encryption(account: &Account, room_id: &str) -> Result<bool, OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     match stored_room_encryption(&session, &room_id).await? {
@@ -486,16 +485,15 @@ pub async fn room_encryption(account: &Account, room_id: &str) -> Result<bool, H
 pub(super) async fn stored_room_encryption(
     session: &Session,
     room_id: &RoomId,
-) -> Result<RoomEncryption, HubError> {
+) -> Result<RoomEncryption, OpError> {
     let room_id = room_id.to_owned();
-    session
+    Ok(session
         .store
         .read(move |tx| match tx.room(&room_id)? {
             Some(room) => stored_encryption(tx, &room),
             None => Ok(RoomEncryption::Unknown),
         })
-        .await
-        .map_err(store_failure)
+        .await?)
 }
 
 /// Right after joining the room's state may not have come yet. Reading that
@@ -573,17 +571,17 @@ fn history_visibility_data(visibility: &HistoryVisibility) -> HistoryVisibilityD
     }
 }
 
-fn join_rule(kind: JoinRuleData, allowed_space_ids: &[String]) -> Result<JoinRule, HubError> {
-    let restricted = || -> Result<Restricted, HubError> {
+fn join_rule(kind: JoinRuleData, allowed_space_ids: &[String]) -> Result<JoinRule, OpError> {
+    let restricted = || -> Result<Restricted, OpError> {
         if allowed_space_ids.is_empty() {
-            return Err(HubError::invalid("Choose at least one space"));
+            return Err(OpError::invalid("Choose at least one space"));
         }
         let allow = allowed_space_ids
             .iter()
             .map(|space_id| {
                 RoomId::parse(space_id)
                     .map(AllowRule::room_membership)
-                    .map_err(|error| HubError::invalid(format!("Invalid space id: {error}")))
+                    .map_err(|error| OpError::invalid(format!("Invalid space id: {error}")))
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Restricted::new(allow))
@@ -594,7 +592,7 @@ fn join_rule(kind: JoinRuleData, allowed_space_ids: &[String]) -> Result<JoinRul
         JoinRuleData::Public => JoinRule::Public,
         JoinRuleData::Restricted => JoinRule::Restricted(restricted()?),
         JoinRuleData::KnockRestricted => JoinRule::KnockRestricted(restricted()?),
-        JoinRuleData::Other => return Err(HubError::invalid("Unknown join rule")),
+        JoinRuleData::Other => return Err(OpError::invalid("Unknown join rule")),
     })
 }
 
@@ -612,7 +610,7 @@ pub async fn set_room_join_rule(
     room_id: &str,
     kind: JoinRuleData,
     allowed_space_ids: &[String],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let content = RoomJoinRulesEventContent::new(join_rule(kind, allowed_space_ids)?);
@@ -626,7 +624,7 @@ pub async fn set_room_history_visibility(
     account: &Account,
     room_id: &str,
     visibility: HistoryVisibilityData,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let content = RoomHistoryVisibilityEventContent::new(history_visibility(visibility));
@@ -636,7 +634,7 @@ pub async fn set_room_history_visibility(
     while_running(account, changed).await?
 }
 
-pub async fn enable_room_encryption(account: &Account, room_id: &str) -> Result<(), HubError> {
+pub async fn enable_room_encryption(account: &Account, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let content = RoomEncryptionEventContent::with_recommended_defaults();
@@ -651,7 +649,7 @@ pub async fn set_room_directory_visibility(
     account: &Account,
     room_id: &str,
     published: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     ensure_can_send_state(&session, &room_id, StateEventType::RoomCanonicalAlias).await?;
@@ -660,16 +658,13 @@ pub async fn set_room_directory_visibility(
         false => Visibility::Private,
     };
     let request = set_room_visibility::v3::Request::new(room_id, visibility);
-    session
-        .send_waiting_out_limits(request)
-        .await
-        .map(|_| ())
-        .map_err(|error| error.to_hub("Failed to change the directory visibility"))
+    let failure = "Failed to change the directory visibility";
+    session.ask(request, failure).await.map(|_| ())
 }
 
-fn parse_alias(alias: &str) -> Result<OwnedRoomAliasId, HubError> {
+fn parse_alias(alias: &str) -> Result<OwnedRoomAliasId, OpError> {
     RoomAliasId::parse(alias.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid room address: {error}")))
+        .map_err(|error| OpError::invalid(format!("Invalid room address: {error}")))
 }
 
 /// Homeservers let any member add an address, so only the homeserver decides.
@@ -680,12 +675,12 @@ pub async fn add_room_alias(
     account: &Account,
     room_id: &str,
     localpart: &str,
-) -> Result<AddedRoomAliasData, HubError> {
+) -> Result<AddedRoomAliasData, OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let localpart = localpart.trim().trim_start_matches('#');
     if localpart.is_empty() || localpart.contains(|c: char| c == ':' || c.is_whitespace()) {
-        return Err(HubError::invalid(
+        return Err(OpError::invalid(
             "A room address may not be empty or contain spaces or colons",
         ));
     }
@@ -710,11 +705,11 @@ async fn make_main_if_none(
     session: &Session,
     room_id: &RoomId,
     alias: &RoomAliasId,
-) -> Result<Option<ErrorCode>, HubError> {
+) -> Result<Option<ErrorCode>, OpError> {
     let addresses = stored_addresses(session, room_id).await?;
     let event_type = StateEventType::RoomCanonicalAlias;
     let may_set = session.rooms.may_send_state(room_id, event_type);
-    if addresses.canonical_alias.is_some() || !may_set.await.map_err(store_failure)? {
+    if addresses.canonical_alias.is_some() || !may_set.await? {
         return Ok(None);
     }
     let made_main = write_main_address(session, room_id, Some(alias.to_owned())).await;
@@ -724,9 +719,9 @@ async fn make_main_if_none(
     }))
 }
 
-async fn stored_addresses(session: &Session, room_id: &RoomId) -> Result<RoomAddresses, HubError> {
+async fn stored_addresses(session: &Session, room_id: &RoomId) -> Result<RoomAddresses, OpError> {
     let addresses = session.rooms.addresses(room_id.to_owned()).await;
-    addresses.map_err(store_failure)
+    Ok(addresses?)
 }
 
 /// `false` when the address belongs to another room. One that already leads to
@@ -736,7 +731,7 @@ async fn publish_alias(
     session: &Session,
     room_id: &RoomId,
     alias: &RoomAliasId,
-) -> Result<bool, HubError> {
+) -> Result<bool, OpError> {
     let failure = "Failed to add the address";
     let resolved = session
         .send_until_answered(get_alias::v3::Request::new(alias.to_owned()))
@@ -744,13 +739,10 @@ async fn publish_alias(
     match resolved {
         Ok(resolved) => return Ok(resolved.room_id == room_id),
         Err(error) if matches!(error.api_kind(), Some(ErrorKind::NotFound)) => {}
-        Err(error) => return Err(error.to_hub(failure)),
+        Err(error) => return Err(error.failed(failure)),
     }
     let request = create_alias::v3::Request::new(alias.to_owned(), room_id.to_owned());
-    session
-        .send_waiting_out_limits(request)
-        .await
-        .map_err(|error| error.to_hub(failure))?;
+    session.ask(request, failure).await?;
     Ok(true)
 }
 
@@ -763,7 +755,7 @@ pub async fn remove_room_alias(
     account: &Account,
     room_id: &str,
     alias: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let alias = parse_alias(alias)?;
@@ -784,7 +776,7 @@ pub async fn remove_room_alias(
         {
             Ok(_) => Ok(()),
             Err(error) if matches!(error.api_kind(), Some(ErrorKind::NotFound)) => Ok(()),
-            Err(error) => Err(error.to_hub("Failed to remove the address")),
+            Err(error) => Err(error.failed("Failed to remove the address")),
         }
     })
     .await?
@@ -798,7 +790,7 @@ pub async fn set_room_canonical_alias(
     account: &Account,
     room_id: &str,
     alias: Option<&str>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let alias = alias.map(parse_alias).transpose()?;
@@ -809,7 +801,7 @@ async fn write_main_address(
     session: &Session,
     room_id: &RoomId,
     alias: Option<OwnedRoomAliasId>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let stored = stored_addresses(session, room_id).await?;
     let alt_aliases = match &alias {
         Some(alias) => without(stored.alt_aliases, alias),
@@ -826,7 +818,7 @@ async fn write_addresses(
     session: &Session,
     room_id: &RoomId,
     addresses: RoomAddresses,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let mut content = RoomCanonicalAliasEventContent::new();
     content.alias = addresses.canonical_alias;
     content.alt_aliases = addresses.alt_aliases;
@@ -841,7 +833,7 @@ pub async fn send_typing_notice(
     account: &Account,
     room_id: &str,
     typing: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let typing = match typing {
@@ -849,43 +841,40 @@ pub async fn send_typing_notice(
         false => Typing::No,
     };
     let request = create_typing_event::v3::Request::new(own_user(&session)?, room_id, typing);
-    while_running(account, session.net.send(request))
-        .await?
-        .map(|_| ())
-        .map_err(|error| error.to_hub("Failed to send typing notice"))
+    let sent = session.answer(request, SendOptions::default()).await?;
+    sent.map(|_| ()).context("Failed to send typing notice")
 }
 
 /// Joins the room that replaced `room_id`, unless the user is in it already,
 /// and returns its id.
-pub async fn join_successor_room(account: &Account, room_id: &str) -> Result<String, HubError> {
+pub async fn join_successor_room(account: &Account, room_id: &str) -> Result<String, OpError> {
     let session = session_of(account)?;
     let room_id = parse_room(room_id)?;
     known_membership(&session, &room_id).await?;
     let successor = session.rooms.successor(&room_id).await;
-    let successor = successor
-        .map_err(store_failure)?
-        .ok_or_else(|| HubError::invalid("The room has not been replaced"))?;
+    let successor = successor?.ok_or_else(|| OpError::invalid("The room has not been replaced"))?;
     if successor.is_joined {
         return Ok(successor.room_id.to_string());
     }
     let target = OwnedRoomOrAliasId::from(successor.room_id);
     let mut request = join_room_by_id_or_alias::v3::Request::new(target);
     request.via = successor.via.into_iter().collect();
-    let joined = session.send_until_answered(request).await;
-    let joined = joined.map_err(|error| error.to_hub("Failed to join the new room"))?;
+    let persistent = SendOptions::until_cancelled();
+    let joined = session.ask_with(request, persistent, "Failed to join the new room");
+    let joined = joined.await?;
     finish_join(account, &session, &joined.room_id).await?;
     Ok(joined.room_id.to_string())
 }
 
 /// Upgrades the room to the version the details page offers and returns the
 /// new room's id.
-pub async fn upgrade_room(account: &Account, room_id: &str) -> Result<String, HubError> {
+pub async fn upgrade_room(account: &Account, room_id: &str) -> Result<String, OpError> {
     let session = session_of(account)?;
     let room_id = parse_room(room_id)?;
     known_membership(&session, &room_id).await?;
     while_running(account, async {
         let details = session.rooms.room_details(room_id.clone()).await;
-        let details = details.map_err(store_failure)?;
+        let details = details?;
         let offer = match &details {
             Some(details) if details.upgradable_version.is_some() => {
                 let versions = fresh_room_versions(&session).await;
@@ -893,12 +882,11 @@ pub async fn upgrade_room(account: &Account, room_id: &str) -> Result<String, Hu
             }
             _ => None,
         };
-        let offer = offer.ok_or_else(|| HubError::invalid("The room cannot be upgraded"))?;
+        let offer = offer.ok_or_else(|| OpError::invalid("The room cannot be upgraded"))?;
         let target = RoomVersionId::try_from(offer.target_version)
-            .map_err(|error| HubError::invalid(format!("Invalid room version: {error}")))?;
+            .map_err(|error| OpError::invalid(format!("Invalid room version: {error}")))?;
         let request = upgrade_room::v3::Request::new(room_id.clone(), target);
-        let response = session.send_waiting_out_limits(request).await;
-        let response = response.map_err(|error| error.to_hub("Failed to upgrade the room"))?;
+        let response = session.ask(request, "Failed to upgrade the room").await?;
         let replacement = response.replacement_room;
         // The server already made the user a member of the new room. It counts
         // from here on, so the app can open it right away. The upgrade cannot

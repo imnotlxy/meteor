@@ -109,7 +109,7 @@ impl Home {
     }
 }
 
-fn started(attempt: meteor_dto::HubResult<u64>) -> u64 {
+fn started(attempt: crate::error::OpResult<u64>) -> u64 {
     match attempt {
         Ok(attempt) => attempt,
         Err(error) => panic!("{error:?}"),

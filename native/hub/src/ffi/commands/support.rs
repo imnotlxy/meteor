@@ -36,9 +36,9 @@ pub(super) trait UnitResultExt {
     fn unit(self) -> CommandResult;
 }
 
-impl UnitResultExt for Result<(), HubError> {
+impl<E: Into<HubError>> UnitResultExt for Result<(), E> {
     fn unit(self) -> CommandResult {
-        self.and_then(|()| unit())
+        self.map_err(Into::into).and_then(|()| unit())
     }
 }
 
@@ -46,9 +46,9 @@ pub(super) trait BytesResultExt {
     fn optional_bytes(self) -> CommandResult;
 }
 
-impl BytesResultExt for Result<Option<Vec<u8>>, HubError> {
+impl<E: Into<HubError>> BytesResultExt for Result<Option<Vec<u8>>, E> {
     fn optional_bytes(self) -> CommandResult {
-        self.map(optional_bytes)
+        self.map(optional_bytes).map_err(Into::into)
     }
 }
 

@@ -4,11 +4,12 @@
 //! asked. How these come together is in `search/global.rs`.
 
 use super::index_source::{latest_version, standing_edits};
-use super::pagination::store_error;
 use super::server_search::search_request_of;
 use super::{HitLoader, Timelines};
+use crate::error::Context;
+use crate::error::OpResult;
 use crate::rooms::{is_known_clear, is_known_encrypted};
-use meteor_dto::{ChatMessageData, HubResult};
+use meteor_dto::ChatMessageData;
 use meteor_timeline::project::search_result_to_chat_message;
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId,
@@ -83,8 +84,9 @@ pub(crate) struct StoredMessagesPage {
 }
 
 impl Timelines {
-    pub(crate) async fn searchable_rooms(&self) -> HubResult<SearchableRooms> {
-        self.inner
+    pub(crate) async fn searchable_rooms(&self) -> OpResult<SearchableRooms> {
+        Ok(self
+            .inner
             .store
             .read(|tx| {
                 let mut encrypted = Vec::new();
@@ -104,8 +106,7 @@ impl Timelines {
                     clear: Arc::new(clear),
                 })
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     /// Exactly one `/search` request, so that its failure reaches the caller
@@ -116,7 +117,7 @@ impl Timelines {
         request: AllRoomsSearchRequest,
         loader: &HitLoader,
         keep_room: impl Fn(&RoomId) -> bool,
-    ) -> HubResult<AllRoomsSearchPage> {
+    ) -> OpResult<AllRoomsSearchPage> {
         let search = search_request_of(
             request.room.map(|room| vec![room]),
             request.query,
@@ -129,7 +130,7 @@ impl Timelines {
             .net
             .send(search)
             .await
-            .map_err(|error| error.to_hub("Failed to search messages"))?;
+            .context("Failed to search messages")?;
         let room_events = response.search_categories.room_events;
         let mut page = AllRoomsSearchPage {
             returned: room_events.results.len(),
@@ -176,7 +177,7 @@ impl Timelines {
         limit: u32,
         loader: &HitLoader,
         matches: impl Fn(&ChatMessageData) -> bool,
-    ) -> HubResult<StoredMessagesPage> {
+    ) -> OpResult<StoredMessagesPage> {
         let (candidates, next) = self
             .inner
             .store
@@ -207,8 +208,7 @@ impl Timelines {
                 }
                 Ok((candidates, next))
             })
-            .await
-            .map_err(store_error)?;
+            .await?;
 
         let rules = self.inner.rooms.rules();
         let mut found = Vec::new();

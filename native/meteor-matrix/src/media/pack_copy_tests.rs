@@ -129,7 +129,7 @@ async fn a_large_animation_keeps_its_frames_and_its_size() {
     assert_eq!(frames, 2);
 }
 
-fn refusal_of(copied: Result<PackCopy, HubError>) -> Option<ErrorCode> {
+fn refusal_of(copied: Result<PackCopy, OpError>) -> Option<ErrorCode> {
     copied.err().map(|error| error.code)
 }
 

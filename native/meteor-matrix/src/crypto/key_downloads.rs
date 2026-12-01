@@ -41,11 +41,13 @@
 //! that on, so asking on it would go round in circles.
 
 use super::{backup::BackedUpKey, pause, security::Security, security_error::SecurityError};
+use crate::error::OpError;
+use crate::error::Reported;
 use futures_util::future::{BoxFuture, join_all};
 use matrix_sdk_crypto::{
     types::events::room::encrypted::EncryptedEvent, vodozemac::megolm::MegolmMessage,
 };
-use meteor_dto::{ErrorCode, HubError, RoomKeyDownloadStatus};
+use meteor_dto::{ErrorCode, RoomKeyDownloadStatus};
 use meteor_net::NetError;
 use meteor_store::{MetaKey, StoreError};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId, api::error::ErrorKind, serde::Raw};
@@ -164,7 +166,7 @@ pub enum KeyReport {
 #[derive(Debug, Default)]
 pub struct RoomKeysOutcome {
     pub status: RoomKeyDownloadStatus,
-    pub error: Option<HubError>,
+    pub error: Option<OpError>,
     pub report: KeyReport,
 }
 
@@ -177,7 +179,7 @@ impl RoomKeysOutcome {
 
     /// A retryable failure outranks keys missing from the backup, so the user
     /// is still offered a retry when some keys might yet be downloaded.
-    fn note_failure(&mut self, error: HubError) {
+    fn note_failure(&mut self, error: OpError) {
         if matches!(
             self.status,
             RoomKeyDownloadStatus::Complete | RoomKeyDownloadStatus::KeysNotInBackup
@@ -341,7 +343,7 @@ enum FillEnd {
     /// come one by one.
     NotThrough,
     /// Asking one by one would end the same.
-    Failed(HubError),
+    Failed(OpError),
 }
 
 #[derive(Debug)]
@@ -365,7 +367,7 @@ enum Work {
 enum Asked {
     Held { fetched: bool },
     Missing,
-    Failed(HubError),
+    Failed(OpError),
     NoBackup,
 }
 
@@ -953,7 +955,7 @@ impl Security {
                 }
                 Err(error) => {
                     if let Some(room) = queue.rooms.get_mut(room_id) {
-                        room.outcome.note_failure(HubError::new(
+                        room.outcome.note_failure(OpError::new(
                             ErrorCode::Unknown,
                             format!("Could not read undecrypted events: {error}"),
                         ));
@@ -1174,7 +1176,7 @@ impl Security {
             Err(error) if is_not_found(&error) => Asked::Missing,
             Err(error) => {
                 eprintln!("meteor: fetching a room key from the backup failed: {error}");
-                Asked::Failed(error.to_hub("Could not download keys from key backup"))
+                Asked::Failed(error.failed("Could not download keys from key backup"))
             }
         }
     }
@@ -1232,7 +1234,7 @@ impl Security {
                     ) {
                     true => FillEnd::NotThrough,
                     false => {
-                        FillEnd::Failed(error.to_hub("Could not download keys from key backup"))
+                        FillEnd::Failed(error.failed("Could not download keys from key backup"))
                     }
                 }
             }

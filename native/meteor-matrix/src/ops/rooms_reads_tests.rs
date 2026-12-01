@@ -607,7 +607,7 @@ fn event(id: &str) -> OwnedEventId {
     }
 }
 
-async fn read_by_notification(account: &Account, id: &str) -> Result<(), HubError> {
+async fn read_by_notification(account: &Account, id: &str) -> Result<(), OpError> {
     read_up_to(account, &session_of_test(account), &room_id(), event(id)).await
 }
 

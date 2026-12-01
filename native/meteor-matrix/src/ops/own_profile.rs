@@ -15,9 +15,10 @@
 
 use super::support::{own_user, while_running};
 use crate::accounts::{Account, layout::AccountDir};
+use crate::error::OpError;
 use crate::media::small_avatar_once;
 use crate::runtime::Session;
-use meteor_dto::{HubError, SyncState};
+use meteor_dto::SyncState;
 use meteor_net::{NetError, SendOptions};
 use ruma::{
     UserId,
@@ -310,15 +311,15 @@ impl OwnProfile {
 /// The account's own profile, asked for with `options`. A server that knows
 /// no profile of the user answers that it has none.
 pub(super) async fn fetch_own_profile(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     user_id: &UserId,
     options: SendOptions,
-) -> Result<Result<Profile, NetError>, HubError> {
+) -> Result<Result<Profile, NetError>, OpError> {
     let request = get_profile::v3::Request::new(user_id.to_owned());
     // A server may keep profiles from those it does not know.
     let options = options.with_forced_auth();
-    let answer = while_running(account, session.net.send_with(request, options)).await?;
+    let answer = session.answer(request, options).await?;
     Ok(match answer {
         Ok(profile) => Ok(Profile {
             display_name: profile
@@ -347,7 +348,7 @@ pub(super) async fn fetch_into_card(
     session: &Session,
     user_id: &UserId,
     options: SendOptions,
-) -> Result<Result<(), NetError>, HubError> {
+) -> Result<Result<(), NetError>, OpError> {
     let own = &session.account.own_profile;
     let ticket = own.issue();
     match fetch_own_profile(account, session, user_id, options).await? {

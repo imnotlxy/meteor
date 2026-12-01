@@ -133,7 +133,9 @@ class OwnKnocks extends ChangeNotifier {
       _withdrawnRoomIds.add(roomId);
       _memberships[roomId] = SpaceRoomMembership.left;
     } on HubException catch (error) {
-      _withdrawFailures[roomId] = error;
+      if (error.code != HubErrorCode.sessionEnded) {
+        _withdrawFailures[roomId] = error;
+      }
     }
     _busyRoomIds.remove(roomId);
     if (!_isDisposed) {

@@ -38,8 +38,9 @@ pub use supervision::SyncControl;
 pub(crate) use supervision::{probe_backoff, refresh_ahead};
 
 use crate::accounts::{Account, AccountRuntime};
+use crate::error::OpError;
 use futures_util::future::BoxFuture;
-use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError};
+use meteor_dto::{AccountId, AccountUnreadData, ErrorCode};
 use std::sync::Arc;
 
 /// Told that the server ended the session of an account. Runs on one of the
@@ -71,7 +72,7 @@ impl MatrixRuntime {
 }
 
 impl AccountRuntime for MatrixRuntime {
-    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(async move {
             let session = Session::open(account, SessionRole::App).await?;
             account.attach_session(Arc::new(session));
@@ -79,10 +80,10 @@ impl AccountRuntime for MatrixRuntime {
         })
     }
 
-    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(async move {
             let session = account.session().ok_or_else(|| {
-                HubError::new(ErrorCode::SessionEnded, "The account was not restored")
+                OpError::new(ErrorCode::SessionEnded, "The account was not restored")
             })?;
             if self.sync_on_request {
                 session.sync.hold_back();

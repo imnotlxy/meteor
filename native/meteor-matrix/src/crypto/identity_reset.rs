@@ -17,13 +17,16 @@
 //! [`super::kept_identities`].
 
 use super::{driver::CryptoError, kept_identities, pause, security::Security};
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use futures_util::StreamExt;
 use matrix_sdk_crypto::{
     CrossSigningBootstrapRequests,
     types::{CrossSigningKey, requests::UploadSigningKeysRequest},
     vodozemac::{Ed25519PublicKey, Ed25519SecretKey},
 };
-use meteor_dto::{ErrorCode, HubError, IdentityResetStep};
+use meteor_dto::{ErrorCode, IdentityResetStep};
 use meteor_net::{
     NetError,
     uiaa::{PasswordFailure, password_auth, supports_password_auth},
@@ -84,10 +87,10 @@ impl ResetSide {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn current(&self) -> Result<Arc<PendingReset>, HubError> {
+    fn current(&self) -> Result<Arc<PendingReset>, OpError> {
         self.pending()
             .clone()
-            .ok_or_else(|| HubError::not_found("No encryption identity reset is in progress"))
+            .ok_or_else(|| OpError::not_found("No encryption identity reset is in progress"))
     }
 
     /// Whoever waits on the reset that was pending until now finds out.
@@ -125,8 +128,8 @@ struct OAuthParams {
     url: String,
 }
 
-fn failed(error: impl std::fmt::Display) -> HubError {
-    HubError::new(ErrorCode::Unknown, format!("{RESET_FAILED}: {error}"))
+fn failed(error: impl std::fmt::Display) -> OpError {
+    OpError::new(ErrorCode::Unknown, format!("{RESET_FAILED}: {error}"))
 }
 
 pub(super) fn public_key(seed: Option<&str>) -> Option<Ed25519PublicKey> {
@@ -157,7 +160,7 @@ impl Security {
     /// Starts over, abandoning any reset still waiting for authentication: a
     /// reset that failed halfway may have left the identity inconsistent, and
     /// running it again is how that is repaired.
-    pub async fn start_identity_reset(&self) -> Result<IdentityResetStep, HubError> {
+    pub async fn start_identity_reset(&self) -> Result<IdentityResetStep, OpError> {
         self.cancel_identity_reset();
         let _changing = self.changing_secrets().await;
         self.reset_identity().await
@@ -165,14 +168,12 @@ impl Security {
 
     /// Under [`Security::changing_secrets`]. An identity whose private keys
     /// were lost while it went up is replaced by another one right away.
-    async fn reset_identity(&self) -> Result<IdentityResetStep, HubError> {
+    async fn reset_identity(&self) -> Result<IdentityResetStep, OpError> {
         loop {
             self.disable_and_delete_backup()
                 .await
-                .map_err(|error| error.to_hub(RESET_FAILED))?;
-            self.disable_secret_storage()
-                .await
-                .map_err(|error| error.to_hub(RESET_FAILED))?;
+                .context(RESET_FAILED)?;
+            self.disable_secret_storage().await.context(RESET_FAILED)?;
             let upload = self.new_identity().await?;
             match self.upload_identity(&upload, None).await {
                 Ok(()) if self.holds(&upload).await => return self.finish_upload(&upload).await,
@@ -182,7 +183,7 @@ impl Security {
         }
     }
 
-    async fn new_identity(&self) -> Result<Upload, HubError> {
+    async fn new_identity(&self) -> Result<Upload, OpError> {
         let guard = self.driver.guard_between_syncs().await.map_err(failed)?;
         // A key query answered before the new identity is kept would drop
         // its private keys, as the homeserver still has another one.
@@ -207,9 +208,9 @@ impl Security {
         })
     }
 
-    fn challenge(&self, upload: Upload, error: NetError) -> Result<IdentityResetStep, HubError> {
+    fn challenge(&self, upload: Upload, error: NetError) -> Result<IdentityResetStep, OpError> {
         let Some(info) = error.uiaa().cloned() else {
-            return Err(error.to_hub(RESET_FAILED));
+            return Err(error.failed(RESET_FAILED));
         };
         let oauth = info.params::<OAuthParams>(&AuthType::OAuth).ok().flatten();
         let (step, uiaa, oauth_session) = if let Some(oauth) = oauth {
@@ -223,7 +224,7 @@ impl Security {
             };
             (step, Some(info), None)
         } else {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::Unsupported,
                 "The homeserver asks for more than a password to reset the encryption identity",
             ));
@@ -252,19 +253,19 @@ impl Security {
         self.net.send(request).await.map(|_| ())
     }
 
-    async fn finish_upload(&self, upload: &Upload) -> Result<IdentityResetStep, HubError> {
+    async fn finish_upload(&self, upload: &Upload) -> Result<IdentityResetStep, OpError> {
         let response = self
             .net
             .send(upload.signatures.clone())
             .await
-            .map_err(|error| error.to_hub(RESET_FAILED))?;
+            .context(RESET_FAILED)?;
         if !response.failures.is_empty() {
             return Err(failed(CryptoError::SignaturesRefused(response.failures)));
         }
         self.finished().await
     }
 
-    async fn finished(&self) -> Result<IdentityResetStep, HubError> {
+    async fn finished(&self) -> Result<IdentityResetStep, OpError> {
         self.driver.update_own_verification().await;
         self.status_changed();
         Ok(IdentityResetStep::Done)
@@ -275,13 +276,13 @@ impl Security {
     pub async fn submit_identity_reset_password(
         &self,
         password: String,
-    ) -> Result<IdentityResetStep, HubError> {
+    ) -> Result<IdentityResetStep, OpError> {
         let _changing = self.changing_secrets().await;
         loop {
             let pending = self.reset.current()?;
             let step = if self.holds(&pending.upload).await {
                 let uiaa = pending.uiaa().clone().ok_or_else(|| {
-                    HubError::invalid("This identity reset is approved in the browser")
+                    OpError::invalid("This identity reset is approved in the browser")
                 })?;
                 let user_id = self.driver.machine().user_id().to_owned();
                 let auth = password_auth(&user_id, &uiaa, password.clone());
@@ -297,7 +298,7 @@ impl Security {
                                     password_rejected: true,
                                 })
                             }
-                            failure => self.fail(&pending, failure.into_error(RESET_FAILED)),
+                            failure => self.fail(&pending, failure.into_error(RESET_FAILED).into()),
                         };
                     }
                 }
@@ -321,10 +322,10 @@ impl Security {
     /// network does not keep failing in a loop. A reset whose new keys were
     /// lost meanwhile is started over, which may need a new approval. An
     /// account that ends takes the wait with it.
-    pub async fn await_identity_reset_approval(&self) -> Result<IdentityResetStep, HubError> {
+    pub async fn await_identity_reset_approval(&self) -> Result<IdentityResetStep, OpError> {
         let pending = self.reset.current()?;
         if pending.uiaa().is_some() {
-            return Err(HubError::invalid("This identity reset needs a password"));
+            return Err(OpError::invalid("This identity reset needs a password"));
         }
         // The approval completes the challenge's UIA session, which a request
         // only continues by naming it; without it the homeserver may take every
@@ -355,7 +356,7 @@ impl Security {
                     }
                 }
                 Some(Attempt::Failed(error)) => {
-                    return self.fail(&pending, error.to_hub(RESET_FAILED));
+                    return self.fail(&pending, error.failed(RESET_FAILED));
                 }
             }
             if !self.reset.is_pending(&pending) {
@@ -411,7 +412,7 @@ impl Security {
 
     /// Goes on from an upload the homeserver accepted, which a reset
     /// cancelled in the meantime no longer undoes.
-    async fn conclude(&self, pending: &Arc<PendingReset>) -> Result<IdentityResetStep, HubError> {
+    async fn conclude(&self, pending: &Arc<PendingReset>) -> Result<IdentityResetStep, OpError> {
         if !self.holds(&pending.upload).await {
             return self.start_over(pending).await;
         }
@@ -459,7 +460,7 @@ impl Security {
     /// that dropped them has been answered by then; only a later change of
     /// the account's devices or identity can hit the next reset, which then
     /// starts over again.
-    async fn start_over(&self, pending: &Arc<PendingReset>) -> Result<IdentityResetStep, HubError> {
+    async fn start_over(&self, pending: &Arc<PendingReset>) -> Result<IdentityResetStep, OpError> {
         if !self.reset.take_if_pending(pending) {
             return Ok(IdentityResetStep::Cancelled);
         }
@@ -469,7 +470,7 @@ impl Security {
     async fn start_over_in_turn(
         &self,
         pending: &Arc<PendingReset>,
-    ) -> Result<IdentityResetStep, HubError> {
+    ) -> Result<IdentityResetStep, OpError> {
         let _changing = self.changing_secrets().await;
         self.start_over(pending).await
     }
@@ -477,8 +478,8 @@ impl Security {
     fn fail(
         &self,
         pending: &Arc<PendingReset>,
-        error: HubError,
-    ) -> Result<IdentityResetStep, HubError> {
+        error: OpError,
+    ) -> Result<IdentityResetStep, OpError> {
         if !self.reset.take_if_pending(pending) {
             return Ok(IdentityResetStep::Cancelled);
         }

@@ -7,16 +7,15 @@ use super::{
     actions::{SendTarget, encoded},
     content::placed_message,
     echo::SendUpdate,
-    events::hub_failure,
     pipeline::RoomMessages,
     request::QueuedRequest,
 };
 use crate::crypto::pause;
+use crate::error::OpError;
 use crate::media::{
     AttachmentBytes, Destination, FileAttachment, ImageAttachment, Recipe, VideoAttachment,
     VoiceAttachment,
 };
-use meteor_dto::HubError;
 use meteor_store::SendStage;
 use meteor_timeline::item::LocalSendState;
 use ruma::{
@@ -34,7 +33,7 @@ impl RoomMessages {
         &self,
         target: &SendTarget,
         reply_to: Option<&EventId>,
-    ) -> Result<Value, HubError> {
+    ) -> Result<Value, OpError> {
         let placement = self.placement(target, reply_to).await?;
         let message = RoomMessageEventContent::text_plain("").add_mentions(Mentions::new());
         let placed = placed_message(message, self.queue().own_user_id(), placement);
@@ -52,7 +51,7 @@ impl RoomMessages {
         &self,
         target: &SendTarget,
         reply_to: Option<&EventId>,
-    ) -> Result<(Destination, Value), HubError> {
+    ) -> Result<(Destination, Value), OpError> {
         self.ensure_joined(&target.room_id).await?;
         let frame = self.frame(target, reply_to).await?;
         let destination = Destination {
@@ -64,7 +63,7 @@ impl RoomMessages {
 
     /// Hands what is in the outbox over to the queue, and is done once it is
     /// safe on disk.
-    async fn enqueue_recipe(&self, recipe: &Recipe) -> Result<OwnedTransactionId, HubError> {
+    async fn enqueue_recipe(&self, recipe: &Recipe) -> Result<OwnedTransactionId, OpError> {
         let travels_alone = recipe.is_large();
         let upload = QueuedRequest::new("", recipe.row_content()).traveling_alone(travels_alone);
         let message = QueuedRequest::new(MESSAGE, recipe.message().clone())
@@ -81,7 +80,7 @@ impl RoomMessages {
         if let Err(error) = queued {
             media.upload_taken_back(&transaction, false);
             media.forget_recipe(recipe).await;
-            return Err(hub_failure(error));
+            return Err(error.into());
         }
         media.upload_queued(&transaction);
         Ok(transaction)
@@ -95,7 +94,7 @@ impl RoomMessages {
         image: ImageAttachment,
         source: AttachmentBytes,
         reply_to: Option<&EventId>,
-    ) -> Result<OwnedTransactionId, HubError> {
+    ) -> Result<OwnedTransactionId, OpError> {
         let (destination, frame) = self.destination(target, reply_to).await?;
         let media = &self.session().media;
         let recipe = media.stage_image(destination, image, source, frame).await?;
@@ -108,7 +107,7 @@ impl RoomMessages {
         target: &SendTarget,
         file: FileAttachment,
         reply_to: Option<&EventId>,
-    ) -> Result<OwnedTransactionId, HubError> {
+    ) -> Result<OwnedTransactionId, OpError> {
         let (destination, frame) = self.destination(target, reply_to).await?;
         let recipe = self
             .session()
@@ -124,7 +123,7 @@ impl RoomMessages {
         target: &SendTarget,
         video: VideoAttachment,
         reply_to: Option<&EventId>,
-    ) -> Result<OwnedTransactionId, HubError> {
+    ) -> Result<OwnedTransactionId, OpError> {
         let (destination, frame) = self.destination(target, reply_to).await?;
         let recipe = self
             .session()
@@ -140,7 +139,7 @@ impl RoomMessages {
         target: &SendTarget,
         voice: VoiceAttachment,
         reply_to: Option<&EventId>,
-    ) -> Result<OwnedTransactionId, HubError> {
+    ) -> Result<OwnedTransactionId, OpError> {
         let (destination, frame) = self.destination(target, reply_to).await?;
         let recipe = self
             .session()
@@ -151,9 +150,9 @@ impl RoomMessages {
     }
 
     /// Takes back an upload, with its message. `false` if it finished first.
-    pub async fn cancel_upload(&self, message: &TransactionId) -> Result<bool, HubError> {
+    pub async fn cancel_upload(&self, message: &TransactionId) -> Result<bool, OpError> {
         let discarded = self.queue().discard_noting_send(message).await;
-        let Some(may_have_been_sent) = discarded.map_err(hub_failure)? else {
+        let Some(may_have_been_sent) = discarded? else {
             return Ok(false);
         };
         self.session()
@@ -169,10 +168,10 @@ impl RoomMessages {
         &self,
         transfer: &str,
         message: &TransactionId,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let media = &self.session().media;
         if !media.can_retry_upload(transfer) {
-            return Err(HubError::invalid("This upload cannot be retried"));
+            return Err(OpError::invalid("This upload cannot be retried"));
         }
         if media.can_requeue(transfer) {
             let recipe = media
@@ -181,21 +180,21 @@ impl RoomMessages {
             self.enqueue_recipe(&recipe).await?;
             return Ok(());
         }
-        if !self.queue().retry(message).await.map_err(hub_failure)? {
-            return Err(HubError::invalid("This upload cannot be retried"));
+        if !self.queue().retry(message).await? {
+            return Err(OpError::invalid("This upload cannot be retried"));
         }
         Ok(())
     }
 
     /// What became of the uploads while the queue's reports went past
     /// unread.
-    async fn catch_up_on_uploads(&self) -> Result<(), HubError> {
+    async fn catch_up_on_uploads(&self) -> Result<(), OpError> {
         let media = &self.session().media;
         for message in media.running_upload_messages() {
             let read = message.clone();
             let session = self.session();
             let row = session.store.read(move |tx| tx.queued_send(&read)).await;
-            match row.map_err(hub_failure)? {
+            match row? {
                 None => media.upload_left_unseen(&message).await,
                 Some(row) if row.stage == SendStage::Sent => media.upload_sent(&message).await,
                 Some(row) if row.stage == SendStage::Failed => {

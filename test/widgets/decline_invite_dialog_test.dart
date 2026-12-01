@@ -129,4 +129,44 @@ void main() {
     ]);
     expect(find.text('Room reported'), findsOneWidget);
   });
+
+  for (final (code, shown) in [('network', true), ('sessionEnded', false)]) {
+    testWidgets(
+      'a report that failed as $code is ${shown ? 'told' : 'not '
+                'told, as the session ended'}',
+      (tester) async {
+        native.responses['report_room'] = NativeCommandResult(
+          ok: false,
+          error: 'no',
+          json: null,
+          bytes: null,
+          errorCode: code,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => applyDeclineInviteChoice(
+                    context,
+                    roomId: _invite.id,
+                    choice: const DeclineInviteChoice(reportReason: 'scam'),
+                  ),
+                  child: const Text('apply'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('apply'));
+        await tester.pumpAndSettle();
+
+        expect(native.commandNames, ['report_room']);
+        expect(find.byType(SnackBar), shown ? findsOneWidget : findsNothing);
+      },
+    );
+  }
 }

@@ -1,6 +1,6 @@
 //! Which timeline of a room a command means.
 
-use meteor_dto::{HubError, HubResult};
+use crate::error::{OpError, OpResult};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 
 const THREAD_KEY_SEPARATOR: &str = "|thread|";
@@ -33,14 +33,14 @@ impl TimelineTarget {
         room_id: &str,
         thread_root: Option<&str>,
         focused: Option<&str>,
-    ) -> HubResult<Self> {
+    ) -> OpResult<Self> {
         let event_id = |event_id: &str| {
             EventId::parse(event_id)
-                .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))
+                .map_err(|error| OpError::invalid(format!("Invalid event id: {error}")))
         };
         Ok(Self {
             room_id: RoomId::parse(room_id)
-                .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?,
+                .map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))?,
             thread_root: thread_root.map(event_id).transpose()?,
             focused: focused.map(event_id).transpose()?,
         })
@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn invalid_ids_are_rejected() {
         let code =
-            |target: Result<TimelineTarget, meteor_dto::HubError>| target.err().map(|e| e.code);
+            |target: Result<TimelineTarget, crate::error::OpError>| target.err().map(|e| e.code);
         assert_eq!(
             code(TimelineTarget::parse("not a room", None, None)),
             Some(ErrorCode::Invalid)

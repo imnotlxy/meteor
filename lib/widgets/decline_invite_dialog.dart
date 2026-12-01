@@ -57,12 +57,14 @@ Future<void> carryOutDeclineInviteChoice(
       await account.reportRoom(roomId: roomId, reason: reportReason);
       messenger.showSnackBar(SnackBar(content: Text(l10n.roomReported)));
     } on HubException catch (error) {
-      showHubErrorSnackBarOn(
-        messenger,
-        l10n.roomReportFailed,
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      if (error.code != HubErrorCode.sessionEnded) {
+        showHubErrorSnackBarOn(
+          messenger,
+          l10n.roomReportFailed,
+          error,
+          kind: ErrorVisibility.essential,
+        );
+      }
     }
   }
 

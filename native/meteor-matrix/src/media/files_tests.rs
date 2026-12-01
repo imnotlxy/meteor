@@ -293,7 +293,7 @@ async fn held_download(
     size: usize,
 ) -> (
     Arc<HeldBody>,
-    tokio::task::JoinHandle<Result<MediaFileLease, HubError>>,
+    tokio::task::JoinHandle<Result<MediaFileLease, OpError>>,
 ) {
     let held = Arc::new(HeldBody::default());
     rig.server.serve(id, Content::bytes(vec![7u8; size]));
@@ -306,7 +306,7 @@ async fn held_download(
 }
 
 async fn finished(
-    waiting: tokio::task::JoinHandle<Result<MediaFileLease, HubError>>,
+    waiting: tokio::task::JoinHandle<Result<MediaFileLease, OpError>>,
 ) -> MediaFileLease {
     match waiting.await {
         Ok(Ok(lease)) => lease,

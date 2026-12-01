@@ -63,6 +63,9 @@ use super::{
     security_error::SecurityError,
     verification_timeout,
 };
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use futures_util::{Stream, StreamExt};
 use matrix_sdk_common::deserialized_responses::DecryptedRoomEvent;
 use matrix_sdk_crypto::{
@@ -76,8 +79,8 @@ use matrix_sdk_crypto::{
     },
 };
 use meteor_dto::{
-    ErrorCode, HubError, VerificationCancelCodeData, VerificationCancellationData,
-    VerificationEmojiData, VerificationFlowData, VerificationFlowStateData, VerificationQrCodeData,
+    ErrorCode, VerificationCancelCodeData, VerificationCancellationData, VerificationEmojiData,
+    VerificationFlowData, VerificationFlowStateData, VerificationQrCodeData,
     VerificationScanResultData,
 };
 use meteor_net::NetError;
@@ -339,24 +342,16 @@ fn can_scan_theirs(can_scan: bool, their_methods: &[VerificationMethod]) -> bool
     can_scan && their_methods.contains(&VerificationMethod::QrCodeShowV1)
 }
 
-fn store_failure(context: &str, error: &CryptoStoreError) -> HubError {
-    HubError::new(ErrorCode::Unknown, format!("{context}: {error}"))
+fn no_verification() -> OpError {
+    OpError::not_found("The verification is no longer active")
 }
 
-fn no_verification() -> HubError {
-    HubError::not_found("The verification is no longer active")
+fn no_sas() -> OpError {
+    OpError::not_found("No active emoji verification")
 }
 
-fn no_sas() -> HubError {
-    HubError::not_found("No active emoji verification")
-}
-
-fn no_qr() -> HubError {
-    HubError::not_found("No active QR code verification")
-}
-
-fn guard_failure(error: impl std::fmt::Display) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
+fn no_qr() -> OpError {
+    OpError::not_found("No active QR code verification")
 }
 
 /// The last steps of a flow, its done and the signatures it made, are only
@@ -898,7 +893,7 @@ impl Security {
                     }
                 }
                 (VerificationRequestState::Transitioned { .. }, None, None) => {
-                    let error = HubError::new(
+                    let error = OpError::new(
                         ErrorCode::Unsupported,
                         "The other device chose an unsupported verification method",
                     );
@@ -992,7 +987,7 @@ impl Security {
         &self,
         request: &VerificationRequest,
         sas: Option<&Sas>,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         super::pause::at("crypto.verification.done_looks_again").await;
         self.under_flow_steps(|| ()).await?;
         let trusted = match sas {
@@ -1020,7 +1015,7 @@ impl Security {
     /// machine goes by the identity only for a device that is gone or
     /// changed, so a device still there without trust means the write
     /// failed, whatever trust in the identity was there before.
-    async fn trusts_what_was_compared(&self, sas: &Sas) -> Result<bool, HubError> {
+    async fn trusts_what_was_compared(&self, sas: &Sas) -> Result<bool, OpError> {
         let SasState::Done {
             verified_devices,
             verified_identities,
@@ -1034,7 +1029,7 @@ impl Security {
             let device = machine
                 .get_device(verified.user_id(), verified.device_id(), None)
                 .await
-                .map_err(|error| store_failure("Failed to load device", &error))?;
+                .context("Failed to load device")?;
             match device {
                 Some(device) if device.is_locally_trusted() => return Ok(true),
                 Some(device) if device.keys() == verified.keys() => device_left_untrusted = true,
@@ -1058,7 +1053,7 @@ impl Security {
     /// the server hands the signature back: so the signature the SAS left
     /// to upload goes out, and their keys are fetched again, before the
     /// second look.
-    async fn trusts_identity(&self, verified: &UserIdentityData) -> Result<bool, HubError> {
+    async fn trusts_identity(&self, verified: &UserIdentityData) -> Result<bool, OpError> {
         if self.stored_trust_in(verified).await? {
             return Ok(true);
         }
@@ -1066,7 +1061,7 @@ impl Security {
             return Ok(false);
         }
         let not_fetched = |error: CryptoError| {
-            SecurityError::from(error).to_hub("Failed to fetch the verified identity")
+            SecurityError::from(error).failed("Failed to fetch the verified identity")
         };
         self.send_signatures().await.map_err(not_fetched)?;
         self.outgoing
@@ -1088,13 +1083,13 @@ impl Security {
         Ok(())
     }
 
-    async fn stored_trust_in(&self, verified: &UserIdentityData) -> Result<bool, HubError> {
+    async fn stored_trust_in(&self, verified: &UserIdentityData) -> Result<bool, OpError> {
         let identity = self
             .driver
             .machine()
             .get_identity(verified.user_id(), None)
             .await
-            .map_err(|error| store_failure("Failed to load user identity", &error))?;
+            .context("Failed to load user identity")?;
         Ok(match identity {
             Some(UserIdentity::Own(own)) => {
                 own.master_key() == verified.master_key() && own.is_verified()
@@ -1109,7 +1104,7 @@ impl Security {
     /// The other side may only say it is done once this side confirmed, so
     /// a done event before that is cancelled, as the spec asks of an
     /// unexpected message, instead of leaving the flow waiting.
-    async fn cancel_early_done(&self, request: &VerificationRequest) -> Result<(), HubError> {
+    async fn cancel_early_done(&self, request: &VerificationRequest) -> Result<(), OpError> {
         let ended_early = || {
             request.is_done()
                 && self
@@ -1138,8 +1133,8 @@ impl Security {
     /// a confirmed verification and writing the trust it brings would be
     /// overwritten with done, so cancels look at the flow again in here.
     /// Whatever `step` leaves to send goes out after both are let go.
-    async fn under_flow_steps<T>(&self, step: impl FnOnce() -> T) -> Result<T, HubError> {
-        let guard = self.driver.guard().await.map_err(guard_failure)?;
+    async fn under_flow_steps<T>(&self, step: impl FnOnce() -> T) -> Result<T, OpError> {
+        let guard = self.driver.guard().await?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let stepped = step();
         drop(flow_steps);
@@ -1149,11 +1144,7 @@ impl Security {
 
     /// Keeps the QR code the flow transitioned into, and what it shows while
     /// it waits to be scanned.
-    fn follow_qr(
-        &self,
-        request: &VerificationRequest,
-        qr: &QrVerification,
-    ) -> Result<(), HubError> {
+    fn follow_qr(&self, request: &VerificationRequest, qr: &QrVerification) -> Result<(), OpError> {
         let shown = self
             .verification
             .find(request.other_user().as_str(), request.flow_id().as_str())
@@ -1212,7 +1203,7 @@ impl Security {
 
     /// Ends a flow that can't continue because of a local error and cancels
     /// the request, so neither side keeps waiting.
-    fn fail_flow(&self, request: &VerificationRequest, error: HubError) {
+    fn fail_flow(&self, request: &VerificationRequest, error: OpError) {
         let cancelled = VerificationCancellationData {
             user_id: request.other_user().to_string(),
             flow_id: request.flow_id().as_str().to_owned(),
@@ -1274,12 +1265,12 @@ impl Security {
     async fn show_qr_code_or_start_sas(
         &self,
         request: &VerificationRequest,
-    ) -> Result<Option<OutgoingVerificationRequest>, HubError> {
+    ) -> Result<Option<OutgoingVerificationRequest>, OpError> {
         let can_scan = self
             .verification
             .find(request.other_user().as_str(), request.flow_id().as_str())
             .is_some_and(|flow| flow.can_scan);
-        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let guard = self.driver.guard().await?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let VerificationRequestState::Ready { their_methods, .. } = request.state() else {
             return Ok(None);
@@ -1299,8 +1290,8 @@ impl Security {
     }
 
     /// What the accepter does once it accepted, if the other side can scan.
-    async fn show_qr_code_if_ready(&self, request: &VerificationRequest) -> Result<(), HubError> {
-        let guard = self.driver.guard().await.map_err(guard_failure)?;
+    async fn show_qr_code_if_ready(&self, request: &VerificationRequest) -> Result<(), OpError> {
+        let guard = self.driver.guard().await?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         if let VerificationRequestState::Ready { their_methods, .. } = request.state()
             && their_methods.contains(&VerificationMethod::QrCodeScanV1)
@@ -1318,8 +1309,8 @@ impl Security {
     async fn start_sas_if_ready(
         &self,
         request: &VerificationRequest,
-    ) -> Result<Option<OutgoingVerificationRequest>, HubError> {
-        let guard = self.driver.guard().await.map_err(guard_failure)?;
+    ) -> Result<Option<OutgoingVerificationRequest>, OpError> {
+        let guard = self.driver.guard().await?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let their_methods = match request.state() {
             VerificationRequestState::Ready { their_methods, .. } => their_methods,
@@ -1368,11 +1359,8 @@ impl Security {
     async fn send_verification(
         &self,
         outgoing: OutgoingVerificationRequest,
-    ) -> Result<(), HubError> {
-        self.outgoing
-            .send(outgoing.into())
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))
+    ) -> Result<(), OpError> {
+        Ok(self.outgoing.send(outgoing.into()).await?)
     }
 
     /// Whichever step this is may also have left messages to other devices
@@ -1380,7 +1368,7 @@ impl Security {
     async fn send_verification_if_any(
         &self,
         outgoing: Option<OutgoingVerificationRequest>,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         self.driver.wake_outgoing();
         match outgoing {
             Some(outgoing) => self.send_verification(outgoing).await,
@@ -1394,15 +1382,15 @@ impl Security {
         self: &Arc<Self>,
         device_id: &str,
         can_scan: bool,
-    ) -> Result<String, HubError> {
+    ) -> Result<String, OpError> {
         let hold = self.hold_for_new_flow().await?;
         let machine = self.driver.machine();
         let user_id = machine.user_id().to_owned();
         let device = machine
             .get_device(&user_id, device_id.into(), None)
             .await
-            .map_err(|error| store_failure("Failed to load device", &error))?
-            .ok_or_else(|| HubError::not_found("Device not found"))?;
+            .context("Failed to load device")?
+            .ok_or_else(|| OpError::not_found("Device not found"))?;
         let (request, outgoing) = device.request_verification_with_methods(our_methods(can_scan));
         drop(machine);
         let flow_id = request.flow_id().as_str().to_owned();
@@ -1421,40 +1409,37 @@ impl Security {
         self: &Arc<Self>,
         user_id: &str,
         can_scan: bool,
-        direct_chat: impl Future<Output = Result<String, HubError>>,
-    ) -> Result<String, HubError> {
+        direct_chat: impl Future<Output = Result<String, OpError>>,
+    ) -> Result<String, OpError> {
         let user_id = parse_user_id(user_id)?;
         let user_id = &*user_id;
-        self.query_user(user_id)
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        self.query_user(user_id).await?;
         let hold = self.hold_for_new_flow().await?;
         let machine = self.driver.machine();
         let identity = machine
             .get_identity(user_id, None)
             .await
-            .map_err(|error| store_failure("Failed to load user identity", &error))?
-            .ok_or_else(|| HubError::not_found("This user does not have an encryption identity"))?;
+            .context("Failed to load user identity")?
+            .ok_or_else(|| OpError::not_found("This user does not have an encryption identity"))?;
         drop(machine);
         let request = match identity {
             matrix_sdk_crypto::UserIdentity::Own(own) => {
                 let (request, outgoing) = own
                     .request_verification_with_methods(our_methods(can_scan))
                     .await
-                    .map_err(|error| store_failure("Failed to request verification", &error))?;
+                    .context("Failed to request verification")?;
                 self.send_verification(outgoing).await?;
                 request
             }
             matrix_sdk_crypto::UserIdentity::Other(other) => {
                 let room_id = direct_chat.await?;
-                let room_id = RoomId::parse(room_id)
-                    .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+                let room_id =
+                    RoomId::parse(room_id).map_err(|error| OpError::unknown(error.to_string()))?;
                 let content = other.verification_request_content(Some(our_methods(can_scan)));
                 let event_id = self
                     .room_events
                     .send_verification_request(&self.outgoing, &room_id, content)
-                    .await
-                    .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+                    .await?;
                 other.request_verification(&room_id, &event_id, Some(our_methods(can_scan)))
             }
         };
@@ -1473,11 +1458,11 @@ impl Security {
     /// A request is only made in a machine that is kept from then on. One
     /// that another process outran is replaced with the next guard, once
     /// those of its turn ended.
-    async fn hold_for_new_flow(&self) -> Result<VerificationHold, HubError> {
+    async fn hold_for_new_flow(&self) -> Result<VerificationHold, OpError> {
         loop {
             match self.hold_under_guard().await {
                 Err(CryptoError::Outrun) => self.driver.outrun_settled().await,
-                held => return held.map_err(guard_failure),
+                held => return Ok(held?),
             }
         }
     }
@@ -1490,14 +1475,14 @@ impl Security {
     /// A step of the user gives the hold its whole lifetime from here, like
     /// one of the other side does as it is taken in: should the app stop
     /// running right after, it is waited for as long as the flow has left.
-    async fn hold_on_for(&self, flow: &Flow) -> Result<(), HubError> {
+    async fn hold_on_for(&self, flow: &Flow) -> Result<(), OpError> {
         if flow.outcome.is_none() {
-            self.hold_under_guard().await.map_err(guard_failure)?;
+            self.hold_under_guard().await?;
         }
         Ok(())
     }
 
-    fn flow(&self, user_id: &str, flow_id: &str) -> Result<Flow, HubError> {
+    fn flow(&self, user_id: &str, flow_id: &str) -> Result<Flow, OpError> {
         self.verification
             .find(user_id, flow_id)
             .ok_or_else(no_verification)
@@ -1511,7 +1496,7 @@ impl Security {
         user_id: &str,
         flow_id: &str,
         can_scan: bool,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let flow = self.flow(user_id, flow_id)?;
         self.hold_on_for(&flow).await?;
         self.verification
@@ -1532,7 +1517,7 @@ impl Security {
     /// the user's request (see the module docs). A start of the other side
     /// that was already on its way either replaces ours, which the flow
     /// follows, or makes the machine cancel both.
-    pub async fn start_sas_comparison(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub async fn start_sas_comparison(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let flow = self.flow(user_id, flow_id)?;
         self.hold_on_for(&flow).await?;
         let started = self.start_sas_if_ready(&flow.request).await;
@@ -1550,7 +1535,7 @@ impl Security {
     /// Declines, withdraws or aborts the flow at whatever stage it is; the
     /// other side is told either way. A flow that got done meanwhile stays
     /// done.
-    pub async fn cancel_verification(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub async fn cancel_verification(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let cancel = self
             .under_flow_steps(|| {
                 let flow = self
@@ -1571,11 +1556,11 @@ impl Security {
         Ok(())
     }
 
-    pub async fn confirm_sas(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub async fn confirm_sas(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let flow = self.flow(user_id, flow_id)?;
         self.hold_on_for(&flow).await?;
         let sas = flow.sas.ok_or_else(no_sas)?;
-        let failed = |message: String| HubError::new(ErrorCode::Unknown, message);
+        let failed = |message: String| OpError::new(ErrorCode::Unknown, message);
         let guard = self
             .driver
             .guard()
@@ -1584,7 +1569,7 @@ impl Security {
         let (requests, signatures) = sas
             .confirm()
             .await
-            .map_err(|error| store_failure("Failed to confirm verification", &error))?;
+            .context("Failed to confirm verification")?;
         drop(guard);
         for request in requests {
             self.send_verification(request).await?;
@@ -1593,13 +1578,13 @@ impl Security {
             self.net
                 .send(signatures)
                 .await
-                .map_err(|error| error.to_hub("Failed to upload signatures"))?;
+                .context("Failed to upload signatures")?;
         }
         self.driver.wake_outgoing();
         Ok(())
     }
 
-    pub async fn report_sas_mismatch(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub async fn report_sas_mismatch(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let sas = self.flow(user_id, flow_id)?.sas.ok_or_else(no_sas)?;
         let cancel = self
             .under_flow_steps(|| {
@@ -1618,11 +1603,11 @@ impl Security {
 
     /// The user saw the device that scanned our QR code show success, which
     /// the other side learns from our done event.
-    pub async fn confirm_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub async fn confirm_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let flow = self.flow(user_id, flow_id)?;
         self.hold_on_for(&flow).await?;
         let qr = flow.qr.ok_or_else(no_qr)?;
-        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let guard = self.driver.guard().await?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let confirmed = qr.confirm_scanning();
         drop(flow_steps);
@@ -1632,7 +1617,7 @@ impl Security {
 
     /// The device that scanned our QR code did not show success, so whatever
     /// it scanned was not what this device showed.
-    pub async fn deny_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), HubError> {
+    pub async fn deny_qr_scanned(&self, user_id: &str, flow_id: &str) -> Result<(), OpError> {
         let qr = self.flow(user_id, flow_id)?.qr.ok_or_else(no_qr)?;
         let cancel = self
             .under_flow_steps(|| {
@@ -1660,13 +1645,13 @@ impl Security {
         user_id: &str,
         flow_id: &str,
         code: &[u8],
-    ) -> Result<VerificationScanResultData, HubError> {
+    ) -> Result<VerificationScanResultData, OpError> {
         let flow = self.flow(user_id, flow_id)?;
         let Ok(data) = QrVerificationData::from_bytes(code) else {
             return Ok(VerificationScanResultData::NotVerificationCode);
         };
         self.hold_on_for(&flow).await?;
-        let guard = self.driver.guard().await.map_err(guard_failure)?;
+        let guard = self.driver.guard().await?;
         let flow_steps = self.driver.inner.flow_steps.lock().await;
         let scanned = match flow.outcome.is_none() && takes_scan(&flow.request) {
             true => flow
@@ -1689,7 +1674,7 @@ impl Security {
                 Ok(VerificationScanResultData::OtherVerification)
             }
             Some(Err(ScanError::Store(error))) => {
-                Err(store_failure("Failed to read the scanned code", &error))
+                Err(error.failed("Failed to read the scanned code"))
             }
             Some(Err(
                 ScanError::KeyMismatch { .. }
@@ -1730,12 +1715,12 @@ impl Security {
     }
 }
 
-pub(super) fn parse_user_id(user_id: &str) -> Result<OwnedUserId, HubError> {
-    UserId::parse(user_id).map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))
+pub(super) fn parse_user_id(user_id: &str) -> Result<OwnedUserId, OpError> {
+    UserId::parse(user_id).map_err(|error| OpError::invalid(format!("Invalid user id: {error}")))
 }
 
-fn failure(message: &str) -> HubError {
-    HubError::new(ErrorCode::Unknown, message.to_owned())
+fn failure(message: &str) -> OpError {
+    OpError::new(ErrorCode::Unknown, message.to_owned())
 }
 
 /// Whether a done event of the other side fits where this side is: it comes
@@ -1792,20 +1777,20 @@ async fn next_step_change(changes: &mut StepChanges) -> Option<()> {
 
 /// Generating changes the request only, and only if both sides can do it.
 /// Whether a QR code is shown now.
-async fn show_qr_code(request: &VerificationRequest) -> Result<bool, HubError> {
+async fn show_qr_code(request: &VerificationRequest) -> Result<bool, OpError> {
     let shown = request
         .generate_qr_code()
         .await
-        .map_err(|error| store_failure("Failed to create the QR code", &error))?;
+        .context("Failed to create the QR code")?;
     Ok(shown.is_some())
 }
 
 async fn start_sas(
     request: &VerificationRequest,
     their_methods: &[VerificationMethod],
-) -> Result<Option<OutgoingVerificationRequest>, HubError> {
+) -> Result<Option<OutgoingVerificationRequest>, OpError> {
     if !their_methods.contains(&VerificationMethod::SasV1) {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Unsupported,
             "The other device does not support emoji verification",
         ));
@@ -1813,13 +1798,13 @@ async fn start_sas(
     let started = request
         .start_sas()
         .await
-        .map_err(|error| store_failure("Failed to start emoji verification", &error))?;
+        .context("Failed to start emoji verification")?;
     Ok(started.map(|(_, outgoing)| outgoing))
 }
 
-pub(super) fn qr_code_data(qr: &QrVerification) -> Result<VerificationQrCodeData, HubError> {
+pub(super) fn qr_code_data(qr: &QrVerification) -> Result<VerificationQrCodeData, OpError> {
     let code = qr.to_qr_code().map_err(|error| {
-        HubError::new(
+        OpError::new(
             ErrorCode::Unknown,
             format!("Failed to encode the QR code: {error}"),
         )

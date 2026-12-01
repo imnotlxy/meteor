@@ -10,7 +10,6 @@
 //! time of reading.
 
 use super::Timelines;
-use super::pagination::store_error;
 use futures_util::{FutureExt, StreamExt};
 use matrix_sdk_common::deserialized_responses::EncryptionInfo;
 use matrix_sdk_crypto::store::types::{DeviceChanges, IdentityChanges};
@@ -142,15 +141,14 @@ impl Timelines {
                 }
                 Ok(replaced)
             })
-            .await
-            .map_err(store_error);
+            .await;
         match replaced {
             Ok(replaced) => {
                 for (room_id, ids) in replaced {
                     self.show_rewritten(&room_id, ids).await;
                 }
             }
-            Err(error) => eprintln!("meteor: storing trust failed: {}", error.message),
+            Err(error) => eprintln!("meteor: storing trust failed: {error}"),
         }
     }
 

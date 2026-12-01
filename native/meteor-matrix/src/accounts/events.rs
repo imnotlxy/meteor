@@ -5,15 +5,16 @@
 //! An event knows its wire name and JSON itself, so that every [`EventSink`]
 //! sends the same thing.
 
+use crate::error::OpResult;
 use crate::rooms::RoomListSnapshot;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountUnreadData, CallLogChangedData, CallMediaKeyData, CallSessionData, ErrorCode,
-    HubResult, IncomingCallData, KnockRequestsData, MediaPreviewConfigData,
-    NotificationDefaultsData, NotificationNewsData, OwnMembershipData, PinnedMessagesData,
-    QrLoginProgress, RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData,
-    SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
-    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    IncomingCallData, KnockRequestsData, MediaPreviewConfigData, NotificationDefaultsData,
+    NotificationNewsData, OwnMembershipData, PinnedMessagesData, QrLoginProgress,
+    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
+    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
+    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -234,7 +235,7 @@ pub struct LoginCompleted {
 }
 
 impl LoginCompleted {
-    pub fn new(result: HubResult<()>, attempt: Option<u64>) -> Self {
+    pub fn new(result: OpResult<()>, attempt: Option<u64>) -> Self {
         let (error, error_code) = match result {
             Ok(()) => (None, None),
             Err(error) => (Some(error.message), Some(error.code)),
@@ -271,7 +272,8 @@ mod tests {
         AccountEvent, AccountSwitching, AppEvent, LoginCompleted, MediaFileProgress, RoomListNews,
         RoomListSnapshot, TimelineChanged, TimelineHistoryGap,
     };
-    use meteor_dto::{AccountId, ErrorCode, HubError, RoomListChangedData};
+    use crate::error::OpError;
+    use meteor_dto::{AccountId, ErrorCode, RoomListChangedData};
     use serde_json::{Value, json};
 
     const PROTOCOL: &str = include_str!("../../../headless/PROTOCOL.md");
@@ -347,7 +349,7 @@ mod tests {
 
     #[test]
     fn a_failed_login_tells_why_in_words_and_as_a_code() {
-        let result = Err(HubError::new(ErrorCode::IncorrectPassword, "No"));
+        let result = Err(OpError::new(ErrorCode::IncorrectPassword, "No"));
         let event = AppEvent::LoginCompleted(LoginCompleted::new(result, Some(4)));
         assert_eq!(
             payload(event.to_json()),

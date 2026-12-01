@@ -4,13 +4,14 @@
 //! behind.
 
 use super::rooms_discovery::routing_servers;
-use super::support::{own_user, session_of, store_failure};
+use super::support::{own_user, session_of};
 use crate::accounts::Account;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::rooms::account::AccountView;
 use crate::runtime::Session;
 use meteor_dto::{
-    ChatReadReceiptData, ChatReplyDetailsData, ChatThreadSummaryData, ErrorCode, HubError,
-    RoomPreviewData,
+    ChatReadReceiptData, ChatReplyDetailsData, ChatThreadSummaryData, ErrorCode, RoomPreviewData,
 };
 use meteor_net::NetError;
 use meteor_rules::text::trimmed_non_empty;
@@ -45,9 +46,9 @@ pub async fn preview_room(
     account: &Arc<Account>,
     room_id_or_alias: &str,
     via: &[String],
-) -> Result<RoomPreviewData, HubError> {
+) -> Result<RoomPreviewData, OpError> {
     let address = RoomOrAliasId::parse(room_id_or_alias.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid room address: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Invalid room address: {error}")))?;
     let session = session_of(account)?;
     let mut servers = routing_servers(&address, via);
     if servers.is_empty() {
@@ -57,7 +58,7 @@ pub async fn preview_room(
     let summary = match session.send_until_answered(request).await {
         Ok(response) => response.summary,
         Err(error) if is_refusal(&error) => return Ok(RoomPreviewData::default()),
-        Err(error) => return Err(error.to_hub("Failed to preview the room")),
+        Err(error) => return Err(error.failed("Failed to preview the room")),
     };
     let mut preview = summary_data(&summary);
     if shows_history(&summary) {
@@ -96,7 +97,7 @@ fn is_refusal(error: &NetError) -> bool {
 async fn recent_history(
     session: &Session,
     room_id: &OwnedRoomId,
-) -> Result<Option<Vec<meteor_dto::ChatMessageData>>, HubError> {
+) -> Result<Option<Vec<meteor_dto::ChatMessageData>>, OpError> {
     let mut request = get_message_events::v3::Request::backward(room_id.clone());
     request.limit = UInt::from(HISTORY_LIMIT);
     request.filter = RoomEventFilter::default();
@@ -106,7 +107,7 @@ async fn recent_history(
     let response = match session.send_until_answered(request).await {
         Ok(response) => response,
         Err(error) if is_refusal(&error) => return Ok(None),
-        Err(error) => return Err(error.to_hub("Failed to load the room's history")),
+        Err(error) => return Err(error.failed("Failed to load the room's history")),
     };
     let own_user_id = own_user(session)?;
     let ignored = ignored_users(session, &own_user_id).await?;
@@ -121,13 +122,12 @@ async fn recent_history(
 async fn ignored_users(
     session: &Session,
     own_user_id: &UserId,
-) -> Result<BTreeSet<OwnedUserId>, HubError> {
+) -> Result<BTreeSet<OwnedUserId>, OpError> {
     let user_id = own_user_id.to_owned();
-    session
+    Ok(session
         .store
         .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ignored.clone()))
-        .await
-        .map_err(store_failure)
+        .await?)
 }
 
 /// The messages of a `/messages` page read backwards, oldest first, as the

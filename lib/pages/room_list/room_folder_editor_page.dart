@@ -239,7 +239,7 @@ class _RoomFolderEditorPageState extends State<RoomFolderEditorPage> {
       _isSaving = false;
       if (error.code == HubErrorCode.folderExists) {
         _takenNames.add(name.toLowerCase());
-      } else {
+      } else if (error.code != HubErrorCode.sessionEnded) {
         _saveError = error;
       }
     });

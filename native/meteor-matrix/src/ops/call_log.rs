@@ -8,13 +8,14 @@
 //! counts, so calls from before the history the store holds are not in it.
 
 use super::calls::now;
-use super::support::{own_user, parse_room, session_of, store_failure};
+use super::support::{own_user, parse_room, session_of};
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
 use crate::rooms::{account::AccountView, effective_raw, state};
 use crate::runtime::Session;
 use meteor_dto::{
     CallIntentData, CallLogChangedData, CallLogEntryData, CallLogPageData, CallLogPositionData,
-    ChatCallData, ChatCallOutcomeData, ChatCallParticipantData, HubError,
+    ChatCallData, ChatCallOutcomeData, ChatCallParticipantData,
 };
 use meteor_rules::calls::CallIntent;
 use meteor_store::{
@@ -448,18 +449,18 @@ pub async fn call_log(
     limit: u32,
     missed_only: bool,
     query: Option<String>,
-) -> Result<CallLogPageData, HubError> {
+) -> Result<CallLogPageData, OpError> {
     let session = session_of(account)?;
     let own_user_id = own_user(&session)?;
     let before = before
-        .map(|position| -> Result<CallLogPosition, HubError> {
+        .map(|position| -> Result<CallLogPosition, OpError> {
             Ok(CallLogPosition {
                 started_at: MilliSecondsSinceUnixEpoch(
                     UInt::new(position.started_at_millis).unwrap_or(UInt::MAX),
                 ),
                 room_id: parse_room(&position.room_id)?,
                 anchor: EventId::parse(&position.event_id)
-                    .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?,
+                    .map_err(|error| OpError::invalid(format!("Invalid event id: {error}")))?,
             })
         })
         .transpose()?;
@@ -495,8 +496,7 @@ pub async fn call_log(
                 .collect::<Result<_, StoreError>>()?;
             Ok(CallLogPageData { entries, has_more })
         })
-        .await
-        .map_err(store_failure)?;
+        .await?;
     Ok(page)
 }
 
@@ -576,16 +576,15 @@ pub async fn hide_call_log_entry(
     account: &Arc<Account>,
     room_id: &str,
     event_id: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = parse_room(room_id)?;
     let anchor = EventId::parse(event_id)
-        .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Invalid event id: {error}")))?;
     let hidden = session
         .store
         .write_durable(move |tx| tx.hide_call(&room_id, &anchor))
-        .await
-        .map_err(store_failure)?;
+        .await?;
     if hidden {
         session.call_log.marked();
     }
@@ -593,13 +592,12 @@ pub async fn hide_call_log_entry(
 }
 
 /// The user saw the missed calls there are.
-pub async fn mark_missed_calls_seen(account: &Arc<Account>) -> Result<(), HubError> {
+pub async fn mark_missed_calls_seen(account: &Arc<Account>) -> Result<(), OpError> {
     let session = session_of(account)?;
     let marked = session
         .store
         .write_durable(|tx| tx.mark_missed_calls_seen())
-        .await
-        .map_err(store_failure)?;
+        .await?;
     if marked {
         session.call_log.marked();
     }
@@ -607,9 +605,9 @@ pub async fn mark_missed_calls_seen(account: &Arc<Account>) -> Result<(), HubErr
 }
 
 /// How many missed calls the user has not seen.
-pub async fn unseen_missed_calls(account: &Arc<Account>) -> Result<u64, HubError> {
+pub async fn unseen_missed_calls(account: &Arc<Account>) -> Result<u64, OpError> {
     let session = session_of(account)?;
-    unseen_missed(&session).await.map_err(store_failure)
+    Ok(unseen_missed(&session).await?)
 }
 
 #[cfg(test)]

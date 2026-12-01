@@ -43,11 +43,12 @@ pub use outgoing::{
 pub use pack_copy::PackCopy;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, events::MediaFileProgress};
+use crate::error::OpError;
 use disk_cache::DiskCache;
 use files::PendingFiles;
 use futures_util::future::AbortHandle;
 use images::PendingImages;
-use meteor_dto::{ErrorCode, HubError, TransferData, TransferPhase};
+use meteor_dto::{ErrorCode, TransferData, TransferPhase};
 use meteor_net::Net;
 use meteor_store::Store;
 use outbox::Outbox;
@@ -61,9 +62,8 @@ use tokio::sync::{OnceCell, Semaphore};
 use transfers::{Direction, Transfers};
 
 /// Reads a media source as Dart holds it, which `what` names in the error.
-pub fn media_source(json: &str, what: &str) -> Result<MediaSource, HubError> {
-    serde_json::from_str(json)
-        .map_err(|error| HubError::invalid(format!("Invalid {what}: {error}")))
+pub fn media_source(json: &str, what: &str) -> Result<MediaSource, OpError> {
+    serde_json::from_str(json).map_err(|error| OpError::invalid(format!("Invalid {what}: {error}")))
 }
 
 /// Where the events of an account's media go.
@@ -259,12 +259,12 @@ impl Media {
     async fn blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, HubError> {
+    ) -> Result<T, OpError> {
         self.inner
             .tasks
             .run_blocking(work)
             .await
-            .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "The account has ended"))
+            .ok_or_else(|| OpError::new(ErrorCode::SessionEnded, "The account has ended"))
     }
 
     /// The transfers of this account, for a Dart isolate that starts over
@@ -274,7 +274,7 @@ impl Media {
     }
 
     /// Forgets a transfer that is no longer running.
-    pub fn dismiss_transfer(&self, id: &str) -> Result<(), HubError> {
+    pub fn dismiss_transfer(&self, id: &str) -> Result<(), OpError> {
         self.inner.transfers.dismiss(id)?;
         self.forget_download(id);
         Ok(())
@@ -291,12 +291,12 @@ impl Media {
     }
 
     /// Starts over a failed or cancelled download, from what a failed one got.
-    pub fn retry_download(&self, id: &str) -> Result<(), HubError> {
+    pub fn retry_download(&self, id: &str) -> Result<(), OpError> {
         let request = self
             .inner
             .transfers
             .download_request(id)
-            .ok_or_else(|| HubError::not_found("The transfer is gone"))?;
+            .ok_or_else(|| OpError::not_found("The transfer is gone"))?;
         if let Some(attempt) = self.inner.transfers.restart(id, TransferPhase::Preparing) {
             self.start_download_attempt(id, request, attempt);
         }

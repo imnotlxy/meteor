@@ -439,7 +439,7 @@ async fn an_answer_overtaken_by_sync_leaves_the_store_alone() {
 /// nothing but pack state: every pack of the open room, and only the enabled
 /// pack of another room.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn room_packs_are_asked_for_on_a_connection_of_their_own() -> Result<(), HubError> {
+async fn room_packs_are_asked_for_on_a_connection_of_their_own() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_connection").await;
     joined(&app, &[ROOM, OTHER]).await;
     let emote_rooms = json!({"rooms": { ROOM: {"cats": {}}, OTHER: {"dogs": {}} }});
@@ -498,7 +498,7 @@ async fn room_packs_are_asked_for_on_a_connection_of_their_own() -> Result<(), H
 
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn an_uploaded_image_without_a_type_is_saved_as_what_it_was_uploaded_as()
--> Result<(), HubError> {
+-> Result<(), OpError> {
     let (app, account) = signed_in("packs_upload_type").await;
     answer(
         &app,
@@ -582,7 +582,7 @@ fn pack_saves(app: &App) -> usize {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_encrypted_picture_goes_into_the_pack_as_a_readable_copy() -> Result<(), HubError> {
+async fn an_encrypted_picture_goes_into_the_pack_as_a_readable_copy() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_encrypted_copy").await;
     let source = served_encrypted(&app, "secret", &picture());
     let described = ImagePackImageData {
@@ -606,7 +606,7 @@ async fn an_encrypted_picture_goes_into_the_pack_as_a_readable_copy() -> Result<
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_encrypted_picture_added_again_is_not_uploaded_again() -> Result<(), HubError> {
+async fn an_encrypted_picture_added_again_is_not_uploaded_again() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_encrypted_twice").await;
     let source = served_encrypted(&app, "secret", &picture());
     add_message_image_to_user_pack(&account, source.clone(), image("cat", ""), None).await?;
@@ -628,7 +628,7 @@ async fn an_encrypted_picture_added_again_is_not_uploaded_again() -> Result<(), 
 
 /// What sync has not brought yet is still found before the pack is saved.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), HubError> {
+async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_encrypted_elsewhere").await;
     let source = served_encrypted(&app, "secret", &picture());
     let elsewhere = json!({"images": {"cat": {
@@ -651,7 +651,7 @@ async fn a_copy_made_elsewhere_meanwhile_is_not_added_twice() -> Result<(), HubE
 
 /// Sync has not brought the pack the first one saved.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_picture_added_again_right_away_is_not_uploaded_again() -> Result<(), HubError> {
+async fn a_picture_added_again_right_away_is_not_uploaded_again() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_encrypted_unsynced").await;
     let source = served_encrypted(&app, "secret", &picture());
 
@@ -665,7 +665,7 @@ async fn a_picture_added_again_right_away_is_not_uploaded_again() -> Result<(), 
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_picture_added_twice_at_once_is_uploaded_once() -> Result<(), HubError> {
+async fn a_picture_added_twice_at_once_is_uploaded_once() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_encrypted_at_once").await;
     let source = served_encrypted(&app, "secret", &picture());
 
@@ -695,7 +695,7 @@ async fn a_picture_that_cannot_be_told_free_of_metadata_is_not_uploaded() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_readable_picture_is_added_as_it_is_and_only_once() -> Result<(), HubError> {
+async fn a_readable_picture_is_added_as_it_is_and_only_once() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_plain_once").await;
 
     add_message_image_to_user_pack(&account, plain("wave"), image("wave", ""), None).await?;
@@ -711,7 +711,7 @@ async fn a_readable_picture_is_added_as_it_is_and_only_once() -> Result<(), HubE
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_picture_named_like_another_gets_a_shortcode_of_its_own() -> Result<(), HubError> {
+async fn a_picture_named_like_another_gets_a_shortcode_of_its_own() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_shortcode_taken").await;
 
     for id in ["first", "second", "third"] {
@@ -785,7 +785,7 @@ async fn a_room_pack_edit_shows_without_a_restart() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_account_pack_edit_keeps_what_the_server_had() -> Result<(), HubError> {
+async fn an_account_pack_edit_keeps_what_the_server_had() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_edit_keeps").await;
     let content = json!({"images": {"old": {"url": "mxc://localhost/old"}}, "other": 1});
     app.server
@@ -807,7 +807,7 @@ async fn an_account_pack_edit_keeps_what_the_server_had() -> Result<(), HubError
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn enabling_a_room_pack_keeps_the_others() -> Result<(), HubError> {
+async fn enabling_a_room_pack_keeps_the_others() -> Result<(), OpError> {
     let (app, account) = signed_in("packs_enable").await;
     joined(&app, &[ROOM]).await;
     let content = json!({"rooms": { OTHER: {"dogs": {}} }});

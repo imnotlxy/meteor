@@ -24,13 +24,13 @@ use super::analyzer::query_groups;
 use super::criteria::MessageSearchCriteria;
 use super::index::HitPosition;
 use super::indexer::AccountSearchIndex;
+use crate::error::{OpError, OpResult};
 use crate::runtime::Session;
 use crate::timelines::{
     AllRoomsSearchPage, AllRoomsSearchRequest, FoundInRoom, HitLoader, StoredPosition,
 };
 use meteor_dto::{
-    ErrorCode, GlobalMessageSearchPage, GlobalMessageSearchResult, HubError, HubResult,
-    MessageSearchFilterData,
+    ErrorCode, GlobalMessageSearchPage, GlobalMessageSearchResult, MessageSearchFilterData,
 };
 use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use std::{
@@ -202,7 +202,7 @@ impl Search {
     async fn search_all_rooms(
         &self,
         request: GlobalMessageSearchRequest,
-    ) -> HubResult<GlobalMessageSearchPage> {
+    ) -> OpResult<GlobalMessageSearchPage> {
         let Some(run) = self.global_run(request.cursor.as_deref()) else {
             return Ok(cancelled_global_page());
         };
@@ -228,7 +228,7 @@ impl Search {
                 .await;
             let mut page = progress.take_page(id);
             page.restarted = restarted;
-            Ok::<_, HubError>(page)
+            Ok::<_, OpError>(page)
         };
         let page = run
             .cancel
@@ -243,7 +243,7 @@ impl Search {
 
     /// Whether the rooms are still whose and what they were when the search
     /// started.
-    async fn rooms_stand(&self, progress: &Progress) -> HubResult<bool> {
+    async fn rooms_stand(&self, progress: &Progress) -> OpResult<bool> {
         let rooms = self.timelines.searchable_rooms().await?;
         Ok(rooms.clear == progress.clear_rooms
             && rooms.encrypted.len() == progress.encrypted_rooms.len()
@@ -257,7 +257,7 @@ impl Search {
     async fn start_global(
         &self,
         request: &GlobalMessageSearchRequest,
-    ) -> HubResult<Option<Progress>> {
+    ) -> OpResult<Option<Progress>> {
         let query = request.query.trim();
         let Some(criteria) =
             MessageSearchCriteria::new(query, &request.filter).filter(|_| !query.is_empty())
@@ -316,7 +316,7 @@ impl Progress {
     /// Takes the newest result any stream has until the page is full or they
     /// all ran out. A stream with nothing ready fetches first, as its next
     /// result may be the newest.
-    async fn fill_page(&mut self, search: &Search) -> HubResult<()> {
+    async fn fill_page(&mut self, search: &Search) -> OpResult<()> {
         while self.page.len() < self.limit {
             while let Some(at) = self.streams.iter().position(Stream::wants_more) {
                 let fetched = self.fetch(search, at).await?;
@@ -382,7 +382,7 @@ impl Progress {
         }
     }
 
-    async fn fetch(&self, search: &Search, at: usize) -> HubResult<Fetched> {
+    async fn fetch(&self, search: &Search, at: usize) -> OpResult<Fetched> {
         let stream = &self.streams[at];
         match stream.source.as_ref() {
             Some(Source::Server { next_batch }) => {
@@ -435,7 +435,7 @@ impl Progress {
         search: &Search,
         room: Option<OwnedRoomId>,
         next_batch: Option<String>,
-    ) -> HubResult<AllRoomsSearchPage> {
+    ) -> OpResult<AllRoomsSearchPage> {
         let request = AllRoomsSearchRequest {
             room,
             query: self.query.clone(),
@@ -550,7 +550,7 @@ impl Progress {
         search: &Search,
         rooms: &Arc<HashSet<OwnedRoomId>>,
         position: Option<StoredPosition>,
-    ) -> HubResult<Fetched> {
+    ) -> OpResult<Fetched> {
         let page = search
             .timelines
             .stored_messages_page(
@@ -689,7 +689,7 @@ impl Session {
     pub async fn search_all_messages(
         &self,
         request: GlobalMessageSearchRequest,
-    ) -> HubResult<GlobalMessageSearchPage> {
+    ) -> OpResult<GlobalMessageSearchPage> {
         self.search.search_all_rooms(request).await
     }
 }

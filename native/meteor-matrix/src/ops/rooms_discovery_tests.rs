@@ -49,7 +49,7 @@ fn requests(app: &App, text: &str) -> Vec<String> {
     lines.filter(|line| line.contains(text)).cloned().collect()
 }
 
-fn found<T>(found: Result<Option<T>, HubError>) -> T {
+fn found<T>(found: Result<Option<T>, OpError>) -> T {
     match found {
         Ok(Some(found)) => found,
         Ok(None) => panic!("nothing was found"),

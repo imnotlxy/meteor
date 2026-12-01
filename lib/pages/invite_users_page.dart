@@ -85,12 +85,14 @@ class _InviteUsersPageState extends State<InviteUsersPage> {
       }
     });
     if (error != null) {
-      showHubErrorSnackBar(
-        context,
-        context.l10n.inviteFailed(user.mxid),
-        error,
-        kind: ErrorVisibility.essential,
-      );
+      if (error.code != HubErrorCode.sessionEnded) {
+        showHubErrorSnackBar(
+          context,
+          context.l10n.inviteFailed(user.mxid),
+          error,
+          kind: ErrorVisibility.essential,
+        );
+      }
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(

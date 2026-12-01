@@ -150,7 +150,7 @@ async fn closing_a_focused_timeline_ends_its_forwards_paginations() {
 
     chat.session.timelines.close(&target).await;
 
-    let code = |paged: Result<bool, meteor_dto::HubError>| paged.err().map(|error| error.code);
+    let code = |paged: Result<bool, crate::error::OpError>| paged.err().map(|error| error.code);
     assert_eq!(code(must(in_flight.await)), Some(ErrorCode::NotFound));
     assert_eq!(code(must(queued.await)), Some(ErrorCode::NotFound));
     assert!(chat.account.timelines().current(&target.key()).is_none());

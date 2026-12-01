@@ -1,8 +1,10 @@
 //! What the operations share.
 
 use crate::accounts::Account;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::{MembersError, Session, reload_members};
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use meteor_net::{NetError, SendOptions};
 use meteor_store::StoreError;
 use ruma::{
@@ -27,63 +29,54 @@ pub(super) enum StepError {
     SessionEnded,
 }
 
-impl StepError {
-    pub(super) fn to_hub(&self, context: &str) -> HubError {
+impl Reported for StepError {
+    fn failed(&self, context: &str) -> OpError {
         match self {
-            Self::Net(error) => error.to_hub(context),
-            Self::SessionEnded => not_logged_in(),
-            other => HubError::new(ErrorCode::Unknown, format!("{context}: {other}")),
+            Self::Net(error) => error.failed(context),
+            Self::SessionEnded => OpError::not_logged_in(),
+            other => OpError::new(ErrorCode::Unknown, format!("{context}: {other}")),
         }
     }
 }
 
-pub(super) fn session_of(account: &Account) -> Result<Arc<Session>, HubError> {
-    account.session().ok_or_else(not_logged_in)
+pub(super) fn session_of(account: &Account) -> Result<Arc<Session>, OpError> {
+    account.session().ok_or_else(OpError::not_logged_in)
 }
 
-pub(super) fn own_user(session: &Session) -> Result<OwnedUserId, HubError> {
+pub(super) fn own_user(session: &Session) -> Result<OwnedUserId, OpError> {
     session
         .net
         .meta()
         .map(|meta| meta.user_id.clone())
-        .ok_or_else(not_logged_in)
+        .ok_or_else(OpError::not_logged_in)
 }
 
-fn not_logged_in() -> HubError {
-    HubError::new(ErrorCode::SessionEnded, "Not logged in")
+pub(super) fn parse_room(room_id: &str) -> Result<OwnedRoomId, OpError> {
+    RoomId::parse(room_id).map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))
 }
 
-pub(super) fn store_failure(error: StoreError) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
-}
-
-pub(super) fn parse_room(room_id: &str) -> Result<OwnedRoomId, HubError> {
-    RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
-}
-
-pub(super) fn parse_user(user_id: &str) -> Result<OwnedUserId, HubError> {
+pub(super) fn parse_user(user_id: &str) -> Result<OwnedUserId, OpError> {
     UserId::parse(user_id.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))
+        .map_err(|error| OpError::invalid(format!("Invalid user id: {error}")))
 }
 
 /// The user's membership of a room the store knows.
 pub(super) async fn known_membership(
     session: &Session,
     room_id: &RoomId,
-) -> Result<MembershipState, HubError> {
+) -> Result<MembershipState, OpError> {
     session
         .rooms
         .membership(room_id.to_owned())
-        .await
-        .map_err(store_failure)?
-        .ok_or_else(|| HubError::not_found(format!("Room {room_id} is not known")))
+        .await?
+        .ok_or_else(|| OpError::not_found(format!("Room {room_id} is not known")))
 }
 
 /// A room the user is joined to. Any other membership is `Forbidden`.
-pub(super) async fn joined_room(session: &Session, room_id: &str) -> Result<OwnedRoomId, HubError> {
+pub(super) async fn joined_room(session: &Session, room_id: &str) -> Result<OwnedRoomId, OpError> {
     let room_id = parse_room(room_id)?;
     if known_membership(session, &room_id).await? != MembershipState::Join {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             format!("Not joined to room {room_id}"),
         ));
@@ -97,11 +90,11 @@ pub(super) async fn room_in_state(
     session: &Session,
     room_id: &str,
     expected: MembershipState,
-) -> Result<OwnedRoomId, HubError> {
+) -> Result<OwnedRoomId, OpError> {
     let room_id = parse_room(room_id)?;
     let membership = known_membership(session, &room_id).await?;
     if membership != expected {
-        return Err(HubError::invalid(format!(
+        return Err(OpError::invalid(format!(
             "The membership in room {room_id} is {membership}, not {expected}"
         )));
     }
@@ -113,13 +106,13 @@ pub(super) async fn room_in_state(
 pub(super) async fn while_running<T>(
     account: &Account,
     work: impl Future<Output = T>,
-) -> Result<T, HubError> {
+) -> Result<T, OpError> {
     account
         .tasks()
         .token()
         .run_until_cancelled(work)
         .await
-        .ok_or_else(not_logged_in)
+        .ok_or_else(OpError::not_logged_in)
 }
 
 /// Makes what the store says of the room's members true before it is relied
@@ -129,13 +122,8 @@ pub(super) async fn complete_members(
     session: &Session,
     room_id: &RoomId,
     failure: &str,
-) -> Result<(), HubError> {
-    if session
-        .rooms
-        .members_complete(room_id)
-        .await
-        .map_err(store_failure)?
-    {
+) -> Result<(), OpError> {
+    if session.rooms.members_complete(room_id).await? {
         return Ok(());
     }
     let options = SendOptions::waiting_out_rate_limits();
@@ -144,10 +132,10 @@ pub(super) async fn complete_members(
         .map_err(|error| members_failure(error, failure))
 }
 
-pub(super) fn members_failure(error: MembersError, failure: &str) -> HubError {
+pub(super) fn members_failure(error: MembersError, failure: &str) -> OpError {
     match error {
-        MembersError::Net(error) => error.to_hub(failure),
-        other => HubError::new(ErrorCode::Unknown, other.to_string()),
+        MembersError::Net(error) => error.failed(failure),
+        other => OpError::new(ErrorCode::Unknown, other.to_string()),
     }
 }
 
@@ -209,11 +197,11 @@ pub(super) async fn send_state(
 }
 
 /// An avatar handed over without a type is taken for a JPEG.
-pub(super) fn avatar_mime(content_type: Option<&str>) -> Result<mime::Mime, HubError> {
+pub(super) fn avatar_mime(content_type: Option<&str>) -> Result<mime::Mime, OpError> {
     content_type
         .unwrap_or("image/jpeg")
         .parse::<mime::Mime>()
-        .map_err(|error| HubError::invalid(format!("Invalid avatar content type: {error}")))
+        .map_err(|error| OpError::invalid(format!("Invalid avatar content type: {error}")))
 }
 
 pub(super) async fn upload_avatar(
@@ -221,17 +209,67 @@ pub(super) async fn upload_avatar(
     content_type: Option<&str>,
     data: Vec<u8>,
     failure: &str,
-) -> Result<OwnedMxcUri, HubError> {
+) -> Result<OwnedMxcUri, OpError> {
     let content_type = avatar_mime(content_type)?;
     let mut request = create_content::v3::Request::new(data);
     request.content_type = Some(content_type.to_string());
-    let response = session.send_waiting_out_limits(request).await;
-    Ok(response.map_err(|error| error.to_hub(failure))?.content_uri)
+    Ok(session.ask(request, failure).await?.content_uri)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::avatar_mime;
+    use super::{StepError, avatar_mime, members_failure};
+    use crate::error::Reported;
+    use crate::runtime::MembersError;
+    use meteor_dto::{ErrorCode, HubError};
+    use meteor_net::NetError;
+    use meteor_store::StoreError;
+
+    #[test]
+    fn a_step_that_failed_goes_by_what_stopped_it() {
+        let hub = |error: StepError| HubError::from(error.failed("Failed to rename the room"));
+        assert_eq!(
+            hub(NetError::NotSignedIn.into()),
+            HubError::new(
+                ErrorCode::Forbidden,
+                "Failed to rename the room: not signed in"
+            )
+        );
+        assert_eq!(
+            hub(StoreError::Closed.into()),
+            HubError::new(
+                ErrorCode::Unknown,
+                "Failed to rename the room: the store is closed"
+            )
+        );
+        let Err(unreadable) = serde_json::from_str::<bool>("no") else {
+            unreachable!("that is no JSON")
+        };
+        assert_eq!(
+            hub(unreadable.into()),
+            HubError::new(
+                ErrorCode::Unknown,
+                "Failed to rename the room: expected ident at line 1 column 2"
+            )
+        );
+        assert_eq!(
+            hub(StepError::SessionEnded),
+            HubError::new(ErrorCode::SessionEnded, "Not logged in")
+        );
+    }
+
+    #[test]
+    fn members_that_could_not_be_loaded_go_by_the_request_or_the_store() {
+        let hub = |error: MembersError| HubError::from(members_failure(error, "Failed to load"));
+        assert_eq!(
+            hub(MembersError::Net(NetError::NotSignedIn)),
+            HubError::new(ErrorCode::Forbidden, "Failed to load: not signed in")
+        );
+        assert_eq!(
+            hub(MembersError::from(StoreError::Closed)),
+            HubError::new(ErrorCode::Unknown, "the store is closed")
+        );
+    }
 
     #[test]
     fn an_avatar_without_a_type_is_taken_for_a_jpeg() {

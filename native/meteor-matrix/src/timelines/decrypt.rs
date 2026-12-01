@@ -3,6 +3,7 @@
 use super::{Commit, Inner, RoomChange, Timelines, lock, pagination::ids_of};
 use crate::accounts::AccountEvent;
 use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest, KeysOnScreen, pause};
+use crate::error::OpResult;
 use crate::notify::Arrival;
 use crate::rooms::{
     RowHold, RowRefresh,
@@ -14,7 +15,7 @@ use matrix_sdk_crypto::{
     DecryptionSettings, OlmMachine, RoomEventDecryptionResult, TrustRequirement,
     store::types::RoomKeyInfo, types::events::room::encrypted::EncryptedEvent,
 };
-use meteor_dto::{HubResult, RoomKeyDownloadData};
+use meteor_dto::RoomKeyDownloadData;
 use meteor_store::{Staleness, StoreError, StoredEvent};
 use ruma::{OwnedEventId, OwnedRoomId, RoomId, events::AnySyncTimelineEvent, serde::Raw};
 use std::{
@@ -388,7 +389,7 @@ impl Timelines {
     /// Fetches the keys of the room's undecryptable events from the backup
     /// and tries those events again. Says how that went with a
     /// `room_key_download` event, sent once the room left the decrypting state.
-    pub async fn retry_room_decryption(&self, room_id: &RoomId) -> HubResult<()> {
+    pub async fn retry_room_decryption(&self, room_id: &RoomId) -> OpResult<()> {
         tokio::select! {
             () = self.inner.security.retry_room_keys(room_id) => {}
             () = self.inner.cancel.cancelled() => {}

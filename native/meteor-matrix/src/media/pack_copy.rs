@@ -16,8 +16,8 @@ use super::{
         metadata_not_removable, preparation_slot,
     },
 };
+use crate::error::OpError;
 use image::{GenericImageView, ImageFormat, imageops::FilterType, metadata::Orientation};
-use meteor_dto::HubError;
 use ruma::events::room::EncryptedFile;
 use std::borrow::Cow;
 
@@ -40,15 +40,11 @@ impl Media {
     /// frames, so they stay the size they are. Stops with
     /// [`meteor_dto::ErrorCode::MetadataNotRemovable`] for a picture that
     /// cannot be told free of its metadata.
-    pub async fn pack_copy(&self, file: EncryptedFile) -> Result<PackCopy, HubError> {
+    pub async fn pack_copy(&self, file: EncryptedFile) -> Result<PackCopy, OpError> {
         self.pack_copy_within(file, MAX_IMAGE_INPUT_BYTES).await
     }
 
-    async fn pack_copy_within(
-        &self,
-        file: EncryptedFile,
-        limit: u64,
-    ) -> Result<PackCopy, HubError> {
+    async fn pack_copy_within(&self, file: EncryptedFile, limit: u64) -> Result<PackCopy, OpError> {
         // Taken before the download, so that pictures added together wait
         // with their bytes still on the server.
         let _slot = preparation_slot().await;
@@ -65,7 +61,7 @@ impl Media {
     }
 }
 
-fn fit(picture: Vec<u8>) -> Result<PackCopy, HubError> {
+fn fit(picture: Vec<u8>) -> Result<PackCopy, OpError> {
     let Decoded {
         format,
         pixels,

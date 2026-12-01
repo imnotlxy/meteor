@@ -56,7 +56,7 @@ fn uncompressed_photo(side: u32) -> Vec<u8> {
     bytes.into_inner()
 }
 
-fn expect(staged: Result<Recipe, HubError>) -> Recipe {
+fn expect(staged: Result<Recipe, OpError>) -> Recipe {
     match staged {
         Ok(recipe) => recipe,
         Err(error) => panic!("{error:?}"),
@@ -383,7 +383,7 @@ async fn staged_video(
     rig: &Rig,
     bytes: &[u8],
     keep_metadata: KeepMetadata,
-) -> Result<Recipe, HubError> {
+) -> Result<Recipe, OpError> {
     let picked = rig.path("clip.mp4");
     write(&picked, bytes);
     let video = VideoAttachment {

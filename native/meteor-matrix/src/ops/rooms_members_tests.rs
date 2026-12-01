@@ -4,14 +4,13 @@ use super::{
 };
 use crate::accounts::Account;
 use crate::crypto::test_server::ALICE;
+use crate::error::{OpError, OpResult};
 use crate::ops::{
     room_power_level_settings, set_room_member_power_level, set_room_power_level_threshold,
 };
 use crate::runtime::testing::{App, member, new_room, state_event};
 use futures_util::poll;
-use meteor_dto::{
-    ErrorCode, HubError, HubResult, PowerLevelActionData as Action, RoomMemberData, RoomMembersData,
-};
+use meteor_dto::{ErrorCode, PowerLevelActionData as Action, RoomMemberData, RoomMembersData};
 use meteor_net::testing::Route;
 use ruma::{
     UserId,
@@ -100,7 +99,7 @@ fn body_of(app: &App, text: &str) -> Value {
     }
 }
 
-fn refused<T>(result: Result<T, HubError>) -> HubError {
+fn refused<T>(result: Result<T, OpError>) -> OpError {
     match result {
         Ok(_) => panic!("the action should have failed"),
         Err(error) => error,
@@ -143,7 +142,7 @@ async fn the_member_list_carries_each_members_actions() {
 
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn the_room_notification_level_decides_who_may_mention_the_room() {
-    let can_notify_room = |data: HubResult<RoomMembersData>| match data {
+    let can_notify_room = |data: OpResult<RoomMembersData>| match data {
         Ok(data) => data.can_notify_room,
         Err(error) => panic!("{error:?}"),
     };
@@ -873,4 +872,55 @@ async fn the_user_is_a_sender_offered_without_any_room() {
     assert_eq!(senders_named(&account, "").await, ["alice"]);
     assert_eq!(senders_named(&account, "ALI").await, ["alice"]);
     assert!(senders_named(&account, "bob").await.is_empty());
+}
+
+/// The account's end is nothing to tell its user about, whatever was under
+/// way: the wait for a rate limit ends as any other work of the account does.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_account_ending_while_a_member_is_removed_says_that_the_session_ended() {
+    let (app, account) = moderation_room("kick_while_ending", 100).await;
+    let an_hour = json!({ "errcode": "M_LIMIT_EXCEEDED", "retry_after_ms": 3_600_000 });
+    answer(
+        &app,
+        "/kick",
+        Route::with_status("429 Too Many Requests", an_hour),
+    );
+    let account_ending = {
+        let tasks = account.tasks().clone();
+        let app = &app;
+        async move {
+            while !writes(app).iter().any(|line| line.contains("/kick")) {
+                tokio::task::yield_now().await;
+            }
+            tasks.token().cancel();
+        }
+    };
+
+    let kick = kick_room_member(&account, ROOM, MEMBER, None);
+    let (kicked, ()) = tokio::join!(kick, account_ending);
+
+    let error = refused(kicked);
+    assert_eq!(error.code, ErrorCode::SessionEnded);
+    assert_eq!(error.message, "Not logged in");
+}
+
+/// A token the server no longer takes ends the account as well, but the
+/// request has the server's answer by then, and that is what it reports.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn a_token_the_server_rejects_is_reported_as_the_server_answered() {
+    let (app, account) = moderation_room("kick_with_a_rejected_token", 100).await;
+    let rejected = json!({ "errcode": "M_UNKNOWN_TOKEN", "error": "no" });
+    answer(
+        &app,
+        "/kick",
+        Route::with_status("401 Unauthorized", rejected),
+    );
+
+    let error = refused(kick_room_member(&account, ROOM, MEMBER, None).await);
+
+    assert_eq!(error.code, ErrorCode::Forbidden);
+    assert_eq!(
+        error.message,
+        "Failed to remove member: the session has no refresh token"
+    );
 }

@@ -6,6 +6,7 @@ use crate::crypto::pause;
 use crate::crypto::test_server::{
     ALICE, TestServer, lease_as_another_process, refresh_lease_as_another_process,
 };
+use crate::error::{OpError, OpResult};
 use crate::runtime::MatrixRuntime;
 use crate::runtime::testing::{App, SessionEnder};
 use crate::runtime::{
@@ -15,7 +16,7 @@ use crate::runtime::{
 use crate::search::OPENING_THE_INDEX;
 use crate::send::{OutgoingMentions, OutgoingText, RoomMessages, SendTarget};
 use futures_util::future::BoxFuture;
-use meteor_dto::{ErrorCode, HubError, HubResult};
+use meteor_dto::ErrorCode;
 use meteor_net::{
     AuthFlow, LoggedIn, NetError, SessionEvent, SessionTokens, StoredAuthSession, StoredSession,
     TokenExpiry,
@@ -32,7 +33,7 @@ use std::{
 
 const LONGER_THAN_ANY_TEST_MS: u32 = 600_000;
 
-fn code<T>(result: Result<T, HubError>) -> Option<ErrorCode> {
+fn code<T>(result: Result<T, OpError>) -> Option<ErrorCode> {
     result.err().map(|error| error.code)
 }
 
@@ -95,7 +96,7 @@ async fn browser_login_of(app: &App, user: &str) -> LoggedIn {
 
 /// Polled once it stands in line for `moves`, which proves that whatever it
 /// checks from here on, it checks behind that lock.
-async fn in_line_for_moves(installing: Pin<&mut impl Future<Output = HubResult<()>>>) {
+async fn in_line_for_moves(installing: Pin<&mut impl Future<Output = OpResult<()>>>) {
     assert!(futures_util::poll!(installing).is_pending());
 }
 
@@ -901,7 +902,7 @@ async fn started_again(server: TestServer, dir: ScratchDir) -> App {
 
 /// Removing an account that is signed in takes a sign-out at the server
 /// first, which these tests are not about.
-async fn remove_signed_out(app: &App, account: &AccountDir) -> Result<(), HubError> {
+async fn remove_signed_out(app: &App, account: &AccountDir) -> Result<(), OpError> {
     let marked = account.set_needs_sign_in(true);
     assert!(marked.is_ok(), "{marked:?}");
     let id = account.id().unwrap_or_default();
@@ -926,14 +927,14 @@ async fn signing_in_again_brings_back_the_account_that_waits_for_it() {
 struct FailingRestore;
 
 impl AccountRuntime for FailingRestore {
-    fn restore<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
-        Box::pin(std::future::ready(Err(HubError::new(
+    fn restore<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
+        Box::pin(std::future::ready(Err(OpError::new(
             ErrorCode::Unknown,
             "scripted",
         ))))
     }
 
-    fn run<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn run<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 

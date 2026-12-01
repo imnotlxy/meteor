@@ -3,16 +3,16 @@
 
 use super::support::{
     complete_members, joined_room, members_changed, members_failure, own_user, parse_room,
-    parse_user, reload_after_change, session_of, store_failure,
+    parse_user, reload_after_change, session_of,
 };
 use crate::accounts::Account;
+use crate::error::OpError;
 use crate::runtime::Session;
 use futures_util::{StreamExt, stream};
 use matrix_sdk_crypto::{OlmMachine, UserIdentity};
 use meteor_dto::{
-    ErrorCode, HubError, MessageSenderData, RoomMemberData, RoomMemberMembershipData,
-    RoomMemberProfileData, RoomMemberProfilesData, RoomMemberRoleData, RoomMembersData,
-    UserVerificationStatusData,
+    ErrorCode, MessageSenderData, RoomMemberData, RoomMemberMembershipData, RoomMemberProfileData,
+    RoomMemberProfilesData, RoomMemberRoleData, RoomMembersData, UserVerificationStatusData,
 };
 use meteor_net::NetError;
 use meteor_rules::text::trimmed_non_empty;
@@ -147,17 +147,13 @@ async fn identity_status(machine: &OlmMachine, user_id: &UserId) -> UserVerifica
 pub async fn room_members(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<RoomMembersData, HubError> {
+) -> Result<RoomMembersData, OpError> {
     const FAILURE: &str = "Failed to load room members";
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     complete_members(account, &session, &room_id, FAILURE).await?;
     let own_user_id = own_user(&session)?;
-    let roster = session
-        .rooms
-        .roster(&room_id)
-        .await
-        .map_err(store_failure)?;
+    let roster = session.rooms.roster(&room_id).await?;
     let machine = session.crypto.machine();
     let mut members = Vec::with_capacity(roster.members.len());
     for member in roster.members {
@@ -250,7 +246,7 @@ pub async fn room_member_profiles(
     account: &Arc<Account>,
     room_id: &str,
     user_ids: &[String],
-) -> Result<RoomMemberProfilesData, HubError> {
+) -> Result<RoomMemberProfilesData, OpError> {
     let session = session_of(account)?;
     let room_id = parse_room(room_id)?;
     super::support::known_membership(&session, &room_id).await?;
@@ -258,14 +254,10 @@ pub async fn room_member_profiles(
         .iter()
         .map(|user_id| {
             UserId::parse(user_id)
-                .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))
+                .map_err(|error| OpError::invalid(format!("Invalid user id: {error}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let (known, missing) = session
-        .rooms
-        .known_members(&room_id, user_ids)
-        .await
-        .map_err(store_failure)?;
+    let (known, missing) = session.rooms.known_members(&room_id, user_ids).await?;
     let mut profiles: Vec<_> = known.into_iter().map(stored_profile).collect();
     let fetched = stream::iter(missing)
         .map(|user_id| {
@@ -301,7 +293,7 @@ pub async fn room_member_profiles(
 pub async fn message_senders(
     account: &Arc<Account>,
     search: &str,
-) -> Result<Vec<MessageSenderData>, HubError> {
+) -> Result<Vec<MessageSenderData>, OpError> {
     let session = session_of(account)?;
     let own_user_id = own_user(&session)?;
     let search = search.trim().to_lowercase();
@@ -309,8 +301,7 @@ pub async fn message_senders(
     let mates = session
         .store
         .read(move |tx| tx.room_mates(&wanted, SENDERS_OFFERED))
-        .await
-        .map_err(store_failure)?;
+        .await?;
     let mut senders: Vec<_> = mates
         .into_iter()
         .map(|mate| MessageSenderData {
@@ -393,7 +384,7 @@ pub async fn kick_room_member(
     room_id: &str,
     user_id: &str,
     reason: Option<String>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let target = Target::of(account, room_id, user_id).await?;
     target
         .ensure_allowed(|actions| actions.can_kick, "remove")
@@ -402,9 +393,8 @@ pub async fn kick_room_member(
     request.reason = trimmed_non_empty(reason);
     target
         .session
-        .send_waiting_out_limits(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to remove member"))?;
+        .ask(request, "Failed to remove member")
+        .await?;
     target.after_removal("Failed to remove member").await
 }
 
@@ -413,18 +403,14 @@ pub async fn ban_room_member(
     room_id: &str,
     user_id: &str,
     reason: Option<String>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let target = Target::of(account, room_id, user_id).await?;
     target
         .ensure_allowed(|actions| actions.can_ban, "ban")
         .await?;
     let mut request = ban_user::v3::Request::new(target.room.clone(), target.user.clone());
     request.reason = trimmed_non_empty(reason);
-    target
-        .session
-        .send_waiting_out_limits(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to ban member"))?;
+    target.session.ask(request, "Failed to ban member").await?;
     target.after_removal("Failed to ban member").await
 }
 
@@ -432,7 +418,7 @@ pub async fn unban_room_member(
     account: &Arc<Account>,
     room_id: &str,
     user_id: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let target = Target::of(account, room_id, user_id).await?;
     target
         .ensure_allowed(|actions| actions.can_unban, "unban")
@@ -440,9 +426,8 @@ pub async fn unban_room_member(
     let request = unban_user::v3::Request::new(target.room.clone(), target.user.clone());
     target
         .session
-        .send_waiting_out_limits(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to unban member"))?;
+        .ask(request, "Failed to unban member")
+        .await?;
     reload_after_change(&target.session, &target.room).await;
     Ok(())
 }
@@ -457,7 +442,7 @@ struct Target<'a> {
 
 impl<'a> Target<'a> {
     /// The member is out as far as the server goes.
-    async fn after_removal(&self, failure: &str) -> Result<(), HubError> {
+    async fn after_removal(&self, failure: &str) -> Result<(), OpError> {
         members_changed(&self.session, &self.room, true)
             .await
             .map_err(|error| members_failure(error, failure))?;
@@ -465,7 +450,7 @@ impl<'a> Target<'a> {
         Ok(())
     }
 
-    async fn of(account: &'a Arc<Account>, room_id: &str, user_id: &str) -> Result<Self, HubError> {
+    async fn of(account: &'a Arc<Account>, room_id: &str, user_id: &str) -> Result<Self, OpError> {
         let session = session_of(account)?;
         let room = joined_room(&session, room_id).await?;
         Ok(Self {
@@ -482,15 +467,14 @@ impl<'a> Target<'a> {
         &self,
         allows: impl Fn(&MemberActions) -> bool,
         action: &str,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let failure = "Failed to load the member";
         complete_members(self.account, &self.session, &self.room, failure).await?;
         let (power_levels, membership) = self
             .session
             .rooms
             .target_of_action(&self.room, &self.user)
-            .await
-            .map_err(store_failure)?;
+            .await?;
         let own_user_id = own_user(&self.session)?;
         let actions = member_actions(&power_levels, &own_user_id, &self.user, &membership);
         if allows(&actions) {
@@ -501,8 +485,8 @@ impl<'a> Target<'a> {
     }
 }
 
-pub(super) fn forbidden(action: &str) -> HubError {
-    HubError::new(
+pub(super) fn forbidden(action: &str) -> OpError {
+    OpError::new(
         ErrorCode::Forbidden,
         format!("Your power level does not allow you to {action} in this room"),
     )

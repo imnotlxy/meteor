@@ -79,7 +79,7 @@ fn read_markers(chat: &Chat) -> Vec<String> {
     receipts(chat, "m.fully_read")
 }
 
-async fn see(chat: &Chat, seen: &str, reached_latest: bool) -> meteor_dto::HubResult<()> {
+async fn see(chat: &Chat, seen: &str, reached_latest: bool) -> crate::error::OpResult<()> {
     chat.session
         .timelines
         .mark_read_up_to(room(), id(seen), reached_latest, true)
@@ -89,7 +89,7 @@ async fn see(chat: &Chat, seen: &str, reached_latest: bool) -> meteor_dto::HubRe
 async fn see_the_end_without_deleted_messages(
     chat: &Chat,
     seen: &str,
-) -> meteor_dto::HubResult<()> {
+) -> crate::error::OpResult<()> {
     chat.session
         .timelines
         .mark_read_up_to(room(), id(seen), true, false)

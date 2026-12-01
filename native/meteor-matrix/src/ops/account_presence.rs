@@ -12,9 +12,11 @@
 
 use super::support::{own_user, session_of, while_running};
 use crate::accounts::{Account, AccountEvent};
+use crate::error::Context;
+use crate::error::OpError;
 use crate::runtime::Session;
 use futures_util::{StreamExt, stream};
-use meteor_dto::{HubError, PresenceStateData, UserPresenceData};
+use meteor_dto::{PresenceStateData, UserPresenceData};
 use meteor_net::SendOptions;
 use meteor_rules::text::trimmed_non_empty;
 use ruma::{
@@ -249,7 +251,7 @@ pub(crate) async fn push_presence_changes(account: Arc<Account>, session: Arc<Se
 pub fn user_presences(
     account: &Account,
     user_ids: Vec<String>,
-) -> Result<Vec<UserPresenceData>, HubError> {
+) -> Result<Vec<UserPresenceData>, OpError> {
     let session = session_of(account)?;
     let presence = session.account.presence.clone();
     let stale_user_ids: Vec<String> = user_ids
@@ -292,14 +294,14 @@ async fn look_up(session: Arc<Session>, user_ids: Vec<String>) {
 pub async fn user_presence(
     account: &Account,
     user_id: String,
-) -> Result<UserPresenceData, HubError> {
+) -> Result<UserPresenceData, OpError> {
     let session = session_of(account)?;
     let presence = &session.account.presence;
     if let Some(fresh) = presence.fresh(&user_id) {
         return Ok(fresh);
     }
     UserId::parse(&user_id)
-        .map_err(|error| HubError::invalid(format!("Invalid user id: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Invalid user id: {error}")))?;
     let fetched = while_running(account, fetch_presence(&session, &user_id)).await?;
     presence.record(fetched.clone());
     Ok(presence.cached(&user_id).unwrap_or(fetched))
@@ -332,20 +334,20 @@ async fn fetch_presence(session: &Session, user_id: &str) -> UserPresenceData {
 
 /// Remembers the presence for the heartbeat and sets it on the server right
 /// away.
-pub async fn set_own_presence(account: &Account, presence: String) -> Result<(), HubError> {
+pub async fn set_own_presence(account: &Account, presence: String) -> Result<(), OpError> {
     let state = PresenceState::from(presence.as_str());
     if !matches!(
         state,
         PresenceState::Online | PresenceState::Unavailable | PresenceState::Offline
     ) {
-        return Err(HubError::invalid(format!("Unsupported presence: {state}")));
+        return Err(OpError::invalid(format!("Unsupported presence: {state}")));
     }
     let session = session_of(account)?;
     *lock(&session.account.presence.own) = Some(state.clone());
     while_running(account, send_own_presence(&session, state)).await?
 }
 
-async fn send_own_presence(session: &Session, state: PresenceState) -> Result<(), HubError> {
+async fn send_own_presence(session: &Session, state: PresenceState) -> Result<(), OpError> {
     let user_id = own_user(session)?;
     // Setting presence replaces the status message, so carry over the one set
     // from this or another client.
@@ -366,7 +368,7 @@ async fn send_own_presence(session: &Session, state: PresenceState) -> Result<()
         .send_with(request, options)
         .await
         .map(|_| ())
-        .map_err(|error| error.to_hub("Failed to set presence"))
+        .context("Failed to set presence")
 }
 
 /// Re-sends `online` / `unavailable` before the server times it out, for as

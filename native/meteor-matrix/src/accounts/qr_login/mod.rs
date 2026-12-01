@@ -20,7 +20,9 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use meteor_dto::{ErrorCode, HubError, HubResult, QrLoginProgress};
+use crate::error::Reported;
+use crate::error::{OpError, OpResult};
+use meteor_dto::{ErrorCode, QrLoginProgress};
 use meteor_net::auth::{
     device_grant,
     rendezvous::{RendezvousKind, RendezvousSupport},
@@ -112,7 +114,7 @@ impl AccountManager {
     /// Starts signing in as a new device and returns the attempt, whose
     /// `qr_login_progress` events tell the rest. The login it ends with
     /// becomes an account of its own in front, like one from the browser.
-    pub fn qr_sign_in(&self, issued: &Issued, start: LoginStart) -> HubResult<u64> {
+    pub fn qr_sign_in(&self, issued: &Issued, start: LoginStart) -> OpResult<u64> {
         self.ensure_foreground_unchanged(issued)?;
         self.configured_app_dir()?;
         let manager = self.this.upgrade().ok_or_else(gone)?;
@@ -158,10 +160,10 @@ impl AccountManager {
     }
 
     /// Starts letting a new device into `account` and returns the attempt.
-    pub fn qr_let_in(&self, account: &Account, start: GrantStart) -> HubResult<u64> {
+    pub fn qr_let_in(&self, account: &Account, start: GrantStart) -> OpResult<u64> {
         let session = account
             .session()
-            .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "The account is not running"))?;
+            .ok_or_else(|| OpError::new(ErrorCode::SessionEnded, "The account is not running"))?;
         let manager = self.this.upgrade().ok_or_else(gone)?;
         let (attempt, inputs, cancelled) = self.qr_logins.begin();
         let mut flow = Flow::new(attempt, self.qr_reporter(), inputs);
@@ -214,13 +216,13 @@ impl AccountManager {
 impl Account {
     /// Which ways of letting a new device in are open to this account. The
     /// answer comes from what the homeserver says it can do.
-    pub async fn qr_grant_support(&self) -> HubResult<QrGrantSupport> {
+    pub async fn qr_grant_support(&self) -> OpResult<QrGrantSupport> {
         let Some(session) = self.session() else {
             return Ok(QrGrantSupport::default());
         };
         let net = &session.net;
         let failed =
-            |error: meteor_net::NetError| error.to_hub("Checking for QR code login failed");
+            |error: meteor_net::NetError| error.failed("Checking for QR code login failed");
         if !device_grant::is_supported(net).await.map_err(failed)?
             || session.crypto.login_secrets().await.is_none()
         {
@@ -236,8 +238,8 @@ impl Account {
     }
 }
 
-fn gone() -> HubError {
-    HubError::new(ErrorCode::SessionEnded, "The app is shutting down")
+fn gone() -> OpError {
+    OpError::new(ErrorCode::SessionEnded, "The app is shutting down")
 }
 
 #[cfg(test)]

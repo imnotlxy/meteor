@@ -1,9 +1,10 @@
 //! Searching on the homeserver, one request to a page.
 
 use super::{Chat, must, room};
+use crate::error::OpResult;
 use crate::runtime::testing::state_event;
 use crate::timelines::{ServerSearchPage, ServerSearchRequest, ServerSearchVerdict};
-use meteor_dto::{ErrorCode, HubResult};
+use meteor_dto::ErrorCode;
 use meteor_net::testing::Route;
 use ruma::RoomId;
 use serde_json::json;
@@ -42,7 +43,7 @@ fn request() -> ServerSearchRequest {
     }
 }
 
-async fn page(chat: &Chat, verdict: ServerSearchVerdict) -> HubResult<ServerSearchPage> {
+async fn page(chat: &Chat, verdict: ServerSearchVerdict) -> OpResult<ServerSearchPage> {
     chat.session
         .timelines
         .search_on_server(request(), |_| verdict)

@@ -9,7 +9,7 @@ use meteor_dto::{
     ErrorCode, HubError, KeyBackupStateData, OwnDeviceVerificationStatusData, RecoveryStateData,
     UserVerificationStatusData, UserVerificationStatusResponse, VerificationStatusResponse,
 };
-use meteor_matrix::{accounts::Account, crypto::Security, ops};
+use meteor_matrix::{accounts::Account, crypto::Security, error::Context, ops};
 use serde::Deserialize;
 use std::sync::Arc;
 
@@ -114,7 +114,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             security
                 .recover(&args.recovery_key)
                 .await
-                .map_err(|error| error.to_hub("Recovery failed"))
+                .context("Recovery failed")
                 .unit()
         })),
         "enable_backup" => Ok(Box::pin(async move {
@@ -122,7 +122,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let key = security
                 .enable_recovery()
                 .await
-                .map_err(|error| error.to_hub("Failed to enable backup"))?;
+                .context("Failed to enable backup")?;
             text(key)
         })),
         "reset_backup" => Ok(Box::pin(async move {
@@ -130,7 +130,7 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let key = security
                 .reset_recovery_key()
                 .await
-                .map_err(|error| error.to_hub("Failed to reset backup"))?;
+                .context("Failed to reset backup")?;
             text(key)
         })),
         "start_sas_verification" => Ok(Box::pin(async move {

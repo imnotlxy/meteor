@@ -16,8 +16,11 @@ use super::calls_view::{
     Capabilities, OwnStatus, RoomCall, intent_of, next_change, read_stored_call, ring_change,
     ring_data, session_data, sticky_senders,
 };
-use super::support::{own_user, parse_room, send_state, session_of, store_failure};
+use super::support::{own_user, parse_room, send_state, session_of};
 use crate::accounts::{Account, AccountEvent};
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::rtc::{
     CALL_SLOT_ID, DelayedEventSupport, LiveKitError, LiveKitTransport, OwnDevice, SfuRole,
     TokenRequest, open_slot_content, opened_to_members, sticky_left_behind,
@@ -26,7 +29,7 @@ use crate::runtime::Session;
 use futures_util::{FutureExt, StreamExt};
 use meteor_dto::{
     CallIntentData, CallMediaKeyData, CallSessionData, CallSlotOpenedData, CallTokenData,
-    ErrorCode, HubError, OwnCallStateData,
+    ErrorCode, OwnCallStateData,
 };
 use meteor_net::NetError;
 use ruma::{
@@ -438,13 +441,13 @@ impl Calls {
     }
 }
 
-fn own_device(session: &Session) -> Result<(ruma::OwnedUserId, String), HubError> {
+fn own_device(session: &Session) -> Result<(ruma::OwnedUserId, String), OpError> {
     let user_id = own_user(session)?;
     let device_id = session
         .net
         .meta()
         .map(|meta| meta.device_id.to_string())
-        .ok_or_else(|| HubError::new(ErrorCode::SessionEnded, "Not logged in"))?;
+        .ok_or_else(OpError::not_logged_in)?;
     Ok((user_id, device_id))
 }
 
@@ -466,23 +469,17 @@ async fn current(
         Option<MilliSecondsSinceUnixEpoch>,
         RoomCall,
     ),
-    HubError,
+    OpError,
 > {
     let (own_user_id, device_id) = own_device(session)?;
     let now = now();
-    let sticky = session
-        .rtc
-        .sticky
-        .map(room_id, now)
-        .await
-        .map_err(store_failure)?;
+    let sticky = session.rtc.sticky.map(room_id, now).await?;
     let senders = sticky_senders(&sticky);
     let room = room_id.to_owned();
     let stored = session
         .store
         .read(move |tx| read_stored_call(tx, &room, &senders))
-        .await
-        .map_err(store_failure)?;
+        .await?;
     let call = stored.at(&sticky, now, &own_user_id);
     let own = OwnDevice {
         user_id: &own_user_id,
@@ -490,9 +487,7 @@ async fn current(
     };
     let status = session.calls.own_status(room_id);
     let declined_by = match status.as_ref().and_then(|status| status.ring.as_ref()) {
-        Some(ring) => declines_of(session, room_id, &ring.event_id, &sticky)
-            .await
-            .map_err(store_failure)?,
+        Some(ring) => declines_of(session, room_id, &ring.event_id, &sticky).await?,
         None => BTreeSet::new(),
     };
     let ring = ring_data(&call, own, status.as_ref(), &declined_by, now);
@@ -538,7 +533,7 @@ pub(crate) async fn ask_offer(session: &Session) -> Result<Offer, NetError> {
 pub async fn call_session(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<CallSessionData, HubError> {
+) -> Result<CallSessionData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     if session.calls.known_offer().is_none()
@@ -561,7 +556,7 @@ pub async fn call_session(
 
 /// The calls this device is joining or in, as [`call_session`] tells of
 /// them, for a user interface that comes back after a hot restart.
-pub async fn own_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, HubError> {
+pub async fn own_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, OpError> {
     let session = session_of(account)?;
     let rooms: Vec<OwnedRoomId> = session
         .calls
@@ -586,14 +581,13 @@ pub async fn own_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, H
 /// is joining or in, as [`call_session`] tells of them: each goes on being
 /// told of as it changes. A call that starts elsewhere later shows in the
 /// call log, which tells Dart to ask again.
-pub async fn ongoing_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, HubError> {
+pub async fn ongoing_calls(account: &Arc<Account>) -> Result<Vec<CallSessionData>, OpError> {
     let session = session_of(account)?;
     let now = now();
     let mut rooms: BTreeSet<OwnedRoomId> = session
         .store
         .read(move |tx| tx.rooms_with_call_members(now))
-        .await
-        .map_err(store_failure)?
+        .await?
         .into_iter()
         .collect();
     rooms.extend(session.calls.own_calls().keys().cloned());
@@ -764,8 +758,8 @@ async fn until(at: Option<MilliSecondsSinceUnixEpoch>) {
     tokio::time::sleep(at.saturating_sub(now)).await;
 }
 
-fn not_joined() -> HubError {
-    HubError::new(ErrorCode::Forbidden, "Calls are only for joined rooms")
+fn not_joined() -> OpError {
+    OpError::new(ErrorCode::Forbidden, "Calls are only for joined rooms")
 }
 
 /// Joins the room's call with `intent`, or changes the intent of the call
@@ -779,7 +773,7 @@ pub async fn join_call(
     account: &Arc<Account>,
     room_id: &str,
     intent: CallIntentData,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let mut intent = intent_of(intent);
@@ -801,7 +795,7 @@ pub async fn join_call(
         {
             return match control.send(Control::Intent(intent)) {
                 Ok(()) => Ok(()),
-                Err(_) => Err(HubError::new(
+                Err(_) => Err(OpError::new(
                     ErrorCode::SessionEnded,
                     "The account has ended",
                 )),
@@ -897,7 +891,7 @@ pub async fn join_call(
     registration.handed_over = true;
     drop(registration);
     let membership = joined_rx.await.unwrap_or_else(|_| {
-        Err(HubError::new(
+        Err(OpError::new(
             ErrorCode::SessionEnded,
             "The account has ended",
         ))
@@ -950,20 +944,16 @@ struct Prepared {
     left_behind: Vec<String>,
 }
 
-async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubError> {
-    let membership = session
-        .rooms
-        .membership(room.to_owned())
-        .await
-        .map_err(store_failure)?;
+async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, OpError> {
+    let membership = session.rooms.membership(room.to_owned()).await?;
     if membership != Some(MembershipState::Join) {
         return Err(not_joined());
     }
     let offer = ask_offer(session)
         .await
-        .map_err(|error| error.to_hub("Failed to ask the server about calls"))?;
+        .context("Failed to ask the server about calls")?;
     let Some(transport) = offer.transport.clone() else {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Unsupported,
             "The homeserver names no SFU for calls",
         ));
@@ -977,13 +967,13 @@ async fn prepare(session: &Arc<Session>, room: &RoomId) -> Result<Prepared, HubE
     let starting = !call.is_ongoing(own) && !answers_pushed_ring(session, room);
     let left_behind = sticky_left_behind(&call.members.members, own, None);
     if !call.slot.allows_joining(!starting) {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             "The room is not open for calls",
         ));
     }
     if !call.may_publish(session.calls.capabilities()) {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             "The power levels don't allow joining calls in this room",
         ));
@@ -1037,7 +1027,7 @@ fn placeholder(room_id: &RoomId) -> CallSessionData {
 }
 
 /// Leaves the room's call, and returns once the leave is out.
-pub async fn leave_call(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+pub async fn leave_call(account: &Arc<Account>, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     leave(&session, &room).await;
@@ -1082,7 +1072,7 @@ pub async fn leave_all_calls(session: &Session) {
 pub async fn open_call_slot(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<CallSlotOpenedData, HubError> {
+) -> Result<CallSlotOpenedData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let (_, _, call) = current(&session, &room).await?;
@@ -1092,7 +1082,7 @@ pub async fn open_call_slot(
     let members_may_publish = call.members_may_publish(capabilities);
     if !opens_slot && !opens_to_members && !(call.slot.allows_joining(false) && members_may_publish)
     {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             "The power levels don't allow opening this room for calls",
         ));
@@ -1106,7 +1096,7 @@ pub async fn open_call_slot(
             open_slot_content(call.room_encrypted),
         )
         .await
-        .map_err(|error| error.to_hub("Failed to open the room for calls"))?;
+        .context("Failed to open the room for calls")?;
     }
     let opened = match call.power_levels.as_ref().and_then(opened_to_members) {
         Some(opened) if opens_to_members => {
@@ -1118,7 +1108,7 @@ pub async fn open_call_slot(
                 Value::Object(opened),
             )
             .await
-            .map_err(|error| error.to_hub("Failed to let members join calls"))?;
+            .context("Failed to let members join calls")?;
             true
         }
         _ => false,
@@ -1133,7 +1123,7 @@ pub async fn open_call_slot(
 pub async fn call_livekit_token(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<CallTokenData, HubError> {
+) -> Result<CallTokenData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let lease = own_lease(&session, &room).await?;
@@ -1164,7 +1154,7 @@ pub async fn call_livekit_token(
 pub async fn call_media_keys(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<Vec<CallMediaKeyData>, HubError> {
+) -> Result<Vec<CallMediaKeyData>, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     Ok(session
@@ -1177,7 +1167,7 @@ pub async fn call_media_keys(
 
 /// The media of the room's call connected to the SFU, which can take over
 /// the delayed leave from here on.
-pub async fn call_media_connected(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+pub async fn call_media_connected(account: &Arc<Account>, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let control = session
@@ -1193,7 +1183,7 @@ pub async fn call_media_connected(account: &Arc<Account>, room_id: &str) -> Resu
     done_rx.await.unwrap_or_else(|_| Err(not_in_call()))
 }
 
-async fn own_lease(session: &Session, room_id: &RoomId) -> Result<Lease, HubError> {
+async fn own_lease(session: &Session, room_id: &RoomId) -> Result<Lease, OpError> {
     let control = session
         .calls
         .own_calls()
@@ -1207,17 +1197,17 @@ async fn own_lease(session: &Session, room_id: &RoomId) -> Result<Lease, HubErro
     lease_rx.await.ok().flatten().ok_or_else(not_in_call)
 }
 
-fn not_in_call() -> HubError {
-    HubError::new(ErrorCode::NotFound, "This device is not in the room's call")
+fn not_in_call() -> OpError {
+    OpError::new(ErrorCode::NotFound, "This device is not in the room's call")
 }
 
-pub(crate) fn livekit_failure(error: LiveKitError) -> HubError {
+pub(crate) fn livekit_failure(error: LiveKitError) -> OpError {
     match error {
-        LiveKitError::Net(error) => error.to_hub("Failed to reach the SFU"),
+        LiveKitError::Net(error) => error.failed("Failed to reach the SFU"),
         LiveKitError::Unsupported => {
-            HubError::new(ErrorCode::Unsupported, "The server offers no SFU access")
+            OpError::new(ErrorCode::Unsupported, "The server offers no SFU access")
         }
-        other => HubError::new(ErrorCode::Server, other.to_string()),
+        other => OpError::new(ErrorCode::Server, other.to_string()),
     }
 }
 

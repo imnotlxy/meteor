@@ -8,9 +8,10 @@ use crate::accounts::{
     PasswordLogin, SyncPolicy,
 };
 use crate::crypto::test_server::{ALICE, TestServer};
+use crate::error::OpResult;
 use crate::rooms::RoomListRow;
 use crate::testing::{ScratchDir, scratch_dir};
-use meteor_dto::{AccountId, HubResult};
+use meteor_dto::AccountId;
 use meteor_net::testing::Route;
 use ruma::OwnedRoomId;
 use serde_json::{Value, json};
@@ -285,7 +286,7 @@ impl App {
         self.manager.issue(None)
     }
 
-    pub(crate) async fn try_login(&self, user: &str) -> HubResult<()> {
+    pub(crate) async fn try_login(&self, user: &str) -> OpResult<()> {
         let login = self.password_login(user);
         self.manager.password_login(&self.issued(), login).await
     }

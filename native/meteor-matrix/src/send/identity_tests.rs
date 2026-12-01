@@ -6,6 +6,7 @@ use super::{
     request::ChangedIdentity,
     send_tests::{Chat, ROOM, decrypts, read_as, text},
 };
+use crate::error::OpError;
 use crate::{
     crypto::{
         pause,
@@ -14,7 +15,7 @@ use crate::{
     runtime::testing::{member, new_room},
 };
 use matrix_sdk_crypto::UserIdentity;
-use meteor_dto::{ChatSendFailureData, HubError, UserVerificationStatusData};
+use meteor_dto::{ChatSendFailureData, UserVerificationStatusData};
 use meteor_net::SendOptions;
 use meteor_store::SendKind;
 use meteor_timeline::item::LocalSendState;
@@ -355,7 +356,7 @@ async fn a_new_identity_arriving_while_the_key_is_shared_waits_for_it() {
     assert_eq!(next, SendOutcome::Failed(bob_changed()));
 }
 
-async fn verification_with(chat: &Chat, user: &str) -> Result<String, HubError> {
+async fn verification_with(chat: &Chat, user: &str) -> Result<String, OpError> {
     let security = &chat.session.security;
     security
         .start_user_verification(user, false, async { Ok(ROOM.to_owned()) })

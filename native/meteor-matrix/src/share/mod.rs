@@ -26,6 +26,7 @@ use crate::accounts::{
     layout::{self, AccountDir},
 };
 use crate::crypto::{CryptoDriver, CryptoError, CryptoStoreAccess, Holder};
+use crate::error::{OpError, OpResult};
 use crate::media::AvatarReach;
 use crate::notify::{cached_avatar, crypto_store_of, settings_of};
 use crate::rooms::RoomRules;
@@ -33,8 +34,7 @@ use crate::runtime::STATE_DATABASE;
 use crate::send::draft_wording;
 use list::RefreshError;
 use meteor_dto::{
-    AccountSummaryData, ErrorCode, HubError, HubResult, ShareAccountsData, ShareRoomsData,
-    ShareRoomsState,
+    AccountSummaryData, ErrorCode, ShareAccountsData, ShareRoomsData, ShareRoomsState,
 };
 use meteor_net::{AccountTasks, Net};
 use meteor_store::{ReadStore, StoreError, SyncConnection};
@@ -81,25 +81,25 @@ pub struct Shares {
     cancels: Mutex<HashMap<String, CancellationToken>>,
 }
 
-fn needs_sign_in() -> HubError {
-    HubError::new(ErrorCode::NeedsSignIn, "The account is not signed in")
+fn needs_sign_in() -> OpError {
+    OpError::new(ErrorCode::NeedsSignIn, "The account is not signed in")
 }
 
-fn cancelled() -> HubError {
-    HubError::new(ErrorCode::Cancelled, "The share was cancelled")
+fn cancelled() -> OpError {
+    OpError::new(ErrorCode::Cancelled, "The share was cancelled")
 }
 
-fn failure(error: impl std::fmt::Display) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
+fn failure(error: impl std::fmt::Display) -> OpError {
+    OpError::new(ErrorCode::Unknown, error.to_string())
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> HubResult<T> {
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> OpResult<T> {
     tokio::task::spawn_blocking(work).await.map_err(failure)
 }
 
 /// The directory of a signed-in account, under the hold that keeps it where
 /// it is.
-async fn account_dir(app_dir: &Path, account_id: &str) -> HubResult<(File, AccountDir)> {
+async fn account_dir(app_dir: &Path, account_id: &str) -> OpResult<(File, AccountDir)> {
     let (app_dir, account_id) = (app_dir.to_path_buf(), account_id.to_owned());
     let found = blocking(move || -> std::io::Result<(File, Option<AccountDir>)> {
         let held = layout::hold_layout(&app_dir)?;
@@ -113,7 +113,7 @@ async fn account_dir(app_dir: &Path, account_id: &str) -> HubResult<(File, Accou
 }
 
 impl Session {
-    async fn open(app_dir: &Path, account_id: &str, cancel: &CancellationToken) -> HubResult<Self> {
+    async fn open(app_dir: &Path, account_id: &str, cancel: &CancellationToken) -> OpResult<Self> {
         let (held, dir) = account_dir(app_dir, account_id).await?;
         let stored = dir.session_store().read().ok_or_else(needs_sign_in)?;
         let opened = crypto_store_of(&dir, &stored, Holder::Share).await;
@@ -202,7 +202,7 @@ impl Shares {
         app_dir: &Path,
         account_id: &str,
         cancel: &CancellationToken,
-    ) -> HubResult<Arc<Session>> {
+    ) -> OpResult<Arc<Session>> {
         let key = (app_dir.to_path_buf(), account_id.to_owned());
         let mut sessions = self.sessions.lock().await;
         if let Some(open) = sessions.get(&key) {
@@ -215,7 +215,7 @@ impl Shares {
 }
 
 /// The accounts to share as, the one the app shows first.
-pub async fn accounts(app_dir: &Path) -> HubResult<ShareAccountsData> {
+pub async fn accounts(app_dir: &Path) -> OpResult<ShareAccountsData> {
     let app_dir = app_dir.to_path_buf();
     let listed = blocking(move || -> std::io::Result<Vec<AccountSummaryData>> {
         let _held = layout::hold_layout(&app_dir)?;
@@ -238,7 +238,7 @@ async fn rooms_of_app(
     dir: &AccountDir,
     user_id: OwnedUserId,
     rules: RoomRules,
-) -> HubResult<Option<Vec<meteor_dto::RoomSummaryData>>> {
+) -> OpResult<Option<Vec<meteor_dto::RoomSummaryData>>> {
     let reader = match ReadStore::open(dir.native().join(STATE_DATABASE)).await {
         Ok(reader) => reader,
         Err(StoreError::Missing | StoreError::OlderSchema { .. }) => return Ok(None),
@@ -259,7 +259,7 @@ async fn rooms_of_app(
 /// The rooms of an account as they were last stored, without asking anyone:
 /// by an earlier share if one got the whole list, else by the app.
 /// [`Shares::refresh_rooms`] brings what the server has now.
-pub async fn rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareRoomsData> {
+pub async fn rooms(app_dir: &Path, account_id: &str) -> OpResult<ShareRoomsData> {
     let (_held, dir) = account_dir(app_dir, account_id).await?;
     let stored = dir.session_store().read().ok_or_else(needs_sign_in)?;
     let user_id: OwnedUserId = stored.session.meta().user_id.clone();
@@ -295,7 +295,7 @@ impl Shares {
         &self,
         app_dir: &Path,
         account_id: &str,
-    ) -> HubResult<ShareRoomsData> {
+    ) -> OpResult<ShareRoomsData> {
         let _under_way = self.under_way.read().await;
         let cancel = self.closing().child_token();
         let session = self.session(app_dir, account_id, &cancel).await?;
@@ -310,7 +310,7 @@ impl Shares {
             }),
             Err(RefreshError::Cancelled) => Err(cancelled()),
             Err(RefreshError::Net(error)) => Err(send::net_failure(&error)),
-            Err(RefreshError::RoomsUnchecked) => Err(HubError::new(
+            Err(RefreshError::RoomsUnchecked) => Err(OpError::new(
                 ErrorCode::Network,
                 "The server did not tell which rooms are joined",
             )),
@@ -324,7 +324,7 @@ impl Shares {
         app_dir: &Path,
         account_id: &str,
         url: &str,
-    ) -> HubResult<Option<PathBuf>> {
+    ) -> OpResult<Option<PathBuf>> {
         let fetching = async {
             let session = self
                 .session(app_dir, account_id, &CancellationToken::new())
@@ -345,7 +345,7 @@ impl Shares {
         app_dir: &Path,
         request: ShareRequest,
         progress: Progress,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let _under_way = self.under_way.read().await;
         let cancel = self.closing().child_token();
         self.cancels()
@@ -361,7 +361,7 @@ impl Shares {
         request: &ShareRequest,
         progress: Progress,
         cancel: &CancellationToken,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let session = self.session(app_dir, &request.account_id, cancel).await?;
         let scratch = Scratch::open(app_dir).await.map_err(failure)?;
         let delivering = session.deliver(&scratch, request, progress);

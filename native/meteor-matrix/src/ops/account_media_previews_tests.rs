@@ -23,7 +23,7 @@ fn store_on_server(app: &crate::runtime::testing::App, event_type: &str, content
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_account_without_settings_previews_everything() -> Result<(), HubError> {
+async fn an_account_without_settings_previews_everything() -> Result<(), OpError> {
     let (app, account) = signed_in("media_previews_never_set").await;
 
     assert_eq!(
@@ -59,7 +59,7 @@ async fn another_devices_change_shows_without_a_restart() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_change_is_written_to_the_unstable_type_keeping_the_rest() -> Result<(), HubError> {
+async fn a_change_is_written_to_the_unstable_type_keeping_the_rest() -> Result<(), OpError> {
     let (app, account) = signed_in("media_previews_write").await;
     store_on_server(
         &app,
@@ -78,7 +78,7 @@ async fn a_change_is_written_to_the_unstable_type_keeping_the_rest() -> Result<(
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_first_change_writes_only_what_it_changes() -> Result<(), HubError> {
+async fn a_first_change_writes_only_what_it_changes() -> Result<(), OpError> {
     let (app, account) = signed_in("media_previews_first_write").await;
 
     set_media_preview_config(&account, None, Some(true)).await?;
@@ -93,7 +93,7 @@ async fn a_first_change_writes_only_what_it_changes() -> Result<(), HubError> {
 /// The stable type is read first, so leaving it behind would undo the change;
 /// each copy gets only the change, on what it holds itself.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn each_copy_gets_the_change_on_what_it_holds() -> Result<(), HubError> {
+async fn each_copy_gets_the_change_on_what_it_holds() -> Result<(), OpError> {
     let (app, account) = signed_in("media_previews_stable_write").await;
     store_on_server(
         &app,
@@ -121,7 +121,7 @@ async fn each_copy_gets_the_change_on_what_it_holds() -> Result<(), HubError> {
 
 /// Clients that read only the unstable type then see what the user saw.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_new_unstable_copy_starts_from_the_stable_one() -> Result<(), HubError> {
+async fn a_new_unstable_copy_starts_from_the_stable_one() -> Result<(), OpError> {
     let (app, account) = signed_in("media_previews_stable_only").await;
     store_on_server(
         &app,

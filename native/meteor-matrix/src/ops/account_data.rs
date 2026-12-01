@@ -3,20 +3,17 @@
 //! operations keep while its session runs.
 
 use super::{
-    account_emoji::PendingRecentEmoji,
-    account_pack_requests::PackConnection,
-    account_presence::Presence,
-    support::{own_user, while_running},
+    account_emoji::PendingRecentEmoji, account_pack_requests::PackConnection,
+    account_presence::Presence, support::own_user,
 };
 use crate::accounts::Account;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
-use meteor_dto::{ErrorCode, HubError};
-use meteor_net::{AuthInput, EndpointFailure, PathInput, SendOptions};
+use meteor_dto::ErrorCode;
+use meteor_net::SendOptions;
 use ruma::{
-    api::{
-        OutgoingRequest,
-        client::config::{get_global_account_data, set_global_account_data},
-    },
+    api::client::config::{get_global_account_data, set_global_account_data},
     events::{
         AnyGlobalAccountDataEvent, AnyGlobalAccountDataEventContent, GlobalAccountDataEventType,
     },
@@ -35,25 +32,6 @@ pub struct AccountOps {
     pub(super) recent_emoji: Mutex<PendingRecentEmoji>,
     pub(super) packs: Arc<PackConnection>,
     pub(crate) own_profile: Arc<super::OwnProfile>,
-}
-
-/// Sends a request someone is waiting for, until the account ends.
-pub(super) async fn ask<R>(
-    account: &Account,
-    session: &Session,
-    request: R,
-    failure: &str,
-) -> Result<R::IncomingResponse, HubError>
-where
-    R: OutgoingRequest,
-    R::Authentication: AuthInput,
-    R::PathBuilder: PathInput,
-    R::EndpointError: EndpointFailure,
-{
-    let options = SendOptions::waiting_out_rate_limits();
-    while_running(account, session.net.send_with(request, options))
-        .await?
-        .map_err(|error| error.to_hub(failure))
 }
 
 pub(super) fn content_of(event: &Raw<AnyGlobalAccountDataEvent>) -> Value {
@@ -81,7 +59,7 @@ pub(super) async fn fetched_account_data(
     account: &Account,
     session: &Session,
     event_type: &str,
-) -> Result<Value, HubError> {
+) -> Result<Value, OpError> {
     Ok(fetched_account_data_if_any(account, session, event_type)
         .await?
         .unwrap_or_else(|| json!({})))
@@ -90,16 +68,16 @@ pub(super) async fn fetched_account_data(
 /// Like [`fetched_account_data`], `None` when the account has none of
 /// `event_type`.
 pub(super) async fn fetched_account_data_if_any(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     event_type: &str,
-) -> Result<Option<Value>, HubError> {
+) -> Result<Option<Value>, OpError> {
     let request = get_global_account_data::v3::Request::new(
         own_user(session)?,
         GlobalAccountDataEventType::from(event_type),
     );
     let options = SendOptions::waiting_out_rate_limits();
-    match while_running(account, session.net.send_with(request, options)).await? {
+    match session.answer(request, options).await? {
         Ok(response) => Ok(Some(
             serde_json::from_str::<Value>(response.account_data.json().get())
                 .ok()
@@ -107,23 +85,23 @@ pub(super) async fn fetched_account_data_if_any(
                 .unwrap_or_else(|| json!({})),
         )),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(error.to_hub(&format!("Failed to load {event_type}"))),
+        Err(error) => Err(error.failed(&format!("Failed to load {event_type}"))),
     }
 }
 
 pub(super) async fn save_account_data(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     event_type: &str,
     content: &Value,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let failure = format!("Failed to save {event_type}");
     let raw = Raw::<AnyGlobalAccountDataEventContent>::from_json_string(content.to_string())
-        .map_err(|error| HubError::new(ErrorCode::Unknown, format!("{failure}: {error}")))?;
+        .map_err(|error| OpError::new(ErrorCode::Unknown, format!("{failure}: {error}")))?;
     let request = set_global_account_data::v3::Request::new_raw(
         own_user(session)?,
         GlobalAccountDataEventType::from(event_type),
         raw,
     );
-    ask(account, session, request, &failure).await.map(|_| ())
+    session.ask(request, &failure).await.map(|_| ())
 }

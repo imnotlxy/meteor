@@ -7,9 +7,10 @@ use crate::accounts::{
     layout::{self, AccountCard, AccountDir, AccountLockError},
 };
 use crate::crypto::pause;
+use crate::error::OpError;
 use crate::testing::{OtherProcess, scratch_dir};
 use futures_util::{FutureExt, future::BoxFuture};
-use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncState, SyncStatusData};
+use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, SyncState, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotItems;
 use serde_json::json;
 use std::{
@@ -215,10 +216,10 @@ impl Script {
     fn outcome(
         failing: &Mutex<HashMap<String, ErrorCode>>,
         account: &Account,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let failing = failing.lock().unwrap_or_else(PoisonError::into_inner);
         match failing.get(account.id().as_str()) {
-            Some(code) => Err(HubError::new(*code, "scripted")),
+            Some(code) => Err(OpError::new(*code, "scripted")),
             None => Ok(()),
         }
     }
@@ -241,7 +242,7 @@ impl Drop for LiveTask {
 }
 
 impl AccountRuntime for Script {
-    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(async move {
             self.restores.fetch_add(1, Ordering::SeqCst);
             if let Some(held) = self.take_held_restore(account) {
@@ -267,7 +268,7 @@ impl AccountRuntime for Script {
         })
     }
 
-    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(async move {
             let task = LiveTask::new(&self.live_tasks);
             account.tasks().spawn(async move {
@@ -372,7 +373,7 @@ fn foreground_of(manager: &AccountManager) -> Option<String> {
     manager.foreground().map(|account| account.id().to_string())
 }
 
-fn code<T>(result: Result<T, HubError>) -> Option<ErrorCode> {
+fn code<T>(result: Result<T, OpError>) -> Option<ErrorCode> {
     result.err().map(|error| error.code)
 }
 

@@ -10,9 +10,8 @@
 
 use super::{Emitter, downloads::DownloadRequest};
 use crate::accounts::{AccountEvent, AccountTasks};
-use meteor_dto::{
-    ErrorCode, HubError, TransferData, TransferDirection, TransferFailure, TransferPhase,
-};
+use crate::error::OpError;
+use meteor_dto::{ErrorCode, TransferData, TransferDirection, TransferFailure, TransferPhase};
 use meteor_net::NetError;
 use ruma::{OwnedRoomId, OwnedTransactionId, TransactionId};
 use std::{
@@ -54,13 +53,13 @@ impl TransferError {
     }
 }
 
-impl From<HubError> for TransferError {
-    fn from(error: HubError) -> Self {
+impl From<OpError> for TransferError {
+    fn from(error: OpError) -> Self {
         Self::new(error.code.into(), error.message)
     }
 }
 
-impl From<TransferError> for HubError {
+impl From<TransferError> for OpError {
     fn from(error: TransferError) -> Self {
         Self::new(ErrorCode::from(error.failure), error.message)
     }
@@ -661,14 +660,14 @@ impl Transfers {
     }
 
     /// Forgets a transfer that is no longer running.
-    pub(super) fn dismiss(&self, id: &str) -> Result<(), HubError> {
+    pub(super) fn dismiss(&self, id: &str) -> Result<(), OpError> {
         let mut registry = self.registry();
         if registry
             .entries
             .get(id)
             .is_some_and(|entry| entry.machine.phase.is_active())
         {
-            return Err(HubError::invalid("A running transfer cannot be dismissed"));
+            return Err(OpError::invalid("A running transfer cannot be dismissed"));
         }
         self.remove_entry(&mut registry, id);
         Ok(())

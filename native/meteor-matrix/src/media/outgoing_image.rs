@@ -10,6 +10,7 @@ use super::{
     blurhash::image_blurhash,
     image_metadata::{CleanedImage, clean_image},
 };
+use crate::error::OpError;
 use image::{
     DynamicImage, GenericImageView, ImageDecoder, ImageEncoder, ImageError, ImageFormat,
     ImageReader, ImageResult, Limits,
@@ -20,7 +21,7 @@ use image::{
     imageops::FilterType,
     metadata::Orientation,
 };
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use std::{borrow::Cow, io::Cursor, sync::Arc};
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -102,8 +103,8 @@ impl OutgoingImage {
     }
 }
 
-pub(crate) fn metadata_not_removable() -> HubError {
-    HubError::new(
+pub(crate) fn metadata_not_removable() -> OpError {
+    OpError::new(
         ErrorCode::MetadataNotRemovable,
         "Could not remove the metadata of this image",
     )
@@ -119,7 +120,7 @@ pub(crate) fn metadata_not_removable() -> HubError {
 pub(crate) async fn prepare_outgoing_image(
     bytes: Vec<u8>,
     send_original: bool,
-) -> Result<OutgoingImage, HubError> {
+) -> Result<OutgoingImage, OpError> {
     let bytes = Arc::new(bytes);
     let source = Arc::clone(&bytes);
     let prepared = tokio::task::spawn_blocking(move || prepare(&source, send_original))

@@ -2,10 +2,9 @@
 //! the app shows, what the user enters on the way, and how an attempt that
 //! failed takes leave of the other device.
 
+use crate::error::OpError;
 use matrix_sdk_crypto::matrix_sdk_qrcode::qrcode::QrCode;
-use meteor_dto::{
-    ErrorCode, HubError, QrLoginFailure, QrLoginProgress, QrLoginStep, VerificationQrCodeData,
-};
+use meteor_dto::{ErrorCode, QrLoginFailure, QrLoginProgress, QrLoginStep, VerificationQrCodeData};
 use meteor_net::{NetError, OAuthError, auth::rendezvous::RendezvousError};
 use tokio::sync::mpsc;
 
@@ -45,14 +44,14 @@ pub(super) enum FlowEnd {
     DeviceNotFound,
     CannotOpenVerification,
     NotVerified,
-    Failed(HubError),
+    Failed(OpError),
 }
 
 /// The picture of `code`, for the app to draw.
 fn modules_of(code: &[u8]) -> Result<VerificationQrCodeData, FlowEnd> {
     let picture = QrCode::new(code).map_err(|error| {
         let message = format!("Failed to encode the QR code: {error}");
-        FlowEnd::Failed(HubError::new(ErrorCode::Unknown, message))
+        FlowEnd::Failed(OpError::new(ErrorCode::Unknown, message))
     })?;
     let modules = picture
         .to_colors()
@@ -71,9 +70,16 @@ impl From<ChannelError> for FlowEnd {
     }
 }
 
-impl From<HubError> for FlowEnd {
-    fn from(error: HubError) -> Self {
+impl From<OpError> for FlowEnd {
+    fn from(error: OpError) -> Self {
         Self::Failed(error)
+    }
+}
+
+/// A failure of discovery, which `meteor-net` reports in these words.
+impl From<meteor_dto::HubError> for FlowEnd {
+    fn from(error: meteor_dto::HubError) -> Self {
+        Self::Failed(error.into())
     }
 }
 
@@ -83,7 +89,7 @@ impl FlowEnd {
             NetError::OAuth(OAuthError::NotSupported) => Self::Unsupported,
             NetError::OAuth(OAuthError::Cancelled) => Self::Declined { tell: true },
             NetError::OAuth(OAuthError::DeviceCodeExpired) => Self::AuthorizationExpired,
-            error => Self::Failed(error.to_hub_login(context)),
+            error => Self::Failed(error.to_hub_login(context).into()),
         }
     }
 
@@ -112,7 +118,7 @@ impl FlowEnd {
         Some(Message::Failure(reason))
     }
 
-    fn shown_as(&self) -> (QrLoginFailure, Option<HubError>) {
+    fn shown_as(&self) -> (QrLoginFailure, Option<OpError>) {
         let failure = match self {
             Self::Cancelled => QrLoginFailure::Cancelled,
             Self::Channel(error) => match error {
@@ -121,7 +127,9 @@ impl FlowEnd {
                     QrLoginFailure::OtherDeviceCancelled
                 }
                 ChannelError::Rendezvous(RendezvousError::Net(error)) => {
-                    let error = error.to_hub_login("The devices could not reach each other");
+                    let error = error
+                        .to_hub_login("The devices could not reach each other")
+                        .into();
                     return (QrLoginFailure::Error, Some(error));
                 }
                 ChannelError::Rendezvous(

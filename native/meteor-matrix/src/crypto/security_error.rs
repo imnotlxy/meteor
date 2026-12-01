@@ -1,10 +1,12 @@
 //! Why something the user asked of backup, recovery or verification failed.
 
 use super::{account_data::SetError, driver::CryptoError};
+use crate::error::OpError;
+use crate::error::Reported;
 use matrix_sdk_crypto::{
     OlmError, SecretImportError, secret_storage::DecodeError, store::CryptoStoreError,
 };
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use meteor_net::NetError;
 use ruma::events::secret::request::SecretName;
 
@@ -85,18 +87,20 @@ impl From<SecretImportError> for SecurityError {
     }
 }
 
-impl SecurityError {
-    /// For the user interface, whose words go by the code alone.
-    pub fn to_hub(&self, context: &str) -> HubError {
+/// For the user interface, whose words go by the code alone.
+impl Reported for SecurityError {
+    fn failed(&self, context: &str) -> OpError {
         if let Self::RecoveryKey(_) = self {
-            return HubError::invalid(format!("Recovery key rejected: {self}"));
+            return OpError::invalid(format!("Recovery key rejected: {self}"));
         }
         match self.net() {
-            Some(error) => error.to_hub(context),
-            None => HubError::new(ErrorCode::Unknown, format!("{context}: {self}")),
+            Some(error) => error.failed(context),
+            None => OpError::new(ErrorCode::Unknown, format!("{context}: {self}")),
         }
     }
+}
 
+impl SecurityError {
     /// The server could not be reached or asked, so the same call can work
     /// later on.
     pub(crate) fn net(&self) -> Option<&NetError> {

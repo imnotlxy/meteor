@@ -10,8 +10,10 @@ use super::calls::{ask_offer, now};
 use super::calls_keeper::message;
 use super::calls_memberships::{MembershipLookups, look_up_memberships};
 use super::calls_view::{OwnStatus, intent_data, read_stored_call, sticky_senders};
-use super::support::{own_user, parse_room, session_of, store_failure};
+use super::support::{own_user, parse_room, session_of};
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::rooms::account::AccountView;
 use crate::rooms::effective_raw;
 use crate::rooms::event_log::is_undecrypted;
@@ -24,7 +26,7 @@ use crate::rtc::{
     decline_content, decline_of, joined_membership, map_of, notification_content,
 };
 use crate::runtime::Session;
-use meteor_dto::{ErrorCode, HubError, IncomingCallData, IncomingCallKindData, OwnCallStateData};
+use meteor_dto::{ErrorCode, IncomingCallData, IncomingCallKindData, OwnCallStateData};
 use meteor_store::{ReadTx, Store, StoreError};
 use ruma::{
     EventId, MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt,
@@ -702,12 +704,9 @@ async fn ringing_in(
     session: &Arc<Session>,
     room_id: &RoomId,
     own_user_id: &UserId,
-) -> Result<Option<Told>, HubError> {
+) -> Result<Option<Told>, OpError> {
     let now = now();
-    let Some(invites) = invites_in(session, room_id, own_user_id, now)
-        .await
-        .map_err(store_failure)?
-    else {
+    let Some(invites) = invites_in(session, room_id, own_user_id, now).await? else {
         let none = (BTreeMap::new(), BTreeSet::new());
         look_up_memberships(account, session, room_id, &none.0, &none.1, now);
         return Ok(None);
@@ -780,7 +779,7 @@ pub(crate) async fn publish_incoming_calls(
     account: &Account,
     session: &Arc<Session>,
     rooms: Option<&BTreeSet<OwnedRoomId>>,
-) -> Result<Vec<IncomingCallData>, HubError> {
+) -> Result<Vec<IncomingCallData>, OpError> {
     let own_user_id = own_user(session)?;
     let mut told = session.calls.ringing.told.lock().await;
     let first = told.is_none();
@@ -829,7 +828,7 @@ pub(crate) async fn publish_incoming_calls(
 }
 
 /// The calls ringing now; changes arrive as `incoming_calls` events.
-pub async fn incoming_calls(account: &Arc<Account>) -> Result<Vec<IncomingCallData>, HubError> {
+pub async fn incoming_calls(account: &Arc<Account>) -> Result<Vec<IncomingCallData>, OpError> {
     let session = session_of(account)?;
     let known = session.calls.ringing.told.lock().await.as_ref().map(listed);
     match known {
@@ -840,13 +839,10 @@ pub async fn incoming_calls(account: &Arc<Account>) -> Result<Vec<IncomingCallDa
 
 /// Takes the calls ringing in `room_id` as answered here, so that they don't
 /// ring again whatever becomes of the join this device starts now.
-pub(crate) async fn answer_ringing(session: &Session, room_id: &RoomId) -> Result<(), HubError> {
+pub(crate) async fn answer_ringing(session: &Session, room_id: &RoomId) -> Result<(), OpError> {
     let own_user_id = own_user(session)?;
     let now = now();
-    let Some(invites) = invites_in(session, room_id, &own_user_id, now)
-        .await
-        .map_err(store_failure)?
-    else {
+    let Some(invites) = invites_in(session, room_id, &own_user_id, now).await? else {
         return Ok(());
     };
     let ringing_calls = &session.calls.ringing;
@@ -900,16 +896,14 @@ pub async fn answer_call(
     account: &Arc<Account>,
     room_id: &str,
     event_id: &str,
-) -> Result<bool, HubError> {
+) -> Result<bool, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let notification =
-        EventId::parse(event_id).map_err(|_| HubError::invalid("Invalid event ID"))?;
+        EventId::parse(event_id).map_err(|_| OpError::invalid("Invalid event ID"))?;
     let own_user_id = own_user(&session)?;
     let now = now();
-    let invites = invites_in(&session, &room, &own_user_id, now)
-        .await
-        .map_err(store_failure)?;
+    let invites = invites_in(&session, &room, &own_user_id, now).await?;
     let ringing_calls = &session.calls.ringing;
     let status = invites.map_or(RingStatus::Unknown, |invites| {
         let mut local = ringing_calls.local(&session, &room, &invites, now);
@@ -960,11 +954,11 @@ pub async fn decline_call(
     account: &Arc<Account>,
     room_id: &str,
     event_id: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let notification =
-        EventId::parse(event_id).map_err(|_| HubError::invalid("Invalid event ID"))?;
+        EventId::parse(event_id).map_err(|_| OpError::invalid("Invalid event ID"))?;
     decline_in(&session, &room, &notification).await
 }
 
@@ -973,7 +967,7 @@ pub(crate) async fn decline_in(
     session: &Session,
     room: &RoomId,
     notification: &EventId,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let until = MilliSecondsSinceUnixEpoch(UInt::new_saturating(
         u64::from(now().0)
             .saturating_add(u64::try_from(DECLINE_STICKY_DURATION.as_millis()).unwrap_or(u64::MAX)),
@@ -1028,10 +1022,10 @@ async fn send(
     }
 }
 
-fn sticky_failure(error: StickyError, context: &str) -> HubError {
+fn sticky_failure(error: StickyError, context: &str) -> OpError {
     match error {
-        StickyError::Net(error) => error.to_hub(context),
-        other => HubError::new(ErrorCode::Server, format!("{context}: {other}")),
+        StickyError::Net(error) => error.failed(context),
+        other => OpError::new(ErrorCode::Server, format!("{context}: {other}")),
     }
 }
 
@@ -1043,7 +1037,7 @@ pub(crate) async fn ring_others(
     room_id: &RoomId,
     intent: CallIntent,
     membership: &EventId,
-) -> Result<SentRing, HubError> {
+) -> Result<SentRing, OpError> {
     let own_user_id = own_user(session)?;
     let room = room_id.to_owned();
     let direct_with: Option<Vec<OwnedUserId>> = session
@@ -1058,8 +1052,7 @@ pub(crate) async fn ring_others(
                     .collect()
             }))
         })
-        .await
-        .map_err(store_failure)?;
+        .await?;
     let (kind, mentioned) = match direct_with {
         Some(targets) => (NotificationKind::Ring, targets),
         None => (NotificationKind::Notification, Vec::new()),

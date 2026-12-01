@@ -119,6 +119,24 @@ void main() {
     expect(attempts, 2);
   });
 
+  testWidgets('a save cut short by the end of the session shows no failure', (
+    tester,
+  ) async {
+    await _pumpEditor(
+      tester,
+      onSave: (_, _) async =>
+          const HubException('Not logged in', code: HubErrorCode.sessionEnded),
+    );
+
+    await tester.tap(find.text('Gamma'));
+    await tester.pump();
+    await tester.tap(_saveButton);
+    await tester.pump();
+
+    expect(find.textContaining('Failed to update folders'), findsNothing);
+    expect(find.textContaining('signed out'), findsNothing);
+  });
+
   testWidgets('cannot be saved twice while saving', (tester) async {
     final finished = Completer<HubException?>();
     await _pumpEditor(tester, onSave: (_, _) => finished.future);

@@ -67,7 +67,7 @@ fn fetching(downloads: &KeyDownloads) -> bool {
 }
 
 fn failure() -> Asked {
-    Asked::Failed(HubError::new(ErrorCode::Unknown, "failed"))
+    Asked::Failed(OpError::new(ErrorCode::Unknown, "failed"))
 }
 
 fn applied(downloads: &KeyDownloads) -> Option<RoomKeysOutcome> {
@@ -713,7 +713,7 @@ fn a_failed_fill_sends_nothing_again_until_things_changed() {
     add(&downloads, &[("a", 0), ("b", 0)], KeyRequest::Backfill);
     next_fill(&downloads);
 
-    let error = HubError::new(ErrorCode::Unknown, "boom".to_owned());
+    let error = OpError::new(ErrorCode::Unknown, "boom".to_owned());
     fill_ended(&downloads, FillEnd::Failed(error));
 
     assert!(nothing_to_ask(&downloads));

@@ -4,12 +4,14 @@
 use super::direct::mark_direct;
 use super::support::{
     StepError, complete_members, joined_room, members_changed, members_failure, own_user,
-    parse_room, parse_user, room_in_state, session_of, store_failure,
+    parse_room, parse_user, room_in_state, session_of,
 };
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
 use futures_util::{StreamExt, stream};
-use meteor_dto::{HubError, OwnMembershipData, SpaceRoomMembershipData};
+use meteor_dto::{OwnMembershipData, SpaceRoomMembershipData};
 use meteor_net::{NetError, SendOptions};
 use ruma::{
     OwnedRoomId, RoomId,
@@ -30,35 +32,31 @@ pub async fn invite_user_to_room(
     account: &Arc<Account>,
     room_id: &str,
     user_id: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let user_id = parse_user(user_id)?;
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let recipient =
         invite_user::v3::InvitationRecipient::UserId(invite_user::v3::InviteUserId::new(user_id));
     let request = invite_user::v3::Request::new(room_id.clone(), recipient);
-    session
-        .send_waiting_out_limits(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to invite user"))?;
+    session.ask(request, "Failed to invite user").await?;
     members_changed(&session, &room_id, false)
         .await
         .map_err(|error| members_failure(error, "Failed to invite user"))
 }
 
-pub async fn accept_room_invite(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+pub async fn accept_room_invite(account: &Arc<Account>, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = room_in_state(&session, room_id, MembershipState::Invite).await?;
-    let is_direct = session
-        .rooms
-        .is_direct(&room_id)
-        .await
-        .map_err(store_failure)?;
+    let is_direct = session.rooms.is_direct(&room_id).await?;
     let request = join_room_by_id::v3::Request::new(room_id.clone());
     session
-        .send_until_answered(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to accept invite"))?;
+        .ask_with(
+            request,
+            SendOptions::until_cancelled(),
+            "Failed to accept invite",
+        )
+        .await?;
     finish_join(account, &session, &room_id).await?;
     if is_direct {
         keep_direct(account, &session, &room_id).await;
@@ -71,12 +69,8 @@ pub(super) async fn finish_join(
     account: &Account,
     session: &Session,
     room_id: &RoomId,
-) -> Result<(), HubError> {
-    session
-        .rooms
-        .mark_joined(room_id)
-        .await
-        .map_err(store_failure)?;
+) -> Result<(), OpError> {
+    session.rooms.mark_joined(room_id).await?;
     tell_membership(account, room_id, SpaceRoomMembershipData::Joined);
     Ok(())
 }
@@ -114,13 +108,13 @@ pub(super) fn tell_membership(
     }));
 }
 
-pub async fn reject_room_invite(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+pub async fn reject_room_invite(account: &Arc<Account>, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = room_in_state(&session, room_id, MembershipState::Invite).await?;
     leave_with_predecessors(account, &session, &room_id, "Failed to reject invite").await
 }
 
-pub async fn leave_room(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+pub async fn leave_room(account: &Arc<Account>, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     leave_with_predecessors(account, &session, &room_id, "Failed to leave room").await
@@ -133,12 +127,8 @@ pub(super) async fn leave_with_predecessors(
     session: &Session,
     room_id: &RoomId,
     failure: &str,
-) -> Result<(), HubError> {
-    let chain = session
-        .rooms
-        .with_predecessors(room_id)
-        .await
-        .map_err(store_failure)?;
+) -> Result<(), OpError> {
+    let chain = session.rooms.with_predecessors(room_id).await?;
     let leaving = chain.into_iter().filter(|(_, membership)| {
         matches!(
             membership,
@@ -154,7 +144,7 @@ pub(super) async fn leave_with_predecessors(
     while let Some((room, left)) = left.next().await {
         match left {
             Ok(()) => {}
-            Err(error) if room == room_id => outcome = Err(error.to_hub(failure)),
+            Err(error) if room == room_id => outcome = Err(error.failed(failure)),
             Err(error) => eprintln!("meteor: leaving the older room {room} failed: {error}"),
         }
     }
@@ -209,13 +199,10 @@ pub async fn report_room(
     account: &Arc<Account>,
     room_id: &str,
     reason: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let request = report_request::v3::Request::new(parse_room(room_id)?, reason.trim().to_owned());
-    session
-        .send_waiting_out_limits(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to report room"))?;
+    session.ask(request, "Failed to report room").await?;
     Ok(())
 }
 

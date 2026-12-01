@@ -1,7 +1,7 @@
 use super::*;
 use crate::crypto::test_server::ALICE;
 use crate::runtime::testing::{App, member, new_room, state_event};
-use meteor_net::testing::Route;
+use meteor_net::testing::{HeldAnswers, Route};
 use ruma::api::{
     IncomingResponseExt, OutgoingRequestExt, SupportedVersions, auth_scheme::SendAccessToken,
     error::FromHttpResponseError,
@@ -786,7 +786,7 @@ async fn until_asked(app: &App, path: &str) {
     }
 }
 
-fn editing_folders(account: &Arc<Account>, room: &'static str) -> JoinHandle<Result<(), HubError>> {
+fn editing_folders(account: &Arc<Account>, room: &'static str) -> JoinHandle<Result<(), OpError>> {
     let account = account.clone();
     tokio::spawn(async move { set_room_folders(&account, room, &names(&["Work"]), &[]).await })
 }
@@ -947,7 +947,7 @@ async fn a_reorder_leaves_a_favourite_ended_elsewhere_ended() {
     assert_eq!(server_tags(&app, ROOM), json!({}));
 }
 
-fn reordering(account: &Arc<Account>, order: f64) -> JoinHandle<Result<(), HubError>> {
+fn reordering(account: &Arc<Account>, order: f64) -> JoinHandle<Result<(), OpError>> {
     let account = account.clone();
     tokio::spawn(async move {
         let orders = [FavouriteOrderData {
@@ -958,7 +958,7 @@ fn reordering(account: &Arc<Account>, order: f64) -> JoinHandle<Result<(), HubEr
     })
 }
 
-fn lowering(account: &Arc<Account>) -> JoinHandle<Result<(), HubError>> {
+fn lowering(account: &Arc<Account>) -> JoinHandle<Result<(), OpError>> {
     let account = account.clone();
     tokio::spawn(
         async move { set_room_priority(&account, ROOM, RoomPriorityData::LowPriority).await },
@@ -978,7 +978,7 @@ async fn until_requested(app: &App, wanted: impl Fn(&str, &Value) -> bool) {
 /// Until `waiting` waits for the room that another edit holds, or has ended
 /// without waiting: one count for the holder, one for the waiter and one for
 /// this look at the lock.
-async fn until_waiting_for_room(account: &Account, waiting: &JoinHandle<Result<(), HubError>>) {
+async fn until_waiting_for_room(account: &Account, waiting: &JoinHandle<Result<(), OpError>>) {
     let Some(session) = account.session() else {
         panic!("the account has no session");
     };
@@ -1042,4 +1042,25 @@ async fn a_reorder_waits_for_lowering_under_way() {
     assert!(lower.await.is_ok_and(|lowered| lowered.is_ok()));
     assert!(reorder.await.is_ok_and(|reordered| reordered.is_ok()));
     assert_eq!(server_tags(&app, ROOM), json!({"m.lowpriority": {}}));
+}
+
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn an_account_ending_while_the_tags_are_read_says_that_the_session_ended() {
+    let (app, account) = tagged_room("an_account_ending_while_the_tags_are_read", json!({})).await;
+    let held = HeldAnswers::default();
+    let read = Route::ok(json!({ "tags": {} })).held_by(&held);
+    app.server.state().failures.push(("/tags", read));
+    let account_ending = async {
+        held.until_arrived().await;
+        account.tasks().token().cancel();
+    };
+
+    let pinning = set_room_priority(&account, ROOM, RoomPriorityData::Favourite);
+    let (pinned, ()) = tokio::join!(pinning, account_ending);
+
+    assert_eq!(
+        pinned,
+        Err(OpError::new(ErrorCode::SessionEnded, "Not logged in"))
+    );
+    assert!(on_server(&app, ROOM).is_empty());
 }

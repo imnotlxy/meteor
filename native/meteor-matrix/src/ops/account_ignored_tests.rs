@@ -89,7 +89,7 @@ async fn ignoring_the_last_sender_brings_the_preview_from_older_history() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_list_never_set_is_empty() -> Result<(), HubError> {
+async fn a_list_never_set_is_empty() -> Result<(), OpError> {
     let (app, account) = signed_in("ignored_never_set").await;
 
     assert!(ignored_users(&account).await?.is_empty());
@@ -98,7 +98,7 @@ async fn a_list_never_set_is_empty() -> Result<(), HubError> {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn ignoring_adds_to_what_the_server_has_and_keeps_the_rest() -> Result<(), HubError> {
+async fn ignoring_adds_to_what_the_server_has_and_keeps_the_rest() -> Result<(), OpError> {
     let (app, account) = signed_in("ignored_adds").await;
     let mut content = list(&[CAROL]);
     content["unknown_field"] = json!(1);
@@ -117,7 +117,7 @@ async fn ignoring_adds_to_what_the_server_has_and_keeps_the_rest() -> Result<(),
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn unignoring_takes_the_user_off() -> Result<(), HubError> {
+async fn unignoring_takes_the_user_off() -> Result<(), OpError> {
     let (app, account) = signed_in("ignored_removes").await;
     let content = list(&[BOB, CAROL]);
     app.server

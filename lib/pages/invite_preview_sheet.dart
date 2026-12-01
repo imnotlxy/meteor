@@ -145,7 +145,9 @@ class _InvitePreviewSheetState extends State<_InvitePreviewSheet> {
       if (mounted) {
         setState(() {
           _pending = null;
-          _failure = (answer, error);
+          _failure = error.code == HubErrorCode.sessionEnded
+              ? null
+              : (answer, error);
         });
         _closeOnceNoLongerInvited();
       }

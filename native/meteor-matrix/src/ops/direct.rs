@@ -1,12 +1,12 @@
 //! Which rooms are direct chats, kept in `m.direct`.
 
 use super::locks::KeyedLocks;
-use super::support::{
-    StepError, complete_members, joined_room, own_user, session_of, store_failure,
-};
+use super::support::{StepError, complete_members, joined_room, own_user, session_of};
 use crate::accounts::Account;
+use crate::error::Context;
+use crate::error::OpError;
 use crate::runtime::Session;
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use meteor_net::SendOptions;
 use ruma::{
     OwnedUserId, RoomId, UserId,
@@ -79,15 +79,15 @@ pub async fn set_room_direct(
     account: &Arc<Account>,
     room_id: &str,
     is_direct: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let failure = "Failed to update direct message flag";
     let options = SendOptions::default();
     let changed = if is_direct {
         let active = session.rooms.active_count(&room_id).await;
-        if active.map_err(store_failure)? != 2 {
-            return Err(HubError::invalid(
+        if active? != 2 {
+            return Err(OpError::invalid(
                 "Only rooms with exactly two members can be marked as direct",
             ));
         }
@@ -95,8 +95,7 @@ pub async fn set_room_direct(
         let others = session
             .rooms
             .others_active(&room_id, &own_user(&session)?)
-            .await
-            .map_err(store_failure)?;
+            .await?;
         mark_direct(&session, &room_id, &others, options).await
     } else {
         change_direct(&session, &room_id, options, |content| {
@@ -107,5 +106,5 @@ pub async fn set_room_direct(
         })
         .await
     };
-    changed.map_err(|error| error.to_hub(failure))
+    changed.context(failure)
 }

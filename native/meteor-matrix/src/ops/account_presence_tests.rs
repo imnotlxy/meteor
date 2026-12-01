@@ -159,7 +159,7 @@ async fn batches_heard(app: &App, users: usize) -> Vec<Vec<(String, String)>> {
 /// The acceptance of the batch worker: a room's worth of lookups reaches the
 /// member list as one event, and what is known stays known without asking.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn lookups_reach_the_ui_in_one_batch() -> Result<(), HubError> {
+async fn lookups_reach_the_ui_in_one_batch() -> Result<(), OpError> {
     let (app, account) = signed_in("presence_batch").await;
     answer(&app, "/presence/@bob", answered_presence("online"));
     answer(&app, "/presence/%40bob", answered_presence("online"));
@@ -192,7 +192,7 @@ async fn lookups_reach_the_ui_in_one_batch() -> Result<(), HubError> {
 /// A lookup outlives the switch to another account: what it finds out is of
 /// the account that ended, and the new one neither shows nor keeps it.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn presence_of_the_last_account_does_not_reach_the_next() -> Result<(), HubError> {
+async fn presence_of_the_last_account_does_not_reach_the_next() -> Result<(), OpError> {
     let (app, alice) = signed_in("presence_switch").await;
     let ended = session(&alice);
     let bob = app.login("bob").await;
@@ -232,7 +232,7 @@ async fn a_beat_says_nothing_before_the_app_reported_presence() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_beat_repeats_what_the_app_reported() -> Result<(), HubError> {
+async fn a_beat_repeats_what_the_app_reported() -> Result<(), OpError> {
     let (app, account) = signed_in("presence_repeats").await;
     answer(&app, "/presence/", answered_presence("online"));
     answer(&app, "/presence/", Route::ok(json!({})));
@@ -253,7 +253,7 @@ async fn a_beat_repeats_what_the_app_reported() -> Result<(), HubError> {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn offline_is_said_once_and_not_repeated() -> Result<(), HubError> {
+async fn offline_is_said_once_and_not_repeated() -> Result<(), OpError> {
     let (app, account) = signed_in("presence_offline").await;
     answer(&app, "/presence/", answered_presence("online"));
     answer(&app, "/presence/", Route::ok(json!({})));
@@ -267,7 +267,7 @@ async fn offline_is_said_once_and_not_repeated() -> Result<(), HubError> {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn the_status_message_survives_setting_presence() -> Result<(), HubError> {
+async fn the_status_message_survives_setting_presence() -> Result<(), OpError> {
     let (app, account) = signed_in("presence_status").await;
     let status = Route::ok(json!({ "presence": "online", "status_msg": " Lunch " }));
     answer(&app, "/presence/", status);

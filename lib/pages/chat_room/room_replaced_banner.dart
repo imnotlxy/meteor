@@ -46,7 +46,7 @@ class _RoomReplacedBannerState extends State<RoomReplacedBanner> {
       if (mounted) {
         setState(() {
           _isJoining = false;
-          _failure = error;
+          _failure = error.code == HubErrorCode.sessionEnded ? null : error;
         });
       }
     }

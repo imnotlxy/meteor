@@ -1,6 +1,7 @@
 //! What a row of the send queue holds, in the encoding only this module reads.
 
-use meteor_dto::{ChangedIdentityData, ChatSendFailureData, ErrorCode, HubError};
+use crate::error::{OpError, Reported};
+use meteor_dto::{ChangedIdentityData, ChatSendFailureData, ErrorCode};
 use meteor_store::{SendKind, SendRow, SendStage};
 use ruma::{OwnedEventId, OwnedTransactionId, OwnedUserId};
 use serde::{Deserialize, Serialize};
@@ -138,9 +139,9 @@ pub enum SendFailure {
     VerifiedIdentityChanged(Vec<ChangedIdentity>),
 }
 
-impl SendFailure {
-    /// `context` says what failed.
-    pub fn to_hub(&self, context: &str) -> HubError {
+/// `context` says what failed, and is all that is said of it.
+impl Reported for SendFailure {
+    fn failed(&self, context: &str) -> OpError {
         let code = match self {
             Self::Forbidden | Self::NotJoined => ErrorCode::Forbidden,
             Self::TooLarge => ErrorCode::TooLarge,
@@ -149,9 +150,11 @@ impl SendFailure {
                 ErrorCode::Unknown
             }
         };
-        HubError::new(code, context)
+        OpError::new(code, context)
     }
+}
 
+impl SendFailure {
     pub(crate) fn encoded(&self) -> Vec<u8> {
         serde_json::to_vec(self).unwrap_or_default()
     }

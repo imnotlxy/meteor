@@ -6,9 +6,10 @@
 //! server is stored before it goes out, so it still does after a restart.
 //! Events are ordered by the open timelines and by the stored chain.
 
-use super::{Timelines, lock, pagination::store_error, room::RoomCore};
+use super::{Timelines, lock, room::RoomCore};
+use crate::error::Reported;
+use crate::error::{OpError, OpResult};
 use crate::rooms::{MarkWrite, UnreadMarkWrites, UnreadState, event_log, mark_requests, state};
-use meteor_dto::{HubError, HubResult};
 use meteor_faults::crash_point;
 use meteor_net::NetError;
 use meteor_store::{PendingReadProgressRow, ReadTx, StoreError, StoredEvent};
@@ -448,7 +449,7 @@ impl Timelines {
         seen: OwnedEventId,
         reached_latest: bool,
         shows_deleted: bool,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let progress = self.progress_of(room_id);
         // Held while sending, so that progress is sent in the order it was
         // made.
@@ -459,7 +460,7 @@ impl Timelines {
             true => self.end_of_room_after(room_id, &seen, shows_deleted).await,
             false => Ok(None),
         };
-        let end = end.map_err(store_error)?;
+        let end = end?;
         let is_newest = end.is_some();
         let read = end.unwrap_or(seen);
         let sight = self.sight(room_id, &read, &progress, is_newest).await?;
@@ -468,7 +469,7 @@ impl Timelines {
     }
 
     /// Sends what an earlier attempt, maybe of an earlier run, left to send.
-    pub async fn resume_read_progress(&self, room_id: &RoomId) -> HubResult<()> {
+    pub async fn resume_read_progress(&self, room_id: &RoomId) -> OpResult<()> {
         let progress = self.progress_of(room_id);
         let mut progress = progress.lock().await;
         self.restore_progress(room_id, &mut progress).await?;
@@ -477,21 +478,19 @@ impl Timelines {
 
     /// The user marked the room unread, so what still waits must not clear
     /// that.
-    pub async fn keep_mark_of_read_progress(&self, room_id: &RoomId) -> HubResult<()> {
+    pub async fn keep_mark_of_read_progress(&self, room_id: &RoomId) -> OpResult<()> {
         let progress = self.progress_of(room_id);
         let mut progress = progress.lock().await;
         self.restore_progress(room_id, &mut progress).await?;
         progress.settles_room_at = None;
-        self.store_progress(room_id, &mut progress)
-            .await
-            .map_err(store_error)
+        Ok(self.store_progress(room_id, &mut progress).await?)
     }
 
     async fn restore_progress(
         &self,
         room_id: &RoomId,
         progress: &mut ReadProgress,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         if progress.stored.is_some() {
             return Ok(());
         }
@@ -500,8 +499,7 @@ impl Timelines {
             .inner
             .store
             .read(move |tx| tx.pending_read_progress(&wanted))
-            .await
-            .map_err(store_error)?;
+            .await?;
         *progress = ReadProgress::from_store(row);
         Ok(())
     }
@@ -539,14 +537,15 @@ impl Timelines {
         read: &EventId,
         progress: &ReadProgress,
         is_newest: bool,
-    ) -> HubResult<Sight> {
+    ) -> OpResult<Sight> {
         let core = self.existing_core(room_id);
         let own_user_id = self.inner.own_user_id.clone();
         let room_id = room_id.to_owned();
         let read = read.to_owned();
         let fully_read_target = progress.fully_read.target.clone();
         let read_target = progress.read.target.clone();
-        self.inner
+        Ok(self
+            .inner
             .store
             .read(move |tx| {
                 let core = core.as_ref().map(|core| lock(core));
@@ -572,18 +571,15 @@ impl Timelines {
                     read,
                 })
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     async fn send_and_remember(
         &self,
         room_id: &RoomId,
         progress: &mut ReadProgress,
-    ) -> HubResult<()> {
-        self.store_progress(room_id, progress)
-            .await
-            .map_err(store_error)?;
+    ) -> OpResult<()> {
+        self.store_progress(room_id, progress).await?;
         crash_point!("read.progress.before");
         let result = self.send_pending(room_id, progress).await;
         crash_point!("read.progress.after");
@@ -595,7 +591,7 @@ impl Timelines {
         }
         let stored = self.store_progress(room_id, progress).await;
         result.map_err(|failure| failure.error)?;
-        stored.map_err(store_error)
+        Ok(stored?)
     }
 
     /// Sends what `progress` has not sent yet, one request after the other,
@@ -822,7 +818,7 @@ impl Timelines {
 
     /// Sets or clears the room's unread mark. What marks a room and what
     /// reads it go through here, see [`UnreadMarkWrites`].
-    pub async fn set_unread_mark(&self, room_id: &RoomId, unread: bool) -> HubResult<()> {
+    pub async fn set_unread_mark(&self, room_id: &RoomId, unread: bool) -> OpResult<()> {
         self.write_unread_mark(room_id, unread)
             .await
             .map_err(|failure| failure.error)
@@ -873,7 +869,7 @@ impl Timelines {
             json!({ "type": event_type.to_string(), "content": &content }).to_string(),
         )
         .map_err(|error| ReadFailure {
-            error: HubError::invalid(format!("Unreadable unread mark: {error}")),
+            error: OpError::invalid(format!("Unreadable unread mark: {error}")),
             transient: false,
         })?;
         let request = set_room_account_data::v3::Request::new(
@@ -882,7 +878,7 @@ impl Timelines {
             &content,
         )
         .map_err(|error| ReadFailure {
-            error: HubError::invalid(format!("Unreadable unread mark: {error}")),
+            error: OpError::invalid(format!("Unreadable unread mark: {error}")),
             transient: false,
         })?;
         self.inner
@@ -970,7 +966,7 @@ impl Timelines {
     pub async fn unloaded_oldest_unread_event(
         &self,
         room_id: &RoomId,
-    ) -> HubResult<Option<OwnedEventId>> {
+    ) -> OpResult<Option<OwnedEventId>> {
         let core = self.existing_core(room_id);
         let wanted = room_id.to_owned();
         let fully_read = self
@@ -991,8 +987,7 @@ impl Timelines {
                         .is_some_and(|core| lock(core).holds_in_live(fully_read))
                 }))
             })
-            .await
-            .map_err(store_error)?;
+            .await?;
         let Some(fully_read) = fully_read else {
             return Ok(None);
         };
@@ -1005,7 +1000,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         fully_read: OwnedEventId,
-    ) -> HubResult<Option<OwnedEventId>> {
+    ) -> OpResult<Option<OwnedEventId>> {
         Ok(match self.main_view_focus(room_id, &fully_read).await? {
             MainViewFocus::Itself => Some(fully_read),
             MainViewFocus::After(successor) => {
@@ -1025,18 +1020,17 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         event_id: &EventId,
-    ) -> HubResult<MainViewFocus> {
+    ) -> OpResult<MainViewFocus> {
         let (wanted_room, wanted_event) = (room_id.to_owned(), event_id.to_owned());
         let stored = self
             .inner
             .store
             .read(move |tx| tx.event(&wanted_room, &wanted_event))
-            .await
-            .map_err(store_error)?;
+            .await?;
         if stored.is_some_and(|event| event.thread_root.is_none()) {
             return Ok(MainViewFocus::Itself);
         }
-        let failed = |error: NetError| error.to_hub("Failed to load the event's surroundings");
+        let failed = |error: NetError| error.failed("Failed to load the event's surroundings");
         let mut request = get_context::v3::Request::new(room_id.to_owned(), event_id.to_owned());
         request.limit = MAIN_VIEW_CONTEXT_EVENTS.into();
         let context = self.inner.net.send(request).await.map_err(failed)?;
@@ -1068,32 +1062,28 @@ impl Timelines {
     }
 
     /// The messages behind the room's unread mentions, oldest first.
-    pub async fn unread_mentions(&self, room_id: &RoomId) -> HubResult<Vec<OwnedEventId>> {
-        self.inner
-            .rooms
-            .unread_mentions(room_id.to_owned())
-            .await
-            .map_err(store_error)
+    pub async fn unread_mentions(&self, room_id: &RoomId) -> OpResult<Vec<OwnedEventId>> {
+        Ok(self.inner.rooms.unread_mentions(room_id.to_owned()).await?)
     }
 }
 
 /// A failure to send read progress, and whether it is worth sending again.
 struct ReadFailure {
-    error: HubError,
+    error: OpError,
     transient: bool,
 }
 
 impl ReadFailure {
     fn of(error: &NetError, context: &str) -> Self {
         Self {
-            error: error.to_hub(context),
+            error: error.failed(context),
             transient: error.is_transient(),
         }
     }
 
     fn store(error: StoreError) -> Self {
         Self {
-            error: store_error(error),
+            error: error.into(),
             transient: true,
         }
     }

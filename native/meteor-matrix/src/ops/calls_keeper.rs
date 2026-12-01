@@ -28,6 +28,9 @@ use super::calls::{Offer, livekit_failure, now};
 use super::calls_handover::{self, Handover};
 use super::calls_view::OwnStatus;
 use super::support::send_state;
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::rtc::{
     CALL_MEMBER, CALL_SLOT_ID, CallIntent, DELEGATED_LEAVE_DELAY, DelayedAction, DelayedEvent,
     DelayedEventError, DelayedEventSupport, DelayedLeave, DelayedStateEvent, LEAVE_DELAY,
@@ -35,7 +38,7 @@ use crate::rtc::{
     RTC_MEMBER, StickyError, state_join, state_leave, sticky_join, sticky_leave,
 };
 use crate::runtime::Session;
-use meteor_dto::{CallEndReasonData, ErrorCode, HubError, OwnCallStateData};
+use meteor_dto::{CallEndReasonData, ErrorCode, OwnCallStateData};
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedRoomId, OwnedUserId, TransactionId, UInt,
     events::{AnyMessageLikeEventContent, AnyStateEventContent, StateEventType},
@@ -54,7 +57,7 @@ pub(crate) enum Control {
     /// Leave, and say so once the leave is out.
     Leave(oneshot::Sender<()>),
     Intent(CallIntent),
-    MediaConnected(oneshot::Sender<Result<(), HubError>>),
+    MediaConnected(oneshot::Sender<Result<(), OpError>>),
     Lease(oneshot::Sender<Option<Lease>>),
     /// What sync brought of the call: whether the membership is among its
     /// members, whether the slot still lets the device be in the call, and
@@ -219,34 +222,34 @@ fn later(after: Duration) -> Instant {
     Instant::now() + after
 }
 
-pub(super) fn message(content: Value) -> Result<Raw<AnyMessageLikeEventContent>, HubError> {
+pub(super) fn message(content: Value) -> Result<Raw<AnyMessageLikeEventContent>, OpError> {
     serde_json::value::to_raw_value(&content)
         .map(Raw::from_json)
-        .map_err(|error| HubError::invalid(error.to_string()))
+        .map_err(|error| OpError::invalid(error.to_string()))
 }
 
-fn state(content: Value) -> Result<Raw<AnyStateEventContent>, HubError> {
+fn state(content: Value) -> Result<Raw<AnyStateEventContent>, OpError> {
     serde_json::value::to_raw_value(&content)
         .map(Raw::from_json)
-        .map_err(|error| HubError::invalid(error.to_string()))
+        .map_err(|error| OpError::invalid(error.to_string()))
 }
 
-fn delayed_failure(error: DelayedEventError) -> HubError {
+fn delayed_failure(error: DelayedEventError) -> OpError {
     match error {
-        DelayedEventError::Net(error) => error.to_hub("Failed to schedule the leave of the call"),
-        DelayedEventError::NotFound => HubError::not_found("The delayed leave is gone"),
-        DelayedEventError::Unsupported => HubError::new(
+        DelayedEventError::Net(error) => error.failed("Failed to schedule the leave of the call"),
+        DelayedEventError::NotFound => OpError::not_found("The delayed leave is gone"),
+        DelayedEventError::Unsupported => OpError::new(
             ErrorCode::Unsupported,
             "The server does not support delayed events",
         ),
-        DelayedEventError::Crypto(error) => HubError::new(ErrorCode::Unknown, error.to_string()),
+        DelayedEventError::Crypto(error) => OpError::new(ErrorCode::Unknown, error.to_string()),
     }
 }
 
-fn sticky_failure(error: StickyError) -> HubError {
+fn sticky_failure(error: StickyError) -> OpError {
     match error {
-        StickyError::Net(error) => error.to_hub("Failed to join the call"),
-        other => HubError::new(ErrorCode::Unknown, other.to_string()),
+        StickyError::Net(error) => error.failed("Failed to join the call"),
+        other => OpError::new(ErrorCode::Unknown, other.to_string()),
     }
 }
 
@@ -297,7 +300,7 @@ impl Keeper {
     pub(crate) async fn run(
         mut self,
         mut controls: mpsc::UnboundedReceiver<Control>,
-        joined: oneshot::Sender<Result<OwnedEventId, HubError>>,
+        joined: oneshot::Sender<Result<OwnedEventId, OpError>>,
     ) {
         if let Some(asked_to_leave) = self.leaves_before_publishing(&mut controls) {
             self.session.calls.keeper_done(&self.room_id, &self.control);
@@ -357,7 +360,7 @@ impl Keeper {
                         media_connected = true;
                         let delegated = match &mut standing {
                             Standing::Out(publication) => self.delegate(publication).await,
-                            Standing::Lost { .. } => Err(HubError::not_found("The membership is lost")),
+                            Standing::Lost { .. } => Err(OpError::not_found("The membership is lost")),
                         };
                         let _ = done.send(delegated);
                     }
@@ -668,7 +671,7 @@ impl Keeper {
     /// where there is one. Its leaves are called off only once it is out
     /// again, as until then they end it as they would have; one gone by then
     /// may have ended it after it went out, so it goes out once more.
-    async fn publish_first(&self, taken_over: Option<TakenOver>) -> Result<Publication, HubError> {
+    async fn publish_first(&self, taken_over: Option<TakenOver>) -> Result<Publication, OpError> {
         let Some(TakenOver { member_id, leaves }) = taken_over else {
             return self.publish(None, None).await;
         };
@@ -691,7 +694,7 @@ impl Keeper {
         &self,
         previous: Option<&Publication>,
         taken_over: Option<(&str, &[Delay])>,
-    ) -> Result<Publication, HubError> {
+    ) -> Result<Publication, OpError> {
         let mode = PublishMode::choose(self.offer.sticky, self.session.calls.sticky_refused());
         if mode == PublishMode::Sticky {
             let (member_id, others) = match (previous, taken_over) {
@@ -718,7 +721,7 @@ impl Keeper {
         mode: PublishMode,
         member_id: &str,
         delay: Duration,
-    ) -> Result<Option<String>, HubError> {
+    ) -> Result<Option<String>, OpError> {
         let delayed = &self.session.rtc.delayed;
         let scheduled = match mode {
             PublishMode::Sticky => {
@@ -756,7 +759,7 @@ impl Keeper {
         &self,
         mode: PublishMode,
         member_id: &str,
-    ) -> Result<Option<Delay>, HubError> {
+    ) -> Result<Option<Delay>, OpError> {
         let Some(delay) = leave_delay(self.offer.delayed) else {
             return Ok(None);
         };
@@ -772,7 +775,7 @@ impl Keeper {
     /// asked to wait fails the join: joining as another member beside it
     /// would get the media keys of the device to it (see `calls_handover`).
     /// The next join asks again.
-    async fn take_over(&self) -> Result<Option<TakenOver>, HubError> {
+    async fn take_over(&self) -> Result<Option<TakenOver>, OpError> {
         let Some(handover) = calls_handover::left_behind(&self.session, &self.room_id).await else {
             return Ok(None);
         };
@@ -899,7 +902,7 @@ impl Keeper {
         }
     }
 
-    async fn publish_state(&self, previous: Option<&Publication>) -> Result<Publication, HubError> {
+    async fn publish_state(&self, previous: Option<&Publication>) -> Result<Publication, OpError> {
         let member_id = self.device().state_member_id();
         calls_handover::keep(&self.session, &self.room_id, None).await;
         let delay = self.kept_leave(PublishMode::State, &member_id).await?;
@@ -926,7 +929,7 @@ impl Keeper {
     async fn send_state_membership(
         &self,
         created: MilliSecondsSinceUnixEpoch,
-    ) -> Result<OwnedEventId, HubError> {
+    ) -> Result<OwnedEventId, OpError> {
         let lasts_until = u64::from(now().0)
             .saturating_add(u64::try_from(MEMBERSHIP_LIFETIME.as_millis()).unwrap_or(u64::MAX));
         let content = state_join(
@@ -944,7 +947,7 @@ impl Keeper {
             content,
         )
         .await
-        .map_err(|error| error.to_hub("Failed to join the call"))
+        .context("Failed to join the call")
     }
 
     /// Stops restarting the delayed leave and cancels it.
@@ -1022,7 +1025,7 @@ impl Keeper {
     /// where it has one, and lets the short one go once the service took it.
     /// Until then, and where it doesn't, the device keeps restarting the
     /// short one.
-    async fn delegate(&self, publication: &mut Publication) -> Result<(), HubError> {
+    async fn delegate(&self, publication: &mut Publication) -> Result<(), OpError> {
         let Some(current) = &publication.delay else {
             return Ok(());
         };
@@ -1160,8 +1163,8 @@ impl Keeper {
     async fn send_delayed_leave(
         &self,
         delay: Option<Delay>,
-        error: HubError,
-    ) -> Result<(), HubError> {
+        error: OpError,
+    ) -> Result<(), OpError> {
         let Some(Delay { id, restarter }) = delay else {
             return Err(error);
         };
@@ -1174,7 +1177,7 @@ impl Keeper {
             .map_err(delayed_failure)
     }
 
-    async fn send_state_leave(&self) -> Result<(), HubError> {
+    async fn send_state_leave(&self) -> Result<(), OpError> {
         send_state(
             &self.session,
             &self.room_id,
@@ -1184,23 +1187,23 @@ impl Keeper {
         )
         .await
         .map(|_| ())
-        .map_err(|error| error.to_hub("Failed to leave the call"))
+        .context("Failed to leave the call")
     }
 }
 
 /// What a join that a leave came before answers.
-pub(crate) fn left_before_joining() -> HubError {
-    HubError::new(ErrorCode::Cancelled, "The call was left before joining it")
+pub(crate) fn left_before_joining() -> OpError {
+    OpError::new(ErrorCode::Cancelled, "The call was left before joining it")
 }
 
 enum StickyOutcome {
     /// The server sent the membership without making it sticky.
     Refused,
-    Failed(HubError),
+    Failed(OpError),
 }
 
-impl From<HubError> for StickyOutcome {
-    fn from(error: HubError) -> Self {
+impl From<OpError> for StickyOutcome {
+    fn from(error: OpError) -> Self {
         Self::Failed(error)
     }
 }

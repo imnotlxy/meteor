@@ -21,17 +21,16 @@
 //! ID nor the time of the latest reply and never lowers its count, so there
 //! the replies are listed instead, see [`ListedReplies`].
 
-use super::{
-    Timelines, lock,
-    pagination::{ids_of, store_error},
-};
+use super::{Timelines, lock, pagination::ids_of};
+use crate::error::Context;
+use crate::error::OpResult;
 use crate::rooms::{account::AccountView, event_log};
 use futures_util::{
     FutureExt, StreamExt,
     future::{BoxFuture, Shared, join_all},
     stream::FuturesUnordered,
 };
-use meteor_dto::{HubResult, RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
+use meteor_dto::{RoomThreadData, RoomThreadsPageData, ThreadEventPreviewData};
 use meteor_net::{NetError, SendOptions};
 use meteor_store::{ReadTx, RedactedReply, StoreError, ThreadCountRow};
 use ruma::{
@@ -343,7 +342,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         load_more: bool,
-    ) -> HubResult<RoomThreadsPageData> {
+    ) -> OpResult<RoomThreadsPageData> {
         let list = lock(&self.inner.thread_lists).of(room_id);
         let (threads, end_reached, generation) = {
             let mut list = list.lock().await;
@@ -379,7 +378,7 @@ impl Timelines {
         generation: u64,
         threads: Vec<ListedThread>,
         shown: Vec<ShownThread>,
-    ) -> HubResult<Vec<RoomThreadData>> {
+    ) -> OpResult<Vec<RoomThreadData>> {
         let fills: Vec<_> = {
             let mut list = list.lock().await;
             shown
@@ -441,11 +440,8 @@ impl Timelines {
         }
     }
 
-    async fn load_thread_page(&self, room_id: &RoomId, list: &mut ThreadList) -> HubResult<()> {
-        let known = self
-            .known_before(room_id, None)
-            .await
-            .map_err(store_error)?;
+    async fn load_thread_page(&self, room_id: &RoomId, list: &mut ThreadList) -> OpResult<()> {
+        let known = self.known_before(room_id, None).await?;
         let mut request = get_threads::v1::Request::new(room_id.to_owned());
         request.from = list.next_batch.clone();
         let response = self
@@ -453,7 +449,7 @@ impl Timelines {
             .net
             .send(request)
             .await
-            .map_err(|error| error.to_hub("Failed to load threads"))?;
+            .context("Failed to load threads")?;
         let roots: Vec<Raw<AnySyncTimelineEvent>> = response
             .chunk
             .into_iter()
@@ -503,7 +499,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         threads: Vec<ListedThread>,
-    ) -> HubResult<Vec<ShownThread>> {
+    ) -> OpResult<Vec<ShownThread>> {
         let owned_room = room_id.to_owned();
         self.with_core(room_id, move |core, tx, _| {
             let mut shown = Vec::with_capacity(threads.len());
@@ -714,7 +710,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         root: &EventId,
-    ) -> HubResult<Option<ThreadEventPreviewData>> {
+    ) -> OpResult<Option<ThreadEventPreviewData>> {
         let Some(latest) = self.fetch_latest_reply(room_id, root).await else {
             return Ok(None);
         };

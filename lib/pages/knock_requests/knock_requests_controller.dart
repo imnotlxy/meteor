@@ -112,7 +112,8 @@ class KnockRequestsController extends ChangeNotifier {
   (KnockAnswer, HubException)? failureOf(KnockRequest request) =>
       _failures[request.eventId];
 
-  /// Returns the failure, if any; it is also kept for [failureOf].
+  /// Returns the failure, if any; it is also kept for [failureOf], unless it
+  /// is the end of the session, which is no failure to show.
   Future<HubException?> answer(
     KnockRequest request,
     KnockAnswer answer, {
@@ -150,7 +151,7 @@ class KnockRequestsController extends ChangeNotifier {
     _busyEventIds.remove(eventId);
     if (error == null) {
       _answeredEventIds.add(eventId);
-    } else {
+    } else if (error.code != HubErrorCode.sessionEnded) {
       _failures[eventId] = (answer, error);
     }
     notifyListeners();

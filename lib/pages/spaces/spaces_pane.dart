@@ -175,7 +175,7 @@ class SpacesPaneState extends State<SpacesPane> {
       }
       return true;
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && exception.code != HubErrorCode.sessionEnded) {
         showHubErrorSnackBar(
           context,
           accept

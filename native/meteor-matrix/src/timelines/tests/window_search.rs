@@ -3,11 +3,10 @@
 
 use super::{Chat, ROOM, event, must, room, text};
 use crate::crypto::test_server::{ALICE, BOB};
+use crate::error::OpResult;
 use crate::search::{MessageSearchCriteria, MessageSearchRequest};
 use crate::timelines::local_search::WindowSearch;
-use meteor_dto::{
-    ChatMessageData, ErrorCode, HubResult, MessageContentKind, MessageSearchFilterData,
-};
+use meteor_dto::{ChatMessageData, ErrorCode, MessageContentKind, MessageSearchFilterData};
 use meteor_net::testing::{HeldAnswers, Route};
 use serde_json::{Value, json};
 use std::sync::{
@@ -33,7 +32,7 @@ async fn search(
     anchor: Option<&str>,
     limit: u32,
     window: u32,
-) -> HubResult<(Vec<ChatMessageData>, bool)> {
+) -> OpResult<(Vec<ChatMessageData>, bool)> {
     let search = WindowSearch::new(room(), criteria, anchor, limit, window);
     chat.session
         .timelines

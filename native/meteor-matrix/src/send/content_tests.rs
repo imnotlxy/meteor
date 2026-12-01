@@ -2,7 +2,7 @@ use super::{
     OutgoingMentions, OutgoingText, Placement, PollDraft, edited_message, edited_poll,
     message_content, new_poll, placed_message, thread_relation,
 };
-use meteor_dto::HubError;
+use crate::error::OpError;
 use ruma::{
     event_id,
     events::{
@@ -352,7 +352,7 @@ fn poll_start(content: Value) -> Value {
     }
 }
 
-fn start_of(poll: Result<UnstablePollStartEventContent, HubError>) -> Value {
+fn start_of(poll: Result<UnstablePollStartEventContent, OpError>) -> Value {
     match poll.map(serde_json::to_value) {
         Ok(Ok(content)) => poll_start(content),
         other => panic!("{other:?}"),

@@ -16,13 +16,13 @@
 use super::{STATE_DATABASE, Session};
 use crate::accounts::layout::{self, AccountDir};
 use crate::crypto::{CryptoDriver, CryptoError};
+use crate::error::OpError;
 use crate::ops::KeyedLocks;
 use matrix_sdk_crypto::{
     olm::{ExportedRoomKey, InboundGroupSession},
     store::CryptoStore,
 };
 use meteor_crypto_store::{OlmStore, StoreError as OlmStoreError};
-use meteor_dto::HubError;
 use meteor_store::{DraftKind, DraftRow, ReadStore, StoreError};
 use ruma::{OwnedEventId, OwnedRoomId};
 use std::{
@@ -58,8 +58,8 @@ enum TakeInError {
     Hub(String),
 }
 
-impl From<HubError> for TakeInError {
-    fn from(error: HubError) -> Self {
+impl From<OpError> for TakeInError {
+    fn from(error: OpError) -> Self {
         Self::Hub(error.message)
     }
 }

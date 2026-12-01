@@ -3,8 +3,10 @@
 //! client loaded. One page is exactly one request, so its failure reaches the
 //! caller as is and the search can resume from the same cursor.
 
-use super::{Timelines, pagination::store_error};
-use meteor_dto::{ChatMessageData, HubResult};
+use super::Timelines;
+use crate::error::Context;
+use crate::error::OpResult;
+use meteor_dto::ChatMessageData;
 use meteor_rules::names::name_without_profile;
 use meteor_timeline::project::search_result_to_chat_message;
 use ruma::{
@@ -50,9 +52,10 @@ pub struct ServerSearchPage {
 impl Timelines {
     /// An unknown state is taken for encrypted: the search term must not
     /// reach the server of a room that may be private to its members' devices.
-    pub async fn server_can_read(&self, room_id: &RoomId) -> HubResult<bool> {
+    pub async fn server_can_read(&self, room_id: &RoomId) -> OpResult<bool> {
         let wanted = room_id.to_owned();
-        self.inner
+        Ok(self
+            .inner
             .store
             .read(move |tx| {
                 let knows_state = tx
@@ -63,22 +66,21 @@ impl Timelines {
                     .is_some();
                 Ok(knows_state && !is_encrypted)
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     pub async fn search_on_server(
         &self,
         request: ServerSearchRequest,
         verdict: impl Fn(&ChatMessageData) -> ServerSearchVerdict,
-    ) -> HubResult<ServerSearchPage> {
+    ) -> OpResult<ServerSearchPage> {
         let room_id = request.room_id.clone();
         let response = self
             .inner
             .net
             .send(search_request(request))
             .await
-            .map_err(|error| error.to_hub("Failed to search messages"))?;
+            .context("Failed to search messages")?;
         let room_events = response.search_categories.room_events;
         let next_batch = room_events.next_batch.clone();
         let (messages, passed_range) = self.messages_in(&room_id, room_events, verdict).await;

@@ -20,8 +20,8 @@ use super::{
     support::session_of,
 };
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
 use crate::runtime::Session;
-use meteor_dto::HubError;
 use serde_json::{Map, Value, json};
 use std::sync::{Arc, PoisonError};
 
@@ -36,7 +36,7 @@ const MAX_RECENT_EMOJI: usize = 100;
 /// up in the picker.
 const MAX_EMOJI_LEN: usize = 64;
 
-pub async fn recent_emoji(account: &Account) -> Result<Vec<String>, HubError> {
+pub async fn recent_emoji(account: &Account) -> Result<Vec<String>, OpError> {
     Ok(stored_recent_emoji(&*session_of(account)?).await)
 }
 
@@ -49,7 +49,7 @@ pub(super) async fn stored_recent_emoji(session: &Session) -> Vec<String> {
 /// Counts one use of each of `emoji`, e.g. a reaction or the emoji of a sent
 /// message. Uses that come in while a write is running are written together
 /// once it finishes, so a burst of reactions costs two writes, not one each.
-pub fn record_recent_emoji(account: &Arc<Account>, emoji: Vec<String>) -> Result<(), HubError> {
+pub fn record_recent_emoji(account: &Arc<Account>, emoji: Vec<String>) -> Result<(), OpError> {
     let emoji = valid_emoji(emoji);
     if emoji.is_empty() {
         return Ok(());
@@ -104,7 +104,7 @@ async fn write_recent_emoji(
     account: &Account,
     session: &Session,
     uses: &[String],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let _edit = session.account.edits.lock().await;
     let mut stable = fetched_account_data(account, session, RECENT_EMOJI).await?;
     let mut legacy = fetched_account_data_if_any(account, session, LEGACY_RECENT_EMOJI).await?;

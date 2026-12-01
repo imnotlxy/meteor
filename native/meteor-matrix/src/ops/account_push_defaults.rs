@@ -4,16 +4,12 @@
 //! written exactly as Element X does, so that either client shows what the
 //! other set.
 
-use super::{
-    Turn,
-    account_data::ask,
-    support::{session_of, store_failure},
-};
+use super::{Turn, support::session_of};
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
 use crate::runtime::Session;
 use meteor_dto::{
-    ChatKindData, DefaultNotificationModeData, HubError, NotificationDefaultsData,
-    NotificationSwitchData,
+    ChatKindData, DefaultNotificationModeData, NotificationDefaultsData, NotificationSwitchData,
 };
 use ruma::{
     api::client::push::{set_pushrule_actions, set_pushrule_enabled},
@@ -25,11 +21,9 @@ use ruma::{
 
 const DEFAULTS_FAILURE: &str = "Failed to update the notification defaults";
 
-pub async fn notification_defaults(
-    account: &Account,
-) -> Result<NotificationDefaultsData, HubError> {
+pub async fn notification_defaults(account: &Account) -> Result<NotificationDefaultsData, OpError> {
     let session = session_of(account)?;
-    let ruleset = session.rooms.ruleset().await.map_err(store_failure)?;
+    let ruleset = session.rooms.ruleset().await?;
     Ok(defaults_of(&ruleset))
 }
 
@@ -55,12 +49,12 @@ pub async fn set_default_notification_mode(
     turn: Turn,
     chats: ChatKindData,
     mode: DefaultNotificationModeData,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let notifies = match mode {
         DefaultNotificationModeData::AllMessages => true,
         DefaultNotificationModeData::MentionsOnly => false,
         DefaultNotificationModeData::Mismatched => {
-            return Err(HubError::invalid("A mismatch is no mode to set"));
+            return Err(OpError::invalid("A mismatch is no mode to set"));
         }
     };
     run(account, turn, |ruleset| {
@@ -74,7 +68,7 @@ pub async fn set_notification_switch(
     turn: Turn,
     switch: NotificationSwitchData,
     enabled: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     run(account, turn, |ruleset| {
         switch_changes(ruleset, switch, enabled)
     })
@@ -87,10 +81,10 @@ async fn run(
     account: &Account,
     turn: Turn,
     changes_of: impl FnOnce(&Ruleset) -> Vec<RuleChange>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     turn.wait().await;
-    let ruleset = session.rooms.ruleset().await.map_err(store_failure)?;
+    let ruleset = session.rooms.ruleset().await?;
     let changes = changes_of(&ruleset);
     if changes.is_empty() {
         return Ok(());
@@ -104,26 +98,25 @@ async fn run(
 /// that a failure part of the way leaves the account showing what the server
 /// has: the requests are no transaction.
 async fn write(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     changes: Vec<RuleChange>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     for change in changes {
         match change.clone() {
             RuleChange::Actions(kind, rule_id, actions) => {
                 let request = set_pushrule_actions::v3::Request::new(kind, rule_id, actions);
-                ask(account, session, request, DEFAULTS_FAILURE).await?;
+                session.ask(request, DEFAULTS_FAILURE).await?;
             }
             RuleChange::Enabled(kind, rule_id, enabled) => {
                 let request = set_pushrule_enabled::v3::Request::new(kind, rule_id, enabled);
-                ask(account, session, request, DEFAULTS_FAILURE).await?;
+                session.ask(request, DEFAULTS_FAILURE).await?;
             }
         }
         session
             .rooms
             .accept_account_ruleset(move |ruleset| applied(ruleset, &[change]))
-            .await
-            .map_err(store_failure)?;
+            .await?;
     }
     Ok(())
 }

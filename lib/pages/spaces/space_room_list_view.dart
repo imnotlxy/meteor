@@ -207,7 +207,7 @@ class _SpaceRoomListViewState extends State<SpaceRoomListView> {
           _showMessage(context.l10n.spaceAskedToJoin(room.name));
       }
     } on HubException catch (exception) {
-      if (mounted) {
+      if (mounted && exception.code != HubErrorCode.sessionEnded) {
         showHubErrorSnackBar(
           context,
           context.l10n.spaceJoinRoomFailed(room.name),

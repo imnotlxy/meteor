@@ -13,7 +13,8 @@
 //! The copies are decrypted, so only this user may list or read them. Each
 //! account has its own, in its own folder, which go when the account does.
 
-use meteor_dto::{ErrorCode, HubError};
+use crate::error::OpError;
+use meteor_dto::ErrorCode;
 // The copies are decrypted, so only this user may list or read them.
 pub(super) use meteor_net::{create_private_file, create_private_folder};
 use sha2::{Digest, Sha256};
@@ -98,10 +99,10 @@ struct Lease {
 impl State {
     /// A lease of a newer isolate says that a hot restart happened. Nothing
     /// is evicted before a lease was taken, so the void ones can wait for it.
-    fn enter_port_generation(&mut self, port: Option<u32>) -> Result<(), HubError> {
+    fn enter_port_generation(&mut self, port: Option<u32>) -> Result<(), OpError> {
         let Some(port) = port else { return Ok(()) };
         if port < self.port_generation {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::SessionEnded,
                 "The isolate that asked has been replaced",
             ));
@@ -183,7 +184,7 @@ impl DiskCache {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn lease(&self, path: &Path, port: Option<u32>) -> Result<u64, HubError> {
+    pub(super) fn lease(&self, path: &Path, port: Option<u32>) -> Result<u64, OpError> {
         let mut state = self.state();
         state.enter_port_generation(port)?;
         state.next_lease += 1;

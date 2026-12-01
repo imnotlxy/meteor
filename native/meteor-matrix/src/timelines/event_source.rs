@@ -1,9 +1,10 @@
 //! An event as the store holds it, for the developer options' "View source".
 
-use super::{Timelines, decrypt::decrypt_explained, pagination::store_error};
+use super::{Timelines, decrypt::decrypt_explained};
+use crate::error::{OpError, OpResult};
 use crate::rooms::event_log::is_undecrypted;
 use matrix_sdk_common::deserialized_responses::UnableToDecryptReason;
-use meteor_dto::{DecryptionFailureData, EventSourceData, HubError, HubResult};
+use meteor_dto::{DecryptionFailureData, EventSourceData};
 use meteor_store::StoredEvent;
 use ruma::{EventId, RoomId};
 
@@ -14,14 +15,14 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         event_id: &EventId,
-    ) -> HubResult<EventSourceData> {
+    ) -> OpResult<EventSourceData> {
         let mut event = match self.stored_event(room_id, event_id).await? {
             Some(event) => event,
             None => {
                 self.fetch_event(room_id, event_id).await?;
                 self.stored_event(room_id, event_id)
                     .await?
-                    .ok_or_else(|| HubError::invalid("The event is not in the room"))?
+                    .ok_or_else(|| OpError::invalid("The event is not in the room"))?
             }
         };
         let mut failure = None;
@@ -31,15 +32,13 @@ impl Timelines {
                 Ok(clear) => {
                     #[cfg(test)]
                     self.pause_before_keeping().await;
-                    self.keep_decrypted(room_id, clear)
-                        .await
-                        .map_err(store_error)?;
+                    self.keep_decrypted(room_id, clear).await?;
                     // What the store holds now, which a redaction that
                     // overtook the key left without the clear copy.
                     event = self
                         .stored_event(room_id, event_id)
                         .await?
-                        .ok_or_else(|| HubError::invalid("The event is not in the room"))?;
+                        .ok_or_else(|| OpError::invalid("The event is not in the room"))?;
                 }
                 Err(reason) => failure = Some(failure_of(reason, &event)),
             }

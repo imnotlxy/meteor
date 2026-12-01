@@ -32,13 +32,13 @@ mod view;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, GlobalSettings, TimelineHistoryGap};
 use crate::crypto::{CryptoDriver, KeyRequest, Security};
+use crate::error::{OpError, OpResult};
 use crate::notify::Arrivals;
 use crate::ops::CallLog;
 use crate::rooms::{ApplyOutcome, RoomsModel, RowHold, RowHolds, is_known_encrypted};
 use crate::runtime::SyncControl;
 use crate::search::{BackfillTurns, ForegroundWork, IndexInbox};
 use crate::send::{SendQueue, SendUpdate};
-use meteor_dto::{ErrorCode, HubError, HubResult};
 use meteor_net::Net;
 use meteor_rules::raw::StateKeyHead;
 use meteor_store::{ReadTx, Store, StoreError};
@@ -462,8 +462,8 @@ impl Timelines {
     async fn with_paging<T>(
         &self,
         key: &str,
-        page: impl AsyncFnOnce(&mut Paging) -> HubResult<T>,
-    ) -> HubResult<T> {
+        page: impl AsyncFnOnce(&mut Paging) -> OpResult<T>,
+    ) -> OpResult<T> {
         let turn = self.paging_of(key);
         let paged = async {
             let mut paging = turn.paging.lock().await;
@@ -476,11 +476,11 @@ impl Timelines {
         }
     }
 
-    fn closed_error(&self) -> HubError {
+    fn closed_error(&self) -> OpError {
         if self.inner.cancel.is_cancelled() {
-            return HubError::new(ErrorCode::SessionEnded, "Not logged in");
+            return OpError::not_logged_in();
         }
-        HubError::not_found("The timeline was closed before it was ready")
+        OpError::not_found("The timeline was closed before it was ready")
     }
 
     /// Runs `work` on the room as one moment of the store.
@@ -488,11 +488,9 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         work: impl FnOnce(&mut RoomCore, &ReadTx<'_>, &Sink) -> Result<T, StoreError> + Send + 'static,
-    ) -> HubResult<T> {
+    ) -> OpResult<T> {
         let core = self.core_of(room_id);
-        self.run_on(core, work)
-            .await
-            .map_err(pagination::store_error)
+        Ok(self.run_on(core, work).await?)
     }
 
     async fn run_on<T: Send + 'static>(
@@ -543,7 +541,7 @@ impl Timelines {
 
     /// Opens the live timeline of a room or thread and publishes what the
     /// store holds of it. Waits for nothing else.
-    pub async fn open(&self, target: &TimelineTarget) -> HubResult<()> {
+    pub async fn open(&self, target: &TimelineTarget) -> OpResult<()> {
         let _foreground = self.foreground_work();
         let live = target.clone();
         if live.is_live_main() {
@@ -592,14 +590,13 @@ impl Timelines {
 
     /// Per chat view rather than per timeline: a retained main timeline
     /// outlives its view.
-    async fn follow_identities_while_shown(&self, room_id: &RoomId) -> HubResult<()> {
+    async fn follow_identities_while_shown(&self, room_id: &RoomId) -> OpResult<()> {
         let owned = room_id.to_owned();
         let encrypted = self
             .inner
             .store
             .read(move |tx| is_known_encrypted(tx, &owned))
-            .await
-            .map_err(pagination::store_error)?;
+            .await?;
         if encrypted && lock(&self.inner.retained).is_shown(room_id) {
             self.inner
                 .security
@@ -656,13 +653,8 @@ impl Timelines {
     }
 
     /// Shows what the send queue holds of a room now.
-    async fn show_queued(&self, room_id: &RoomId) -> HubResult<()> {
-        let echoes = self
-            .inner
-            .send
-            .local_echoes(room_id)
-            .await
-            .map_err(pagination::store_error)?;
+    async fn show_queued(&self, room_id: &RoomId) -> OpResult<()> {
+        let echoes = self.inner.send.local_echoes(room_id).await?;
         let paused = self.inner.send.is_paused(room_id);
         self.with_core(room_id, move |core, tx, sink| {
             core.show_queued(tx, echoes, paused, sink)

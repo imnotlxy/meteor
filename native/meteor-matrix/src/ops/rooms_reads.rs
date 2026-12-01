@@ -5,10 +5,11 @@
 //! room read while offline does not keep its badge once the server is back.
 
 use super::locks::KeyedLocks;
-use super::support::{joined_room, session_of, store_failure, while_running};
+use super::support::{joined_room, session_of, while_running};
 use crate::accounts::{Account, GlobalSettings};
+use crate::error::Context;
+use crate::error::OpError;
 use crate::runtime::Session;
-use meteor_dto::HubError;
 use meteor_faults::crash_point;
 use meteor_net::Net;
 use meteor_store::PendingReadRow;
@@ -56,20 +57,19 @@ impl ReadReceipts {
 }
 
 /// Sends a read receipt for the room's latest event.
-pub async fn mark_room_as_read(account: &Account, room_id: &str) -> Result<(), HubError> {
+pub async fn mark_room_as_read(account: &Account, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     while_running(account, read_room(account, &session, &room_id)).await?
 }
 
-async fn read_room(account: &Account, session: &Session, room_id: &RoomId) -> Result<(), HubError> {
+async fn read_room(account: &Account, session: &Session, room_id: &RoomId) -> Result<(), OpError> {
     let turn = session.reads.turns.of(room_id);
     let _turn = turn.lock().await;
     let read = session
         .rooms
         .begin_read(room_id, receipt_type(account).to_string())
-        .await
-        .map_err(store_failure)?;
+        .await?;
     match read {
         Some(read) => {
             read_echo_moved(session, room_id).await?;
@@ -80,39 +80,34 @@ async fn read_room(account: &Account, session: &Session, room_id: &RoomId) -> Re
 }
 
 /// What a read left to do, sent exactly as it was stored.
-async fn resume_read(session: &Session, room_id: &RoomId) -> Result<(), HubError> {
+async fn resume_read(session: &Session, room_id: &RoomId) -> Result<(), OpError> {
     let turn = session.reads.turns.of(room_id);
     let _turn = turn.lock().await;
     let read = session.rooms.pending_read(room_id).await;
-    let Some(read) = read.map_err(store_failure)? else {
+    let Some(read) = read? else {
         return Ok(());
     };
     if let Some(event_id) = &read.event_id {
         session
             .rooms
             .mark_read_locally(room_id, event_id.clone())
-            .await
-            .map_err(store_failure)?;
+            .await?;
         read_echo_moved(session, room_id).await?;
     }
     deliver_read(session, read).await
 }
 
-async fn read_echo_moved(session: &Session, room_id: &RoomId) -> Result<(), HubError> {
-    session
-        .timelines
-        .read_echo_moved(room_id)
-        .await
-        .map_err(store_failure)
+async fn read_echo_moved(session: &Session, room_id: &RoomId) -> Result<(), OpError> {
+    Ok(session.timelines.read_echo_moved(room_id).await?)
 }
 
-async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), HubError> {
+async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), OpError> {
     crash_point!("read.receipt.before");
     let room_id = &read.room_id;
     let unsaid = match &read.event_id {
         Some(event_id) => {
             let moves_on = session.timelines.read_receipt_moves_on(room_id, event_id);
-            moves_on.await.map_err(store_failure)?.then_some(event_id)
+            moves_on.await?.then_some(event_id)
         }
         None => None,
     };
@@ -126,8 +121,7 @@ async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), Hub
             session
                 .rooms
                 .restore_local_read(room_id, read.echo_before)
-                .await
-                .map_err(store_failure)?;
+                .await?;
             read_echo_moved(session, room_id).await?;
             return Err(error);
         }
@@ -135,11 +129,7 @@ async fn deliver_read(session: &Session, read: PendingReadRow) -> Result<(), Hub
     if read.clears_mark {
         session.timelines.set_unread_mark(room_id, false).await?;
     }
-    session
-        .rooms
-        .finish_read(room_id)
-        .await
-        .map_err(store_failure)
+    Ok(session.rooms.finish_read(room_id).await?)
 }
 
 fn receipt_type(account: &Account) -> ReceiptType {
@@ -152,7 +142,7 @@ async fn send_receipt(
     room_id: &RoomId,
     event_id: OwnedEventId,
     receipt_type: ReceiptType,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let mut request = create_receipt::v3::Request::new(room_id.to_owned(), receipt_type, event_id);
     request.thread = ReceiptThread::Main;
     session
@@ -160,7 +150,7 @@ async fn send_receipt(
         .send(request)
         .await
         .map(|_| ())
-        .map_err(|error| error.to_hub("Failed to send read receipt"))
+        .context("Failed to send read receipt")
 }
 
 /// Moves the `m.fully_read` marker and the read receipt to `event_id`, which
@@ -171,7 +161,7 @@ async fn send_read_markers(
     room_id: &RoomId,
     event_id: &EventId,
     receipt_type: &ReceiptType,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let mut request = set_read_marker::v3::Request::new(room_id.to_owned());
     request.fully_read = Some(event_id.to_owned());
     match receipt_type {
@@ -181,7 +171,7 @@ async fn send_read_markers(
     net.send(request)
         .await
         .map(|_| ())
-        .map_err(|error| error.to_hub("Failed to send the read markers"))
+        .context("Failed to send the read markers")
 }
 
 /// Reads the room up to `event_id` for a notification's button. It is stored
@@ -191,14 +181,13 @@ pub(crate) async fn read_up_to(
     session: &Session,
     room_id: &RoomId,
     event_id: OwnedEventId,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let turn = session.reads.turns.of(room_id);
     let _turn = turn.lock().await;
     let read = session
         .rooms
         .begin_read_up_to(room_id, event_id, receipt_type(account).to_string())
-        .await
-        .map_err(store_failure)?;
+        .await?;
     match read {
         Some(read) => {
             read_echo_moved(session, room_id).await?;
@@ -222,18 +211,14 @@ pub async fn set_room_marked_unread(
     account: &Account,
     room_id: &str,
     unread: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     // A retry on its way would clear the mark after it was set again.
     let turn = session.reads.turns.of(&room_id);
     let _turn = turn.lock().await;
     if unread {
-        session
-            .rooms
-            .keep_mark_of_pending_read(&room_id)
-            .await
-            .map_err(store_failure)?;
+        session.rooms.keep_mark_of_pending_read(&room_id).await?;
         session
             .timelines
             .keep_mark_of_read_progress(&room_id)

@@ -3,7 +3,7 @@
 //! Everything here is a pure function of what the user asked for and of the
 //! events it refers to, so these rules hold whatever carries the content out.
 
-use meteor_dto::HubError;
+use crate::error::OpError;
 use meteor_rules::{
     content::message_type_supports_edit, html::plain_text_html, reactions::SHORTCODE_FIELD,
 };
@@ -161,8 +161,8 @@ pub(super) fn thread_relation(root: &EventId, latest: &EventId) -> Value {
 }
 
 /// Why an event can't be edited, as the user asked for it.
-fn invalid(message: &str) -> HubError {
-    HubError::invalid(message)
+fn invalid(message: &str) -> OpError {
+    OpError::invalid(message)
 }
 
 /// The edit of `original`, which `event_id` names, keeping its msgtype:
@@ -177,7 +177,7 @@ pub(super) fn edited_message(
     body: &str,
     formatted_body: Option<String>,
     mentions: &OutgoingMentions,
-) -> Result<RoomMessageEventContent, HubError> {
+) -> Result<RoomMessageEventContent, OpError> {
     let msgtype = &original.msgtype;
     if !message_type_supports_edit(msgtype) {
         return Err(invalid("This message type cannot be edited"));
@@ -245,7 +245,7 @@ fn poll_block(
     hide_results_until_closed: bool,
     max_selections: u32,
     mut answer_id: impl FnMut(usize, &str) -> String,
-) -> Result<UnstablePollStartContentBlock, HubError> {
+) -> Result<UnstablePollStartContentBlock, OpError> {
     let question = question.trim();
     if question.is_empty() {
         return Err(invalid("Poll question cannot be empty"));
@@ -290,7 +290,7 @@ pub struct PollDraft {
     pub max_selections: u32,
 }
 
-pub(super) fn new_poll(draft: PollDraft) -> Result<UnstablePollStartEventContent, HubError> {
+pub(super) fn new_poll(draft: PollDraft) -> Result<UnstablePollStartEventContent, OpError> {
     let poll = poll_block(
         &draft.question,
         draft.answers,
@@ -310,7 +310,7 @@ pub(super) fn edited_poll(
     poll_event_id: &EventId,
     mut original_answers: Vec<(String, String)>,
     draft: PollDraft,
-) -> Result<UnstablePollStartEventContent, HubError> {
+) -> Result<UnstablePollStartEventContent, OpError> {
     let poll = poll_block(
         &draft.question,
         draft.answers,

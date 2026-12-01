@@ -2,6 +2,7 @@
 //! it, next to a running app and without one.
 
 use super::{Progress, ShareRequest, SharedFile, Shares, account_dir, accounts, rooms};
+use crate::error::OpResult;
 use crate::{
     crypto::{
         Round, pause,
@@ -20,7 +21,7 @@ use image::{ImageFormat, Rgb, RgbImage};
 use matrix_sdk_crypto::{
     DecryptionSettings, TrustRequirement, types::events::room::encrypted::EncryptedEvent,
 };
-use meteor_dto::{ErrorCode, HubResult, ShareProgressData, ShareRoomsData, ShareRoomsState};
+use meteor_dto::{ErrorCode, ShareProgressData, ShareRoomsData, ShareRoomsState};
 use meteor_net::testing::{HeldAnswers, Route};
 use meteor_store::{ReadStore, StateRow, Store, SyncConnection};
 use ruma::{events::StateEventType, room_id, serde::Raw};
@@ -39,11 +40,11 @@ fn shares() -> Arc<Shares> {
     crate::testing::scope::part()
 }
 
-async fn refresh_rooms(app_dir: &Path, account_id: &str) -> HubResult<ShareRoomsData> {
+async fn refresh_rooms(app_dir: &Path, account_id: &str) -> OpResult<ShareRoomsData> {
     shares().refresh_rooms(app_dir, account_id).await
 }
 
-async fn send(app_dir: &Path, request: ShareRequest, progress: Progress) -> HubResult<()> {
+async fn send(app_dir: &Path, request: ShareRequest, progress: Progress) -> OpResult<()> {
     shares().send(app_dir, request, progress).await
 }
 
@@ -140,7 +141,7 @@ impl Shared {
         }
     }
 
-    async fn share(&self, request: ShareRequest) -> HubResult<()> {
+    async fn share(&self, request: ShareRequest) -> OpResult<()> {
         send(&self.app_dir(), request, unheard()).await
     }
 
@@ -229,7 +230,7 @@ async fn the_accounts_and_their_rooms_are_listed_without_the_app() {
     assert!(ids.contains(&ROOM.to_owned()), "{ids:?}");
 }
 
-fn ids_of(rooms: HubResult<ShareRoomsData>) -> (ShareRoomsState, Vec<String>) {
+fn ids_of(rooms: OpResult<ShareRoomsData>) -> (ShareRoomsState, Vec<String>) {
     match rooms {
         Ok(rooms) => {
             let mut ids: Vec<_> = rooms.rooms.into_iter().map(|room| room.id).collect();
@@ -310,7 +311,7 @@ impl NeverSynced {
         stored_rooms(&self.dir, &self.account_id).await
     }
 
-    async fn refresh(&self) -> HubResult<Vec<String>> {
+    async fn refresh(&self) -> OpResult<Vec<String>> {
         let refreshed = refresh_rooms(&self.dir, &self.account_id).await;
         refreshed.map(|rooms| ids_of(Ok(rooms)).1)
     }

@@ -11,15 +11,16 @@
 //! was not offered, such as a space another client filed, stays as it is.
 
 use super::KeyedLocks;
-use super::support::{joined_room, own_user, session_of, store_failure, while_running};
+use super::support::{joined_room, own_user, session_of, while_running};
 use crate::accounts::Account;
+use crate::error::Context;
+use crate::error::OpError;
 use crate::rooms::{FAVOURITE_TAG, LOW_PRIORITY_TAG, TaggedRoom, Tags, USER_TAG_PREFIX};
 use crate::runtime::Session;
 use futures_util::{StreamExt, future::join_all, stream};
-use meteor_dto::{
-    ErrorCode, FavouriteOrderData, HubError, InterruptedRoomFolderSaveData, RoomPriorityData,
-};
+use meteor_dto::{ErrorCode, FavouriteOrderData, InterruptedRoomFolderSaveData, RoomPriorityData};
 use meteor_net::NetError;
+use meteor_net::SendOptions;
 use ruma::{
     OwnedRoomId, RoomId,
     api::{
@@ -128,15 +129,17 @@ impl InterruptedSaves {
 
 /// Every tag of the room by name as the homeserver holds it right now: another
 /// device may have moved on from what sync brought so far.
-async fn fetched_tags(session: &Session, room_id: &RoomId) -> Result<Tags, HubError> {
+async fn fetched_tags(session: &Session, room_id: &RoomId) -> Result<Tags, OpError> {
     let request = RawTagsRead(get_tags::v3::Request::new(
         own_user(session)?,
         room_id.to_owned(),
     ));
-    let response = session.send_while_wanted(request).await;
-    Ok(response
-        .map_err(|error| error.to_hub("Failed to read room tags"))?
-        .tags)
+    let tags = session.ask_with(
+        request,
+        SendOptions::while_wanted(),
+        "Failed to read room tags",
+    );
+    Ok(tags.await?.tags)
 }
 
 /// Puts tag `name` on the room with exactly the fields of `tag`.
@@ -145,7 +148,7 @@ async fn put_tag(
     room_id: &RoomId,
     name: &str,
     tag: Map<String, Value>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let write = session
         .rooms
         .tag_write_leaves(room_id, name.to_owned(), Some(tag.clone()));
@@ -162,10 +165,10 @@ async fn put_tag(
         session.send_while_wanted(request).await.map(|_| ()),
         "Failed to update room tag",
     )?;
-    session.rooms.accept_tag(write).await.map_err(store_failure)
+    Ok(session.rooms.accept_tag(write).await?)
 }
 
-async fn remove_tag(session: &Session, room_id: &RoomId, name: &str) -> Result<(), HubError> {
+async fn remove_tag(session: &Session, room_id: &RoomId, name: &str) -> Result<(), OpError> {
     let write = session
         .rooms
         .tag_write_leaves(room_id, name.to_owned(), None);
@@ -175,11 +178,11 @@ async fn remove_tag(session: &Session, room_id: &RoomId, name: &str) -> Result<(
         session.send_while_wanted(request).await.map(|_| ()),
         "Failed to remove room tag",
     )?;
-    session.rooms.accept_tag(write).await.map_err(store_failure)
+    Ok(session.rooms.accept_tag(write).await?)
 }
 
-fn tag_written(sent: Result<(), NetError>, failure: &str) -> Result<(), HubError> {
-    sent.map_err(|error| error.to_hub(failure))
+fn tag_written(sent: Result<(), NetError>, failure: &str) -> Result<(), OpError> {
+    sent.context(failure)
 }
 
 /// Makes the room a favourite, one of low priority or neither, which are
@@ -197,7 +200,7 @@ pub async fn set_room_priority(
     account: &Account,
     room_id: &str,
     priority: RoomPriorityData,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     while_running(account, async {
@@ -211,7 +214,7 @@ async fn write_priority(
     session: &Session,
     room_id: &RoomId,
     priority: RoomPriorityData,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let tags = fetched_tags(session, room_id).await?;
     let (put, removed): (Option<&str>, &[&str]) = match priority {
         RoomPriorityData::Favourite => (Some(FAVOURITE_TAG), &[LOW_PRIORITY_TAG]),
@@ -235,11 +238,11 @@ fn tag_fields(tags: &Tags, name: &str) -> Option<Map<String, Value>> {
 }
 
 /// The spec restricts tag orders to numbers between 0 and 1.
-fn validate_order(order: f64) -> Result<(), HubError> {
+fn validate_order(order: f64) -> Result<(), OpError> {
     if (0.0..=1.0).contains(&order) {
         Ok(())
     } else {
-        Err(HubError::invalid(format!(
+        Err(OpError::invalid(format!(
             "Favourite order {order} is outside 0..=1"
         )))
     }
@@ -252,7 +255,7 @@ fn validate_order(order: f64) -> Result<(), HubError> {
 pub async fn set_room_favourite_orders(
     account: &Account,
     orders: &[FavouriteOrderData],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let mut rooms = Vec::with_capacity(orders.len());
     for entry in orders {
@@ -281,7 +284,7 @@ async fn write_favourite_order(
     session: &Session,
     room_id: &RoomId,
     order: f64,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let _room = session.folders.hold_room(room_id).await;
     let tags = fetched_tags(session, room_id).await?;
     let Some(mut tag) = tag_fields(&tags, FAVOURITE_TAG) else {
@@ -291,10 +294,10 @@ async fn write_favourite_order(
     put_tag(session, room_id, FAVOURITE_TAG, tag).await
 }
 
-fn folder_tag(name: &str) -> Result<String, HubError> {
+fn folder_tag(name: &str) -> Result<String, OpError> {
     let tag = format!("{USER_TAG_PREFIX}{name}");
     if tag.len() > MAX_TAG_BYTES {
-        return Err(HubError::invalid(format!(
+        return Err(OpError::invalid(format!(
             "Folder name is longer than {} bytes",
             MAX_TAG_BYTES - USER_TAG_PREFIX.len()
         )));
@@ -304,9 +307,9 @@ fn folder_tag(name: &str) -> Result<String, HubError> {
 
 /// The tag of a folder this client puts on a room for the first time, which
 /// needs a name to show.
-fn new_folder_tag(name: &str) -> Result<String, HubError> {
+fn new_folder_tag(name: &str) -> Result<String, OpError> {
     if name.trim().is_empty() {
-        return Err(HubError::invalid("Folder name is empty"));
+        return Err(OpError::invalid("Folder name is empty"));
     }
     folder_tag(name)
 }
@@ -332,7 +335,7 @@ pub async fn set_room_folders(
     room_id: &str,
     added: &[String],
     removed: &[String],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     while_running(account, async {
@@ -347,7 +350,7 @@ async fn edit_room_folders(
     room_id: &RoomId,
     added: &[String],
     removed: &[String],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let tags = fetched_tags(session, room_id).await?;
     let mut added_tags = BTreeSet::new();
     for name in added {
@@ -402,7 +405,7 @@ pub struct FolderSave<'a> {
 /// another folder has the new name. When only some rooms could be changed,
 /// saving the same folder again carries on, see
 /// [`interrupted_room_folder_save`].
-pub async fn save_room_folder(account: &Account, save: FolderSave<'_>) -> Result<(), HubError> {
+pub async fn save_room_folder(account: &Account, save: FolderSave<'_>) -> Result<(), OpError> {
     let session = session_of(account)?;
     while_running(account, async {
         let names = [save.previous_name, Some(save.name)];
@@ -452,7 +455,7 @@ impl Drop for SaveUnderWay<'_> {
     }
 }
 
-async fn save_folder(session: &Session, save: FolderSave<'_>) -> Result<(), HubError> {
+async fn save_folder(session: &Session, save: FolderSave<'_>) -> Result<(), OpError> {
     let previous_tag = save.previous_name.map(folder_tag).transpose()?;
     let is_new_name = save.previous_name != Some(save.name);
     let tag = if is_new_name {
@@ -464,17 +467,13 @@ async fn save_folder(session: &Session, save: FolderSave<'_>) -> Result<(), HubE
     let removed: BTreeSet<String> = save.removed_room_ids.iter().cloned().collect();
 
     let rooms = if is_new_name {
-        let rooms = session
-            .rooms
-            .joined_rooms_with_tags()
-            .await
-            .map_err(store_failure)?;
+        let rooms = session.rooms.joined_rooms_with_tags().await?;
         let resumes = session
             .folders
             .interrupted()
             .resumes(&tag, previous_tag.as_deref());
         if !resumes && name_is_taken(save.name, save.previous_name, &visible_folder_names(&rooms)) {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::FolderExists,
                 format!("Another folder is named {}", save.name),
             ));
@@ -544,7 +543,7 @@ async fn move_room(
     previous_tag: Option<&str>,
     tag: &str,
     membership: Membership,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let _room = session.folders.hold_room(room_id).await;
     let tags = fetched_tags(session, room_id).await?;
     let changes = folder_changes(&tags, previous_tag, tag, membership);
@@ -597,15 +596,11 @@ fn rooms_of_save(
 async fn listed_rooms<'a>(
     session: &Session,
     room_ids: impl Iterator<Item = &'a String>,
-) -> Result<Vec<OwnedRoomId>, HubError> {
+) -> Result<Vec<OwnedRoomId>, OpError> {
     let room_ids = room_ids
         .filter_map(|room_id| RoomId::parse(room_id).ok())
         .collect();
-    let memberships = session
-        .rooms
-        .memberships(room_ids)
-        .await
-        .map_err(store_failure)?;
+    let memberships = session.rooms.memberships(room_ids).await?;
     Ok(memberships
         .into_iter()
         .filter(|(_, membership)| *membership == MembershipState::Join)
@@ -665,7 +660,7 @@ fn folder_changes(
 pub async fn interrupted_room_folder_save(
     account: &Account,
     previous_name: &str,
-) -> Result<Option<InterruptedRoomFolderSaveData>, HubError> {
+) -> Result<Option<InterruptedRoomFolderSaveData>, OpError> {
     let previous_tag = folder_tag(previous_name)?;
     let session = session_of(account)?;
     Ok(session.folders.interrupted().of_previous(&previous_tag))
@@ -673,16 +668,12 @@ pub async fn interrupted_room_folder_save(
 
 /// Takes folder `name` off every room, also the ones the room list does not
 /// show: the folder would live on through them otherwise.
-pub async fn delete_room_folder(account: &Account, name: &str) -> Result<(), HubError> {
+pub async fn delete_room_folder(account: &Account, name: &str) -> Result<(), OpError> {
     let tag = folder_tag(name)?;
     let session = session_of(account)?;
     while_running(account, async {
         let _folder = session.folders.hold_folders(&[Some(name)]).await;
-        let rooms = session
-            .rooms
-            .joined_rooms_with_tags()
-            .await
-            .map_err(store_failure)?;
+        let rooms = session.rooms.joined_rooms_with_tags().await?;
         let carrying = rooms
             .into_iter()
             .filter(|room| room.tags.contains_key(&tag))
@@ -709,7 +700,7 @@ async fn apply_changes(
     session: &Session,
     room_id: &RoomId,
     changes: Vec<TagChange>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     for change in changes {
         match change {
             TagChange::Put { tag, info } => put_tag(session, room_id, &tag, info).await?,

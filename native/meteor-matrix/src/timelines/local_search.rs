@@ -4,12 +4,13 @@
 //! does.
 
 use super::index_source::{latest_version, standing_edits};
-use super::pagination::{CARRIED_HISTORY_BATCH, OlderEnd, store_error};
+use super::pagination::{CARRIED_HISTORY_BATCH, OlderEnd};
 use super::server_search::SenderProfiles;
 use super::{TimelineTarget, Timelines, lock};
+use crate::error::{OpError, OpResult};
 use crate::rooms::{account::AccountView, event_log::is_undecrypted};
 use crate::search::MessageSearchCriteria;
-use meteor_dto::{ChatMessageData, HubError, HubResult};
+use meteor_dto::ChatMessageData;
 use meteor_store::StoredEvent;
 use meteor_timeline::project::search_result_to_chat_message;
 use ruma::{EventId, OwnedRoomId, OwnedUserId, RoomId};
@@ -53,7 +54,7 @@ impl<'a> WindowSearch<'a> {
     /// The newest matches before the anchor, and whether the searched part of
     /// the history already reaches back past the date range, so older history
     /// cannot match.
-    fn results_in(&self, messages: &[ChatMessageData]) -> HubResult<(Vec<ChatMessageData>, bool)> {
+    fn results_in(&self, messages: &[ChatMessageData]) -> OpResult<(Vec<ChatMessageData>, bool)> {
         let search_start = messages.len().saturating_sub(self.window);
         let anchor = anchor_index(messages, self.anchor_message_id)?.unwrap_or(messages.len());
         let passed_date_range = messages
@@ -75,7 +76,7 @@ impl<'a> WindowSearch<'a> {
 
 /// Where the anchor Dart names is shown, if it names one. An anchor that is
 /// gone is reported rather than taken for the newest or the oldest message.
-fn anchor_index(messages: &[ChatMessageData], anchor: Option<&str>) -> HubResult<Option<usize>> {
+fn anchor_index(messages: &[ChatMessageData], anchor: Option<&str>) -> OpResult<Option<usize>> {
     let Some(anchor) = anchor else {
         return Ok(None);
     };
@@ -83,7 +84,7 @@ fn anchor_index(messages: &[ChatMessageData], anchor: Option<&str>) -> HubResult
         .iter()
         .position(|message| message.id == anchor)
         .map(Some)
-        .ok_or_else(|| HubError::not_found("The anchor message is no longer in the timeline"))
+        .ok_or_else(|| OpError::not_found("The anchor message is no longer in the timeline"))
 }
 
 /// What the view says to a search of it.
@@ -103,7 +104,7 @@ impl Timelines {
         &self,
         search: &WindowSearch<'_>,
         cancel: &CancellationToken,
-    ) -> HubResult<(Vec<ChatMessageData>, bool)> {
+    ) -> OpResult<(Vec<ChatMessageData>, bool)> {
         let target = TimelineTarget::room(search.room_id);
         let opened = cancel
             .run_until_cancelled(self.ensure_view(&target))
@@ -137,7 +138,7 @@ impl Timelines {
         }
     }
 
-    async fn ensure_view(&self, target: &TimelineTarget) -> HubResult<()> {
+    async fn ensure_view(&self, target: &TimelineTarget) -> OpResult<()> {
         if self.snapshot_of(target).is_none() {
             self.open(target).await?;
             self.close(target).await;
@@ -149,7 +150,7 @@ impl Timelines {
         &self,
         target: &TimelineTarget,
         search: &WindowSearch<'_>,
-    ) -> HubResult<WindowState> {
+    ) -> OpResult<WindowState> {
         let core = self.existing_core(&target.room_id);
         let core = core.as_ref().map(|core| lock(core));
         let Some(entry) = core.as_ref().and_then(|core| core.views.get(&target.key())) else {
@@ -173,7 +174,7 @@ impl Timelines {
     /// One step back, however little of it shows, in the turn of the
     /// timeline's other paging: the user going back at the same time gets
     /// in between. Returns how many events this asked the server for.
-    async fn search_step(&self, target: &TimelineTarget, limit: usize) -> HubResult<usize> {
+    async fn search_step(&self, target: &TimelineTarget, limit: usize) -> OpResult<usize> {
         let _foreground = self.foreground_work();
         self.with_paging(&target.key(), async |_| {
             self.close_gaps_of(target).await?;
@@ -191,14 +192,13 @@ impl Timelines {
     }
 
     /// Reads what hits are shown with, for one search.
-    pub(crate) async fn hit_loader(&self) -> HubResult<HitLoader> {
+    pub(crate) async fn hit_loader(&self) -> OpResult<HitLoader> {
         let user_id = self.inner.own_user_id.clone();
         let ignored = self
             .inner
             .store
             .read(move |tx| Ok(AccountView::read(tx, &user_id)?.ignored.clone()))
-            .await
-            .map_err(store_error)?;
+            .await?;
         Ok(HitLoader {
             ignored,
             senders: HashMap::new(),

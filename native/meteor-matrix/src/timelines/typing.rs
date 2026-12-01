@@ -3,10 +3,11 @@
 //! timed out with the next sync, but no such sync comes while the connection
 //! is down, so what is shown is cleared when it goes.
 
-use super::{Timelines, lock, pagination::store_error};
+use super::{Timelines, lock};
 use crate::accounts::AccountEvent;
+use crate::error::OpResult;
 use crate::rooms::account::AccountView;
-use meteor_dto::{HubResult, SyncState, TypingUserData, TypingUsersData};
+use meteor_dto::{SyncState, TypingUserData, TypingUsersData};
 use ruma::{OwnedRoomId, OwnedUserId, RoomId, events::typing::SyncTypingEvent, serde::Raw};
 use std::collections::HashMap;
 
@@ -63,7 +64,7 @@ impl Timelines {
         room_id: &RoomId,
         typing: Option<Raw<SyncTypingEvent>>,
         epoch: u64,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let Some(event) = typing.and_then(|raw| raw.deserialize().ok()) else {
             return Ok(());
         };
@@ -96,8 +97,7 @@ impl Timelines {
                 }
                 Ok(users)
             })
-            .await
-            .map_err(store_error)?;
+            .await?;
         // Under the lock, so that a clear can't be overtaken by this list.
         let mut registry = lock(&self.inner.typing);
         if registry.update(room_id, users.clone(), epoch) {

@@ -2,15 +2,14 @@
 
 use super::direct::mark_direct;
 use super::rooms_settings::default_room_version;
-use super::support::{
-    StepError, complete_members, own_user, parse_user, session_of, store_failure, while_running,
-};
+use super::support::{StepError, complete_members, own_user, parse_user, session_of};
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
 use crate::rooms::CreatedRoom;
 use crate::rtc::{CALL_SLOT_ID, RTC_SLOT, creation_power_levels, open_slot_content};
 use crate::runtime::Session;
 use meteor_dto::{
-    CreatedRoomData, ErrorCode, HubError, JoinRuleData, NewRoomAccessData, OwnMembershipData,
+    CreatedRoomData, ErrorCode, JoinRuleData, NewRoomAccessData, OwnMembershipData,
     SpaceRoomMembershipData,
 };
 use meteor_net::SendOptions;
@@ -51,10 +50,7 @@ pub struct NewRoom {
     pub parent_space: Option<String>,
 }
 
-pub async fn create_room(
-    account: &Arc<Account>,
-    new: NewRoom,
-) -> Result<CreatedRoomData, HubError> {
+pub async fn create_room(account: &Arc<Account>, new: NewRoom) -> Result<CreatedRoomData, OpError> {
     let NewRoomAccessData {
         join_rule,
         publish_in_directory,
@@ -63,20 +59,20 @@ pub async fn create_room(
         JoinRuleData::Public | JoinRuleData::Invite => false,
         JoinRuleData::Knock => true,
         JoinRuleData::Restricted | JoinRuleData::KnockRestricted | JoinRuleData::Other => {
-            return Err(HubError::invalid(
+            return Err(OpError::invalid(
                 "New rooms are open to anyone, invite-only, or ask to join",
             ));
         }
     };
     let name = new.name.trim();
     if name.is_empty() {
-        return Err(HubError::invalid("Room name cannot be empty"));
+        return Err(OpError::invalid("Room name cannot be empty"));
     }
     let parent_space = new
         .parent_space
         .map(|space_id| {
             RoomId::parse(space_id)
-                .map_err(|error| HubError::invalid(format!("Invalid space id: {error}")))
+                .map_err(|error| OpError::invalid(format!("Invalid space id: {error}")))
         })
         .transpose()?;
     let invite = new
@@ -84,19 +80,15 @@ pub async fn create_room(
         .iter()
         .map(|user_id| {
             UserId::parse(user_id.trim())
-                .map_err(|error| HubError::invalid(format!("Invalid invitee user id: {error}")))
+                .map_err(|error| OpError::invalid(format!("Invalid invitee user id: {error}")))
         })
         .collect::<Result<Vec<_>, _>>()?;
 
     let session = session_of(account)?;
     if let Some(space_id) = &parent_space
-        && !session
-            .rooms
-            .can_manage_children(space_id)
-            .await
-            .map_err(store_failure)?
+        && !session.rooms.can_manage_children(space_id).await?
     {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             "You cannot add rooms to this space",
         ));
@@ -171,11 +163,11 @@ pub async fn create_room(
 
 /// The live direct chat with `user_id`, created if there is none. Runs one at
 /// a time per person, so that two calls for them end up in the same room.
-pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result<String, HubError> {
+pub async fn create_direct_chat(account: &Arc<Account>, user_id: &str) -> Result<String, OpError> {
     let user_id = parse_user(user_id)?;
     let session = session_of(account)?;
     if own_user(&session)? == user_id {
-        return Err(HubError::invalid(
+        return Err(OpError::invalid(
             "Cannot create a direct chat with yourself",
         ));
     }
@@ -239,21 +231,13 @@ async fn live_direct_chat(
     account: &Account,
     session: &Session,
     user_id: &UserId,
-) -> Result<Option<OwnedRoomId>, HubError> {
-    let chats = session
-        .rooms
-        .direct_chats_with(user_id)
-        .await
-        .map_err(store_failure)?;
+) -> Result<Option<OwnedRoomId>, OpError> {
+    let chats = session.rooms.direct_chats_with(user_id).await?;
     for chat in chats {
         if !chat.members_complete {
             complete_members(account, session, &chat.room_id, MEMBERS_FAILURE).await?;
         }
-        let is_present = session
-            .rooms
-            .is_present_in(&chat.room_id, user_id)
-            .await
-            .map_err(store_failure)?;
+        let is_present = session.rooms.is_present_in(&chat.room_id, user_id).await?;
         if is_present {
             return Ok(Some(chat.room_id));
         }
@@ -278,14 +262,12 @@ async fn add_to_space(
 /// A rate limit is the one failure that says no room came of the request, so
 /// it alone is waited out: sending again after anything else could make two.
 pub(super) async fn send_creation(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     request: CreateRoomRequest,
     failure: &str,
-) -> Result<OwnedRoomId, HubError> {
-    let options = SendOptions::waiting_out_rate_limits();
-    let response = while_running(account, session.net.send_with(request, options)).await?;
-    Ok(response.map_err(|error| error.to_hub(failure))?.room_id)
+) -> Result<OwnedRoomId, OpError> {
+    Ok(session.ask(request, failure).await?.room_id)
 }
 
 /// What sync would have told, had it been first.
@@ -293,13 +275,9 @@ async fn list_created(
     account: &Account,
     session: &Session,
     created: CreatedRoom,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let room_id = created.room_id.to_string();
-    let added = session
-        .rooms
-        .add_created(created)
-        .await
-        .map_err(store_failure)?;
+    let added = session.rooms.add_created(created).await?;
     if added {
         account.emit(AccountEvent::OwnMembershipChanged(OwnMembershipData {
             room_id,
@@ -316,7 +294,7 @@ fn encryption_state() -> Raw<AnyInitialStateEvent> {
 
 /// Private rooms are open for calls from the start, public ones only once
 /// an admin or moderator opens them.
-fn call_slot_state(encrypted: bool) -> Result<Raw<AnyInitialStateEvent>, HubError> {
+fn call_slot_state(encrypted: bool) -> Result<Raw<AnyInitialStateEvent>, OpError> {
     let event = serde_json::json!({
         "type": RTC_SLOT,
         "state_key": CALL_SLOT_ID,
@@ -324,13 +302,13 @@ fn call_slot_state(encrypted: bool) -> Result<Raw<AnyInitialStateEvent>, HubErro
     });
     serde_json::value::to_raw_value(&event)
         .map(Raw::from_json)
-        .map_err(|error| HubError::invalid(error.to_string()))
+        .map_err(|error| OpError::invalid(error.to_string()))
 }
 
 /// The power levels of a new room, which let every member write call
 /// memberships. Where room creators outrank admins, upgrading the room is
 /// left to them, as the server would have it.
-async fn power_levels(session: &Session) -> Result<Raw<RoomPowerLevelsContentOverride>, HubError> {
+async fn power_levels(session: &Session) -> Result<Raw<RoomPowerLevelsContentOverride>, OpError> {
     let creators_outrank_admins = default_room_version(session)
         .await
         .and_then(|version| version.rules())
@@ -338,10 +316,10 @@ async fn power_levels(session: &Session) -> Result<Raw<RoomPowerLevelsContentOve
     let tombstone = if creators_outrank_admins { 150 } else { 100 };
     serde_json::value::to_raw_value(&creation_power_levels(tombstone))
         .map(Raw::from_json)
-        .map_err(|error| HubError::invalid(error.to_string()))
+        .map_err(|error| OpError::invalid(error.to_string()))
 }
 
-fn own_server(session: &Session) -> Result<Vec<OwnedServerName>, HubError> {
+fn own_server(session: &Session) -> Result<Vec<OwnedServerName>, OpError> {
     Ok(vec![own_user(session)?.server_name().to_owned()])
 }
 

@@ -5,12 +5,13 @@ use super::{
     events::{AccountEvent, AppEvent, EventSink, MediaFileProgress},
     layout::{self, AccountCard, AccountDir, AccountLockError},
 };
+use crate::error::OpError;
 use crate::ops::IssueOrder;
 use crate::runtime::{Session, room_list_changed};
 use crate::search::BackfillTurns;
 use crate::uninterrupted::AccountLease;
 use matrix_sdk_crypto::types::SecretsBundle;
-use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, HubError, SyncStatusData};
+use meteor_dto::{AccountId, AccountUnreadData, ErrorCode, SyncStatusData};
 use meteor_timeline::snapshot::SnapshotStore;
 use ruma::api::client::uiaa::AuthData;
 use std::{
@@ -92,7 +93,7 @@ impl fmt::Display for AccountOpenError {
     }
 }
 
-impl From<AccountOpenError> for HubError {
+impl From<AccountOpenError> for OpError {
     fn from(error: AccountOpenError) -> Self {
         let code = match error {
             AccountOpenError::AlreadyOpen => ErrorCode::AccountInUse,
@@ -112,7 +113,7 @@ impl From<AccountLockError> for AccountOpenError {
     }
 }
 
-impl From<AccountLockError> for HubError {
+impl From<AccountLockError> for OpError {
     fn from(error: AccountLockError) -> Self {
         AccountOpenError::from(error).into()
     }
@@ -318,11 +319,11 @@ impl Account {
 
     /// Fails once the account has ended. A command checks this after taking
     /// anything from the account's state, and before acting on it.
-    pub fn ensure_running(&self) -> Result<(), HubError> {
+    pub fn ensure_running(&self) -> Result<(), OpError> {
         if self.is_running() {
             Ok(())
         } else {
-            Err(HubError::new(
+            Err(OpError::new(
                 ErrorCode::SessionEnded,
                 "The account the command was issued for has ended",
             ))
@@ -424,7 +425,7 @@ impl Account {
     /// Where Dart keeps the account's chat backgrounds, so that they leave
     /// with the account. Created here, while the account runs, as Dart must
     /// not create it, see `removal::remove_chat_backgrounds`.
-    pub async fn chat_background_dir(&self) -> Result<String, HubError> {
+    pub async fn chat_background_dir(&self) -> Result<String, OpError> {
         self.ensure_running()?;
         let directory = self.dir.chat_backgrounds();
         let creating = directory.clone();
@@ -441,12 +442,12 @@ impl Account {
             })
             .await
             .ok_or_else(|| {
-                HubError::new(
+                OpError::new(
                     ErrorCode::SessionEnded,
                     "The account the command was issued for has ended",
                 )
             })?;
-        created.map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        created.map_err(|error| OpError::new(ErrorCode::Unknown, error.to_string()))?;
         Ok(directory.to_string_lossy().into_owned())
     }
 
@@ -526,9 +527,10 @@ mod tests {
         AccountEvent, AppEvent, EventSink,
         layout::{self, AccountDir},
     };
+    use crate::error::OpError;
     use crate::testing::scratch_dir;
     use futures_util::FutureExt;
-    use meteor_dto::{AccountId, ErrorCode, HubError};
+    use meteor_dto::{AccountId, ErrorCode};
     use std::path::Path;
     use std::sync::{
         Arc, Mutex, PoisonError, TryLockError, Weak,
@@ -806,9 +808,7 @@ mod tests {
         let dir = signed_in(&app);
         let _first = opened(dir.clone(), Arc::default());
 
-        let code = open(dir, Arc::default())
-            .map(|_| ())
-            .map_err(HubError::from);
+        let code = open(dir, Arc::default()).map(|_| ()).map_err(OpError::from);
 
         assert_eq!(
             code.err().map(|error| error.code),
@@ -822,9 +822,7 @@ mod tests {
         let dir = signed_in(&app);
         assert!(std::fs::create_dir(dir.path().join(".lock")).is_ok());
 
-        let code = open(dir, Arc::default())
-            .map(|_| ())
-            .map_err(HubError::from);
+        let code = open(dir, Arc::default()).map(|_| ()).map_err(OpError::from);
 
         assert_eq!(code.err().map(|error| error.code), Some(ErrorCode::Unknown));
     }

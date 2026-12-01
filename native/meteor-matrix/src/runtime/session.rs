@@ -4,6 +4,8 @@
 use super::supervision::SyncControl;
 use crate::accounts::{Account, layout::AccountDir};
 use crate::crypto::{CryptoDriver, CryptoError, CryptoStoreAccess, Holder, Security};
+use crate::error::Context;
+use crate::error::{OpError, OpResult};
 use crate::media::Media;
 use crate::ops::{
     AccountOps, CallLog, Calls, DirectChatLocks, FolderEdits, KeyedLocks, LinkPreviews,
@@ -16,12 +18,12 @@ use crate::send::{MachineMessages, RoomGates, SendQueue, draft_wording};
 use crate::timelines::{TimelineParts, Timelines};
 use crate::uninterrupted::AccountLease;
 use matrix_sdk_crypto::store::CryptoStoreError;
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use meteor_net::{
     AccountTasks, AuthInput, EndpointFailure, Net, NetError, PathInput, RetryWatch, SendOptions,
     SessionStore, StoredSession,
 };
-use meteor_store::{Store, StoreError, is_database_damage, remove_database};
+use meteor_store::{Store, is_database_damage, remove_database};
 use ruma::{OwnedRoomId, api::OutgoingRequest};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
@@ -153,11 +155,58 @@ impl Session {
         R::PathBuilder: PathInput,
         R::EndpointError: EndpointFailure,
     {
-        self.tasks
-            .token()
-            .run_until_cancelled(self.net.send_with(request, options))
-            .await
-            .unwrap_or(Err(NetError::NotSignedIn))
+        let answer = self.answer(request, options).await;
+        answer.unwrap_or(Err(NetError::NotSignedIn))
+    }
+
+    /// Sends a request for as long as the account runs, which is what every
+    /// other way of sending one here comes down to. The outer error says that
+    /// the account ended first; the inner one is for whoever has to look at
+    /// the failure before reporting it.
+    pub(crate) async fn answer<R>(
+        &self,
+        request: R,
+        options: SendOptions,
+    ) -> OpResult<Result<R::IncomingResponse, NetError>>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        let sent = self.net.send_with(request, options);
+        let answer = self.tasks.token().run_until_cancelled(sent).await;
+        answer.ok_or_else(OpError::not_logged_in)
+    }
+
+    /// Sends a request someone is waiting for and that must not happen twice,
+    /// and reports its failure as `failure`.
+    pub(crate) async fn ask<R>(&self, request: R, failure: &str) -> OpResult<R::IncomingResponse>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        let options = SendOptions::waiting_out_rate_limits();
+        self.ask_with(request, options, failure).await
+    }
+
+    /// [`Self::ask`] for a request that `options` says more of, such as that
+    /// it may safely happen twice.
+    pub(crate) async fn ask_with<R>(
+        &self,
+        request: R,
+        options: SendOptions,
+        failure: &str,
+    ) -> OpResult<R::IncomingResponse>
+    where
+        R: OutgoingRequest,
+        R::Authentication: AuthInput,
+        R::PathBuilder: PathInput,
+        R::EndpointError: EndpointFailure,
+    {
+        self.answer(request, options).await?.context(failure)
     }
 
     /// Needs nothing of the network. [`ErrorCode::NeedsSignIn`] means that only
@@ -169,7 +218,7 @@ impl Session {
     /// goes on under the account's lease, closes what nobody took, and once
     /// called off cuts a wait for the crypto lease short and opens no store
     /// after the one at hand.
-    pub(crate) async fn open(account: &Arc<Account>, role: SessionRole) -> Result<Self, HubError> {
+    pub(crate) async fn open(account: &Arc<Account>, role: SessionRole) -> Result<Self, OpError> {
         let lease = account.lease().ok_or_else(account_ended)?;
         let opening = {
             let (account, lease) = (account.clone(), lease.clone());
@@ -177,7 +226,7 @@ impl Session {
                 Self::open_unless_called_off(&account, &lease, role, &called_off).await
             }
         };
-        let closing = |opened: Result<Self, HubError>| async move {
+        let closing = |opened: Result<Self, OpError>| async move {
             if let Ok(session) = opened {
                 session.close().await;
             }
@@ -191,10 +240,10 @@ impl Session {
         lease: &AccountLease,
         role: SessionRole,
         called_off: &CancellationToken,
-    ) -> Result<Self, HubError> {
+    ) -> Result<Self, OpError> {
         let dir = account.dir().clone();
         if session_was_ended(&dir).await {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::NeedsSignIn,
                 "The server ended this session",
             ));
@@ -320,17 +369,13 @@ impl Session {
     }
 
     /// The room of a command, which has to be one the account knows.
-    pub async fn known_room(&self, room_id: &str) -> Result<OwnedRoomId, HubError> {
+    pub async fn known_room(&self, room_id: &str) -> Result<OwnedRoomId, OpError> {
         let room_id = OwnedRoomId::try_from(room_id)
-            .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
-        let membership = self
-            .rooms
-            .membership(room_id.clone())
-            .await
-            .map_err(store_failure)?;
+            .map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))?;
+        let membership = self.rooms.membership(room_id.clone()).await?;
         match membership {
             Some(_) => Ok(room_id),
-            None => Err(HubError::not_found("Room not found")),
+            None => Err(OpError::not_found("Room not found")),
         }
     }
 
@@ -345,8 +390,8 @@ impl Session {
     }
 }
 
-fn account_ended() -> HubError {
-    HubError::new(ErrorCode::SessionEnded, "The account has ended")
+fn account_ended() -> OpError {
+    OpError::new(ErrorCode::SessionEnded, "The account has ended")
 }
 
 async fn open_rest(
@@ -357,7 +402,7 @@ async fn open_rest(
     crypto: &CryptoDriver,
     role: SessionRole,
     called_off: &CancellationToken,
-) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), HubError> {
+) -> Result<(Net, Arc<Store>, Arc<RoomsModel>), OpError> {
     let user_id = stored.session.meta().user_id.clone();
     let rules = Arc::new(RoomRules::new(
         account.settings().hide_unknown_events(),
@@ -369,21 +414,16 @@ async fn open_rest(
         if crate::crypto::pause::fails_of(OPENING_THE_ROOMS, || {
             account.dir().path().display().to_string()
         }) {
-            return Err(HubError::new(
-                ErrorCode::Unknown,
-                "Opening the rooms failed",
-            ));
+            return Err(OpError::new(ErrorCode::Unknown, "Opening the rooms failed"));
         }
-        let rooms = RoomsModel::open(store.clone(), user_id, rules)
-            .await
-            .map_err(store_failure)?;
+        let rooms = RoomsModel::open(store.clone(), user_id, rules).await?;
         let net = Net::restore(
             stored,
             sessions,
             Arc::new(crypto.refresh_lock()),
             account.session_tasks().clone(),
         )
-        .map_err(|error| error.to_hub("Failed to restore the session"))?;
+        .context("Failed to restore the session")?;
         Ok((net, Arc::new(rooms)))
     };
     match on_store.await {
@@ -403,7 +443,7 @@ async fn unless_called_off(
     point: &'static str,
     dir: &AccountDir,
     called_off: &CancellationToken,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let reached = crate::crypto::pause::at_of(point, || dir.path().display().to_string());
     called_off.run_until_cancelled(reached).await;
     match called_off.is_cancelled() {
@@ -417,14 +457,14 @@ async fn stored_session(sessions: &SessionStore) -> Result<StoredSession, Failur
     let sessions = sessions.clone();
     let parsed = tokio::task::spawn_blocking(move || sessions.parse())
         .await
-        .map_err(|error| Failure::Passing(HubError::new(ErrorCode::Unknown, error.to_string())))?;
+        .map_err(|error| Failure::Passing(OpError::new(ErrorCode::Unknown, error.to_string())))?;
     match parsed {
         Ok(Ok(stored)) => Ok(stored),
         Ok(Err(error)) => Err(Failure::SessionLost(error.to_string())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Err(Failure::SessionLost("no stored session".to_owned()))
         }
-        Err(error) => Err(Failure::Passing(HubError::new(
+        Err(error) => Err(Failure::Passing(OpError::new(
             ErrorCode::Unknown,
             error.to_string(),
         ))),
@@ -445,10 +485,10 @@ enum Failure {
     /// Only a new login brings the account back.
     SessionLost(String),
     /// May pass by itself.
-    Passing(HubError),
+    Passing(OpError),
 }
 
-async fn needs_sign_in_if_so(account: &Account, failure: Failure) -> HubError {
+async fn needs_sign_in_if_so(account: &Account, failure: Failure) -> OpError {
     match failure {
         Failure::Passing(error) => error,
         Failure::SessionLost(reason) => {
@@ -457,7 +497,7 @@ async fn needs_sign_in_if_so(account: &Account, failure: Failure) -> HubError {
             if !matches!(marked, Ok(Ok(()))) {
                 eprintln!("meteor: marking the account as signed out failed");
             }
-            HubError::new(ErrorCode::NeedsSignIn, reason)
+            OpError::new(ErrorCode::NeedsSignIn, reason)
         }
     }
 }
@@ -470,7 +510,7 @@ fn crypto_failure(error: CryptoError) -> Failure {
             Failure::SessionLost(error.to_string())
         }
         error if is_database_damage(&error) => Failure::SessionLost(error.to_string()),
-        other => Failure::Passing(HubError::new(ErrorCode::Unknown, other.to_string())),
+        other => Failure::Passing(OpError::new(ErrorCode::Unknown, other.to_string())),
     }
 }
 
@@ -487,7 +527,7 @@ async fn open_state_store(
     lease: &AccountLease,
     native_dir: &Path,
     role: SessionRole,
-) -> Result<Store, HubError> {
+) -> Result<Store, OpError> {
     let native_dir = native_dir.to_owned();
     let open = async move {
         crate::crypto::pause::at_of(OPENING_THE_STATE_STORE, || native_dir.display().to_string())
@@ -499,8 +539,8 @@ async fn open_state_store(
     lease.run(open).await.map_err(|_| shutting_down())?
 }
 
-fn shutting_down() -> HubError {
-    HubError::new(ErrorCode::SessionEnded, "The app is shutting down")
+fn shutting_down() -> OpError {
+    OpError::new(ErrorCode::SessionEnded, "The app is shutting down")
 }
 
 /// What a damaged state database held comes back with the next sync, except
@@ -511,23 +551,19 @@ fn shutting_down() -> HubError {
 pub(super) async fn open_or_rebuild_state_store(
     native_dir: &Path,
     role: SessionRole,
-) -> Result<Store, HubError> {
+) -> Result<Store, OpError> {
     std::fs::create_dir_all(native_dir)
-        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        .map_err(|error| OpError::new(ErrorCode::Unknown, error.to_string()))?;
     let path = native_dir.join(STATE_DATABASE);
     match Store::open(&path).await {
         Err(error) if error.needs_rebuild() && role == SessionRole::App => {
             eprintln!("meteor: starting the state store over: {error}");
             remove_database(&path)
-                .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
-            Store::open(&path).await.map_err(store_failure)
+                .map_err(|error| OpError::new(ErrorCode::Unknown, error.to_string()))?;
+            Ok(Store::open(&path).await?)
         }
-        opened => opened.map_err(store_failure),
+        opened => Ok(opened?),
     }
-}
-
-fn store_failure(error: StoreError) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
 }
 
 #[cfg(test)]

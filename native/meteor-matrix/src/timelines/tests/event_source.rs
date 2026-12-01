@@ -4,10 +4,11 @@
 use super::settling_previews::until_row;
 use super::{Chat, ROOM, Writer, must, room, text};
 use crate::crypto::test_server::{ALICE, BOB};
+use crate::error::OpResult;
 use crate::timelines::TimelineTarget;
 use crate::timelines::event_source::KeepingPause;
 use futures_util::StreamExt;
-use meteor_dto::{DecryptionFailureData, EventSourceData, HubResult};
+use meteor_dto::{DecryptionFailureData, EventSourceData};
 use ruma::OwnedEventId;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
@@ -129,7 +130,7 @@ async fn key_arrives(chat: &Chat, session: &str) {
     panic!("the key never arrived");
 }
 
-async fn source_result(chat: &Chat, event_id: &str) -> HubResult<EventSourceData> {
+async fn source_result(chat: &Chat, event_id: &str) -> OpResult<EventSourceData> {
     let event_id = must(OwnedEventId::try_from(event_id));
     chat.session.timelines.event_source(room(), &event_id).await
 }

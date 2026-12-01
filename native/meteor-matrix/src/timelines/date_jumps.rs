@@ -3,7 +3,10 @@
 //! can load a focused timeline there.
 
 use super::{Timelines, read_markers::MainViewFocus};
-use meteor_dto::{ErrorCode, HubError, HubResult};
+use crate::error::Context;
+use crate::error::Reported;
+use crate::error::{OpError, OpResult};
+use meteor_dto::ErrorCode;
 use ruma::{
     MilliSecondsSinceUnixEpoch, OwnedEventId, RoomId, UInt,
     api::{Direction, Metadata, client::room::get_event_by_timestamp, error::ErrorKind},
@@ -12,13 +15,13 @@ use ruma::{
 impl Timelines {
     /// Whether the homeserver advertises `timestamp_to_event`, stable or
     /// unstable.
-    pub async fn jump_to_date_supported(&self) -> HubResult<bool> {
+    pub async fn jump_to_date_supported(&self) -> OpResult<bool> {
         let versions = self
             .inner
             .net
             .supported_versions()
             .await
-            .map_err(|error| error.to_hub("Failed to query server versions"))?;
+            .context("Failed to query server versions")?;
         Ok(get_event_by_timestamp::v1::Request::PATH_BUILDER.is_supported(&versions))
     }
 
@@ -30,16 +33,16 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         timestamp_ms: u64,
-    ) -> HubResult<Option<OwnedEventId>> {
+    ) -> OpResult<Option<OwnedEventId>> {
         if !self.jump_to_date_supported().await? {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::Unsupported,
                 "The homeserver does not support timestamp_to_event",
             ));
         }
         let timestamp = UInt::new(timestamp_ms)
             .map(MilliSecondsSinceUnixEpoch)
-            .ok_or_else(|| HubError::invalid(format!("Invalid timestamp {timestamp_ms}")))?;
+            .ok_or_else(|| OpError::invalid(format!("Invalid timestamp {timestamp_ms}")))?;
         let request = get_event_by_timestamp::v1::Request::new(
             room_id.to_owned(),
             timestamp,
@@ -48,7 +51,7 @@ impl Timelines {
         let event_id = match self.inner.net.send(request).await {
             Ok(response) => response.event_id,
             Err(error) if error.api_kind() == Some(&ErrorKind::NotFound) => return Ok(None),
-            Err(error) => return Err(error.to_hub("Failed to find the event at that time")),
+            Err(error) => return Err(error.failed("Failed to find the event at that time")),
         };
         Ok(match self.main_view_focus(room_id, &event_id).await? {
             MainViewFocus::Itself => Some(event_id),

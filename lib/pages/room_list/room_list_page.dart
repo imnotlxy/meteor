@@ -2460,7 +2460,7 @@ class _RoomListPageState extends State<RoomListPage>
       _pendingInviteRoomIds.remove(roomId);
     });
 
-    if (error == null) {
+    if (error == null || error.code == HubErrorCode.sessionEnded) {
       return;
     }
 
@@ -2610,7 +2610,7 @@ class _RoomListPageState extends State<RoomListPage>
       _favouriteOrders.removeSynced(_serverRooms);
       _reapplyRoomOverrides();
     });
-    if (error != null) {
+    if (error != null && error.code != HubErrorCode.sessionEnded) {
       showHubErrorSnackBar(context, context.l10n.roomListReorderFailed, error);
     }
   }
@@ -2657,7 +2657,7 @@ class _RoomListPageState extends State<RoomListPage>
         ),
       ),
     );
-    if (mounted && error != null) {
+    if (mounted && error != null && error.code != HubErrorCode.sessionEnded) {
       showHubErrorSnackBar(
         context,
         context.l10n.roomListFolderSaveFailed,
@@ -2836,7 +2836,7 @@ class _RoomListPageState extends State<RoomListPage>
       _reapplyRoomOverrides();
     });
 
-    if (error != null) {
+    if (error != null && error.code != HubErrorCode.sessionEnded) {
       showHubErrorSnackBar(
         context,
         field.failureMessage(context.l10n, value),

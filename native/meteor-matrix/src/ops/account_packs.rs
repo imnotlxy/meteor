@@ -4,14 +4,15 @@
 //! that unknown fields written by other clients survive our edits.
 
 use super::{
-    account_data::{ask, fetched_account_data, save_account_data, stored_account_data},
+    account_data::{fetched_account_data, save_account_data, stored_account_data},
     account_pack_requests::{Fetched, PackState, Sent, Wanted, WantedPacks},
-    support::{session_of, store_failure},
+    support::session_of,
 };
 use crate::accounts::{Account, AccountEvent};
+use crate::error::OpError;
 use crate::rooms::{ApplyOutcome, PackRevisions, ROOM_EMOTES};
 use crate::runtime::Session;
-use meteor_dto::{HubError, ImagePackData, ImagePackImageData, ImagePackSource};
+use meteor_dto::{ImagePackData, ImagePackImageData, ImagePackSource};
 use meteor_store::{StateRow, Store, StoreError};
 use meteor_sync::SyncBatch;
 use ruma::{
@@ -42,7 +43,7 @@ const COPY_OF: &str = "cc.lxy.meteor.copy_of";
 pub async fn image_packs(
     account: &Account,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, HubError> {
+) -> Result<Vec<ImagePackData>, OpError> {
     let session = session_of(account)?;
     let user_pack = stored_account_data(&session, USER_EMOTES).await;
     let emote_rooms = stored_account_data(&session, EMOTE_ROOMS).await;
@@ -89,13 +90,13 @@ pub async fn add_message_image_to_user_pack(
     source: MediaSource,
     mut image: ImagePackImageData,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, HubError> {
+) -> Result<Vec<ImagePackData>, OpError> {
     let session = session_of(account)?;
     pack_shortcode(&image)?;
     let file = match source {
         MediaSource::Plain(url) => {
             if !url.is_valid() {
-                return Err(HubError::invalid("Invalid image URL"));
+                return Err(OpError::invalid("Invalid image URL"));
             }
             image.url = url.to_string();
             return edit_user_pack(account, room_id, |pack| insert_image(pack, &image, None)).await;
@@ -116,7 +117,7 @@ pub async fn add_message_image_to_user_pack(
         image.size = Some(copy.bytes.len() as u64);
         let mut request = create_content::v3::Request::new(copy.bytes);
         request.content_type = image.mime_type.clone();
-        let response = ask(account, &session, request, "Failed to upload image").await?;
+        let response = session.ask(request, "Failed to upload image").await?;
         image.url = response.content_uri.to_string();
         if insert_image(&mut user_pack, &image, Some(&original))? == PackEdit::Changed {
             save_account_data(account, &session, USER_EMOTES, &user_pack).await?;
@@ -133,10 +134,10 @@ pub async fn upload_image_to_user_pack(
     mut image: ImagePackImageData,
     bytes: Vec<u8>,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, HubError> {
+) -> Result<Vec<ImagePackData>, OpError> {
     let session = session_of(account)?;
     if bytes.is_empty() {
-        return Err(HubError::invalid("Cannot upload an empty image"));
+        return Err(OpError::invalid("Cannot upload an empty image"));
     }
     pack_shortcode(&image)?;
     let mime_type = image
@@ -148,7 +149,7 @@ pub async fn upload_image_to_user_pack(
     image.size = Some(bytes.len() as u64);
     let mut request = create_content::v3::Request::new(bytes);
     request.content_type = Some(mime_type.to_string());
-    let response = ask(account, &session, request, "Failed to upload image").await?;
+    let response = session.ask(request, "Failed to upload image").await?;
     image.url = response.content_uri.to_string();
     edit_user_pack(account, room_id, |pack| insert_image(pack, &image, None)).await
 }
@@ -157,7 +158,7 @@ pub async fn remove_image_from_user_pack(
     account: &Account,
     shortcode: &str,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, HubError> {
+) -> Result<Vec<ImagePackData>, OpError> {
     edit_user_pack(account, room_id, |pack| {
         remove_image(pack, shortcode);
         Ok(PackEdit::Changed)
@@ -171,7 +172,7 @@ pub async fn set_image_pack_enabled_globally(
     state_key: &str,
     enabled: bool,
     room_id: Option<&str>,
-) -> Result<Vec<ImagePackData>, HubError> {
+) -> Result<Vec<ImagePackData>, OpError> {
     parse_room_id(pack_room_id)?;
     let session = session_of(account)?;
     let _edit = session.account.edits.lock().await;
@@ -192,8 +193,8 @@ enum PackEdit {
 async fn edit_user_pack(
     account: &Account,
     room_id: Option<&str>,
-    edit: impl FnOnce(&mut Value) -> Result<PackEdit, HubError>,
-) -> Result<Vec<ImagePackData>, HubError> {
+    edit: impl FnOnce(&mut Value) -> Result<PackEdit, OpError>,
+) -> Result<Vec<ImagePackData>, OpError> {
     let session = session_of(account)?;
     let _edit = session.account.edits.lock().await;
     let mut user_pack = fetched_account_data(account, &session, USER_EMOTES).await?;
@@ -204,8 +205,8 @@ async fn edit_user_pack(
     collect_image_packs(account, &session, room_id, &user_pack, &emote_rooms).await
 }
 
-fn parse_room_id(room_id: &str) -> Result<OwnedRoomId, HubError> {
-    RoomId::parse(room_id).map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))
+fn parse_room_id(room_id: &str) -> Result<OwnedRoomId, OpError> {
+    RoomId::parse(room_id).map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))
 }
 
 /// A room the store knows, with the name it goes by.
@@ -214,13 +215,13 @@ struct PackRoom {
     name: String,
 }
 
-async fn pack_room(session: &Session, room_id: &RoomId) -> Result<Option<PackRoom>, HubError> {
+async fn pack_room(session: &Session, room_id: &RoomId) -> Result<Option<PackRoom>, OpError> {
     let room_id = room_id.to_owned();
     let row = session.store.read({
         let room_id = room_id.clone();
         move |tx| tx.room(&room_id)
     });
-    Ok(row.await.map_err(store_failure)?.map(|row| PackRoom {
+    Ok(row.await?.map(|row| PackRoom {
         name: row.name.unwrap_or_else(|| room_id.to_string()),
         room_id,
     }))
@@ -232,7 +233,7 @@ async fn collect_image_packs(
     room_id: Option<&str>,
     user_pack: &Value,
     emote_rooms: &Value,
-) -> Result<Vec<ImagePackData>, HubError> {
+) -> Result<Vec<ImagePackData>, OpError> {
     let enabled_rooms = enabled_room_packs(emote_rooms);
     let mut packs = vec![parse_pack(
         user_pack,
@@ -250,7 +251,7 @@ async fn collect_image_packs(
         Some(room_id) => {
             let parsed = parse_room_id(room_id)?;
             let room = pack_room(session, &parsed).await?;
-            Some(room.ok_or_else(|| HubError::not_found(format!("Room {room_id} is not known")))?)
+            Some(room.ok_or_else(|| OpError::not_found(format!("Room {room_id} is not known")))?)
         }
         None => None,
     };
@@ -325,7 +326,7 @@ async fn room_pack_contents(
     account: &Account,
     session: &Session,
     wanted: &Wanted,
-) -> Result<BTreeMap<OwnedRoomId, BTreeMap<String, Value>>, HubError> {
+) -> Result<BTreeMap<OwnedRoomId, BTreeMap<String, Value>>, OpError> {
     if wanted.is_empty() {
         return Ok(BTreeMap::new());
     }
@@ -661,10 +662,10 @@ fn set_room_pack_enabled(emote_rooms: &mut Value, room_id: &str, state_key: &str
     }
 }
 
-fn pack_shortcode(image: &ImagePackImageData) -> Result<String, HubError> {
+fn pack_shortcode(image: &ImagePackImageData) -> Result<String, OpError> {
     sanitize_shortcode(&image.shortcode)
         .or_else(|| image.body.as_deref().and_then(sanitize_shortcode))
-        .ok_or_else(|| HubError::invalid("Shortcode cannot be empty"))
+        .ok_or_else(|| OpError::invalid("Shortcode cannot be empty"))
 }
 
 /// Whether the pack has the media at `url`, or a copy made of it.
@@ -683,7 +684,7 @@ fn insert_image(
     pack: &mut Value,
     image: &ImagePackImageData,
     copy_of: Option<&str>,
-) -> Result<PackEdit, HubError> {
+) -> Result<PackEdit, OpError> {
     let shortcode = pack_shortcode(image)?;
     if is_in_pack(pack, &image.url) || copy_of.is_some_and(|original| is_in_pack(pack, original)) {
         return Ok(PackEdit::Unchanged);

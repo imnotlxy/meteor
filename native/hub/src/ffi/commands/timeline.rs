@@ -37,11 +37,11 @@ struct TimelineArgs {
 
 impl TimelineArgs {
     fn target(&self) -> HubResult<TimelineTarget> {
-        TimelineTarget::parse(
+        Ok(TimelineTarget::parse(
             &self.room_id,
             self.thread_root_event_id.as_deref(),
             self.focused_event_id.as_deref(),
-        )
+        )?)
     }
 }
 

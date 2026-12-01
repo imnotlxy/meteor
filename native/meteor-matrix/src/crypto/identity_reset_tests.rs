@@ -12,7 +12,8 @@ use super::{
     security_tests::{Account, current_backup, keys_of_own_user_queried},
     test_server::{ALICE, TestDevice, TestServer},
 };
-use meteor_dto::{ErrorCode, HubError, IdentityResetStep, OwnDeviceVerificationStatusData};
+use crate::error::OpError;
+use meteor_dto::{ErrorCode, IdentityResetStep, OwnDeviceVerificationStatusData};
 use meteor_net::testing::{HeldAnswers, LateRequests, Route};
 use serde_json::{Value, json};
 use std::{fmt::Debug, sync::Arc};
@@ -74,14 +75,14 @@ fn master_keys(server: &TestServer) -> Vec<Value> {
         .collect()
 }
 
-fn step(result: Result<IdentityResetStep, HubError>) -> IdentityResetStep {
+fn step(result: Result<IdentityResetStep, OpError>) -> IdentityResetStep {
     match result {
         Ok(step) => step,
         Err(error) => panic!("the reset failed: {error:?}"),
     }
 }
 
-fn error_code(result: Result<IdentityResetStep, HubError>) -> ErrorCode {
+fn error_code(result: Result<IdentityResetStep, OpError>) -> ErrorCode {
     match result {
         Ok(step) => panic!("the reset went on to {step:?}"),
         Err(error) => error.code,
@@ -94,14 +95,14 @@ async fn alice(server: &TestServer) -> Account {
 
 fn waiting_for_approval(
     security: &Arc<Security>,
-) -> tokio::task::JoinHandle<Result<IdentityResetStep, HubError>> {
+) -> tokio::task::JoinHandle<Result<IdentityResetStep, OpError>> {
     let security = security.clone();
     tokio::spawn(async move { security.await_identity_reset_approval().await })
 }
 
 async fn finished(
-    wait: tokio::task::JoinHandle<Result<IdentityResetStep, HubError>>,
-) -> Result<IdentityResetStep, HubError> {
+    wait: tokio::task::JoinHandle<Result<IdentityResetStep, OpError>>,
+) -> Result<IdentityResetStep, OpError> {
     match wait.await {
         Ok(result) => result,
         Err(error) => panic!("the wait panicked: {error}"),
@@ -115,7 +116,7 @@ async fn hanging_approval(
     account: &Account,
     answer: Route,
 ) -> (
-    tokio::task::JoinHandle<Result<IdentityResetStep, HubError>>,
+    tokio::task::JoinHandle<Result<IdentityResetStep, OpError>>,
     HeldAnswers,
 ) {
     answer_next(server, oauth_challenge());
@@ -417,7 +418,7 @@ async fn queues<T: Debug>(queued: &pause::Pause, waiting: &mut JoinHandle<T>) {
     }
 }
 
-fn starting_a_reset(security: &Arc<Security>) -> JoinHandle<Result<IdentityResetStep, HubError>> {
+fn starting_a_reset(security: &Arc<Security>) -> JoinHandle<Result<IdentityResetStep, OpError>> {
     let security = security.clone();
     tokio::spawn(async move { security.start_identity_reset().await })
 }
@@ -425,7 +426,7 @@ fn starting_a_reset(security: &Arc<Security>) -> JoinHandle<Result<IdentityReset
 fn submitting(
     security: &Arc<Security>,
     password: &str,
-) -> JoinHandle<Result<IdentityResetStep, HubError>> {
+) -> JoinHandle<Result<IdentityResetStep, OpError>> {
     let security = security.clone();
     let password = password.to_owned();
     tokio::spawn(async move { security.submit_identity_reset_password(password).await })
@@ -697,10 +698,7 @@ async fn keys_lost_while_an_upload_without_authentication_is_on_its_way_are_repl
 async fn approval_on_its_way(
     server: &TestServer,
     account: &Account,
-) -> (
-    JoinHandle<Result<IdentityResetStep, HubError>>,
-    LateRequests,
-) {
+) -> (JoinHandle<Result<IdentityResetStep, OpError>>, LateRequests) {
     answer_next(server, oauth_challenge());
     assert!(matches!(
         step(account.security.start_identity_reset().await),

@@ -10,8 +10,9 @@ use super::{
     disk_cache::{create_private_file, create_private_folder},
     video_metadata::Blank,
 };
+use crate::error::OpError;
 use crate::send::unsent_attachment;
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use meteor_store::{SendKind, SendRow};
 use ruma::{MxcUri, OwnedMxcUri, OwnedRoomId, OwnedTransactionId};
 use serde::{Deserialize, Serialize};
@@ -252,7 +253,7 @@ impl Outbox {
     }
 
     /// Where the bytes behind a local address are, if `uri` is one.
-    pub(super) fn local_file(&self, uri: &MxcUri) -> Option<Result<PathBuf, HubError>> {
+    pub(super) fn local_file(&self, uri: &MxcUri) -> Option<Result<PathBuf, OpError>> {
         let (server, media_id) = uri.parts().ok()?;
         if server.as_str() != LOCAL_SERVER {
             return None;
@@ -263,7 +264,7 @@ impl Outbox {
                 .recipe(media_id)
                 .and_then(|recipe| self.file_path(&recipe)),
         };
-        Some(path.map_err(|_| HubError::new(ErrorCode::NotFound, "The attachment is gone")))
+        Some(path.map_err(|_| OpError::new(ErrorCode::NotFound, "The attachment is gone")))
     }
 }
 

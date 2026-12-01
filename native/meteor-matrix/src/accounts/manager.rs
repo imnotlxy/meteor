@@ -7,11 +7,10 @@ use super::{
     layout::{self, AccountCard, AccountDir},
     removal, standalone,
 };
+use crate::error::OpError;
 use crate::search::BackfillTurns;
 use futures_util::future::BoxFuture;
-use meteor_dto::{
-    AccountId, AccountSummaryData, AccountUnreadData, AccountsData, ErrorCode, HubError,
-};
+use meteor_dto::{AccountId, AccountSummaryData, AccountUnreadData, AccountsData, ErrorCode};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -58,10 +57,10 @@ pub trait AccountRuntime: Send + Sync {
     /// [`ErrorCode::NeedsSignIn`] says that only a new login brings it back,
     /// after marking the account so; any other failure may pass by itself. A
     /// failure leaves the files as they are.
-    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>>;
+    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>>;
 
     /// Starts the account's sync and background work, as its tasks.
-    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>>;
+    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>>;
 
     /// Returns once the running account has all the server held for it. Takes
     /// as long as the server stays out of reach.
@@ -125,15 +124,15 @@ impl Issued {
     }
 
     /// The account the command was issued for, as long as it has not ended.
-    pub fn account(&self) -> Result<&Arc<Account>, HubError> {
+    pub fn account(&self) -> Result<&Arc<Account>, OpError> {
         match &self.target {
             Target::Account(account) => account.ensure_running().map(|()| account),
-            Target::NoAccount => Err(HubError::new(ErrorCode::SessionEnded, "Not logged in")),
-            Target::EndedAccount => Err(HubError::new(
+            Target::NoAccount => Err(OpError::not_logged_in()),
+            Target::EndedAccount => Err(OpError::new(
                 ErrorCode::SessionEnded,
                 "The account the command was issued for has ended",
             )),
-            Target::UnknownAccount => Err(HubError::new(ErrorCode::NotFound, "No such account")),
+            Target::UnknownAccount => Err(OpError::new(ErrorCode::NotFound, "No such account")),
         }
     }
 }
@@ -374,7 +373,7 @@ impl AccountManager {
         &self,
         dir: &AccountDir,
         called_off: &CancellationToken,
-    ) -> Result<CameUp, HubError> {
+    ) -> Result<CameUp, OpError> {
         let account = self.open_account(dir).await?;
         let restored = tokio::select! {
             biased;
@@ -566,7 +565,7 @@ impl AccountManager {
     /// just the same when switched back to. A switch to the account in front
     /// does nothing. One that fails goes back to the account it left, or to
     /// any other that can start.
-    pub async fn switch_account(&self, issued: &Issued, account_id: &str) -> Result<(), HubError> {
+    pub async fn switch_account(&self, issued: &Issued, account_id: &str) -> Result<(), OpError> {
         let _moves = self.moves.lock().await;
         self.ensure_foreground_unchanged(issued)?;
         let dir = self.signed_in_account(account_id).await?.0;
@@ -590,7 +589,7 @@ impl AccountManager {
     /// Removes `account_id`, an account waiting for a new login, with
     /// everything stored of it: the user chose to give up on what its files
     /// may still hold. An account that runs leaves by signing out instead.
-    pub async fn remove_account(&self, issued: &Issued, account_id: &str) -> Result<(), HubError> {
+    pub async fn remove_account(&self, issued: &Issued, account_id: &str) -> Result<(), OpError> {
         let _moves = self.moves.lock().await;
         self.ensure_foreground_unchanged(issued)?;
         let (dir, card) = self.signed_in_account(account_id).await?;
@@ -603,8 +602,7 @@ impl AccountManager {
             // back in.
             removal::remove_account_if(&dir, |dir| dir.waits_for_sign_in(&dir.card()))
         })
-        .await
-        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))??;
+        .await??;
         removed.then_some(()).ok_or_else(not_waiting_for_sign_in)
     }
 
@@ -621,15 +619,15 @@ impl AccountManager {
         }
     }
 
-    pub(super) fn ensure_foreground_unchanged(&self, issued: &Issued) -> Result<(), HubError> {
+    pub(super) fn ensure_foreground_unchanged(&self, issued: &Issued) -> Result<(), OpError> {
         self.ensure_generation(issued.generation)
     }
 
-    pub(super) fn ensure_generation(&self, generation: u64) -> Result<(), HubError> {
+    pub(super) fn ensure_generation(&self, generation: u64) -> Result<(), OpError> {
         if self.read_open().generation == generation {
             Ok(())
         } else {
-            Err(HubError::new(
+            Err(OpError::new(
                 ErrorCode::SessionEnded,
                 "The session the command was issued in has ended",
             ))
@@ -639,7 +637,7 @@ impl AccountManager {
     async fn signed_in_account(
         &self,
         account_id: &str,
-    ) -> Result<(AccountDir, AccountCard), HubError> {
+    ) -> Result<(AccountDir, AccountCard), OpError> {
         let app_dir = self.app_dir().map(Path::to_path_buf);
         let account_id = account_id.to_owned();
         tokio::task::spawn_blocking(move || {
@@ -648,12 +646,11 @@ impl AccountManager {
                 .flat_map(|app_dir| layout::signed_in_account_dirs(&app_dir))
                 .find(|(dir, _)| dir.id() == Some(account_id.as_str()))
         })
-        .await
-        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
-        .ok_or_else(|| HubError::new(ErrorCode::NotFound, "No such account"))
+        .await?
+        .ok_or_else(|| OpError::new(ErrorCode::NotFound, "No such account"))
     }
 
-    pub(super) async fn remember_as_active(&self, dir: &AccountDir) -> Result<(), HubError> {
+    pub(super) async fn remember_as_active(&self, dir: &AccountDir) -> Result<(), OpError> {
         let Some(app_dir) = self.app_dir().map(Path::to_path_buf) else {
             return Ok(());
         };
@@ -663,7 +660,7 @@ impl AccountManager {
             .map_err(std::io::Error::other)
             .flatten()
             .map_err(|error| {
-                HubError::new(
+                OpError::new(
                     ErrorCode::Unknown,
                     format!("Failed to remember the active account: {error}"),
                 )
@@ -737,7 +734,7 @@ impl AccountManager {
     /// leaves nothing of it running and the telling to the caller, who may
     /// have another account to go on with; Dart may have heard of it already,
     /// if it failed while starting.
-    async fn bring_to_front(&self, dir: &AccountDir) -> Result<(), HubError> {
+    async fn bring_to_front(&self, dir: &AccountDir) -> Result<(), OpError> {
         if let Some(account) = self.open_account_at(dir) {
             self.set_foreground(Some(account.id().clone()));
             self.emit_app(AppEvent::SessionRestored(true));
@@ -756,7 +753,7 @@ impl AccountManager {
         self.run(&account).await
     }
 
-    async fn open_account(&self, dir: &AccountDir) -> Result<Arc<Account>, HubError> {
+    async fn open_account(&self, dir: &AccountDir) -> Result<Arc<Account>, OpError> {
         loop {
             standalone::call_off_action(dir).await;
             let (dir, settings, sink) = (dir.clone(), self.settings.clone(), self.sink.clone());
@@ -764,8 +761,7 @@ impl AccountManager {
             let held_by_action = dir.clone();
             let opened =
                 tokio::task::spawn_blocking(move || Account::open(dir, settings, turns, sink))
-                    .await
-                    .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+                    .await?;
             match opened {
                 Err(AccountOpenError::AlreadyOpen) if standalone::action_holds(&held_by_action) => {
                 }
@@ -775,7 +771,7 @@ impl AccountManager {
     }
 
     /// Leaves nothing of `account` running if it fails.
-    async fn restore(&self, account: &Arc<Account>) -> Result<(), HubError> {
+    async fn restore(&self, account: &Arc<Account>) -> Result<(), OpError> {
         if let Err(error) = self.runtime.restore(account).await {
             account.end().await;
             return Err(error);
@@ -783,7 +779,7 @@ impl AccountManager {
         Ok(())
     }
 
-    pub(super) async fn run(&self, account: &Arc<Account>) -> Result<(), HubError> {
+    pub(super) async fn run(&self, account: &Arc<Account>) -> Result<(), OpError> {
         let ran = self.runtime.run(account).await;
         if ran.is_err() {
             // Kept on disk like any account that failed to load for a
@@ -866,8 +862,8 @@ async fn still_signed_in(dir: &AccountDir) -> bool {
         .unwrap_or(false)
 }
 
-fn not_waiting_for_sign_in() -> HubError {
-    HubError::invalid("Only an account that lost its session")
+fn not_waiting_for_sign_in() -> OpError {
+    OpError::invalid("Only an account that lost its session")
 }
 
 /// The signed-in accounts other than `account` that can start, the one to go

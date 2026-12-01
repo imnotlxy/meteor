@@ -7,13 +7,16 @@ use super::{
         message_content, new_poll, placed_message, poll_end, poll_vote, reaction, thread_relation,
     },
     echo::{LocalEcho, SendUpdate},
-    events::{KnownEvent, hub_failure, known_event, latest_content},
+    events::{KnownEvent, known_event, latest_content},
     pipeline::RoomMessages,
     queue::{Drawn, NewRow, SendOutcome},
     request::{QueuedRequest, Target},
 };
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use meteor_dto::{
-    ErrorCode, ForwardMessagesResultData, ForwardTargetResultData, HubError, ImagePackImageData,
+    ErrorCode, ForwardMessagesResultData, ForwardTargetResultData, ImagePackImageData,
     MessagePreviewData, PollEditOutcome, ThreadEventPreviewData,
 };
 use meteor_rules::{
@@ -109,8 +112,8 @@ fn preview_of(event: &KnownEvent) -> MessagePreviewData {
     room_preview_from_msgtype(&message.content.msgtype, false, &hints)
 }
 
-pub(super) fn encoded<T: Serialize>(content: &T) -> Result<Value, HubError> {
-    serde_json::to_value(content).map_err(|error| HubError::invalid(error.to_string()))
+pub(super) fn encoded<T: Serialize>(content: &T) -> Result<Value, OpError> {
+    serde_json::to_value(content).map_err(|error| OpError::invalid(error.to_string()))
 }
 
 fn queued_requests(
@@ -308,10 +311,10 @@ fn forwarded(event: &KnownEvent, latest: Value) -> Option<(String, Value)> {
 
 /// Packs need not describe their images, and a sticker whose type stays
 /// unknown is still worth sending.
-fn sticker_content(image: &ImagePackImageData) -> Result<Value, HubError> {
+fn sticker_content(image: &ImagePackImageData) -> Result<Value, OpError> {
     let url = OwnedMxcUri::from(image.url.clone());
     if !url.is_valid() {
-        return Err(HubError::invalid("Invalid sticker URL"));
+        return Err(OpError::invalid("Invalid sticker URL"));
     }
     let mut info = ImageInfo::new();
     info.width = image.width.map(UInt::from);
@@ -332,19 +335,15 @@ fn sticker_content(image: &ImagePackImageData) -> Result<Value, HubError> {
 }
 
 impl RoomMessages {
-    pub(super) async fn ensure_joined(&self, room_id: &RoomId) -> Result<(), HubError> {
+    pub(super) async fn ensure_joined(&self, room_id: &RoomId) -> Result<(), OpError> {
         let rooms = &self.session().rooms;
-        match rooms
-            .membership(room_id.to_owned())
-            .await
-            .map_err(hub_failure)?
-        {
+        match rooms.membership(room_id.to_owned()).await? {
             Some(MembershipState::Join) => Ok(()),
-            Some(_) => Err(HubError::new(
+            Some(_) => Err(OpError::new(
                 ErrorCode::Forbidden,
                 format!("Not joined to room {room_id}"),
             )),
-            None => Err(HubError::not_found(format!("Room {room_id} is not known"))),
+            None => Err(OpError::not_found(format!("Room {room_id} is not known"))),
         }
     }
 
@@ -353,22 +352,18 @@ impl RoomMessages {
         room_id: &RoomId,
         kind: SendKind,
         request: QueuedRequest,
-    ) -> Result<OwnedTransactionId, HubError> {
-        self.queue()
+    ) -> Result<OwnedTransactionId, OpError> {
+        Ok(self
+            .queue()
             .enqueue(room_id, NewRow::new(kind, request))
-            .await
-            .map_err(hub_failure)
+            .await?)
     }
 
-    async fn event(&self, room_id: &RoomId, event_id: &EventId) -> Result<KnownEvent, HubError> {
+    async fn event(&self, room_id: &RoomId, event_id: &EventId) -> Result<KnownEvent, OpError> {
         known_event(self.session(), self.queue(), room_id, event_id).await
     }
 
-    async fn replied_to(
-        &self,
-        room_id: &RoomId,
-        event_id: &EventId,
-    ) -> Result<RepliedTo, HubError> {
+    async fn replied_to(&self, room_id: &RoomId, event_id: &EventId) -> Result<RepliedTo, OpError> {
         let event = self.event(room_id, event_id).await?;
         Ok(RepliedTo {
             thread_root: event.thread_root(),
@@ -383,7 +378,7 @@ impl RoomMessages {
         &self,
         room_id: &RoomId,
         root: &EventId,
-    ) -> Result<RepliedTo, HubError> {
+    ) -> Result<RepliedTo, OpError> {
         let (read_room, read_root) = (room_id.to_owned(), root.to_owned());
         let latest = self
             .session()
@@ -393,8 +388,7 @@ impl RoomMessages {
                 events.retain(|event| !event.redacted);
                 Ok(events.into_iter().max_by_key(|event| event.ts))
             })
-            .await
-            .map_err(hub_failure)?;
+            .await?;
         match latest {
             Some(event) => Ok(RepliedTo {
                 event_id: event.event_id,
@@ -409,7 +403,7 @@ impl RoomMessages {
         &self,
         target: &SendTarget,
         reply_to: Option<&EventId>,
-    ) -> Result<Placement, HubError> {
+    ) -> Result<Placement, OpError> {
         let room_id = &target.room_id;
         let replied = match reply_to {
             Some(event_id) => Some(self.replied_to(room_id, event_id).await?),
@@ -430,7 +424,7 @@ impl RoomMessages {
         &self,
         target: &SendTarget,
         content: &mut Value,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         if let Some(root) = &target.thread_root {
             let latest = self.latest_of_thread(&target.room_id, root).await?;
             content["m.relates_to"] = thread_relation(root, &latest.event_id);
@@ -450,7 +444,7 @@ impl RoomMessages {
         target: &SendTarget,
         text: OutgoingText,
         reply_to: Option<&EventId>,
-    ) -> Result<OwnedTransactionId, HubError> {
+    ) -> Result<OwnedTransactionId, OpError> {
         self.ensure_joined(&target.room_id).await?;
         let placement = self.placement(target, reply_to).await?;
         let own_user_id = self.queue().own_user_id();
@@ -467,18 +461,18 @@ impl RoomMessages {
         target: &SendTarget,
         text: OutgoingText,
         txn_id: OwnedTransactionId,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         self.ensure_joined(&target.room_id).await?;
         let placement = self.placement(target, None).await?;
         let own_user_id = self.queue().own_user_id();
         let content = placed_message(message_content(text), own_user_id, placement);
         let request = QueuedRequest::new(MESSAGE, encoded(&content)?);
         let new = NewRow::new(SendKind::Message, request);
-        self.queue()
+        Ok(self
+            .queue()
             .enqueue_as(&target.room_id, new, txn_id)
             .await
-            .map(|_| ())
-            .map_err(hub_failure)
+            .map(|_| ())?)
     }
 
     /// Queues a message and waits for what becomes of it, however long the
@@ -488,7 +482,7 @@ impl RoomMessages {
         target: &SendTarget,
         text: OutgoingText,
         reply_to: Option<&EventId>,
-    ) -> Result<SendOutcome, HubError> {
+    ) -> Result<SendOutcome, OpError> {
         let mut updates = self.send_updates();
         let txn_id = self.send_text(target, text, reply_to).await?;
         loop {
@@ -505,8 +499,8 @@ impl RoomMessages {
         self.queue().subscribe()
     }
 
-    pub(crate) async fn is_queued(&self, txn_id: &TransactionId) -> Result<bool, HubError> {
-        self.queue().is_queued(txn_id).await.map_err(hub_failure)
+    pub(crate) async fn is_queued(&self, txn_id: &TransactionId) -> Result<bool, OpError> {
+        Ok(self.queue().is_queued(txn_id).await?)
     }
 
     /// What became of a queued message, or that it waits for the server.
@@ -514,9 +508,9 @@ impl RoomMessages {
         &self,
         updates: &mut broadcast::Receiver<SendUpdate>,
         txn_id: &TransactionId,
-    ) -> Result<SendOutcome, HubError> {
+    ) -> Result<SendOutcome, OpError> {
         let outcome = self.queue().outcome(updates, txn_id).await;
-        outcome.map_err(hub_failure)
+        Ok(outcome?)
     }
 
     /// One line about an event loaded outside a timeline, for what a draft
@@ -525,7 +519,7 @@ impl RoomMessages {
         &self,
         room_id: &RoomId,
         event_id: &EventId,
-    ) -> Result<Option<ThreadEventPreviewData>, HubError> {
+    ) -> Result<Option<ThreadEventPreviewData>, OpError> {
         let Ok(event) = self.event(room_id, event_id).await else {
             return Ok(None);
         };
@@ -534,8 +528,7 @@ impl RoomMessages {
             .session()
             .store
             .read(move |tx| tx.member(&read_room, &sender))
-            .await
-            .map_err(hub_failure)?;
+            .await?;
         let (sender_name, sender_avatar_url) = member.map_or((None, None), |member| {
             (
                 member.display_name,
@@ -557,7 +550,7 @@ impl RoomMessages {
         target: &SendTarget,
         image: &ImagePackImageData,
         reply_to: Option<&EventId>,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let mut content = sticker_content(image)?;
         self.ensure_joined(&target.room_id).await?;
         if image.mime_type.is_none() {
@@ -592,20 +585,20 @@ impl RoomMessages {
         target: &SendTarget,
         event_id: &EventId,
         text: OutgoingText,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let room_id = &target.room_id;
         self.ensure_joined(room_id).await?;
         let event = self.event(room_id, event_id).await?;
         if event.sender != self.queue().own_user_id() {
-            return Err(HubError::invalid("Only your own messages can be edited"));
+            return Err(OpError::invalid("Only your own messages can be edited"));
         }
         if event.event_type != MESSAGE {
-            return Err(HubError::invalid("Only messages can be edited"));
+            return Err(OpError::invalid("Only messages can be edited"));
         }
         let original: RoomMessageEventContent = serde_json::from_value(event.content)
-            .map_err(|_| HubError::invalid("Only messages can be edited"))?;
+            .map_err(|_| OpError::invalid("Only messages can be edited"))?;
         if !message_type_supports_edit(&original.msgtype) {
-            return Err(HubError::invalid("This message can't be edited"));
+            return Err(OpError::invalid("This message can't be edited"));
         }
         let OutgoingText {
             body,
@@ -627,7 +620,7 @@ impl RoomMessages {
         &self,
         target: &SendTarget,
         event_id: &EventId,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let room_id = &target.room_id;
         self.ensure_joined(room_id).await?;
         let queue = self.queue();
@@ -636,28 +629,28 @@ impl RoomMessages {
             QueuedRequest::new(REDACTION, json!({})).acting_on(Target::Event(event_id.to_owned()));
         let txn_id = self.enqueue(room_id, SendKind::Redaction, request).await?;
         let outcome = queue.outcome(&mut updates, &txn_id).await;
-        if let SendOutcome::Failed(failure) = outcome.map_err(hub_failure)? {
-            queue.discard(&txn_id).await.map_err(hub_failure)?;
-            return Err(failure.to_hub("Failed to delete message"));
+        if let SendOutcome::Failed(failure) = outcome? {
+            queue.discard(&txn_id).await?;
+            return Err(failure.failed("Failed to delete message"));
         }
         Ok(())
     }
 
     /// Sends a failed row again, and has everything waiting in the room try
     /// again now.
-    pub async fn retry(&self, txn_id: &TransactionId) -> Result<(), HubError> {
-        match self.queue().retry(txn_id).await.map_err(hub_failure)? {
+    pub async fn retry(&self, txn_id: &TransactionId) -> Result<(), OpError> {
+        match self.queue().retry(txn_id).await? {
             true => Ok(()),
-            false => Err(HubError::not_found("Message is no longer pending")),
+            false => Err(OpError::not_found("Message is no longer pending")),
         }
     }
 
     /// Drops a local echo that has not reached the server, which is how the
     /// user unblocks the ones waiting behind it.
-    pub async fn discard(&self, txn_id: &TransactionId) -> Result<(), HubError> {
-        match self.queue().discard(txn_id).await.map_err(hub_failure)? {
+    pub async fn discard(&self, txn_id: &TransactionId) -> Result<(), OpError> {
+        match self.queue().discard(txn_id).await? {
             true => Ok(()),
-            false => Err(HubError::not_found("Message is no longer pending")),
+            false => Err(OpError::not_found("Message is no longer pending")),
         }
     }
 
@@ -666,7 +659,7 @@ impl RoomMessages {
         room_id: &RoomId,
         event_id: &EventId,
         reason: Option<String>,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         let mut request = report_content::v3::Request::new(room_id.to_owned(), event_id.to_owned());
         request.reason = reason
             .map(|reason| reason.trim().to_owned())
@@ -676,10 +669,10 @@ impl RoomMessages {
             .send(request)
             .await
             .map(|_| ())
-            .map_err(|error| error.to_hub("Failed to report message"))
+            .context("Failed to report message")
     }
 
-    pub async fn send_poll(&self, target: &SendTarget, draft: PollDraft) -> Result<(), HubError> {
+    pub async fn send_poll(&self, target: &SendTarget, draft: PollDraft) -> Result<(), OpError> {
         self.ensure_joined(&target.room_id).await?;
         let mut content = encoded(&new_poll(draft)?)?;
         self.add_thread_relation(target, &mut content).await?;
@@ -694,7 +687,7 @@ impl RoomMessages {
         target: &SendTarget,
         poll_event_id: &EventId,
         draft: PollDraft,
-    ) -> Result<PollEditOutcome, HubError> {
+    ) -> Result<PollEditOutcome, OpError> {
         let room_id = &target.room_id;
         self.ensure_joined(room_id).await?;
         let (event, original) = self.poll(room_id, poll_event_id).await?;
@@ -703,8 +696,7 @@ impl RoomMessages {
             .session()
             .store
             .read(move |tx| poll_relations(tx, &read_room, &event))
-            .await
-            .map_err(hub_failure)?;
+            .await?;
         let poll = resolve_poll(&original, &relations);
         if poll.is_closed {
             return Ok(PollEditOutcome::Ended);
@@ -726,16 +718,16 @@ impl RoomMessages {
         &self,
         room_id: &RoomId,
         poll_event_id: &EventId,
-    ) -> Result<(KnownEvent, UnstablePollStartContentBlock), HubError> {
+    ) -> Result<(KnownEvent, UnstablePollStartContentBlock), OpError> {
         let event = self.event(room_id, poll_event_id).await?;
         let Ok(AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::UnstablePollStart(
             SyncMessageLikeEvent::Original(original),
         ))) = read_event(&event.raw)
         else {
-            return Err(HubError::invalid("Not a poll"));
+            return Err(OpError::invalid("Not a poll"));
         };
         let UnstablePollStartEventContent::New(original) = original.content else {
-            return Err(HubError::invalid("Not a poll"));
+            return Err(OpError::invalid("Not a poll"));
         };
         Ok((event, original.poll_start))
     }
@@ -745,7 +737,7 @@ impl RoomMessages {
         &self,
         target: &SendTarget,
         poll_event_id: &EventId,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         self.ensure_joined(&target.room_id).await?;
         let content = encoded(&poll_end(poll_event_id.to_owned()))?;
         let request = QueuedRequest::new(POLL_END, content)
@@ -758,7 +750,7 @@ impl RoomMessages {
                 moot: failed.map(|echo| echo.transaction_id).collect(),
             }))
         });
-        drawn.await.map_err(hub_failure)?;
+        drawn.await?;
         Ok(())
     }
 
@@ -773,7 +765,7 @@ impl RoomMessages {
         target: &SendTarget,
         poll_event_id: &EventId,
         answer_id: String,
-    ) -> Result<Option<OwnedTransactionId>, HubError> {
+    ) -> Result<Option<OwnedTransactionId>, OpError> {
         let room_id = &target.room_id;
         self.ensure_joined(room_id).await?;
         let (event, original) = self.poll(room_id, poll_event_id).await?;
@@ -817,7 +809,7 @@ impl RoomMessages {
                 moot,
             }))
         });
-        drawn.await.map_err(hub_failure)
+        Ok(drawn.await?)
     }
 
     /// `true` if the reaction is on now. `shortcode` goes along when adding an
@@ -828,10 +820,10 @@ impl RoomMessages {
         event_id: &EventId,
         key: &str,
         shortcode: Option<&str>,
-    ) -> Result<bool, HubError> {
+    ) -> Result<bool, OpError> {
         let key = key.trim();
         if key.is_empty() {
-            return Err(HubError::invalid("Reaction cannot be empty"));
+            return Err(OpError::invalid("Reaction cannot be empty"));
         }
         let room_id = &target.room_id;
         self.ensure_joined(room_id).await?;
@@ -842,8 +834,7 @@ impl RoomMessages {
             .session()
             .store
             .read(move |tx| own_reaction(tx, &read_room, &own_user_id, &read_event, &read_key))
-            .await
-            .map_err(hub_failure)?;
+            .await?;
         match found {
             OwnReaction::Queued(txn_id) => {
                 self.discard(&txn_id).await?;
@@ -856,7 +847,7 @@ impl RoomMessages {
                 );
                 let queue = self.queue();
                 let taken_back = queue.take_back_removal(room_id, &redaction, new);
-                taken_back.await.map_err(hub_failure)?;
+                taken_back.await?;
                 Ok(true)
             }
             OwnReaction::Sent(reaction_event) => {
@@ -881,7 +872,7 @@ impl RoomMessages {
         source_room: &RoomId,
         source_event_ids: &[String],
         target_room_ids: &[String],
-    ) -> Result<ForwardMessagesResultData, HubError> {
+    ) -> Result<ForwardMessagesResultData, OpError> {
         let mut forwardable = Vec::with_capacity(source_event_ids.len());
         let mut skipped_event_ids = Vec::new();
         for source_event_id in source_event_ids {
@@ -891,7 +882,7 @@ impl RoomMessages {
             }
         }
         if forwardable.is_empty() {
-            return Err(HubError::invalid(
+            return Err(OpError::invalid(
                 "None of the selected messages can be forwarded",
             ));
         }
@@ -935,13 +926,13 @@ impl RoomMessages {
         &self,
         room_id: &str,
         contents: &[(ruma::MilliSecondsSinceUnixEpoch, (String, Value))],
-    ) -> (u32, Option<HubError>) {
+    ) -> (u32, Option<OpError>) {
         let room_id = match RoomId::parse(room_id) {
             Ok(room_id) => room_id,
             Err(error) => {
                 return (
                     0,
-                    Some(HubError::invalid(format!("Invalid room id: {error}"))),
+                    Some(OpError::invalid(format!("Invalid room id: {error}"))),
                 );
             }
         };

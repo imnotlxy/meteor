@@ -69,12 +69,15 @@ impl BrowserLoginHost for AppLogins {
         expected_user_id: Option<String>,
         started_in: u64,
     ) -> Installing<'_> {
-        Box::pin(manager().take_up_browser_login(login, expected_user_id, started_in))
+        Box::pin(async move {
+            let installing = manager().take_up_browser_login(login, expected_user_id, started_in);
+            Ok(installing.await?)
+        })
     }
 
     fn report(&self, attempt: u64, result: HubResult<()>) {
         manager().emit_app(AppEvent::LoginCompleted(LoginCompleted::new(
-            result,
+            result.map_err(Into::into),
             Some(attempt),
         )));
     }

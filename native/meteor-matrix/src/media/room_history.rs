@@ -4,8 +4,10 @@
 
 use super::Media;
 use crate::crypto::CryptoDriver;
+use crate::error::Context;
+use crate::error::OpError;
 use matrix_sdk_crypto::{DecryptionSettings, TrustRequirement};
-use meteor_dto::{HubError, RoomMediaHistoryPageData};
+use meteor_dto::RoomMediaHistoryPageData;
 use meteor_net::SendOptions;
 use meteor_rules::raw::has_type;
 use meteor_timeline::project::room_media_history_item;
@@ -34,7 +36,7 @@ impl Media {
         room_id: &RoomId,
         from: Option<&str>,
         limit: u32,
-    ) -> Result<RoomMediaHistoryPageData, HubError> {
+    ) -> Result<RoomMediaHistoryPageData, OpError> {
         let limit = limit.clamp(1, 100) as usize;
         let mut items = Vec::new();
         let mut token = from.map(str::to_owned);
@@ -49,7 +51,7 @@ impl Media {
                 .net
                 .send_with(request, SendOptions::waiting_out_rate_limits())
                 .await
-                .map_err(|error| error.to_hub("Failed to load room media"))?;
+                .context("Failed to load room media")?;
             let own_user = crypto.machine().user_id().to_owned();
             for event in &messages.chunk {
                 let plain = readable(crypto, room_id, event).await;

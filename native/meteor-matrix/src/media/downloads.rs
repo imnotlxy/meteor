@@ -12,7 +12,8 @@ use super::{
     replace::{ReplaceError, ReplacePlaces, followed_link, replace_file},
     transfers::{Control, DownloadControl, Outcome, Step, TransferError, TransferMachine},
 };
-use meteor_dto::{ErrorCode, HubError, TransferFailure, TransferPhase};
+use crate::error::OpError;
+use meteor_dto::{ErrorCode, TransferFailure, TransferPhase};
 use ruma::{OwnedRoomId, events::room::MediaSource};
 use std::{
     collections::HashMap,
@@ -327,8 +328,8 @@ impl Media {
 impl Media {
     /// Saves `bytes` the app made, such as an edited image, to where the user
     /// chose, which keeps what was there unless all of them are written.
-    pub async fn save_file(&self, destination: PathBuf, bytes: Vec<u8>) -> Result<(), HubError> {
-        let ended = || HubError::new(ErrorCode::SessionEnded, "Not logged in");
+    pub async fn save_file(&self, destination: PathBuf, bytes: Vec<u8>) -> Result<(), OpError> {
+        let ended = OpError::not_logged_in;
         let tasks = &self.inner.tasks;
         let target = tasks
             .run_blocking(move || followed_link(destination))
@@ -345,14 +346,14 @@ impl Media {
             .ok_or_else(ended)?
     }
 
-    fn save_bytes(&self, target: &Path, bytes: &[u8]) -> Result<(), HubError> {
+    fn save_bytes(&self, target: &Path, bytes: &[u8]) -> Result<(), OpError> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let folder = self.inner.temporary.join(format!(
             "file-save-{}",
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let failure = |code, error: io::Error| {
-            HubError::new(code, format!("Could not save the file: {error}"))
+            OpError::new(code, format!("Could not save the file: {error}"))
         };
         let folder =
             AttemptFolder::create(&folder).map_err(|error| failure(local_code(&error), error))?;

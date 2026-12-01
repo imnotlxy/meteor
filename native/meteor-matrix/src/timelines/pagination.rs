@@ -3,8 +3,9 @@
 
 use super::{Timelines, room::Revealed, target::TimelineTarget};
 use crate::crypto::KeyRequest;
+use crate::error::Context;
+use crate::error::OpResult;
 use crate::rooms::event_log;
-use meteor_dto::{HubError, HubResult};
 use meteor_net::NetError;
 use meteor_store::{ChunkRow, ReadTx, StoreError, StoredEvent};
 use ruma::{
@@ -175,10 +176,10 @@ impl Timelines {
         from: Option<&str>,
         direction: Direction,
         limit: u32,
-    ) -> HubResult<Page> {
+    ) -> OpResult<Page> {
         self.messages_answer(room_id, from, direction, limit)
             .await
-            .map_err(|error| error.to_hub("Failed to load messages"))
+            .context("Failed to load messages")
     }
 
     pub(super) async fn messages_answer(
@@ -216,15 +217,14 @@ impl Timelines {
         room_id: &RoomId,
         gap: Option<ChunkRow>,
         limit: u32,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let turn = self.inner.rooms.gap_turn(room_id).await;
         let (read_room, read_gap) = (room_id.to_owned(), gap.clone());
         let stands = self
             .inner
             .store
             .read(move |tx| event_log::gap_stands(tx, &read_room, read_gap.as_ref()))
-            .await
-            .map_err(store_error)?;
+            .await?;
         if !stands {
             return Ok(());
         }
@@ -237,8 +237,7 @@ impl Timelines {
             .inner
             .rooms
             .take_in_page(room_id, gap, page.events.clone(), page.end.clone())
-            .await
-            .map_err(store_error)?;
+            .await?;
         drop(turn);
         self.decrypt_page(room_id, &page.events, KeyRequest::History)
             .await;
@@ -266,7 +265,7 @@ impl Timelines {
     }
 
     /// Goes back further in a timeline. Returns whether its start is reached.
-    pub async fn load_previous(&self, target: &TimelineTarget, limit: u32) -> HubResult<bool> {
+    pub async fn load_previous(&self, target: &TimelineTarget, limit: u32) -> OpResult<bool> {
         let _foreground = self.foreground_work();
         let limit = usize::try_from(limit)
             .unwrap_or(MAX_PAGE_EVENTS)
@@ -284,7 +283,7 @@ impl Timelines {
         .await
     }
 
-    async fn page_live(&self, target: &TimelineTarget, limit: usize) -> HubResult<bool> {
+    async fn page_live(&self, target: &TimelineTarget, limit: usize) -> OpResult<bool> {
         self.close_gaps_of(target).await?;
         // A page of what doesn't show, such as reactions alone, is no reason
         // for the user to find nothing happened.
@@ -305,11 +304,7 @@ impl Timelines {
         }
     }
 
-    pub(super) async fn reveal(
-        &self,
-        target: &TimelineTarget,
-        limit: usize,
-    ) -> HubResult<Revealed> {
+    pub(super) async fn reveal(&self, target: &TimelineTarget, limit: usize) -> OpResult<Revealed> {
         let key = target.key();
         let revealed = self
             .with_core(&target.room_id, move |core, tx, sink| {
@@ -327,7 +322,7 @@ impl Timelines {
     /// Closes the gaps within a live main timeline's range: what a limited
     /// sync response left between what it shows and what came after. Dart
     /// hears how that went by itself.
-    pub(super) async fn close_gaps_of(&self, target: &TimelineTarget) -> HubResult<()> {
+    pub(super) async fn close_gaps_of(&self, target: &TimelineTarget) -> OpResult<()> {
         let key = target.key();
         loop {
             let room_id = target.room_id.clone();
@@ -357,16 +352,16 @@ impl Timelines {
         }
     }
 
-    pub(super) async fn reload_main_view(&self, room_id: &RoomId) -> HubResult<()> {
+    pub(super) async fn reload_main_view(&self, room_id: &RoomId) -> OpResult<()> {
         let Some(core) = self.existing_core(room_id) else {
             return Ok(());
         };
         let key = TimelineTarget::room(room_id).key();
-        self.run_on(core, move |core, tx, sink| {
-            core.reload_window(tx, &key, None, sink)
-        })
-        .await
-        .map_err(store_error)
+        Ok(self
+            .run_on(core, move |core, tx, sink| {
+                core.reload_window(tx, &key, None, sink)
+            })
+            .await?)
     }
 
     /// Closes what `close_gaps_of` closes on its own time, tries again with
@@ -392,10 +387,6 @@ impl Timelines {
             }
         });
     }
-}
-
-pub(super) fn store_error(error: StoreError) -> HubError {
-    HubError::new(meteor_dto::ErrorCode::Unknown, error.to_string())
 }
 
 /// The events a page of history holds, by id and each once: servers may list

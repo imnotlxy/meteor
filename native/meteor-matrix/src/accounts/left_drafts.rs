@@ -6,9 +6,10 @@
 //! along with the rest of the drafts, see `runtime::keep_drafts_of`.
 
 use super::{AccountManager, AccountOpenError, layout::AccountDir};
+use crate::error::OpError;
 use crate::runtime::STATE_DATABASE;
 use crate::send::{LeftDraft, save_drafts};
-use meteor_dto::{AccountId, ErrorCode, HubError};
+use meteor_dto::{AccountId, ErrorCode};
 use meteor_store::Store;
 
 impl AccountManager {
@@ -19,13 +20,13 @@ impl AccountManager {
         &self,
         account_id: &str,
         drafts: Vec<LeftDraft>,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         // Behind `moves`, so that a new login of the same user, which takes
         // the account's drafts and then removes it, finds these among them.
         let _moves = self.moves.lock().await;
         if let Some(account) = self.account(&AccountId::new(account_id.to_owned())) {
             let Some(session) = account.session() else {
-                return Err(HubError::new(
+                return Err(OpError::new(
                     ErrorCode::SessionEnded,
                     "The account has no session to keep the drafts in",
                 ));
@@ -46,11 +47,11 @@ impl AccountManager {
     }
 }
 
-fn failure(error: impl std::fmt::Display) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
+fn failure(error: impl std::fmt::Display) -> OpError {
+    OpError::new(ErrorCode::Unknown, error.to_string())
 }
 
-async fn store_in_closed_account(dir: &AccountDir, drafts: Vec<LeftDraft>) -> Result<(), HubError> {
+async fn store_in_closed_account(dir: &AccountDir, drafts: Vec<LeftDraft>) -> Result<(), OpError> {
     let locking = dir.clone();
     let lock = tokio::task::spawn_blocking(move || locking.lock())
         .await

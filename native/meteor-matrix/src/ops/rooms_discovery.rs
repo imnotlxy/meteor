@@ -3,12 +3,15 @@
 
 use super::rooms_membership::{finish_join, leave_one, tell_membership};
 use super::rooms_spaces::{join_action, join_rule_data, membership_data};
-use super::support::{complete_members, known_membership, parse_room, session_of, store_failure};
+use super::support::{complete_members, known_membership, parse_room, session_of};
 use crate::accounts::Account;
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
 use futures_util::future::join_all;
 use meteor_dto::{
-    DirectChatUserData, DiscoverRoomData, HubError, JoinSpaceRoomOutcomeData, KnockOutcomeData,
+    DirectChatUserData, DiscoverRoomData, JoinSpaceRoomOutcomeData, KnockOutcomeData,
     OwnMembershipData, RoomPermalinkData, SpaceJoinActionData, SpaceJoinRuleData,
     SpaceRoomMembershipData,
 };
@@ -60,7 +63,7 @@ pub async fn discover_rooms(
     query: &str,
     spaces_only: bool,
     watch: &RetryWatch,
-) -> Result<Vec<DiscoverRoomData>, HubError> {
+) -> Result<Vec<DiscoverRoomData>, OpError> {
     let session = session_of(account)?;
     let mut request = PublicRoomsRequest::new();
     let directory_server = parse_directory_server(homeserver);
@@ -70,7 +73,7 @@ pub async fn discover_rooms(
     let response = session
         .send_watched(request, SEARCH_ATTEMPT_TIMEOUT, watch)
         .await
-        .map_err(|error| error.to_hub("Failed to search the room directory"))?;
+        .context("Failed to search the room directory")?;
 
     // Not every server honours `room_types`, so the filter is applied here too.
     let mut rooms: Vec<_> = response
@@ -91,7 +94,7 @@ pub async fn lookup_room_address(
     account: &Arc<Account>,
     query: &str,
     via: &[String],
-) -> Result<Option<DiscoverRoomData>, HubError> {
+) -> Result<Option<DiscoverRoomData>, OpError> {
     lookup_room_address_within(account, query, via, INTERACTIVE_DEADLINE).await
 }
 
@@ -100,7 +103,7 @@ async fn lookup_room_address_within(
     query: &str,
     via: &[String],
     deadline: Duration,
-) -> Result<Option<DiscoverRoomData>, HubError> {
+) -> Result<Option<DiscoverRoomData>, OpError> {
     let Ok(address) = RoomOrAliasId::parse(query.trim()) else {
         return Ok(None);
     };
@@ -108,11 +111,7 @@ async fn lookup_room_address_within(
     // An alias of a joined room is matched locally, so links to joined rooms
     // open offline and without a directory request.
     let known = match <&RoomAliasId>::try_from(&*address) {
-        Ok(alias) => session
-            .rooms
-            .joined_room_with_alias(alias)
-            .await
-            .map_err(store_failure)?,
+        Ok(alias) => session.rooms.joined_room_with_alias(alias).await?,
         Err(_) => None,
     };
     let address = known.map_or(address, OwnedRoomOrAliasId::from);
@@ -167,16 +166,12 @@ pub(super) fn routing_servers(address: &RoomOrAliasId, via: &[String]) -> Vec<Ow
 async fn mark_memberships(
     session: &Session,
     rooms: &mut [DiscoverRoomData],
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let ids = rooms
         .iter()
         .filter_map(|room| RoomId::parse(&room.room_id).ok())
         .collect();
-    let known = session
-        .rooms
-        .memberships(ids)
-        .await
-        .map_err(store_failure)?;
+    let known = session.rooms.memberships(ids).await?;
     for room in rooms {
         let membership = RoomId::parse(&room.room_id)
             .ok()
@@ -423,20 +418,20 @@ pub async fn join_discovered_room(
     account: &Arc<Account>,
     room_id_or_alias: &str,
     via: &[String],
-) -> Result<String, HubError> {
+) -> Result<String, OpError> {
     let session = session_of(account)?;
     let address = parse_address(room_id_or_alias)?;
     let servers = routing_servers(&address, via);
     let room_id = send_join(&session, &address, servers)
         .await
-        .map_err(|error| error.to_hub("Failed to join room"))?;
+        .context("Failed to join room")?;
     finish_join(account, &session, &room_id).await?;
     Ok(room_id.to_string())
 }
 
-fn parse_address(address: &str) -> Result<OwnedRoomOrAliasId, HubError> {
+fn parse_address(address: &str) -> Result<OwnedRoomOrAliasId, OpError> {
     RoomOrAliasId::parse(address.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid room identifier: {error}")))
+        .map_err(|error| OpError::invalid(format!("Invalid room identifier: {error}")))
 }
 
 /// Asks to join a room that only lets people in on request, with an optional
@@ -449,7 +444,7 @@ pub async fn knock_discovered_room(
     via: &[String],
     reason: Option<String>,
     action: SpaceJoinActionData,
-) -> Result<KnockOutcomeData, HubError> {
+) -> Result<KnockOutcomeData, OpError> {
     let session = session_of(account)?;
     let address = parse_address(room_id_or_alias)?;
     let servers = routing_servers(&address, via);
@@ -468,7 +463,7 @@ pub(super) async fn join_or_knock(
     via: Vec<OwnedServerName>,
     reason: Option<String>,
     action: SpaceJoinActionData,
-) -> Result<KnockOutcomeData, HubError> {
+) -> Result<KnockOutcomeData, OpError> {
     if matches!(
         action,
         SpaceJoinActionData::Join | SpaceJoinActionData::JoinOrKnock
@@ -482,7 +477,7 @@ pub(super) async fn join_or_knock(
                 });
             }
             Err(error) if action == SpaceJoinActionData::Join || !is_join_refusal(&error) => {
-                return Err(error.to_hub("Failed to join"));
+                return Err(error.failed("Failed to join"));
             }
             Err(_) => {}
         }
@@ -491,15 +486,14 @@ pub(super) async fn join_or_knock(
     request.via = via;
     request.reason = trimmed_non_empty(reason);
     let room_id = session
-        .send_until_answered(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to request to join"))?
+        .ask_with(
+            request,
+            SendOptions::until_cancelled(),
+            "Failed to request to join",
+        )
+        .await?
         .room_id;
-    session
-        .rooms
-        .mark_knocked(&room_id)
-        .await
-        .map_err(store_failure)?;
+    session.rooms.mark_knocked(&room_id).await?;
     tell_membership(account, &room_id, SpaceRoomMembershipData::Knocked);
     Ok(KnockOutcomeData {
         room_id: room_id.to_string(),
@@ -521,26 +515,22 @@ fn is_join_refusal(error: &NetError) -> bool {
 }
 
 /// Withdraws a pending request to join, which leaves the room.
-pub async fn retract_knock(account: &Arc<Account>, room_id: &str) -> Result<(), HubError> {
+pub async fn retract_knock(account: &Arc<Account>, room_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
-    let known = session
-        .rooms
-        .membership(room.clone())
-        .await
-        .map_err(store_failure)?;
+    let known = session.rooms.membership(room.clone()).await?;
     let membership = match known {
         Some(membership) => membership,
         None => membership_on_the_server(&session, &room).await?,
     };
     if membership != MembershipState::Knock {
-        return Err(HubError::invalid(format!(
+        return Err(OpError::invalid(format!(
             "The membership in room {room} is {membership}, not knock"
         )));
     }
     leave_one(account, &session, &room, &MembershipState::Knock)
         .await
-        .map_err(|error| error.to_hub("Failed to withdraw the request to join"))
+        .context("Failed to withdraw the request to join")
 }
 
 /// A request sent from another device shows in `/summary` before sync brings
@@ -550,13 +540,16 @@ pub async fn retract_knock(account: &Arc<Account>, room_id: &str) -> Result<(), 
 async fn membership_on_the_server(
     session: &Session,
     room: &RoomId,
-) -> Result<MembershipState, HubError> {
+) -> Result<MembershipState, OpError> {
     let own_server = session.crypto.machine().user_id().server_name().to_owned();
     let request = get_summary::v1::Request::new(room.to_owned().into(), vec![own_server]);
     let response = session
-        .send_until_answered(request)
-        .await
-        .map_err(|error| error.to_hub("Failed to withdraw the request to join"))?;
+        .ask_with(
+            request,
+            SendOptions::until_cancelled(),
+            "Failed to withdraw the request to join",
+        )
+        .await?;
     Ok(response.membership.unwrap_or(MembershipState::Leave))
 }
 
@@ -565,14 +558,10 @@ async fn membership_on_the_server(
 pub async fn own_membership(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<OwnMembershipData, HubError> {
+) -> Result<OwnMembershipData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
-    let membership = session
-        .rooms
-        .membership(room)
-        .await
-        .map_err(store_failure)?;
+    let membership = session.rooms.membership(room).await?;
     Ok(OwnMembershipData {
         room_id: room_id.to_owned(),
         membership: membership_data(membership.as_ref()),
@@ -586,7 +575,7 @@ pub async fn search_direct_chat_users(
     account: &Arc<Account>,
     query: &str,
     watch: &RetryWatch,
-) -> Result<Vec<DirectChatUserData>, HubError> {
+) -> Result<Vec<DirectChatUserData>, OpError> {
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -597,7 +586,7 @@ pub async fn search_direct_chat_users(
     let response = session
         .send_watched(request, SEARCH_ATTEMPT_TIMEOUT, watch)
         .await
-        .map_err(|error| error.to_hub("Failed to search the user directory"))?;
+        .context("Failed to search the user directory")?;
     Ok(response
         .results
         .into_iter()
@@ -618,7 +607,7 @@ pub async fn search_direct_chat_users(
 pub async fn lookup_direct_chat_user(
     account: &Arc<Account>,
     query: &str,
-) -> Result<Option<DirectChatUserData>, HubError> {
+) -> Result<Option<DirectChatUserData>, OpError> {
     lookup_direct_chat_user_within(account, query, INTERACTIVE_DEADLINE).await
 }
 
@@ -626,7 +615,7 @@ async fn lookup_direct_chat_user_within(
     account: &Arc<Account>,
     query: &str,
     deadline: Duration,
-) -> Result<Option<DirectChatUserData>, HubError> {
+) -> Result<Option<DirectChatUserData>, OpError> {
     let Ok(user_id) = UserId::parse(query.trim()) else {
         return Ok(None);
     };
@@ -666,7 +655,7 @@ async fn direct_chat_user(
 pub async fn room_permalink(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<RoomPermalinkData, HubError> {
+) -> Result<RoomPermalinkData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     known_membership(&session, &room).await?;
@@ -680,8 +669,8 @@ pub async fn room_permalink(
             error.message
         );
     }
-    let via = session.rooms.route(&room).await.map_err(store_failure)?;
-    let aliases = session.rooms.aliases(&room).await.map_err(store_failure)?;
+    let via = session.rooms.route(&room).await?;
+    let aliases = session.rooms.aliases(&room).await?;
     Ok(RoomPermalinkData {
         room_id: room.to_string(),
         alias: aliases.first().map(ToString::to_string),

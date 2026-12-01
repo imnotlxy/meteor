@@ -41,7 +41,7 @@ fn auth_metadata(base: &str, account_page: Option<&str>) -> Route {
 const AUTH: &str = "https://auth.localhost";
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_password_account_manages_itself_in_the_app() -> Result<(), HubError> {
+async fn a_password_account_manages_itself_in_the_app() -> Result<(), OpError> {
     let (_app, account) = signed_in("profile_password_account").await;
 
     let expected = AccountManagementData {
@@ -53,7 +53,7 @@ async fn a_password_account_manages_itself_in_the_app() -> Result<(), HubError> 
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_oauth_account_is_managed_on_the_page_its_server_names() -> Result<(), HubError> {
+async fn an_oauth_account_is_managed_on_the_page_its_server_names() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_oauth_page").await;
     make_oauth(&account);
     answer(
@@ -71,7 +71,7 @@ async fn an_oauth_account_is_managed_on_the_page_its_server_names() -> Result<()
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_oauth_account_without_a_page_has_nowhere_to_go() -> Result<(), HubError> {
+async fn an_oauth_account_without_a_page_has_nowhere_to_go() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_oauth_no_page").await;
     make_oauth(&account);
     answer(&app, "auth_metadata", auth_metadata(AUTH, None));
@@ -85,7 +85,7 @@ async fn an_oauth_account_without_a_page_has_nowhere_to_go() -> Result<(), HubEr
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_page_that_is_no_web_page_counts_as_no_page() -> Result<(), HubError> {
+async fn a_page_that_is_no_web_page_counts_as_no_page() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_oauth_bad_page").await;
     make_oauth(&account);
     answer(
@@ -175,7 +175,7 @@ async fn nothing_is_cached_before_a_read() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_new_avatar_is_uploaded_and_set() -> Result<(), HubError> {
+async fn a_new_avatar_is_uploaded_and_set() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_avatar").await;
     let uploaded = json!({ "content_uri": "mxc://localhost/new" });
     answer(&app, "/media/v3/upload", Route::ok(uploaded));
@@ -232,7 +232,7 @@ async fn an_empty_avatar_is_refused_before_it_is_uploaded() {
 
 /// The test server speaks v1.11, from before the endpoint to delete a field.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn an_older_server_is_told_to_remove_the_avatar_with_an_empty_url() -> Result<(), HubError> {
+async fn an_older_server_is_told_to_remove_the_avatar_with_an_empty_url() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_remove_avatar").await;
     answer(
         &app,
@@ -269,7 +269,7 @@ fn password_challenge() -> Route {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_password_change_answers_the_servers_challenge() -> Result<(), HubError> {
+async fn a_password_change_answers_the_servers_challenge() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_password").await;
     answer(&app, "/account/password", password_challenge());
     answer(&app, "/account/password", Route::ok(json!({})));
@@ -318,7 +318,7 @@ async fn an_oauth_account_does_not_try_to_change_its_password_here() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn deactivating_answers_the_challenge_too() -> Result<(), HubError> {
+async fn deactivating_answers_the_challenge_too() -> Result<(), OpError> {
     let (app, account) = signed_in("profile_deactivate").await;
     answer(&app, "/account/deactivate", password_challenge());
     let done = json!({ "id_server_unbind_result": "no-support" });

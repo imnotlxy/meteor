@@ -3,8 +3,9 @@
 
 use super::events::DartEvents;
 use futures_util::future::BoxFuture;
-use meteor_dto::{AccountUnreadData, HubError, SyncState, SyncStatusData};
+use meteor_dto::{AccountUnreadData, SyncState, SyncStatusData};
 use meteor_matrix::accounts::{Account, AccountManager, AccountRuntime, SyncPolicy};
+use meteor_matrix::error::OpError;
 use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::json;
 use std::sync::Arc;
@@ -14,11 +15,11 @@ use tokio::sync::Semaphore;
 struct StartsAnything(Arc<Semaphore>);
 
 impl AccountRuntime for StartsAnything {
-    fn restore<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn restore<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn run<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         account.publish_sync_state(SyncStatusData::without_error(SyncState::Idle));
         self.0.add_permits(1);
         Box::pin(std::future::ready(Ok(())))

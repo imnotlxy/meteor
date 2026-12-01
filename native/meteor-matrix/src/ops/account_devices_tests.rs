@@ -22,7 +22,7 @@ fn challenge(extra: Value) -> Route {
 async fn delete_with_password(
     test: &str,
     then: Route,
-) -> (App, Result<DeleteDeviceOutcome, HubError>) {
+) -> (App, Result<DeleteDeviceOutcome, OpError>) {
     let (app, account) = signed_in(test).await;
     answer(&app, "/delete_devices", challenge(json!({})));
     answer(&app, "/delete_devices", then);
@@ -30,7 +30,7 @@ async fn delete_with_password(
     (app, outcome)
 }
 
-fn code(result: Result<DeleteDeviceOutcome, HubError>) -> ErrorCode {
+fn code(result: Result<DeleteDeviceOutcome, OpError>) -> ErrorCode {
     match result {
         Err(error) => error.code,
         Ok(outcome) => panic!("the device was signed out: {outcome:?}"),
@@ -129,7 +129,7 @@ async fn an_oauth_account_never_asks_the_server_to_delete() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn devices_list_with_the_own_one_marked() -> Result<(), HubError> {
+async fn devices_list_with_the_own_one_marked() -> Result<(), OpError> {
     let (app, account) = signed_in("devices_list").await;
     let own = session(&account)
         .net
@@ -162,7 +162,7 @@ async fn a_list_that_fails_is_a_failure_not_an_empty_list() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_new_name_goes_out_trimmed() -> Result<(), HubError> {
+async fn a_new_name_goes_out_trimmed() -> Result<(), OpError> {
     let (app, account) = signed_in("devices_rename").await;
     answer(&app, "/devices/OTHER", Route::ok(json!({})));
 

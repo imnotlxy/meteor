@@ -3,9 +3,8 @@
 //! also shows in the chat behind it.
 
 use super::{TimelineTarget, Timelines};
-use meteor_dto::{
-    HubError, HubResult, RoomMediaItemData, RoomMediaPageData, RoomMediaPageDirection,
-};
+use crate::error::{OpError, OpResult};
+use meteor_dto::{RoomMediaItemData, RoomMediaPageData, RoomMediaPageDirection};
 use meteor_timeline::snapshot::{SnapshotItem, TimelineSnapshot};
 use ruma::RoomId;
 use serde::Deserialize;
@@ -74,7 +73,7 @@ fn media_item(item: &SnapshotItem) -> Option<RoomMediaItemData> {
     })
 }
 
-fn anchor_index(snapshot: &TimelineSnapshot, anchor: Option<&str>) -> HubResult<Option<usize>> {
+fn anchor_index(snapshot: &TimelineSnapshot, anchor: Option<&str>) -> OpResult<Option<usize>> {
     let Some(anchor) = anchor else {
         return Ok(None);
     };
@@ -83,14 +82,14 @@ fn anchor_index(snapshot: &TimelineSnapshot, anchor: Option<&str>) -> HubResult<
         .iter()
         .position(|item| item.message_id == anchor)
         .map(Some)
-        .ok_or_else(|| HubError::not_found("The anchor message is no longer in the timeline"))
+        .ok_or_else(|| OpError::not_found("The anchor message is no longer in the timeline"))
 }
 
 fn items_before(
     snapshot: &TimelineSnapshot,
     anchor: Option<&str>,
     limit: usize,
-) -> HubResult<Vec<RoomMediaItemData>> {
+) -> OpResult<Vec<RoomMediaItemData>> {
     let end = anchor_index(snapshot, anchor)?.unwrap_or(snapshot.items.len());
     let mut items: Vec<_> = snapshot.items[..end]
         .iter()
@@ -106,7 +105,7 @@ fn items_after(
     snapshot: &TimelineSnapshot,
     anchor: Option<&str>,
     limit: usize,
-) -> HubResult<Vec<RoomMediaItemData>> {
+) -> OpResult<Vec<RoomMediaItemData>> {
     let start = anchor_index(snapshot, anchor)?.map_or(0, |index| index + 1);
     Ok(snapshot.items[start..]
         .iter()
@@ -124,7 +123,7 @@ impl Timelines {
         anchor: Option<&str>,
         direction: RoomMediaPageDirection,
         limit: u32,
-    ) -> HubResult<RoomMediaPageData> {
+    ) -> OpResult<RoomMediaPageData> {
         let target = TimelineTarget::room(room_id);
         let limit = limit.clamp(1, MAX_ITEMS) as usize;
         if self.snapshot_of(&target).is_none() {
@@ -150,7 +149,7 @@ impl Timelines {
         target: &TimelineTarget,
         anchor: Option<&str>,
         limit: usize,
-    ) -> HubResult<RoomMediaPageData> {
+    ) -> OpResult<RoomMediaPageData> {
         let read = |snapshot: &TimelineSnapshot| items_before(snapshot, anchor, limit);
         for _ in 0..MAX_BATCHES {
             let items = self.read_page(target, read)?;
@@ -180,8 +179,8 @@ impl Timelines {
     fn read_page(
         &self,
         target: &TimelineTarget,
-        read: impl FnOnce(&TimelineSnapshot) -> HubResult<Vec<RoomMediaItemData>>,
-    ) -> HubResult<Vec<RoomMediaItemData>> {
+        read: impl FnOnce(&TimelineSnapshot) -> OpResult<Vec<RoomMediaItemData>>,
+    ) -> OpResult<Vec<RoomMediaItemData>> {
         self.snapshot_of(target)
             .map_or_else(|| Ok(Vec::new()), |snapshot| read(&snapshot))
     }

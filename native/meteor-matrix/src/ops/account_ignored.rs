@@ -5,7 +5,7 @@ use super::{
     support::{own_user, session_of},
 };
 use crate::accounts::Account;
-use meteor_dto::HubError;
+use crate::error::OpError;
 use ruma::UserId;
 use serde_json::{Value, json};
 
@@ -20,7 +20,7 @@ pub(super) fn ignored_in(content: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub async fn ignored_users(account: &Account) -> Result<Vec<String>, HubError> {
+pub async fn ignored_users(account: &Account) -> Result<Vec<String>, OpError> {
     let session = session_of(account)?;
     let content = fetched_account_data(account, &session, IGNORED_USER_LIST).await?;
     Ok(ignored_in(&content))
@@ -33,12 +33,12 @@ pub async fn set_user_ignored(
     account: &Account,
     user_id: &str,
     ignored: bool,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let user_id = UserId::parse(user_id)
-        .map_err(|error| HubError::invalid(format!("Invalid Matrix user ID: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Invalid Matrix user ID: {error}")))?;
     if user_id == own_user(&session)? {
-        return Err(HubError::invalid("You cannot ignore your own account"));
+        return Err(OpError::invalid("You cannot ignore your own account"));
     }
     let _edit = session.account.edits.lock().await;
     let mut content = fetched_account_data(account, &session, IGNORED_USER_LIST).await?;

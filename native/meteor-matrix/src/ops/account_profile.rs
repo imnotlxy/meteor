@@ -4,13 +4,15 @@
 //! for accounts that do not run and this shows before the homeserver answers.
 
 use super::{
-    account_data::ask,
     own_profile::fetch_into_card,
     support::{own_user, session_of, while_running},
 };
 use crate::accounts::Account;
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
-use meteor_dto::{AccountInfoData, AccountManagementData, ErrorCode, HubError};
+use meteor_dto::{AccountInfoData, AccountManagementData, ErrorCode};
 use meteor_net::{
     AuthInput, EndpointFailure, NetError, PathInput, SendOptions, StoredAuthSession,
     auth::account_management_url,
@@ -47,7 +49,7 @@ pub async fn account_avatar(
     avatar_url: &str,
     width: u32,
     height: u32,
-) -> Result<Option<Vec<u8>>, HubError> {
+) -> Result<Option<Vec<u8>>, OpError> {
     let session = session_of(account)?;
     let image = session.media.avatar_image(avatar_url, width, height);
     let Some(bytes) = while_running(account, image).await?? else {
@@ -102,20 +104,22 @@ pub async fn update_account_profile(
     account: &Account,
     display_name: Option<String>,
     avatar: AvatarChange,
-) -> Result<AccountInfoData, HubError> {
+) -> Result<AccountInfoData, OpError> {
     let session = session_of(account)?;
     let user_id = own_user(&session)?;
 
     if let Some(display_name) = display_name {
         let value = ProfileFieldValue::DisplayName(display_name);
         let request = set_profile_field::v3::Request::new(user_id, value);
-        ask(account, &session, request, "Failed to update display name").await?;
+        session
+            .ask(request, "Failed to update display name")
+            .await?;
     }
     match avatar {
         AvatarChange::Keep => {}
         AvatarChange::Replace { content_type, data } => {
             if data.is_empty() {
-                return Err(HubError::invalid("Selected avatar is empty"));
+                return Err(OpError::invalid("Selected avatar is empty"));
             }
             let url = upload_avatar(account, &session, content_type.as_deref(), data).await?;
             set_avatar(account, &session, url).await?;
@@ -125,57 +129,58 @@ pub async fn update_account_profile(
 
     account_info(account)
         .await
-        .ok_or_else(|| HubError::new(ErrorCode::Unknown, "Profile is unavailable after update"))
+        .ok_or_else(|| OpError::new(ErrorCode::Unknown, "Profile is unavailable after update"))
 }
 
 async fn upload_avatar(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     content_type: Option<&str>,
     data: Vec<u8>,
-) -> Result<OwnedMxcUri, HubError> {
+) -> Result<OwnedMxcUri, OpError> {
     let content_type = avatar_mime(content_type)?;
     let mut request = create_content::v3::Request::new(data);
     request.content_type = Some(content_type.to_string());
-    let response = ask(account, session, request, "Failed to update avatar").await?;
+    let response = session.ask(request, "Failed to update avatar").await?;
     Ok(response.content_uri)
 }
 
 /// An avatar handed over without a type is taken for a JPEG.
-fn avatar_mime(content_type: Option<&str>) -> Result<mime::Mime, HubError> {
+fn avatar_mime(content_type: Option<&str>) -> Result<mime::Mime, OpError> {
     content_type
         .unwrap_or("image/jpeg")
         .parse::<mime::Mime>()
-        .map_err(|error| HubError::invalid(format!("Invalid avatar content type: {error}")))
+        .map_err(|error| OpError::invalid(format!("Invalid avatar content type: {error}")))
 }
 
 async fn set_avatar(
-    account: &Account,
+    _account: &Account,
     session: &Session,
     url: OwnedMxcUri,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let value = ProfileFieldValue::AvatarUrl(url);
     let request = set_profile_field::v3::Request::new(own_user(session)?, value);
-    ask(account, session, request, "Failed to update avatar")
+    session
+        .ask(request, "Failed to update avatar")
         .await
         .map(|_| ())
 }
 
 /// Servers before Matrix 1.16 have no endpoint to delete a field with, and
 /// take an empty URL for that.
-async fn remove_avatar(account: &Account, session: &Session) -> Result<(), HubError> {
+async fn remove_avatar(account: &Account, session: &Session) -> Result<(), OpError> {
     const FAILURE: &str = "Failed to remove avatar";
     let user_id = own_user(session)?;
     let versions = while_running(account, session.net.supported_versions())
         .await?
-        .map_err(|error| error.to_hub(FAILURE))?;
+        .context(FAILURE)?;
     if <delete_profile_field::v3::Request as Metadata>::PATH_BUILDER.is_supported(&versions) {
         let request = delete_profile_field::v3::Request::new(user_id, ProfileFieldName::AvatarUrl);
-        ask(account, session, request, FAILURE).await.map(|_| ())
+        session.ask(request, FAILURE).await.map(|_| ())
     } else {
         #[allow(deprecated)]
         let request = set_avatar_url::v3::Request::new(user_id, None);
-        ask(account, session, request, FAILURE).await.map(|_| ())
+        session.ask(request, FAILURE).await.map(|_| ())
     }
 }
 
@@ -183,7 +188,7 @@ pub async fn change_password(
     account: &Account,
     current_password: String,
     new_password: String,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     with_password(
         account,
@@ -201,7 +206,7 @@ pub async fn change_password(
 
 /// Permanently deactivates the account. The server has revoked every access
 /// token when this returns, so whoever called it ends the session.
-pub async fn deactivate_account(account: &Account, password: String) -> Result<(), HubError> {
+pub async fn deactivate_account(account: &Account, password: String) -> Result<(), OpError> {
     let session = session_of(account)?;
     with_password(
         account,
@@ -226,7 +231,7 @@ async fn with_password<R>(
     password: String,
     action: &str,
     request: impl Fn(Option<AuthData>) -> R,
-) -> Result<(), HubError>
+) -> Result<(), OpError>
 where
     R: OutgoingRequest,
     R::Authentication: AuthInput,
@@ -234,7 +239,7 @@ where
     R::EndpointError: EndpointFailure,
 {
     if uses_oauth(account) {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Unsupported,
             format!(
                 "Your account is managed by your homeserver's identity provider; \
@@ -243,8 +248,7 @@ where
         ));
     }
     let options = SendOptions::waiting_out_rate_limits();
-    let first = session.net.send_with(request(None), options);
-    let challenge = match while_running(account, first).await? {
+    let challenge = match session.answer(request(None), options).await? {
         Ok(_) => return Ok(()),
         Err(error) => match error.uiaa() {
             Some(challenge) => challenge.clone(),
@@ -252,7 +256,7 @@ where
         },
     };
     if !supports_password_auth(&challenge) {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Unsupported,
             format!(
                 "Your homeserver requires an authentication method Meteor does not support to {action}"
@@ -261,26 +265,25 @@ where
     }
 
     let auth = password_auth(&own_user(session)?, &challenge, password);
-    let second = session.net.send_with(request(Some(auth)), options);
-    match while_running(account, second).await? {
+    match session.answer(request(Some(auth)), options).await? {
         Ok(_) => Ok(()),
         Err(error) if error.uiaa().is_some() => {
-            Err(password_error(&format!("Failed to {action}"), &error))
+            Err(password_error(&format!("Failed to {action}"), &error).into())
         }
         Err(error) => Err(describe_account_error(action, &error)),
     }
 }
 
-fn describe_account_error(action: &str, error: &NetError) -> HubError {
+fn describe_account_error(action: &str, error: &NetError) -> OpError {
     match error.api_kind() {
         Some(ErrorKind::WeakPassword) => {
-            HubError::invalid(format!("The new password is too weak: {error}"))
+            OpError::invalid(format!("The new password is too weak: {error}"))
         }
-        _ => error.to_hub(&format!("Failed to {action}")),
+        _ => error.failed(&format!("Failed to {action}")),
     }
 }
 
-pub async fn account_management(account: &Account) -> Result<AccountManagementData, HubError> {
+pub async fn account_management(account: &Account) -> Result<AccountManagementData, OpError> {
     let session = session_of(account)?;
     if !uses_oauth(account) {
         return Ok(AccountManagementData {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::crypto::test_server::ALICE;
+use crate::error::OpResult;
 use crate::runtime::testing::{App, member, new_room};
-use meteor_dto::HubResult;
 use meteor_net::testing::Route;
 use serde_json::json;
 
@@ -25,7 +25,7 @@ async fn signed_in(test: &str) -> (App, Arc<Account>) {
     (app, account)
 }
 
-async fn link_preview(account: &Arc<Account>, url: &str) -> HubResult<LinkPreviewAnswerData> {
+async fn link_preview(account: &Arc<Account>, url: &str) -> OpResult<LinkPreviewAnswerData> {
     super::link_preview(account, CLEAR, url, false).await
 }
 

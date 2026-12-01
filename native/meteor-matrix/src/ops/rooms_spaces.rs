@@ -5,14 +5,16 @@ use super::rooms_create::{alias_localpart, send_creation};
 use super::rooms_discovery::join_or_knock;
 use super::rooms_membership::{finish_join, leave_with_predecessors};
 use super::support::{
-    StepError, known_membership, own_user, parse_room, send_state, session_of, store_failure,
-    upload_avatar,
+    known_membership, own_user, parse_room, send_state, session_of, upload_avatar,
 };
 use crate::accounts::{Account, AccountEvent};
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::rooms::{KnownRoom, LeavableRoom};
 use crate::runtime::Session;
 use meteor_dto::{
-    AddRoomsToSpaceData, ErrorCode, HubError, JoinSpaceRoomOutcomeData, LeaveSpaceRoomData,
+    AddRoomsToSpaceData, ErrorCode, JoinSpaceRoomOutcomeData, LeaveSpaceRoomData,
     SpaceJoinActionData, SpaceJoinRuleData, SpaceRoomData, SpaceRoomListData,
     SpaceRoomMembershipData,
 };
@@ -330,18 +332,14 @@ async fn list_data(
     session: &Session,
     space_id: &RoomId,
     list: &OpenList,
-) -> Result<SpaceRoomListData, HubError> {
+) -> Result<SpaceRoomListData, OpError> {
     let mut ids: Vec<OwnedRoomId> = list
         .rooms
         .iter()
         .filter_map(|room| RoomId::parse(&room.room_id).ok())
         .collect();
     ids.push(space_id.to_owned());
-    let known = session
-        .rooms
-        .known_rooms(ids)
-        .await
-        .map_err(store_failure)?;
+    let known = session.rooms.known_rooms(ids).await?;
     let known_of = |room: &SpaceRoomData| {
         RoomId::parse(&room.room_id)
             .ok()
@@ -369,11 +367,7 @@ async fn list_data(
         rooms,
         is_loading: list.is_loading,
         end_reached: matches!(list.token, PageToken::End),
-        can_manage_children: session
-            .rooms
-            .can_manage_children(space_id)
-            .await
-            .map_err(store_failure)?,
+        can_manage_children: session.rooms.can_manage_children(space_id).await?,
     })
 }
 
@@ -397,14 +391,14 @@ async fn publish_list(
     }
 }
 
-pub async fn space_list(account: &Arc<Account>) -> Result<Vec<SpaceRoomData>, HubError> {
+pub async fn space_list(account: &Arc<Account>) -> Result<Vec<SpaceRoomData>, OpError> {
     let session = session_of(account)?;
     top_level_spaces(&session).await
 }
 
-async fn top_level_spaces(session: &Session) -> Result<Vec<SpaceRoomData>, HubError> {
+async fn top_level_spaces(session: &Session) -> Result<Vec<SpaceRoomData>, OpError> {
     let spaces = session.rooms.top_level_spaces().await;
-    let spaces = spaces.map_err(store_failure)?;
+    let spaces = spaces?;
     Ok(spaces.into_iter().map(known_room_data).collect())
 }
 
@@ -441,7 +435,7 @@ pub(crate) async fn publish_space_room_lists(
 pub async fn open_space_room_list(
     account: &Arc<Account>,
     space_id: &str,
-) -> Result<SpaceRoomListData, HubError> {
+) -> Result<SpaceRoomListData, OpError> {
     let session = session_of(account)?;
     let space = parse_room(space_id)?;
     let mut lists = session.spaces.lists.lock().await;
@@ -468,7 +462,7 @@ pub async fn open_space_room_list(
     Ok(data)
 }
 
-pub async fn close_space_room_list(account: &Arc<Account>, space_id: &str) -> Result<(), HubError> {
+pub async fn close_space_room_list(account: &Arc<Account>, space_id: &str) -> Result<(), OpError> {
     let Some(session) = account.session() else {
         return Ok(());
     };
@@ -483,14 +477,14 @@ pub async fn close_space_room_list(account: &Arc<Account>, space_id: &str) -> Re
     Ok(())
 }
 
-fn not_open() -> HubError {
-    HubError::not_found("Space room list is not open")
+fn not_open() -> OpError {
+    OpError::not_found("Space room list is not open")
 }
 
 pub async fn paginate_space_room_list(
     account: &Arc<Account>,
     space_id: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let space = parse_room(space_id)?;
     let epoch = {
@@ -507,10 +501,7 @@ pub async fn paginate_space_room_list(
 }
 
 /// Clears the loaded pages and fetches the hierarchy again from the start.
-pub async fn reload_space_room_list(
-    account: &Arc<Account>,
-    space_id: &str,
-) -> Result<(), HubError> {
+pub async fn reload_space_room_list(account: &Arc<Account>, space_id: &str) -> Result<(), OpError> {
     let session = session_of(account)?;
     let space = parse_room(space_id)?;
     let epoch = restart_list(account, &session, &space)
@@ -535,7 +526,7 @@ async fn load_page(
     session: &Session,
     space: &RoomId,
     epoch: u64,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let from = {
         let lists = session.spaces.lists.lock().await;
         let list = lists.get(space).filter(|list| list.epoch == epoch);
@@ -560,7 +551,7 @@ async fn load_page(
             list.take_page(page, space);
             Ok(())
         }
-        Err(error) => Err(error.to_hub("Failed to load the rooms of this space")),
+        Err(error) => Err(error.failed("Failed to load the rooms of this space")),
     };
     publish_list(account, session, space, list).await;
     outcome
@@ -590,7 +581,7 @@ pub async fn join_space_room(
     room_id: &str,
     via: &[String],
     action: SpaceJoinActionData,
-) -> Result<JoinSpaceRoomOutcomeData, HubError> {
+) -> Result<JoinSpaceRoomOutcomeData, OpError> {
     let session = session_of(account)?;
     let room = parse_room(room_id)?;
     let via: Vec<OwnedServerName> = via
@@ -598,7 +589,7 @@ pub async fn join_space_room(
         .filter_map(|server| ServerName::parse(server).ok())
         .collect();
     if action == SpaceJoinActionData::Unavailable {
-        return Err(HubError::new(
+        return Err(OpError::new(
             ErrorCode::Forbidden,
             "You need an invite to join this room",
         ));
@@ -620,14 +611,14 @@ pub struct NewSpace {
     pub avatar: Vec<u8>,
 }
 
-pub async fn create_space(account: &Arc<Account>, new: NewSpace) -> Result<String, HubError> {
+pub async fn create_space(account: &Arc<Account>, new: NewSpace) -> Result<String, OpError> {
     let name = new.name.trim();
     if name.is_empty() {
-        return Err(HubError::invalid("Space name cannot be empty"));
+        return Err(OpError::invalid("Space name cannot be empty"));
     }
     let session = session_of(account)?;
     let raw_failure =
-        |error: serde_json::Error| HubError::invalid(format!("Invalid request: {error}"));
+        |error: serde_json::Error| OpError::invalid(format!("Invalid request: {error}"));
 
     let mut request = CreateRoomRequest::new();
     request.name = Some(name.to_owned());
@@ -696,12 +687,12 @@ pub async fn add_rooms_to_space(
     account: &Arc<Account>,
     space_id: &str,
     room_ids: Vec<String>,
-) -> Result<AddRoomsToSpaceData, HubError> {
+) -> Result<AddRoomsToSpaceData, OpError> {
     let session = session_of(account)?;
     let space = parse_room(space_id)?;
     known_membership(&session, &space).await?;
 
-    let mut first_error: Option<HubError> = None;
+    let mut first_error: Option<OpError> = None;
     let mut added_room_ids = Vec::new();
     let mut failed_room_ids = Vec::new();
     for room_id in room_ids {
@@ -726,7 +717,7 @@ pub async fn add_rooms_to_space(
     })
 }
 
-async fn add_child(session: &Session, space: &RoomId, child: &RoomId) -> Result<(), HubError> {
+async fn add_child(session: &Session, space: &RoomId, child: &RoomId) -> Result<(), OpError> {
     known_membership(session, child).await?;
     let failure = "Failed to add the room to the space";
     let via = routing_servers(session, child).await?;
@@ -739,15 +730,14 @@ async fn add_child(session: &Session, space: &RoomId, child: &RoomId) -> Result<
         content,
     )
     .await
-    .map_err(|error: StepError| error.to_hub(failure))?;
+    .context(failure)?;
 
     // The parent link is optional in the spec and the child is already listed
     // in the space, so failing to set it is not worth failing the whole add.
     let may_link = session
         .rooms
         .may_send_state(child, StateEventType::SpaceParent)
-        .await
-        .map_err(store_failure)?;
+        .await?;
     if may_link {
         let via = routing_servers(session, space).await?;
         let content = json!({ "via": via });
@@ -772,9 +762,9 @@ async fn add_child(session: &Session, space: &RoomId, child: &RoomId) -> Result<
 async fn routing_servers(
     session: &Session,
     room_id: &RoomId,
-) -> Result<Vec<OwnedServerName>, HubError> {
+) -> Result<Vec<OwnedServerName>, OpError> {
     let mut via = vec![own_user(session)?.server_name().to_owned()];
-    let route = session.rooms.route(room_id).await.map_err(store_failure)?;
+    let route = session.rooms.route(room_id).await?;
     for server in route {
         if !via.contains(&server) {
             via.push(server);
@@ -783,16 +773,10 @@ async fn routing_servers(
     Ok(via)
 }
 
-async fn leavable(session: &Session, space: &RoomId) -> Result<Vec<LeavableRoom>, HubError> {
+async fn leavable(session: &Session, space: &RoomId) -> Result<Vec<LeavableRoom>, OpError> {
     let below = session.rooms.rooms_below_space(space).await;
-    let below = below
-        .map_err(store_failure)?
-        .ok_or_else(|| HubError::not_found(format!("Space {space} is not known")))?;
-    session
-        .rooms
-        .leavable_rooms(below)
-        .await
-        .map_err(store_failure)
+    let below = below?.ok_or_else(|| OpError::not_found(format!("Space {space} is not known")))?;
+    Ok(session.rooms.leavable_rooms(below).await?)
 }
 
 /// The members of `rooms`, which telling the last owner needs all of. Offline,
@@ -816,7 +800,7 @@ async fn complete_for_leaving(account: &Account, session: &Session, rooms: &[Lea
 pub async fn leave_space_preview(
     account: &Arc<Account>,
     space_id: &str,
-) -> Result<Vec<LeaveSpaceRoomData>, HubError> {
+) -> Result<Vec<LeaveSpaceRoomData>, OpError> {
     let session = session_of(account)?;
     let space = parse_room(space_id)?;
     let rooms = leavable(&session, &space).await?;
@@ -837,7 +821,7 @@ pub async fn leave_space(
     account: &Arc<Account>,
     space_id: &str,
     room_ids: Vec<String>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let space = parse_room(space_id)?;
     let selected = rooms_to_leave(space_id, room_ids);

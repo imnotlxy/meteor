@@ -82,7 +82,7 @@ fn modes_use_camel_case_on_the_wire() -> Result<(), serde_json::Error> {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_mode_the_server_took_shows_without_waiting_for_sync() -> Result<(), HubError> {
+async fn a_mode_the_server_took_shows_without_waiting_for_sync() -> Result<(), OpError> {
     let (app, account) = signed_in("push_mode").await;
     joined(&app).await;
     answer(&app, "/pushrules/", Route::ok(json!({})));
@@ -112,7 +112,7 @@ async fn a_mode_the_server_refused_changes_nothing() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_mode_already_set_asks_the_server_nothing() -> Result<(), HubError> {
+async fn a_mode_already_set_asks_the_server_nothing() -> Result<(), OpError> {
     let (app, account) = signed_in("push_mode_same").await;
     joined(&app).await;
     answer(&app, "/pushrules/", Route::ok(json!({})));
@@ -153,7 +153,7 @@ fn new_pusher(name: Option<&str>) -> NewPusher {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_pusher_joins_those_of_other_accounts_on_the_device() -> Result<(), HubError> {
+async fn a_pusher_joins_those_of_other_accounts_on_the_device() -> Result<(), OpError> {
     let (app, account) = signed_in("push_pusher").await;
     answer(&app, "/pushers/set", Route::ok(json!({})));
 
@@ -176,7 +176,7 @@ async fn a_pusher_joins_those_of_other_accounts_on_the_device() -> Result<(), Hu
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_pusher_without_a_name_takes_the_name_of_the_device() -> Result<(), HubError> {
+async fn a_pusher_without_a_name_takes_the_name_of_the_device() -> Result<(), OpError> {
     let (app, account) = signed_in("push_device_name").await;
     let device = json!({ "device_id": "DEVICE1", "display_name": "Laptop" });
     answer(&app, "/devices/", Route::ok(device));
@@ -192,7 +192,7 @@ async fn a_pusher_without_a_name_takes_the_name_of_the_device() -> Result<(), Hu
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_pusher_on_a_device_without_a_name_goes_by_the_apps() -> Result<(), HubError> {
+async fn a_pusher_on_a_device_without_a_name_goes_by_the_apps() -> Result<(), OpError> {
     let (app, account) = signed_in("push_app_name").await;
     answer(&app, "/devices/", server_error());
     answer(&app, "/pushers/set", Route::ok(json!({})));
@@ -205,7 +205,7 @@ async fn a_pusher_on_a_device_without_a_name_goes_by_the_apps() -> Result<(), Hu
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn deleting_a_pusher_names_it() -> Result<(), HubError> {
+async fn deleting_a_pusher_names_it() -> Result<(), OpError> {
     let (app, account) = signed_in("push_delete").await;
     answer(&app, "/pushers/set", Route::ok(json!({})));
 

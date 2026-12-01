@@ -11,9 +11,11 @@
 //! [`Security::on_members_changed`].
 
 use super::{security::Security, verification::parse_user_id};
-use matrix_sdk_crypto::{CryptoStoreError, UserIdentity};
+use crate::error::Context;
+use crate::error::OpError;
+use matrix_sdk_crypto::UserIdentity;
 use meteor_dto::{
-    ErrorCode, HubError, IdentityWarningData, IdentityWarningKindData, RoomIdentityWarningsData,
+    IdentityWarningData, IdentityWarningKindData, RoomIdentityWarningsData,
     UserVerificationStatusData, UserVerificationStatusResponse,
 };
 use ruma::{OwnedRoomId, OwnedUserId, RoomId, UserId, events::room::member::MembershipState};
@@ -131,9 +133,9 @@ impl Security {
     pub fn room_identity_warnings(
         &self,
         room_id: &str,
-    ) -> Result<RoomIdentityWarningsData, HubError> {
+    ) -> Result<RoomIdentityWarningsData, OpError> {
         let parsed = RoomId::parse(room_id)
-            .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+            .map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))?;
         let warnings = self.warnings.published().get(&parsed).cloned();
         Ok(RoomIdentityWarningsData {
             room_id: room_id.to_owned(),
@@ -253,17 +255,15 @@ impl Security {
     async fn fetch_user_status(
         &self,
         user_id: &str,
-    ) -> Result<UserVerificationStatusData, HubError> {
+    ) -> Result<UserVerificationStatusData, OpError> {
         let user_id = parse_user_id(user_id)?;
-        self.query_user(&user_id)
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        self.query_user(&user_id).await?;
         let identity = self
             .driver
             .machine()
             .get_identity(&user_id, None)
             .await
-            .map_err(|error| identity_failure(&error))?;
+            .context("Failed to load user identity")?;
         Ok(identity
             .as_ref()
             .map_or(UserVerificationStatusData::NoIdentity, state_of))
@@ -275,30 +275,19 @@ impl Security {
 
     /// A changed verified identity stops being verified, and any other
     /// becomes the one to compare with from now on.
-    pub async fn acknowledge_identity_change(&self, user_id: &str) -> Result<(), HubError> {
+    pub async fn acknowledge_identity_change(&self, user_id: &str) -> Result<(), OpError> {
         let user_id = parse_user_id(user_id)?;
-        let guard = self
-            .driver
-            .guard()
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+        let guard = self.driver.guard().await?;
         let identity = guard
             .get_identity(&user_id, None)
             .await
-            .map_err(|error| identity_failure(&error))?
-            .ok_or_else(|| HubError::not_found("This user does not have an encryption identity"))?;
+            .context("Failed to load user identity")?
+            .ok_or_else(|| OpError::not_found("This user does not have an encryption identity"))?;
         let acknowledged = if identity.has_verification_violation() {
             identity.withdraw_verification().await
         } else {
             identity.pin().await
         };
-        acknowledged.map_err(|error| identity_failure(&error))
+        acknowledged.context("Failed to load user identity")
     }
-}
-
-fn identity_failure(error: &CryptoStoreError) -> HubError {
-    HubError::new(
-        ErrorCode::Unknown,
-        format!("Failed to load user identity: {error}"),
-    )
 }

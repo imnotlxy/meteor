@@ -7,11 +7,14 @@
 //! this client take turns per room so that neither overwrites the other.
 
 use super::rooms_members::{forbidden, may_change_power_level, power_level_data};
-use super::support::{joined_room, own_user, parse_user, send_state, session_of, store_failure};
+use super::support::{joined_room, own_user, parse_user, send_state, session_of};
 use crate::accounts::Account;
+use crate::error::Context;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
 use meteor_dto::{
-    ErrorCode, HubError, PowerLevelActionData, PowerLevelThresholdData, RoomPowerLevelSettingsData,
+    ErrorCode, PowerLevelActionData, PowerLevelThresholdData, RoomPowerLevelSettingsData,
 };
 use ruma::{
     Int, RoomId, UserId,
@@ -198,14 +201,10 @@ fn power_level_settings(
 pub async fn room_power_level_settings(
     account: &Arc<Account>,
     room_id: &str,
-) -> Result<RoomPowerLevelSettingsData, HubError> {
+) -> Result<RoomPowerLevelSettingsData, OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
-    let power_levels = session
-        .rooms
-        .power_levels(&room_id)
-        .await
-        .map_err(store_failure)?;
+    let power_levels = session.rooms.power_levels(&room_id).await?;
     Ok(power_level_settings(&power_levels, &own_user(&session)?))
 }
 
@@ -214,7 +213,7 @@ pub async fn room_power_level_settings(
 async fn server_power_levels(
     session: &Session,
     room_id: &RoomId,
-) -> Result<(Map<String, Value>, RoomPowerLevels), HubError> {
+) -> Result<(Map<String, Value>, RoomPowerLevels), OpError> {
     let request = get_state_event_for_key::v3::Request::new(
         room_id.to_owned(),
         StateEventType::RoomPowerLevels,
@@ -223,36 +222,28 @@ async fn server_power_levels(
     let content = match session.send_until_answered(request).await {
         Ok(response) => serde_json::from_str(response.event_or_content.get()).map_err(invalid)?,
         Err(error) if error.code() == ErrorCode::NotFound => {
-            let defaults = session
-                .rooms
-                .power_levels(room_id)
-                .await
-                .map_err(store_failure)?;
+            let defaults = session.rooms.power_levels(room_id).await?;
             let defaults = RoomPowerLevelsEventContent::try_from(defaults).map_err(invalid)?;
             serde_json::to_value(defaults).map_err(invalid)?
         }
-        Err(error) => return Err(error.to_hub("Failed to load power levels")),
+        Err(error) => return Err(error.failed("Failed to load power levels")),
     };
     let Value::Object(content) = content else {
-        return Err(HubError::invalid(
+        return Err(OpError::invalid(
             "The room's power levels are not an object",
         ));
     };
     let typed = serde_json::from_value(Value::Object(content.clone())).map_err(invalid)?;
-    let governing = session
-        .rooms
-        .power_levels_from(room_id, typed)
-        .await
-        .map_err(store_failure)?;
+    let governing = session.rooms.power_levels_from(room_id, typed).await?;
     Ok((content, governing))
 }
 
-fn invalid(error: impl std::fmt::Display) -> HubError {
-    HubError::invalid(format!("Invalid power levels: {error}"))
+fn invalid(error: impl std::fmt::Display) -> OpError {
+    OpError::invalid(format!("Invalid power levels: {error}"))
 }
 
-fn level_in_range(level: i64) -> Result<Int, HubError> {
-    Int::new(level).ok_or_else(|| HubError::invalid(format!("Power level {level} is out of range")))
+fn level_in_range(level: i64) -> Result<Int, OpError> {
+    Int::new(level).ok_or_else(|| OpError::invalid(format!("Power level {level} is out of range")))
 }
 
 async fn send_power_levels(
@@ -260,11 +251,11 @@ async fn send_power_levels(
     room_id: &RoomId,
     content: Map<String, Value>,
     failure: &str,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let event_type = StateEventType::RoomPowerLevels;
     send_state(session, room_id, event_type, "", Value::Object(content))
         .await
-        .map_err(|error| error.to_hub(failure))?;
+        .context(failure)?;
     Ok(())
 }
 
@@ -275,7 +266,7 @@ pub async fn set_room_member_power_level(
     room_id: &str,
     user_id: &str,
     power_level: i64,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let user_id = parse_user(user_id)?;
@@ -295,7 +286,7 @@ pub async fn set_room_member_power_level(
         .entry("users")
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
-        .ok_or_else(|| HubError::invalid("The room's power levels list no users"))?;
+        .ok_or_else(|| OpError::invalid("The room's power levels list no users"))?;
     if level == power_levels.users_default {
         users.remove(user_id.as_str());
     } else {
@@ -311,7 +302,7 @@ pub async fn set_room_power_level_threshold(
     room_id: &str,
     action: PowerLevelActionData,
     level: i64,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let room_id = joined_room(&session, room_id).await?;
     let level = level_in_range(level)?;
@@ -354,7 +345,7 @@ fn set_level(
     content: &mut Map<String, Value>,
     location: Location,
     level: Int,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     match location {
         Location::Messages => {
             content.insert("events_default".to_owned(), Value::from(i64::from(level)));
@@ -375,7 +366,7 @@ fn set_event_level(
     content: &mut Map<String, Value>,
     event_type: String,
     level: Int,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     insert_nested(content, "events", event_type, level)
 }
 
@@ -384,13 +375,13 @@ fn insert_nested(
     map: &'static str,
     key: String,
     level: Int,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let level = Value::from(i64::from(level));
     content
         .entry(map)
         .or_insert_with(|| Value::Object(Map::new()))
         .as_object_mut()
-        .ok_or_else(|| HubError::invalid(format!("The room's power levels hold no valid {map}")))?
+        .ok_or_else(|| OpError::invalid(format!("The room's power levels hold no valid {map}")))?
         .insert(key, level);
     Ok(())
 }

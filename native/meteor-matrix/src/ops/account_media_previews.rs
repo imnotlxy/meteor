@@ -6,14 +6,15 @@ use super::{
     support::session_of,
 };
 use crate::accounts::Account;
+use crate::error::OpError;
 use crate::rooms::media_previews::{
     self, MEDIA_PREVIEW_CONFIG, MediaPreviewConfig, UNSTABLE_MEDIA_PREVIEW_CONFIG,
 };
 use crate::runtime::Session;
-use meteor_dto::{HubError, MediaPreviewConfigData, MediaPreviewsData};
+use meteor_dto::{MediaPreviewConfigData, MediaPreviewsData};
 use serde_json::{Value, json};
 
-pub async fn media_preview_config(account: &Account) -> Result<MediaPreviewConfigData, HubError> {
+pub async fn media_preview_config(account: &Account) -> Result<MediaPreviewConfigData, OpError> {
     Ok(stored_media_preview_config(&*session_of(account)?).await)
 }
 
@@ -33,7 +34,7 @@ pub async fn set_media_preview_config(
     account: &Account,
     media_previews: Option<MediaPreviewsData>,
     hides_invite_avatars: Option<bool>,
-) -> Result<(), HubError> {
+) -> Result<(), OpError> {
     let session = session_of(account)?;
     let _edit = session.account.edits.lock().await;
     let stable = fetched_account_data_if_any(account, &session, MEDIA_PREVIEW_CONFIG).await?;

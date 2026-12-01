@@ -13,8 +13,9 @@ use super::{
     small_avatar::{Encoding, HELD_PER_BYTE, Smaller, side_for},
     transfers::TransferError,
 };
+use crate::error::OpError;
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
-use meteor_dto::{ErrorCode, HubError, TransferFailure};
+use meteor_dto::{ErrorCode, TransferFailure};
 use ruma::{OwnedMxcUri, events::room::MediaSource};
 use std::{
     collections::HashMap,
@@ -272,7 +273,7 @@ impl Media {
         thumbnail_source: Option<MediaSource>,
         format: MessageImageFormat,
         refetch: bool,
-    ) -> Result<Option<Vec<u8>>, HubError> {
+    ) -> Result<Option<Vec<u8>>, OpError> {
         let original = format.original;
         let requests = message_image_requests(source, thumbnail_source, format);
         if requests.is_empty() {
@@ -294,7 +295,7 @@ impl Media {
         height: u32,
         original: bool,
         refetch: bool,
-    ) -> Result<Option<Vec<u8>>, HubError> {
+    ) -> Result<Option<Vec<u8>>, OpError> {
         self.addressed_image(url, (width, height), original, refetch, None)
             .await
     }
@@ -308,7 +309,7 @@ impl Media {
         url: &str,
         width: u32,
         height: u32,
-    ) -> Result<Option<Vec<u8>>, HubError> {
+    ) -> Result<Option<Vec<u8>>, OpError> {
         let side = side_for(width, height);
         self.addressed_image(url, (side, side), false, false, Some(side))
             .await
@@ -321,7 +322,7 @@ impl Media {
         original: bool,
         refetch: bool,
         shrink: Option<u32>,
-    ) -> Result<Option<Vec<u8>>, HubError> {
+    ) -> Result<Option<Vec<u8>>, OpError> {
         if url.is_empty() {
             return Ok(None);
         }
@@ -358,7 +359,7 @@ impl Media {
         requests: Vec<(Label, ImageRequest)>,
         original: bool,
         refetch: bool,
-    ) -> Result<Vec<u8>, HubError> {
+    ) -> Result<Vec<u8>, OpError> {
         let mut errors = Vec::new();
         let mut failure = TransferFailure::Unknown;
         let last = requests.len() - 1;
@@ -581,7 +582,7 @@ impl Media {
 }
 
 fn account_ended() -> TransferError {
-    TransferError::from(HubError::new(
+    TransferError::from(OpError::new(
         ErrorCode::SessionEnded,
         "The account has ended",
     ))
@@ -609,8 +610,8 @@ pub(super) fn cached_mime_type(cache: &DiskCache, url: &OwnedMxcUri) -> Option<S
     Some(format.to_mime_type().to_owned())
 }
 
-fn failed_image(failure: TransferFailure, message: String) -> HubError {
-    HubError::new(failure.into(), format!("Failed to load image: {message}"))
+fn failed_image(failure: TransferFailure, message: String) -> OpError {
+    OpError::new(failure.into(), format!("Failed to load image: {message}"))
 }
 
 #[cfg(test)]

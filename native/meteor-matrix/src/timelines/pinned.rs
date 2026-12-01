@@ -3,10 +3,12 @@
 //! page. What the store lacks of them is fetched and decrypted once; from then
 //! on they read like any other event, edits and redactions included.
 
-use super::{Timelines, lock, pagination::store_error};
+use super::{Timelines, lock};
 use crate::accounts::AccountEvent;
+use crate::error::Context;
+use crate::error::{OpError, OpResult};
 use crate::rooms::state;
-use meteor_dto::{ErrorCode, HubError, HubResult, PinnedMessagesData};
+use meteor_dto::{ErrorCode, PinnedMessagesData};
 use meteor_net::NetError;
 use ruma::{
     EventId, OwnedEventId, OwnedRoomId, RoomId,
@@ -51,20 +53,20 @@ fn settles_a_pin(error: &NetError) -> bool {
 impl Timelines {
     /// Fails early without permission so the user gets a clear reason instead
     /// of the homeserver's generic `M_FORBIDDEN`.
-    async fn check_can_pin(&self, room_id: &RoomId) -> HubResult<()> {
+    async fn check_can_pin(&self, room_id: &RoomId) -> OpResult<()> {
         let can_pin = self
             .with_core(room_id, |core, _, _| Ok(core.can_pin()))
             .await?;
         if can_pin {
             return Ok(());
         }
-        Err(HubError::new(
+        Err(OpError::new(
             ErrorCode::Forbidden,
             "You don't have permission to pin messages in this room",
         ))
     }
 
-    pub async fn pin(&self, room_id: &RoomId, event_id: &EventId) -> HubResult<()> {
+    pub async fn pin(&self, room_id: &RoomId, event_id: &EventId) -> OpResult<()> {
         self.check_can_pin(room_id).await?;
         let mut pinned = self.stored_pins(room_id).await?;
         if pinned.iter().any(|pin| pin == event_id) {
@@ -75,7 +77,7 @@ impl Timelines {
             .await
     }
 
-    pub async fn unpin(&self, room_id: &RoomId, event_id: &EventId) -> HubResult<()> {
+    pub async fn unpin(&self, room_id: &RoomId, event_id: &EventId) -> OpResult<()> {
         self.check_can_pin(room_id).await?;
         let mut pinned = self.stored_pins(room_id).await?;
         let Some(place) = pinned.iter().position(|pin| pin == event_id) else {
@@ -86,9 +88,10 @@ impl Timelines {
             .await
     }
 
-    async fn stored_pins(&self, room_id: &RoomId) -> HubResult<Vec<OwnedEventId>> {
+    async fn stored_pins(&self, room_id: &RoomId) -> OpResult<Vec<OwnedEventId>> {
         let wanted = room_id.to_owned();
-        self.inner
+        Ok(self
+            .inner
             .store
             .read(move |tx| {
                 Ok(state::content::<RoomPinnedEventsEventContent>(
@@ -100,8 +103,7 @@ impl Timelines {
                 .map(|content| content.pinned)
                 .unwrap_or_default())
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     async fn put_pins(
@@ -109,24 +111,24 @@ impl Timelines {
         room_id: &RoomId,
         pinned: Vec<OwnedEventId>,
         failure: &str,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let request = send_state_event::v3::Request::new(
             room_id.to_owned(),
             &ruma::events::EmptyStateKey,
             &RoomPinnedEventsEventContent::new(pinned),
         )
-        .map_err(|error| HubError::invalid(format!("Unreadable pinned events: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Unreadable pinned events: {error}")))?;
         self.inner
             .net
             .send(request)
             .await
             .map(|_| ())
-            .map_err(|error| error.to_hub(failure))
+            .context(failure)
     }
 
     /// The room's pinned messages as they read now, with `is_loading` while
     /// some are still being fetched.
-    pub async fn pinned_messages(&self, room_id: &RoomId) -> HubResult<PinnedMessagesData> {
+    pub async fn pinned_messages(&self, room_id: &RoomId) -> OpResult<PinnedMessagesData> {
         self.ask_again_for_failed_pins(room_id);
         if let Some(published) = lock(&self.inner.pins)
             .0
@@ -138,7 +140,7 @@ impl Timelines {
         self.project_pins(room_id).await
     }
 
-    async fn project_pins(&self, room_id: &RoomId) -> HubResult<PinnedMessagesData> {
+    async fn project_pins(&self, room_id: &RoomId) -> OpResult<PinnedMessagesData> {
         let is_loading = lock(&self.inner.pins)
             .0
             .get(room_id)

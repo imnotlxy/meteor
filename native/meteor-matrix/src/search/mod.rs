@@ -30,13 +30,13 @@ pub(crate) use turns::{BackfillSeat, ForegroundWork};
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, events::SearchIndexCoverage};
 use crate::crypto::Security;
+use crate::error::{OpError, OpResult};
 use crate::runtime::{Session, SyncControl};
 use crate::timelines::{ServerSearchRequest, ServerSearchVerdict, Timelines, WindowSearch};
 use index::MessageIndex;
 use indexer::AccountSearchIndex;
 use meteor_dto::{
-    ChatMessageData, HubError, HubResult, MessageSearchFilterData, MessageSearchPage,
-    SearchIndexCoverageData,
+    ChatMessageData, MessageSearchFilterData, MessageSearchPage, SearchIndexCoverageData,
 };
 use ruma::{OwnedRoomId, RoomId, UserId};
 use std::{
@@ -219,7 +219,7 @@ impl Search {
         room_id: &RoomId,
         request: &MessageSearchRequest,
         cancel: &CancellationToken,
-    ) -> HubResult<MessageSearchPage> {
+    ) -> OpResult<MessageSearchPage> {
         if request.use_local_index
             && let Some(page) = self.search_on_index(room_id, request, cancel).await?
         {
@@ -255,7 +255,7 @@ impl Search {
         room_id: &RoomId,
         request: &MessageSearchRequest,
         cancel: &CancellationToken,
-    ) -> HubResult<Option<MessageSearchPage>> {
+    ) -> OpResult<Option<MessageSearchPage>> {
         let query = request.query.trim();
         let Some(criteria) =
             MessageSearchCriteria::new(query, &request.filter).filter(|_| !query.is_empty())
@@ -283,7 +283,7 @@ impl Search {
                     |message| verdict_on(&criteria, message),
                 )
                 .await?;
-            Ok::<_, HubError>(Some(MessageSearchPage {
+            Ok::<_, OpError>(Some(MessageSearchPage {
                 messages: page.messages,
                 reached_start: page.next_batch.is_none(),
                 server_next_batch: page.next_batch,
@@ -305,7 +305,7 @@ impl Search {
         request: &MessageSearchRequest,
         anchor: Option<&str>,
         cancel: &CancellationToken,
-    ) -> HubResult<(Vec<ChatMessageData>, bool)> {
+    ) -> OpResult<(Vec<ChatMessageData>, bool)> {
         let Some(criteria) = MessageSearchCriteria::new(&request.query, &request.filter) else {
             return Ok((Vec::new(), true));
         };
@@ -435,9 +435,9 @@ impl Session {
     pub async fn search_messages(
         &self,
         request: MessageSearchRequest,
-    ) -> HubResult<MessageSearchPage> {
+    ) -> OpResult<MessageSearchPage> {
         let room_id = RoomId::parse(&request.room_id)
-            .map_err(|error| HubError::invalid(format!("Invalid room id: {error}")))?;
+            .map_err(|error| OpError::invalid(format!("Invalid room id: {error}")))?;
         let registration = self.search.register(&room_id);
         self.known_room(room_id.as_str()).await?;
         self.search

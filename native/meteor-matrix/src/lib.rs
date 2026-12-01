@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod crypto;
+pub mod error;
 pub mod media;
 pub mod notify;
 pub mod ops;

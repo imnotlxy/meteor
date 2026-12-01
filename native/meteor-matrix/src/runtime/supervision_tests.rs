@@ -3,10 +3,10 @@ use super::{
 };
 use crate::accounts::{Account, AccountRuntime};
 use crate::crypto::test_server::ALICE;
+use crate::error::OpError;
 use crate::runtime::testing::{App, SessionEnder, member, new_room, state_event};
 use crate::runtime::{MatrixRuntime, Session};
 use futures_util::{FutureExt, future::BoxFuture};
-use meteor_dto::HubError;
 use meteor_net::testing::Route;
 use meteor_sync::Generation;
 use serde_json::{Value, json};
@@ -342,11 +342,11 @@ async fn a_wait_ends_by_itself() {
 struct NoConnections(MatrixRuntime);
 
 impl AccountRuntime for NoConnections {
-    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn restore<'a>(&'a self, account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         self.0.restore(account)
     }
 
-    fn run<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), HubError>> {
+    fn run<'a>(&'a self, _account: &'a Arc<Account>) -> BoxFuture<'a, Result<(), OpError>> {
         Box::pin(std::future::ready(Ok(())))
     }
 

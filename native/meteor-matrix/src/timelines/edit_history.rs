@@ -2,8 +2,10 @@
 //! edit of it, read from the homeserver's relations API and decrypted where
 //! needed.
 
-use super::{Timelines, pagination::store_error};
-use meteor_dto::{HubError, HubResult, MessageEditHistoryData, MessageVersionData};
+use super::Timelines;
+use crate::error::Context;
+use crate::error::{OpError, OpResult};
+use meteor_dto::{MessageEditHistoryData, MessageVersionData};
 use meteor_rules::html::{is_plain_text_html, shown_body_and_document};
 use meteor_rules::reply_quote::without_plain_reply_quote;
 use meteor_store::StoredEvent;
@@ -31,7 +33,7 @@ impl Timelines {
         room_id: &RoomId,
         event_id: &EventId,
         shown_edit: Option<&EventId>,
-    ) -> HubResult<MessageEditHistoryData> {
+    ) -> OpResult<MessageEditHistoryData> {
         let original = self.load_original(room_id, event_id).await?;
         // Without the original's type and content no edit can be validated,
         // and the timeline does not apply any either.
@@ -46,27 +48,27 @@ impl Timelines {
         })
     }
 
-    async fn load_original(&self, room_id: &RoomId, event_id: &EventId) -> HubResult<StoredEvent> {
+    async fn load_original(&self, room_id: &RoomId, event_id: &EventId) -> OpResult<StoredEvent> {
         if let Some(event) = self.stored_event(room_id, event_id).await? {
             return Ok(event);
         }
         self.fetch_event(room_id, event_id).await?;
         self.stored_event(room_id, event_id)
             .await?
-            .ok_or_else(|| HubError::invalid("Only messages have an edit history"))
+            .ok_or_else(|| OpError::invalid("Only messages have an edit history"))
     }
 
     pub(super) async fn stored_event(
         &self,
         room_id: &RoomId,
         event_id: &EventId,
-    ) -> HubResult<Option<StoredEvent>> {
+    ) -> OpResult<Option<StoredEvent>> {
         let (room_id, event_id) = (room_id.to_owned(), event_id.to_owned());
-        self.inner
+        Ok(self
+            .inner
             .store
             .read(move |tx| tx.event(&room_id, &event_id))
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     /// Every event that claims to replace `event_id`, following the
@@ -75,7 +77,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         event_id: &EventId,
-    ) -> HubResult<Vec<StoredEvent>> {
+    ) -> OpResult<Vec<StoredEvent>> {
         let mut raws: Vec<Raw<AnySyncTimelineEvent>> = Vec::new();
         let mut from = None;
         loop {
@@ -90,7 +92,7 @@ impl Timelines {
                 .net
                 .send(request)
                 .await
-                .map_err(|error| error.to_hub("Failed to load the edit history"))?;
+                .context("Failed to load the edit history")?;
             raws.extend(page.chunk.into_iter().map(Raw::cast_unchecked));
             match page.next_batch {
                 // A token that leads back to the same page would never end.
@@ -101,7 +103,8 @@ impl Timelines {
         self.store_events(room_id, &raws).await?;
         let ids = super::pagination::ids_of(room_id, &raws);
         let wanted = room_id.to_owned();
-        self.inner
+        Ok(self
+            .inner
             .store
             .read(move |tx| {
                 let mut edits = Vec::with_capacity(ids.len());
@@ -110,8 +113,7 @@ impl Timelines {
                 }
                 Ok(edits)
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 }
 
@@ -132,7 +134,7 @@ pub(super) fn history_of(
     edits: &[StoredEvent],
     shown_edit: Option<&EventId>,
     edit_applies: impl Fn(&StoredEvent, &StoredEvent) -> bool,
-) -> HubResult<MessageEditHistoryData> {
+) -> OpResult<MessageEditHistoryData> {
     let original_version = original_version(original)?;
     let mut seen = HashSet::new();
     let mut versions: Vec<_> = edits
@@ -164,7 +166,7 @@ fn undecryptable_version(event: &StoredEvent) -> MessageVersionData {
     }
 }
 
-fn original_version(event: &StoredEvent) -> HubResult<MessageVersionData> {
+fn original_version(event: &StoredEvent) -> OpResult<MessageVersionData> {
     if is_unable_to_decrypt(event) {
         return Ok(undecryptable_version(event));
     }
@@ -172,7 +174,7 @@ fn original_version(event: &StoredEvent) -> HubResult<MessageVersionData> {
         SyncMessageLikeEvent::Original(message),
     ))) = read_event(clear_raw(event))
     else {
-        return Err(HubError::invalid("Only messages have an edit history"));
+        return Err(OpError::invalid("Only messages have an edit history"));
     };
     let reply_fallback = if matches!(message.content.relates_to, Some(Relation::Reply { .. })) {
         RemoveReplyFallback::Yes

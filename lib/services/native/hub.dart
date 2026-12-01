@@ -148,9 +148,12 @@ abstract base class AccountCommands {
               .where((trouble) => trouble['requestId'] == requestId)
               .listen(
                 (trouble) => onTrouble(
-                  HubException(
-                    trouble['message'] as String,
-                    code: HubErrorCode.fromWire(trouble['errorCode'] as String),
+                  HubException.fromWire(
+                    readHubFailure(
+                      trouble['errorCode'] as String,
+                      trouble['message'] as String,
+                    ),
+                    fallback: '',
                   ),
                 ),
               );
@@ -2721,18 +2724,20 @@ final class ForegroundEvents extends AccountEventStreams {
 
   /// Emitted for every login attempt that reached the network, including
   /// browser logins that finish after `Hub.oauthLogin` returned the URL.
-  Stream<LoginCompleted> get loginCompleted => _on('login_completed', (
-    payload,
-  ) {
-    final json = payload as JsonMap;
-    final errorCode = json.stringOrNull('errorCode');
-    return LoginCompleted(
-      attempt: json.integerOrNull('attempt'),
-      success: json.boolean('success'),
-      error: json.stringOrNull('error'),
-      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
-    );
-  });
+  Stream<LoginCompleted> get loginCompleted =>
+      _on('login_completed', (payload) {
+        final json = payload as JsonMap;
+        final failure = readHubFailure(
+          json.stringOrNull('errorCode'),
+          json.stringOrNull('error'),
+        );
+        return LoginCompleted(
+          attempt: json.integerOrNull('attempt'),
+          success: json.boolean('success'),
+          error: failure.details,
+          errorCode: failure.code,
+        );
+      });
 
   /// Every step of the attempts started with `Hub.qrLoginStart` and
   /// `AccountCommands.qrLoginGrant`.
@@ -2850,12 +2855,15 @@ class RoomKeyDownload {
   });
 
   factory RoomKeyDownload.fromJson(JsonMap json) {
-    final errorCode = json.stringOrNull('errorCode');
+    final failure = readHubFailure(
+      json.stringOrNull('errorCode'),
+      json.stringOrNull('details'),
+    );
     return RoomKeyDownload(
       roomId: json.string('roomId'),
       status: RoomKeyDownloadStatus.fromWire(json.stringOrNull('status')),
-      errorCode: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
-      details: json.stringOrNull('details'),
+      errorCode: failure.code,
+      details: failure.details,
     );
   }
 
@@ -2900,6 +2908,17 @@ enum HubErrorCode {
       enumFromJsonOrNull(values, name) ?? HubErrorCode.unknown;
 }
 
+/// A failure as Rust sends it, in a command's result or in an event: the name
+/// of its `ErrorCode` and the raw English message. Neither is there when
+/// nothing failed.
+typedef HubFailure = ({HubErrorCode? code, String? details});
+
+/// The one place that reads a failure off the wire, whatever carries it.
+HubFailure readHubFailure(String? errorCode, String? details) => (
+  code: errorCode == null ? null : HubErrorCode.fromWire(errorCode),
+  details: details,
+);
+
 /// A failed hub command. [details] is the raw English error from Rust: never
 /// show it on its own, use `describeHubError` and pass [details] as the
 /// snackbar details instead.
@@ -2909,10 +2928,22 @@ class HubException implements Exception {
 
   const HubException(this.details, {this.code = HubErrorCode.unknown});
 
-  factory HubException.fromResult(String command, NativeCommandResult result) {
+  /// A [failure] that came without a message says [fallback], and one that
+  /// came without a code is unknown.
+  factory HubException.fromWire(
+    HubFailure failure, {
+    required String fallback,
+  }) {
     return HubException(
-      result.error ?? 'Command $command failed',
-      code: HubErrorCode.fromWire(result.errorCode),
+      failure.details ?? fallback,
+      code: failure.code ?? HubErrorCode.unknown,
+    );
+  }
+
+  factory HubException.fromResult(String command, NativeCommandResult result) {
+    return HubException.fromWire(
+      readHubFailure(result.errorCode, result.error),
+      fallback: 'Command $command failed',
     );
   }
 

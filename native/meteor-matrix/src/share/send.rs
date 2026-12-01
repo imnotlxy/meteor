@@ -4,6 +4,8 @@
 use super::{Session, scratch::Scratch};
 use crate::accounts::events::AccountEvent;
 use crate::crypto::{CryptoError, OutgoingHost, OutgoingRequests, pause};
+use crate::error::{Context, Reported};
+use crate::error::{OpError, OpResult};
 use crate::media::{
     Destination, FileAttachment, KeepMetadata, Media, PictureAttachment, Recipe, VideoAttachment,
     VideoThumbnailFile,
@@ -13,7 +15,7 @@ use crate::send::{MachineMessages, MediaUploader, RoomGates, UploadError, merge_
 use crate::{media::Emitter, runtime::STATE_DATABASE};
 use futures_util::future::BoxFuture;
 use matrix_sdk_crypto::types::requests::RoomMessageRequest;
-use meteor_dto::{ErrorCode, HubError, HubResult, ShareProgressData};
+use meteor_dto::{ErrorCode, ShareProgressData};
 use meteor_net::NetError;
 use meteor_store::{ReadStore, RoomEncryption, RoomRow as StoredRoom, StoreError};
 use ruma::{
@@ -86,29 +88,25 @@ fn messages_of(request: &ShareRequest) -> Vec<Message<'_>> {
     }
 }
 
-pub(super) fn net_failure(error: &NetError) -> HubError {
+pub(super) fn net_failure(error: &NetError) -> OpError {
     if error.is_signed_out() {
-        return HubError::new(ErrorCode::NeedsSignIn, CONTEXT);
+        return OpError::new(ErrorCode::NeedsSignIn, CONTEXT);
     }
-    error.to_hub(CONTEXT)
+    error.failed(CONTEXT)
 }
 
-fn crypto_failure(error: &CryptoError) -> HubError {
+fn crypto_failure(error: &CryptoError) -> OpError {
     match error {
         CryptoError::Net(error) => net_failure(error),
-        other => HubError::new(ErrorCode::Unknown, format!("{CONTEXT}: {other}")),
+        other => OpError::new(ErrorCode::Unknown, format!("{CONTEXT}: {other}")),
     }
 }
 
-fn upload_failure(error: &UploadError) -> HubError {
+fn upload_failure(error: &UploadError) -> OpError {
     match error {
         UploadError::Net(error) => net_failure(error),
-        UploadError::Failed(failure) => failure.to_hub(CONTEXT),
+        UploadError::Failed(failure) => failure.failed(CONTEXT),
     }
-}
-
-fn store_failure(error: impl std::fmt::Display) -> HubError {
-    HubError::new(ErrorCode::Unknown, format!("{CONTEXT}: {error}"))
 }
 
 /// The machine's own messages are those of verifications, which nothing
@@ -168,14 +166,14 @@ impl Session {
     /// upload and the message, whatever the server says of it now. One not
     /// known to be is asked about before each message, see
     /// [`MachineMessages::encrypts`].
-    async fn bring_room(&self, scratch: &Scratch, room_id: &RoomId) -> HubResult<()> {
+    async fn bring_room(&self, scratch: &Scratch, room_id: &RoomId) -> OpResult<()> {
         let native = self.dir.native();
         let of_app = match ReadStore::open(native.join(STATE_DATABASE)).await {
             Ok(reader) => Some(reader),
             Err(StoreError::Missing | StoreError::OlderSchema { .. }) => None,
-            Err(error) => return Err(store_failure(error)),
+            Err(error) => return Err(error.failed(CONTEXT)),
         };
-        let of_share = super::list::reader(&native).await.map_err(store_failure)?;
+        let of_share = super::list::reader(&native).await.context(CONTEXT)?;
         let mut room: Option<StoredRoom> = None;
         for reader in of_app.into_iter().chain(of_share) {
             let wanted = room_id.to_owned();
@@ -186,7 +184,7 @@ impl Session {
                 room.encryption = stored_encryption(tx, &room)?;
                 Ok(Some(room))
             });
-            let found = read.await.map_err(store_failure)?;
+            let found = read.await.context(CONTEXT)?;
             room = match (room, found) {
                 (Some(known), Some(found)) if found.encryption == RoomEncryption::Encrypted => {
                     Some(StoredRoom {
@@ -197,12 +195,12 @@ impl Session {
                 (known, found) => known.or(found),
             };
         }
-        let room = room.ok_or_else(|| HubError::not_found("The room to share to is not known"))?;
+        let room = room.ok_or_else(|| OpError::not_found("The room to share to is not known"))?;
         scratch
             .store
             .write_durable(move |tx| tx.put_room(&room))
             .await
-            .map_err(store_failure)
+            .context(CONTEXT)
     }
 
     async fn send_message(
@@ -265,7 +263,7 @@ impl Session {
         media: &Media,
         messages: &MachineMessages,
         recipe: &Recipe,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let room_id = &**recipe.room_id();
         loop {
             let fields = media
@@ -296,7 +294,7 @@ impl Session {
         scratch: &Scratch,
         request: &ShareRequest,
         progress: Progress,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let room_id = &*request.room_id;
         self.bring_room(scratch, room_id).await?;
         let messages = messages_of(request);
@@ -366,10 +364,10 @@ async fn stage(
     destination: Destination,
     file: &SharedFile,
     caption: Option<&str>,
-) -> HubResult<Recipe> {
+) -> OpResult<Recipe> {
     let size = tokio::fs::metadata(&file.path)
         .await
-        .map_err(|error| store_failure(format!("{}: {error}", file.file_name)))?
+        .map_err(|error| OpError::unknown(format!("{CONTEXT}: {}: {error}", file.file_name)))?
         .len();
     let attachment = FileAttachment {
         file_name: file.file_name.clone(),

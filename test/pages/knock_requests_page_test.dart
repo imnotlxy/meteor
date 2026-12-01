@@ -8,6 +8,7 @@ import 'package:meteor/pages/knock_requests/knock_requests_banner.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_controller.dart';
 import 'package:meteor/pages/knock_requests/knock_requests_page.dart';
 import 'package:meteor/services/native/hub.dart';
+import 'package:meteor/widgets/inline_error.dart';
 
 const _roomId = '!club:example.org';
 
@@ -196,6 +197,27 @@ void main() {
     expect(knocks.declined, [('@carol:example.org', 'Not now', false)]);
     expect(find.byType(AlertDialog), findsNothing);
   });
+
+  testWidgets(
+    'an answer cut short by the end of the session shows no failure',
+    (tester) async {
+      final knocks = _FakeKnocks([_carol])
+        ..failure = const HubException(
+          'Not logged in',
+          code: HubErrorCode.sessionEnded,
+        );
+      await tester.pumpWidget(
+        _app(KnockRequestsPage(roomId: _roomId, source: knocks.source)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Accept'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Carol'), findsOneWidget);
+      expect(find.byType(InlineError), findsNothing);
+    },
+  );
 
   testWidgets('a request withdrawn meanwhile says it is no longer pending', (
     tester,

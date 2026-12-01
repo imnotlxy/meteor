@@ -298,7 +298,7 @@ fn group_mode_on_screen(account: &Account) -> Option<Value> {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_default_the_server_took_shows_in_rooms_and_settings_without_sync() -> Result<(), HubError>
+async fn a_default_the_server_took_shows_in_rooms_and_settings_without_sync() -> Result<(), OpError>
 {
     let (app, account) = signed_in("push_defaults_set").await;
     in_group(&app).await;
@@ -331,7 +331,7 @@ async fn a_default_the_server_took_shows_in_rooms_and_settings_without_sync() ->
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_default_the_server_refused_changes_nothing() -> Result<(), HubError> {
+async fn a_default_the_server_refused_changes_nothing() -> Result<(), OpError> {
     let (app, account) = signed_in("push_defaults_refused").await;
     in_group(&app).await;
     answer(&app, "/pushrules/", server_error());
@@ -350,7 +350,7 @@ async fn a_default_the_server_refused_changes_nothing() -> Result<(), HubError> 
 /// The requests are no transaction: those the server took before one
 /// failed stay taken, and the account shows them.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_write_failing_part_of_the_way_shows_what_the_server_took() -> Result<(), HubError> {
+async fn a_write_failing_part_of_the_way_shows_what_the_server_took() -> Result<(), OpError> {
     let (app, account) = signed_in("push_defaults_part_way").await;
     in_group(&app).await;
     answer(&app, "/pushrules/", Route::ok(json!({})));
@@ -392,7 +392,7 @@ async fn a_write_failing_part_of_the_way_shows_what_the_server_took() -> Result<
 /// A change the user made later is written later, even when its command
 /// starts running first, and works from what the earlier one left.
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn the_later_choice_is_the_one_written_last() -> Result<(), HubError> {
+async fn the_later_choice_is_the_one_written_last() -> Result<(), OpError> {
     let (app, account) = signed_in("push_defaults_order").await;
     in_group(&app).await;
     for _ in 0..6 {
@@ -416,7 +416,7 @@ async fn the_later_choice_is_the_one_written_last() -> Result<(), HubError> {
     });
     held.until_arrived().await;
     held.release();
-    let joined = |result: Result<Result<(), HubError>, tokio::task::JoinError>| match result {
+    let joined = |result: Result<Result<(), OpError>, tokio::task::JoinError>| match result {
         Ok(set) => set,
         Err(error) => panic!("a write panicked: {error}"),
     };
@@ -449,7 +449,7 @@ async fn a_mismatch_is_no_mode_to_set() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn a_switch_sends_only_what_it_changes() -> Result<(), HubError> {
+async fn a_switch_sends_only_what_it_changes() -> Result<(), OpError> {
     let (app, account) = signed_in("push_defaults_switch").await;
     answer(&app, "/pushrules/", Route::ok(json!({})));
 

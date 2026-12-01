@@ -13,7 +13,8 @@ use super::{
     },
     video_metadata::{Blank, find_video_metadata},
 };
-use meteor_dto::{ErrorCode, HubError};
+use crate::error::OpError;
+use meteor_dto::ErrorCode;
 use meteor_net::SendOptions;
 use meteor_rules::spoilers::{MSC4193_SPOILER_KEY, MSC4193_SPOILER_REASON_KEY};
 use ruma::{
@@ -47,43 +48,43 @@ enum OpenedAttachment {
     Memory(Vec<u8>),
 }
 
-fn access_failure(file_name: &str, error: &std::io::Error) -> HubError {
-    HubError::new(
+fn access_failure(file_name: &str, error: &std::io::Error) -> OpError {
+    OpError::new(
         ErrorCode::Unknown,
         format!("Could not access {file_name}: {error}"),
     )
 }
 
-pub(super) fn file_changed() -> HubError {
-    HubError::invalid("The selected file changed before it could be sent")
+pub(super) fn file_changed() -> OpError {
+    OpError::invalid("The selected file changed before it could be sent")
 }
 
-fn video_metadata_not_removable() -> HubError {
-    HubError::new(
+fn video_metadata_not_removable() -> OpError {
+    OpError::new(
         ErrorCode::MetadataNotRemovable,
         "Could not remove the metadata of this video",
     )
 }
 
-fn is_empty() -> HubError {
-    HubError::invalid("Cannot send an empty file")
+fn is_empty() -> OpError {
+    OpError::invalid("Cannot send an empty file")
 }
 
 /// Opens the file once so that the size checked against the upload limit and
 /// the bytes read later belong to the same file, even if the path is replaced.
-fn open_attachment_file(path: &Path, file_name: &str) -> Result<(File, u64), HubError> {
+fn open_attachment_file(path: &Path, file_name: &str) -> Result<(File, u64), OpError> {
     let file = File::open(path).map_err(|error| access_failure(file_name, &error))?;
     let metadata = file
         .metadata()
         .map_err(|error| access_failure(file_name, &error))?;
     if !metadata.is_file() {
-        return Err(HubError::invalid("The selected attachment is not a file"));
+        return Err(OpError::invalid("The selected attachment is not a file"));
     }
     Ok((file, metadata.len()))
 }
 
 impl OpenedAttachment {
-    fn open(source: AttachmentBytes, file_name: &str) -> Result<(Self, u64), HubError> {
+    fn open(source: AttachmentBytes, file_name: &str) -> Result<(Self, u64), OpError> {
         match source {
             AttachmentBytes::Memory(bytes) => {
                 let size = bytes.len() as u64;
@@ -97,7 +98,7 @@ impl OpenedAttachment {
     }
 
     /// Looks at the first bytes only, and leaves a file where it was.
-    fn starts_like_an_image(&mut self, file_name: &str) -> Result<bool, HubError> {
+    fn starts_like_an_image(&mut self, file_name: &str) -> Result<bool, OpError> {
         let file = match self {
             Self::File(file) => file,
             Self::Memory(bytes) => return Ok(starts_like_an_image(bytes)),
@@ -112,7 +113,7 @@ impl OpenedAttachment {
 
     /// Reads at most one byte past the checked size, so a file that grew after
     /// the check is refused instead of being loaded whole.
-    async fn read(self, size: u64, file_name: &str) -> Result<Vec<u8>, HubError> {
+    async fn read(self, size: u64, file_name: &str) -> Result<Vec<u8>, OpError> {
         let file = match self {
             Self::File(file) => file,
             Self::Memory(bytes) => return Ok(bytes),
@@ -122,8 +123,7 @@ impl OpenedAttachment {
             file.take(size + 1).read_to_end(&mut bytes).map(|_| bytes)
         });
         let bytes = read
-            .await
-            .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
+            .await?
             .map_err(|error| access_failure(file_name, &error))?;
         if bytes.len() as u64 != size {
             return Err(file_changed());
@@ -388,9 +388,9 @@ impl Media {
 
     /// A limit that can't be fetched (e.g. offline) is no reason to refuse: the
     /// server checks it again when the upload gets there.
-    pub(super) async fn ensure_within_upload_limit(&self, size: u64) -> Result<(), HubError> {
+    pub(super) async fn ensure_within_upload_limit(&self, size: u64) -> Result<(), OpError> {
         match self.max_upload_size().await {
-            Some(limit) if size > limit => Err(HubError::new(
+            Some(limit) if size > limit => Err(OpError::new(
                 ErrorCode::TooLarge,
                 format!(
                     "File exceeds the homeserver upload limit ({})",
@@ -401,7 +401,7 @@ impl Media {
         }
     }
 
-    async fn ensure_sendable(&self, size: u64, expected: Option<u64>) -> Result<(), HubError> {
+    async fn ensure_sendable(&self, size: u64, expected: Option<u64>) -> Result<(), OpError> {
         if size == 0 {
             return Err(is_empty());
         }
@@ -424,7 +424,7 @@ impl Media {
         source: AttachmentBytes,
         file_name: &str,
         send_original: bool,
-    ) -> Result<OutgoingImage, HubError> {
+    ) -> Result<OutgoingImage, OpError> {
         let (mut opened, size) = OpenedAttachment::open(source, file_name)?;
         if size == 0 {
             return Err(is_empty());
@@ -460,7 +460,7 @@ impl Media {
         Ok(image)
     }
 
-    async fn stage(&self, prepared: Prepared<'_>) -> Result<Recipe, HubError> {
+    async fn stage(&self, prepared: Prepared<'_>) -> Result<Recipe, OpError> {
         let Prepared {
             destination,
             file_name,
@@ -502,9 +502,9 @@ impl Media {
         let stored = self
             .blocking(move || {
                 let outbox = &media.inner.outbox;
-                let store = || -> Result<(), HubError> {
+                let store = || -> Result<(), OpError> {
                     let local = |error: std::io::Error| {
-                        HubError::new(
+                        OpError::new(
                             ErrorCode::Unknown,
                             format!("Could not keep the file: {error}"),
                         )
@@ -544,7 +544,7 @@ impl Media {
         image: ImageAttachment,
         source: AttachmentBytes,
         frame: Value,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         let OutgoingImage {
             bytes,
             reencoded_as,
@@ -608,7 +608,7 @@ impl Media {
     }
 
     /// Checks a picked file, and says how its bytes go into the outbox.
-    async fn staged_file(&self, file: &FileAttachment) -> Result<StagedFile, HubError> {
+    async fn staged_file(&self, file: &FileAttachment) -> Result<StagedFile, OpError> {
         Ok(self.opened_staged_file(file).await?.0)
     }
 
@@ -617,7 +617,7 @@ impl Media {
     async fn opened_staged_file(
         &self,
         file: &FileAttachment,
-    ) -> Result<(StagedFile, File), HubError> {
+    ) -> Result<(StagedFile, File), OpError> {
         let failure = |error: std::io::Error| access_failure(&file.file_name, &error);
         let (opened, found_size) = open_attachment_file(&file.path, &file.file_name)?;
         self.ensure_sendable(found_size, Some(file.size)).await?;
@@ -636,7 +636,7 @@ impl Media {
         file: File,
         attachment: &FileAttachment,
         keep_metadata: KeepMetadata,
-    ) -> Result<Vec<Blank>, HubError> {
+    ) -> Result<Vec<Blank>, OpError> {
         if keep_metadata == KeepMetadata::Always {
             return Ok(Vec::new());
         }
@@ -662,7 +662,7 @@ impl Media {
         destination: Destination,
         file: FileAttachment,
         frame: Value,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         self.stage_file_as(destination, file, frame, None).await
     }
 
@@ -674,7 +674,7 @@ impl Media {
         destination: Destination,
         file: FileAttachment,
         frame: Value,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         self.stage_file_as(destination, file, frame, Some("m.file"))
             .await
     }
@@ -685,7 +685,7 @@ impl Media {
         file: FileAttachment,
         frame: Value,
         msgtype: Option<&str>,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         let staged = self.staged_file(&file).await?;
         let mime_type = mime_or_fallback(&file.mime_type);
         let is_large = file.size >= LARGE_FILE_BYTES;
@@ -726,7 +726,7 @@ impl Media {
         destination: Destination,
         picture: PictureAttachment,
         frame: Value,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         let (thumbnail, blurhash) = platform_thumbnail(picture.thumbnail).await;
         let file = picture.file;
         let staged = self.staged_file(&file).await?;
@@ -770,7 +770,7 @@ impl Media {
         destination: Destination,
         video: VideoAttachment,
         frame: Value,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         let (thumbnail, blurhash) = match video.thumbnail {
             Some(thumbnail) => platform_thumbnail(thumbnail).await,
             None => (None, None),
@@ -822,7 +822,7 @@ impl Media {
         destination: Destination,
         voice: VoiceAttachment,
         frame: Value,
-    ) -> Result<Recipe, HubError> {
+    ) -> Result<Recipe, OpError> {
         let (opened, size) = open_attachment_file(&voice.path, &voice.file_name)?;
         self.ensure_sendable(size, None).await?;
         let mime_type = mime_or_fallback(&voice.mime_type);

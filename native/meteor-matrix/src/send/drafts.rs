@@ -4,10 +4,9 @@
 //! Like Telegram, every room and thread has two independent drafts: the
 //! message being written and an uncommitted edit. Starting an edit therefore
 //! never touches the message the user was writing.
-
-use super::events::hub_failure;
 use super::queue::SendQueue;
-use meteor_dto::{ComposerDraftData, ComposerDraftSlotData, ComposerDraftTargetData, HubError};
+use crate::error::OpError;
+use meteor_dto::{ComposerDraftData, ComposerDraftSlotData, ComposerDraftTargetData};
 use meteor_store::{DraftKind, DraftRow, Store};
 use ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId};
 use std::collections::BTreeSet;
@@ -45,9 +44,8 @@ fn readable(slot: ComposerDraftSlotData, stored: &[u8]) -> Option<ComposerDraftD
     fits.then_some(data)
 }
 
-fn parse_event_id(event_id: &str) -> Result<OwnedEventId, HubError> {
-    EventId::parse(event_id)
-        .map_err(|error| HubError::invalid(format!("Invalid event id: {error}")))
+fn parse_event_id(event_id: &str) -> Result<OwnedEventId, OpError> {
+    EventId::parse(event_id).map_err(|error| OpError::invalid(format!("Invalid event id: {error}")))
 }
 
 /// The bytes to store for `data`, or `None` for an empty composer, whose draft
@@ -55,7 +53,7 @@ fn parse_event_id(event_id: &str) -> Result<OwnedEventId, HubError> {
 fn encoded(
     slot: ComposerDraftSlotData,
     data: ComposerDraftData,
-) -> Result<Option<Vec<u8>>, HubError> {
+) -> Result<Option<Vec<u8>>, OpError> {
     if data.plain_text.trim().is_empty() {
         return Ok(None);
     }
@@ -66,10 +64,10 @@ fn encoded(
             parse_event_id(event_id)?;
         }
         (ComposerDraftSlotData::Message, Some(ComposerDraftTargetData::Edit { .. })) => {
-            return Err(HubError::invalid("Edits are stored in the edit draft"));
+            return Err(OpError::invalid("Edits are stored in the edit draft"));
         }
         (ComposerDraftSlotData::Edit, _) => {
-            return Err(HubError::invalid("An edit draft needs the edited message"));
+            return Err(OpError::invalid("An edit draft needs the edited message"));
         }
     }
     let data = ComposerDraftData {
@@ -78,7 +76,7 @@ fn encoded(
     };
     serde_json::to_vec(&data)
         .map(Some)
-        .map_err(|error| HubError::invalid(format!("Invalid draft: {error}")))
+        .map_err(|error| OpError::invalid(format!("Invalid draft: {error}")))
 }
 
 fn preview_of(plain_text: &str) -> Option<String> {
@@ -100,13 +98,12 @@ impl SendQueue {
         room_id: &RoomId,
         thread: Option<&EventId>,
         slot: ComposerDraftSlotData,
-    ) -> Result<Option<ComposerDraftData>, HubError> {
+    ) -> Result<Option<ComposerDraftData>, OpError> {
         let (room_id, thread) = (room_id.to_owned(), thread.map(ToOwned::to_owned));
         let stored = self
             .store()
             .read(move |tx| tx.draft(&room_id, thread.as_deref(), kind_of(slot)))
-            .await
-            .map_err(hub_failure)?;
+            .await?;
         Ok(stored.and_then(|stored| readable(slot, &stored)))
     }
 
@@ -121,7 +118,7 @@ impl SendQueue {
         thread: Option<&EventId>,
         slot: ComposerDraftSlotData,
         draft: ComposerDraftData,
-    ) -> Result<(), HubError> {
+    ) -> Result<(), OpError> {
         self.save_drafts(vec![LeftDraft {
             room_id: room_id.to_owned(),
             thread: thread.map(ToOwned::to_owned),
@@ -132,13 +129,10 @@ impl SendQueue {
     }
 
     /// Stores each draft like [`Self::save_draft`], all at once.
-    pub async fn save_drafts(&self, drafts: Vec<LeftDraft>) -> Result<(), HubError> {
+    pub async fn save_drafts(&self, drafts: Vec<LeftDraft>) -> Result<(), OpError> {
         let shown = save_drafts(self.store(), drafts).await?;
         if !shown.is_empty() {
-            self.rooms()
-                .refresh_shown(shown)
-                .await
-                .map_err(hub_failure)?;
+            self.rooms().refresh_shown(shown).await?;
         }
         Ok(())
     }
@@ -158,13 +152,13 @@ pub struct LeftDraft {
 pub(crate) async fn save_drafts(
     store: &Store,
     drafts: Vec<LeftDraft>,
-) -> Result<BTreeSet<OwnedRoomId>, HubError> {
+) -> Result<BTreeSet<OwnedRoomId>, OpError> {
     let mut rows = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let body = encoded(draft.slot, draft.draft)?;
         rows.push((draft.room_id, draft.thread, draft.slot, body));
     }
-    store
+    Ok(store
         .write_durable(move |tx| {
             let mut shown = BTreeSet::new();
             for (room_id, thread, slot, body) in rows {
@@ -187,14 +181,13 @@ pub(crate) async fn save_drafts(
             }
             Ok(shown)
         })
-        .await
-        .map_err(hub_failure)
+        .await?)
 }
 
 impl SendQueue {
     /// Stores the drafts an account this one replaced left, where this one
     /// has none of its own.
-    pub async fn take_in_drafts(&self, drafts: Vec<DraftRow>) -> Result<(), HubError> {
+    pub async fn take_in_drafts(&self, drafts: Vec<DraftRow>) -> Result<(), OpError> {
         let shown = self
             .store()
             .write_durable(move |tx| {
@@ -213,13 +206,9 @@ impl SendQueue {
                 }
                 Ok(shown)
             })
-            .await
-            .map_err(hub_failure)?;
+            .await?;
         if !shown.is_empty() {
-            self.rooms()
-                .refresh_shown(shown)
-                .await
-                .map_err(hub_failure)?;
+            self.rooms().refresh_shown(shown).await?;
         }
         Ok(())
     }

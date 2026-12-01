@@ -8,6 +8,7 @@ use crate::ffi::runtime::CommandOutput;
 use meteor_dto::{
     ComposerDraftData, ComposerDraftSlotData, ErrorCode, HubError, ImagePackImageData,
 };
+use meteor_matrix::error::Reported;
 use meteor_matrix::{
     media::{
         AttachmentBytes, FileAttachment, ImageAttachment, KeepMetadata, VideoAttachment,
@@ -432,7 +433,7 @@ async fn send_message_accepted(messages: RoomMessages, args: &str) -> CommandRes
         .await?
     {
         SendOutcome::Sent(event_id) => CommandOutput::json(&json!({ "eventId": event_id })),
-        SendOutcome::Failed(failure) => Err(failure.to_hub("Failed to send message")),
+        SendOutcome::Failed(failure) => Err(failure.failed("Failed to send message").into()),
         SendOutcome::Gone | SendOutcome::Waiting => Err(HubError::new(
             ErrorCode::Unknown,
             "The message was discarded",

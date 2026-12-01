@@ -22,6 +22,14 @@ const _invite = RoomSummary(
   inviter: Inviter(userId: '@bob:remote.example', displayName: 'Bob'),
 );
 
+const _sessionEnded = NativeCommandResult(
+  ok: false,
+  error: 'Not logged in',
+  json: null,
+  bytes: null,
+  errorCode: 'sessionEnded',
+);
+
 const _offline = NativeCommandResult(
   ok: false,
   error: 'connection refused',
@@ -223,6 +231,23 @@ void main() {
       reason: 'the answer can be tried again',
     );
   });
+
+  testWidgets(
+    'an answer cut short by the end of the session shows no failure',
+    (tester) async {
+      native.responses['accept_room_invite'] = _sessionEnded;
+      await openSheet(tester);
+
+      await tester.tap(acceptButton);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnackBar), findsNothing);
+      expect(
+        find.byKey(const ValueKey('invite-preview-failure')),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets('an answer in flight takes no second one', (tester) async {
     final gate = native.gates['accept_room_invite'] = Completer<void>();

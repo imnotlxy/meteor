@@ -1,10 +1,12 @@
 //! What the actions need to know of existing events, wherever those are.
 
 use super::{queue::SendQueue, request::QueuedRequest};
+use crate::error::Context;
+use crate::error::OpError;
 use crate::rooms::{effective_raw, event_log::valid_edits, is_known_clear};
 use crate::runtime::Session;
 use matrix_sdk_crypto::{DecryptionSettings, TrustRequirement};
-use meteor_dto::{ErrorCode, HubError};
+use meteor_dto::ErrorCode;
 use meteor_rules::{edits::EditEvent, raw::has_type};
 use meteor_store::{ReadTx, SendStage, StoreError, StoredEvent};
 use ruma::{
@@ -119,10 +121,6 @@ fn just_sent(
     Ok(None)
 }
 
-pub(super) fn hub_failure(error: StoreError) -> HubError {
-    HubError::new(ErrorCode::Unknown, error.to_string())
-}
-
 /// What the store and the queue can tell of an event.
 enum Found {
     Known(KnownEvent),
@@ -162,14 +160,13 @@ pub(super) async fn known_event(
     queue: &SendQueue,
     room_id: &RoomId,
     event_id: &EventId,
-) -> Result<KnownEvent, HubError> {
+) -> Result<KnownEvent, OpError> {
     let (read_room, read_event) = (room_id.to_owned(), event_id.to_owned());
     let own_user_id = queue.own_user_id().to_owned();
     let found = session
         .store
         .read(move |tx| found_locally(tx, &read_room, &read_event, &own_user_id))
-        .await
-        .map_err(hub_failure)?;
+        .await?;
     match found {
         Found::Known(event) => Ok(event),
         Found::Ciphertext(raw) => readable_event(session, room_id, event_id, raw).await,
@@ -181,13 +178,13 @@ async fn fetched_event(
     session: &Session,
     room_id: &RoomId,
     event_id: &EventId,
-) -> Result<KnownEvent, HubError> {
+) -> Result<KnownEvent, OpError> {
     let request = get_room_event::v3::Request::new(room_id.to_owned(), event_id.to_owned());
     let response = session
         .net
         .send(request)
         .await
-        .map_err(|error| error.to_hub("Failed to load the message"))?;
+        .context("Failed to load the message")?;
     readable_event(session, room_id, event_id, response.event.cast_unchecked()).await
 }
 
@@ -196,22 +193,22 @@ async fn readable_event(
     room_id: &RoomId,
     event_id: &EventId,
     raw: Raw<AnySyncTimelineEvent>,
-) -> Result<KnownEvent, HubError> {
+) -> Result<KnownEvent, OpError> {
     let (raw, encrypted) = match has_type(&raw, "m.room.encrypted") {
         true => (decrypted(session, room_id, raw).await?, true),
         false => (raw, false),
     };
     KnownEvent::read(event_id.to_owned(), raw, encrypted, false)
-        .ok_or_else(|| HubError::new(ErrorCode::Unknown, "The event can't be read"))
+        .ok_or_else(|| OpError::new(ErrorCode::Unknown, "The event can't be read"))
 }
 
 async fn decrypted(
     session: &Session,
     room_id: &RoomId,
     raw: Raw<AnySyncTimelineEvent>,
-) -> Result<Raw<AnySyncTimelineEvent>, HubError> {
+) -> Result<Raw<AnySyncTimelineEvent>, OpError> {
     let unreadable =
-        |error: &dyn std::fmt::Display| HubError::new(ErrorCode::Unknown, error.to_string());
+        |error: &dyn std::fmt::Display| OpError::new(ErrorCode::Unknown, error.to_string());
     let guard = session
         .crypto
         .guard()

@@ -14,6 +14,7 @@ use super::{
     transfers::{Control, Step, TransferError, TransferMachine, UploadControl, upload_id},
     video_metadata::{Blank, apply_blanks},
 };
+use crate::error::OpError;
 use crate::rooms::is_known_encrypted;
 use crate::send::{MediaUploader, SendFailure, UploadError, unsent_attachment};
 use bytes::Bytes;
@@ -23,7 +24,7 @@ use futures_util::{
 };
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use matrix_sdk_crypto::{AttachmentEncryptor, MediaEncryptionInfo};
-use meteor_dto::{ErrorCode, HubError, TransferFailure, TransferPhase};
+use meteor_dto::{ErrorCode, TransferFailure, TransferPhase};
 use meteor_net::{NetError, Retry, SendOptions};
 use meteor_store::{SendKind, SendRow, SendStage};
 use reqwest::{Body, Url};
@@ -726,8 +727,8 @@ impl Media {
         &self,
         transfer: &str,
         message: OwnedTransactionId,
-    ) -> Result<Recipe, HubError> {
-        let gone = || HubError::not_found("The attachment is gone");
+    ) -> Result<Recipe, OpError> {
+        let gone = || OpError::not_found("The attachment is gone");
         let folder = self
             .inner
             .transfers
@@ -735,7 +736,7 @@ impl Media {
             .ok_or_else(gone)?;
         let media = self.clone();
         let read = self
-            .blocking(move || -> Result<Recipe, HubError> {
+            .blocking(move || -> Result<Recipe, OpError> {
                 let outbox = &media.inner.outbox;
                 let mut recipe = outbox.recipe(&folder).map_err(|_| gone())?;
                 if let Some(source) = &recipe.source {
@@ -750,7 +751,7 @@ impl Media {
                 recipe.message_transaction = message;
                 outbox
                     .write_recipe(&recipe)
-                    .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?;
+                    .map_err(|error| OpError::new(ErrorCode::Unknown, error.to_string()))?;
                 Ok(recipe)
             })
             .await??;

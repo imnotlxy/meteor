@@ -10,9 +10,10 @@ use super::{
     manager::other_accounts,
     removal,
 };
+use crate::error::{OpError, OpResult};
 use crate::runtime::Session;
 use matrix_sdk_crypto::types::SecretsBundle;
-use meteor_dto::{AccountId, ErrorCode, HubError, HubResult};
+use meteor_dto::{AccountId, ErrorCode};
 use meteor_faults::crash_point;
 use meteor_net::{AuthFlow, LoggedIn, Net, NetError, SendOptions, StoredAuthSession};
 use ruma::api::client::{
@@ -50,7 +51,7 @@ impl AccountManager {
     /// Signs in to an account of its own directory and switches to it. The
     /// account running until then goes on if this fails, and stays signed in
     /// either way.
-    pub async fn password_login(&self, issued: &Issued, login: PasswordLogin) -> HubResult<()> {
+    pub async fn password_login(&self, issued: &Issued, login: PasswordLogin) -> OpResult<()> {
         self.ensure_foreground_unchanged(issued)?;
         self.configured_app_dir()?;
         let flow = AuthFlow::at(&login.homeserver_url)?;
@@ -85,7 +86,7 @@ impl AccountManager {
         login: LoggedIn,
         expected_user_id: Option<String>,
         started_in: u64,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let taken_up = self
             .take_up_login(login, expected_user_id, Handed::default(), started_in)
             .await;
@@ -99,7 +100,7 @@ impl AccountManager {
         login: LoggedIn,
         secrets: Option<Box<SecretsBundle>>,
         started_in: u64,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let handed = Handed {
             auth: None,
             secrets,
@@ -121,7 +122,7 @@ impl AccountManager {
         expected_user_id: Option<String>,
         handed: Handed,
         started_in: u64,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let _moves = self.moves.lock().await;
         self.ensure_generation(started_in)?;
         let app_dir = self.configured_app_dir()?;
@@ -132,7 +133,7 @@ impl AccountManager {
         if let Some(expected) = expected_user_id
             && expected != user_id
         {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::WrongAccount,
                 format!("This login is not {expected}"),
             ));
@@ -142,7 +143,7 @@ impl AccountManager {
         // user may have given up on the account while the server answered,
         // and storing the login now would bring it back as a new one.
         if signs_in_again && identified.same_user.is_empty() {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::NotFound,
                 "The account this login was for is gone",
             ));
@@ -152,7 +153,7 @@ impl AccountManager {
             .iter()
             .any(|(dir, card)| !dir.waits_for_sign_in(card))
         {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::AccountExists,
                 "This account is already signed in",
             ));
@@ -189,7 +190,7 @@ impl AccountManager {
         Ok(())
     }
 
-    async fn start_new_login(&self, new: LockedDir, handed: Handed) -> HubResult<()> {
+    async fn start_new_login(&self, new: LockedDir, handed: Handed) -> OpResult<()> {
         let (settings, sink) = (self.settings.clone(), self.sink.clone());
         let turns = self.backfill_turns.clone();
         let account = Account::open_new_login(new.dir, new.lock, settings, turns, sink)?;
@@ -308,10 +309,10 @@ impl AccountManager {
         self.continue_without(dir).await;
     }
 
-    pub(super) fn configured_app_dir(&self) -> HubResult<std::path::PathBuf> {
+    pub(super) fn configured_app_dir(&self) -> OpResult<std::path::PathBuf> {
         self.app_dir()
             .map(Path::to_path_buf)
-            .ok_or_else(|| HubError::new(ErrorCode::Unknown, "No data directory yet"))
+            .ok_or_else(|| OpError::new(ErrorCode::Unknown, "No data directory yet"))
     }
 }
 
@@ -335,9 +336,9 @@ impl Handed {
 
 /// Whatever replaced the session a login started in reports for itself, so
 /// to a page still showing the attempt it only ended.
-fn replaced_while_finishing(error: HubError) -> HubError {
+fn replaced_while_finishing(error: OpError) -> OpError {
     match error.code {
-        ErrorCode::SessionEnded => HubError::new(
+        ErrorCode::SessionEnded => OpError::new(
             ErrorCode::LoginCancelled,
             "The login was replaced while it finished",
         ),
@@ -352,21 +353,19 @@ fn password_auth(login: &LoggedIn, password: String) -> Option<AuthData> {
 }
 
 async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> HubResult<T> + Send + 'static,
-) -> HubResult<T> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|error| HubError::new(ErrorCode::Unknown, error.to_string()))?
+    work: impl FnOnce() -> OpResult<T> + Send + 'static,
+) -> OpResult<T> {
+    tokio::task::spawn_blocking(work).await?
 }
 
-fn not_persisted(error: impl std::fmt::Display) -> HubError {
-    HubError::new(
+fn not_persisted(error: impl std::fmt::Display) -> OpError {
+    OpError::new(
         ErrorCode::Unknown,
         format!("Failed to store the session: {error}"),
     )
 }
 
-async fn identify(app_dir: std::path::PathBuf, user_id: String) -> HubResult<Identified> {
+async fn identify(app_dir: std::path::PathBuf, user_id: String) -> OpResult<Identified> {
     blocking(move || {
         let same_user = accounts_of_user(&app_dir, &user_id);
         let added_at = same_user.first().map_or_else(
@@ -400,7 +399,7 @@ async fn store_login(
     login: LoggedIn,
     user_id: String,
     added_at: u64,
-) -> HubResult<LockedDir> {
+) -> OpResult<LockedDir> {
     blocking(move || {
         let dir = layout::new_login_dir(&app_dir);
         let lock = lock_new_dir(&app_dir, &dir)?;
@@ -419,7 +418,7 @@ async fn store_login(
     .await
 }
 
-fn lock_new_dir(app_dir: &Path, dir: &AccountDir) -> HubResult<File> {
+fn lock_new_dir(app_dir: &Path, dir: &AccountDir) -> OpResult<File> {
     let _layout = layout::hold_layout(app_dir).map_err(not_persisted)?;
     Ok(dir.lock()?)
 }

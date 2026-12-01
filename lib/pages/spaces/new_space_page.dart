@@ -139,6 +139,7 @@ class _NewSpacePageState extends State<NewSpacePage> {
         _revealAliasField();
         return;
       }
+      if (error.code == HubErrorCode.sessionEnded) return;
       showHubErrorSnackBar(
         context,
         l10n.newSpaceCreateFailed,

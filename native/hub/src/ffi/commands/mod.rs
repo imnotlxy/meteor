@@ -93,7 +93,7 @@ impl Call<'_> {
     /// The account the command was issued for, which is never another one by
     /// the time it runs: this fails once that account has ended.
     fn account(&self) -> Result<&Arc<Account>, HubError> {
-        self.issued.account()
+        Ok(self.issued.account()?)
     }
 
     /// The turn taken when the command was issued, or one taken now for a

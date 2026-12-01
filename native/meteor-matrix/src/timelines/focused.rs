@@ -3,12 +3,14 @@
 
 use super::{
     Paging, Timelines, lock,
-    pagination::{Page, ids_of, store_error},
+    pagination::{Page, ids_of},
     target::TimelineTarget,
 };
 use crate::crypto::KeyRequest;
+use crate::error::Context;
+use crate::error::{OpError, OpResult};
 use crate::rooms::event_log;
-use meteor_dto::{ErrorCode, HubError, HubResult};
+use meteor_dto::ErrorCode;
 use meteor_net::NetError;
 use ruma::{
     EventId, OwnedEventId, RoomId,
@@ -35,7 +37,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         self.store_events_for(room_id, events, KeyRequest::History)
             .await
     }
@@ -47,7 +49,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         event: Raw<AnySyncTimelineEvent>,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         self.store_events(room_id, &[event]).await
     }
 
@@ -56,7 +58,7 @@ impl Timelines {
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
         request: KeyRequest,
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let redacted = self.store_unplaced(room_id, events).await?;
         self.decrypt_page(room_id, events, request).await;
         self.note_page(room_id, events, &redacted);
@@ -73,7 +75,7 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
-    ) -> HubResult<()> {
+    ) -> OpResult<()> {
         let redacted = self.store_unplaced(room_id, events).await?;
         let ids = super::pagination::ids_of(room_id, events);
         self.decrypt_history_page(room_id, ids).await;
@@ -87,13 +89,14 @@ impl Timelines {
         &self,
         room_id: &RoomId,
         events: &[Raw<AnySyncTimelineEvent>],
-    ) -> HubResult<Vec<OwnedEventId>> {
+    ) -> OpResult<Vec<OwnedEventId>> {
         let stored: Vec<_> = events
             .iter()
             .filter_map(|raw| event_log::stored_event(room_id, raw))
             .collect();
         let own_user = self.inner.own_user_id.clone();
-        self.inner
+        Ok(self
+            .inner
             .store
             .write_replayable(move |tx| {
                 let mut redacted = Vec::new();
@@ -104,8 +107,7 @@ impl Timelines {
                 }
                 Ok(redacted)
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     /// Fetches an event the store doesn't hold. Not getting it is no failure
@@ -125,11 +127,11 @@ impl Timelines {
         }
     }
 
-    pub(super) async fn fetch_event(&self, room_id: &RoomId, event_id: &EventId) -> HubResult<()> {
+    pub(super) async fn fetch_event(&self, room_id: &RoomId, event_id: &EventId) -> OpResult<()> {
         let event = self
             .request_event(room_id, event_id)
             .await
-            .map_err(|error| error.to_hub("Failed to load the event"))?;
+            .context("Failed to load the event")?;
         self.store_events(room_id, &[event]).await
     }
 
@@ -144,10 +146,10 @@ impl Timelines {
     }
 
     /// Loads the timeline around the event.
-    pub async fn open_focused(&self, target: &TimelineTarget) -> HubResult<FocusedOpening> {
+    pub async fn open_focused(&self, target: &TimelineTarget) -> OpResult<FocusedOpening> {
         let room_id = target.room_id.clone();
         let Some(focused) = target.focused.clone() else {
-            return Err(HubError::invalid("No event to focus on"));
+            return Err(OpError::invalid("No event to focus on"));
         };
         let mut request = get_context::v3::Request::new(room_id.clone(), focused.clone());
         request.limit = FOCUSED_TIMELINE_CONTEXT_EVENTS.into();
@@ -156,12 +158,9 @@ impl Timelines {
             .net
             .send(request)
             .await
-            .map_err(|error| error.to_hub("Failed to load the event's surroundings"))?;
+            .context("Failed to load the event's surroundings")?;
         let Some(event) = response.event else {
-            return Err(HubError::new(
-                ErrorCode::Unknown,
-                "The server sent no event",
-            ));
+            return Err(OpError::new(ErrorCode::Unknown, "The server sent no event"));
         };
         let mut newest_first: Vec<Raw<AnySyncTimelineEvent>> = response
             .events_after
@@ -184,8 +183,7 @@ impl Timelines {
                     .event(&wanted_room, &wanted_event)?
                     .and_then(|event| event.thread_root))
             })
-            .await
-            .map_err(store_error)?;
+            .await?;
 
         let rehomed = TimelineTarget {
             thread_root: target.thread_root.clone().or_else(|| thread_root.clone()),
@@ -216,12 +214,13 @@ impl Timelines {
         &self,
         target: &TimelineTarget,
         ids: Vec<OwnedEventId>,
-    ) -> HubResult<Vec<OwnedEventId>> {
+    ) -> OpResult<Vec<OwnedEventId>> {
         let Some(root) = target.thread_root.clone() else {
             return Ok(ids);
         };
         let room_id = target.room_id.clone();
-        self.inner
+        Ok(self
+            .inner
             .store
             .read(move |tx| {
                 let mut kept = Vec::with_capacity(ids.len());
@@ -235,8 +234,7 @@ impl Timelines {
                 }
                 Ok(kept)
             })
-            .await
-            .map_err(store_error)
+            .await?)
     }
 
     /// Goes on from a token of a focused timeline. Returns whether that end
@@ -247,7 +245,7 @@ impl Timelines {
         paging: &mut Paging,
         limit: usize,
         direction: Direction,
-    ) -> HubResult<bool> {
+    ) -> OpResult<bool> {
         let forwards = matches!(direction, Direction::Forward);
         let token = if forwards {
             paging.after.clone()
@@ -287,7 +285,7 @@ impl Timelines {
         target: &TimelineTarget,
         paging: &mut Paging,
         limit: usize,
-    ) -> HubResult<bool> {
+    ) -> OpResult<bool> {
         let Some(root) = target.thread_root.clone() else {
             return Ok(true);
         };
@@ -307,7 +305,7 @@ impl Timelines {
             .net
             .send(request)
             .await
-            .map_err(|error| error.to_hub("Failed to load the thread"))?;
+            .context("Failed to load the thread")?;
         let events: Vec<_> = response
             .chunk
             .into_iter()
@@ -325,7 +323,7 @@ impl Timelines {
     }
 
     /// Goes forward in a focused timeline. A live one has nothing to fetch.
-    pub async fn load_next(&self, target: &TimelineTarget, limit: u32) -> HubResult<bool> {
+    pub async fn load_next(&self, target: &TimelineTarget, limit: u32) -> OpResult<bool> {
         if target.focused.is_none() {
             return Ok(true);
         }
@@ -343,7 +341,7 @@ impl Timelines {
         &self,
         target: &TimelineTarget,
         event_id: &EventId,
-    ) -> HubResult<bool> {
+    ) -> OpResult<bool> {
         let key = target.key();
         let reply = event_id.to_owned();
         let core = self.core_of(&target.room_id);

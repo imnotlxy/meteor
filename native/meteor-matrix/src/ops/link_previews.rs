@@ -10,10 +10,12 @@
 
 use super::locks::KeyedLocks;
 use super::rooms_settings::stored_room_encryption;
-use super::support::{parse_room, session_of, store_failure};
+use super::support::{parse_room, session_of};
 use crate::accounts::Account;
+use crate::error::OpError;
+use crate::error::Reported;
 use crate::runtime::Session;
-use meteor_dto::{ErrorCode, HubError, LinkPreviewAnswerData, LinkPreviewData};
+use meteor_dto::{ErrorCode, LinkPreviewAnswerData, LinkPreviewData};
 use meteor_net::NetError;
 use meteor_rules::link_previews::link_preview as preview_of;
 use meteor_store::{LinkPreviewRow, RoomEncryption};
@@ -55,7 +57,7 @@ pub async fn link_preview(
     room_id: &str,
     url: &str,
     in_encrypted_rooms: bool,
-) -> Result<LinkPreviewAnswerData, HubError> {
+) -> Result<LinkPreviewAnswerData, OpError> {
     let session = session_of(account)?;
     let url = web_address(url)?;
     let room_id = parse_room(room_id)?;
@@ -63,13 +65,13 @@ pub async fn link_preview(
         RoomEncryption::NotEncrypted => {}
         RoomEncryption::Encrypted if in_encrypted_rooms => {}
         RoomEncryption::Encrypted => {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::Forbidden,
                 "Link previews are off in encrypted rooms",
             ));
         }
         RoomEncryption::Unknown => {
-            return Err(HubError::new(
+            return Err(OpError::new(
                 ErrorCode::Forbidden,
                 "The room's encryption is not known yet",
             ));
@@ -100,7 +102,7 @@ pub async fn link_preview(
         }
         Err(NetError::Api(_)) => None,
         // Not kept: the homeserver did not answer, so it may soon.
-        Err(error) => return Err(error.to_hub("Could not ask for a link preview")),
+        Err(error) => return Err(error.failed("Could not ask for a link preview")),
     };
     let row = LinkPreviewRow {
         url,
@@ -115,27 +117,26 @@ pub async fn link_preview(
             tx.put_link_preview(&row)?;
             tx.remove_link_previews_before(forgotten)
         })
-        .await
-        .map_err(store_failure)?;
+        .await?;
     Ok(answer)
 }
 
 /// Only pages on the web have previews, and only those the homeserver may
 /// be asked about: not with the credentials of whoever sent the link, and
 /// not on the homeserver's own machine or the network it is in.
-fn web_address(url: &str) -> Result<String, HubError> {
+fn web_address(url: &str) -> Result<String, OpError> {
     let parsed = url::Url::parse(url.trim())
-        .map_err(|error| HubError::invalid(format!("Invalid link: {error}")))?;
+        .map_err(|error| OpError::invalid(format!("Invalid link: {error}")))?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(HubError::invalid("Only web pages have previews"));
+        return Err(OpError::invalid("Only web pages have previews"));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(HubError::invalid("Links with credentials have no previews"));
+        return Err(OpError::invalid("Links with credentials have no previews"));
     }
     match parsed.host() {
         Some(host) if is_public_host(&host) => Ok(url.trim().to_owned()),
-        Some(_) => Err(HubError::invalid("Local addresses have no previews")),
-        None => Err(HubError::invalid("Only web pages have previews")),
+        Some(_) => Err(OpError::invalid("Local addresses have no previews")),
+        None => Err(OpError::invalid("Only web pages have previews")),
     }
 }
 
@@ -180,13 +181,9 @@ async fn fresh_row(
     session: &Session,
     url: &str,
     now: MilliSecondsSinceUnixEpoch,
-) -> Result<Option<LinkPreviewRow>, HubError> {
+) -> Result<Option<LinkPreviewRow>, OpError> {
     let key = url.to_owned();
-    let row = session
-        .store
-        .read(move |tx| tx.link_preview(&key))
-        .await
-        .map_err(store_failure)?;
+    let row = session.store.read(move |tx| tx.link_preview(&key)).await?;
     Ok(row.filter(|row| {
         let lasts = match row.open_graph {
             Some(_) => ANSWER_LASTS,
