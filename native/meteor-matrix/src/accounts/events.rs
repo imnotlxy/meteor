@@ -10,10 +10,10 @@ use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, AccountUnreadData, CallLogChangedData, CallMediaKeyData, CallSessionData, ErrorCode,
     HubResult, IncomingCallData, KnockRequestsData, MediaPreviewConfigData,
-    NotificationDefaultsData, OwnMembershipData, PinnedMessagesData, QrLoginProgress,
-    RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData, SearchIndexCoverageData,
-    SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData, TypingUsersData,
-    UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
+    NotificationDefaultsData, NotificationNewsData, OwnMembershipData, PinnedMessagesData,
+    QrLoginProgress, RoomIdentityWarningsData, RoomKeyDownloadData, RoomListChangedData,
+    SearchIndexCoverageData, SpaceRoomData, SpaceRoomListData, SyncStatusData, TransferData,
+    TypingUsersData, UserIdentitiesChangedData, UserPresenceData, VerificationStatusResponse,
 };
 use serde::Serialize;
 
@@ -157,6 +157,9 @@ events! {
         TransferRemoved(String) = "transfer_removed",
         /// The account's total changed, also while it is not in front.
         AccountUnread(AccountUnreadData) = "account_unread",
+        /// An event sync brought is to be told of, with all that shows of it,
+        /// or one told of before is to read differently or be taken back.
+        Notification(Box<NotificationNewsData>) = "notification",
     }
 }
 
@@ -283,7 +286,7 @@ mod tests {
         for name in names {
             assert!(PROTOCOL.contains(&format!("`{name}`")), "{name}");
         }
-        assert_eq!(AccountEvent::NAMES.len(), 29);
+        assert_eq!(AccountEvent::NAMES.len(), 30);
         assert_eq!(AppEvent::NAMES.len(), 9);
     }
 

@@ -1,0 +1,5956 @@
+[
+  {
+    "described": "hi there",
+    "locale": "en",
+    "preview": {
+      "body": "hi there",
+      "type": "text"
+    }
+  },
+  {
+    "described": "Sunset",
+    "locale": "en",
+    "preview": {
+      "caption": "Sunset",
+      "thumbnail": null,
+      "type": "image"
+    }
+  },
+  {
+    "described": "Image",
+    "locale": "en",
+    "preview": {
+      "caption": null,
+      "thumbnail": null,
+      "type": "image"
+    }
+  },
+  {
+    "described": "Launch",
+    "locale": "en",
+    "preview": {
+      "caption": "Launch",
+      "thumbnail": null,
+      "type": "video"
+    }
+  },
+  {
+    "described": "Video",
+    "locale": "en",
+    "preview": {
+      "caption": null,
+      "thumbnail": null,
+      "type": "video"
+    }
+  },
+  {
+    "described": "Audio",
+    "locale": "en",
+    "preview": {
+      "type": "audio"
+    }
+  },
+  {
+    "described": "Voice message",
+    "locale": "en",
+    "preview": {
+      "type": "voiceMessage"
+    }
+  },
+  {
+    "described": "File: report.pdf",
+    "locale": "en",
+    "preview": {
+      "name": "report.pdf",
+      "type": "file"
+    }
+  },
+  {
+    "described": "👍 Sticker",
+    "locale": "en",
+    "preview": {
+      "body": "👍",
+      "thumbnail": null,
+      "type": "sticker"
+    }
+  },
+  {
+    "described": "Sticker",
+    "locale": "en",
+    "preview": {
+      "body": null,
+      "thumbnail": null,
+      "type": "sticker"
+    }
+  },
+  {
+    "described": "Poll: Lunch?",
+    "locale": "en",
+    "preview": {
+      "question": "Lunch?",
+      "type": "poll"
+    }
+  },
+  {
+    "described": "Unable to decrypt message",
+    "locale": "en",
+    "preview": {
+      "type": "unableToDecrypt"
+    }
+  },
+  {
+    "described": "Encrypted message",
+    "locale": "en",
+    "preview": {
+      "type": "encrypted"
+    }
+  },
+  {
+    "described": "Message deleted",
+    "locale": "en",
+    "preview": {
+      "type": "deleted"
+    }
+  },
+  {
+    "described": "Incoming call",
+    "locale": "en",
+    "preview": {
+      "type": "incomingCall"
+    }
+  },
+  {
+    "described": "Video call",
+    "locale": "en",
+    "preview": {
+      "isVideo": true,
+      "type": "call"
+    }
+  },
+  {
+    "described": "Voice call",
+    "locale": "en",
+    "preview": {
+      "isVideo": false,
+      "type": "call"
+    }
+  },
+  {
+    "described": "Sending…",
+    "locale": "en",
+    "preview": {
+      "type": "sending"
+    }
+  },
+  {
+    "described": "Invited you to this room",
+    "locale": "en",
+    "preview": {
+      "type": "invitation"
+    }
+  },
+  {
+    "described": "Message",
+    "locale": "en",
+    "preview": {
+      "type": "message"
+    }
+  },
+  {
+    "described": "Reacted with 👍 to your message \"hi\"",
+    "locale": "en",
+    "preview": {
+      "key": "👍",
+      "message": {
+        "body": "hi",
+        "type": "text"
+      },
+      "type": "reaction"
+    }
+  },
+  {
+    "described": "Reacted with :party: to your message \"Audio\"",
+    "locale": "en",
+    "preview": {
+      "key": "mxc://localhost/party",
+      "message": {
+        "type": "audio"
+      },
+      "shortcode": ":party:",
+      "type": "reaction"
+    }
+  },
+  {
+    "described": "Reacted with Custom emoji to your message \"hi\"",
+    "locale": "en",
+    "preview": {
+      "key": "mxc://localhost/party",
+      "message": {
+        "body": "hi",
+        "type": "text"
+      },
+      "type": "reaction"
+    }
+  },
+  {
+    "described": "Grace joined the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace joined the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace joined the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace joined the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You joined the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You joined the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace left the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace left the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace left the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace left the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You left the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You left the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada invited Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada invited Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You invited Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You invited Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada invited you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada invited you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace accepted the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace accepted the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace accepted the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace accepted the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You accepted the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You accepted the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace declined the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace declined the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace declined the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace declined the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You declined the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You declined the invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada revoked the invitation for Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada revoked the invitation for Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You revoked the invitation for Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You revoked the invitation for Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada revoked your invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada revoked your invitation",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed Grace from the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed Grace from the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed Grace from the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed Grace from the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed you from the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed you from the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada banned you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada banned you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unbanned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unbanned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You unbanned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You unbanned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unbanned you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unbanned you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed and banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed and banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed and banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed and banned Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed and banned you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed and banned you",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace requested to join the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace requested to join the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace requested to join the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace requested to join the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You requested to join the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You requested to join the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada accepted the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada accepted the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You accepted the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You accepted the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada accepted your join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada accepted your join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace withdrew the join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace withdrew the join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace withdrew the join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace withdrew the join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You withdrew the join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You withdrew the join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada denied the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada denied the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You denied the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You denied the join request from Grace",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada denied your join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada denied your join request",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed their display name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess changed their display name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed your display name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed your display name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed their display name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess changed their display name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed their display name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess removed their display name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed your display name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed your display name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed their display name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess removed their display name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed your avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed your avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed your avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed your avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed their avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada created the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada created the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You created the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You created the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada created the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada created the room",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the room name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the room name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room name to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed the room name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed the room name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room name",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the topic to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the topic to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the topic to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the topic to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the topic to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the topic to Engines",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the topic",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the topic",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed the topic",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed the topic",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the topic",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the topic",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You removed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada removed the room avatar",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada enabled end-to-end encryption",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada enabled end-to-end encryption",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You enabled end-to-end encryption",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You enabled end-to-end encryption",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada enabled end-to-end encryption",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada enabled end-to-end encryption",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada pinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada pinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You pinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You pinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada pinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada pinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unpinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unpinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You unpinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You unpinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unpinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada unpinned a message",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the pinned messages",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the pinned messages",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the pinned messages",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "You changed the pinned messages",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the pinned messages",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada changed the pinned messages",
+    "locale": "en",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "hi there",
+    "locale": "zh_Hans",
+    "preview": {
+      "body": "hi there",
+      "type": "text"
+    }
+  },
+  {
+    "described": "Sunset",
+    "locale": "zh_Hans",
+    "preview": {
+      "caption": "Sunset",
+      "thumbnail": null,
+      "type": "image"
+    }
+  },
+  {
+    "described": "图片",
+    "locale": "zh_Hans",
+    "preview": {
+      "caption": null,
+      "thumbnail": null,
+      "type": "image"
+    }
+  },
+  {
+    "described": "Launch",
+    "locale": "zh_Hans",
+    "preview": {
+      "caption": "Launch",
+      "thumbnail": null,
+      "type": "video"
+    }
+  },
+  {
+    "described": "视频",
+    "locale": "zh_Hans",
+    "preview": {
+      "caption": null,
+      "thumbnail": null,
+      "type": "video"
+    }
+  },
+  {
+    "described": "音频",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "audio"
+    }
+  },
+  {
+    "described": "语音消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "voiceMessage"
+    }
+  },
+  {
+    "described": "文件：report.pdf",
+    "locale": "zh_Hans",
+    "preview": {
+      "name": "report.pdf",
+      "type": "file"
+    }
+  },
+  {
+    "described": "👍 贴纸",
+    "locale": "zh_Hans",
+    "preview": {
+      "body": "👍",
+      "thumbnail": null,
+      "type": "sticker"
+    }
+  },
+  {
+    "described": "贴纸",
+    "locale": "zh_Hans",
+    "preview": {
+      "body": null,
+      "thumbnail": null,
+      "type": "sticker"
+    }
+  },
+  {
+    "described": "投票：Lunch?",
+    "locale": "zh_Hans",
+    "preview": {
+      "question": "Lunch?",
+      "type": "poll"
+    }
+  },
+  {
+    "described": "无法解密消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "unableToDecrypt"
+    }
+  },
+  {
+    "described": "加密消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "encrypted"
+    }
+  },
+  {
+    "described": "消息已删除",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "deleted"
+    }
+  },
+  {
+    "described": "来电",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "incomingCall"
+    }
+  },
+  {
+    "described": "视频通话",
+    "locale": "zh_Hans",
+    "preview": {
+      "isVideo": true,
+      "type": "call"
+    }
+  },
+  {
+    "described": "语音通话",
+    "locale": "zh_Hans",
+    "preview": {
+      "isVideo": false,
+      "type": "call"
+    }
+  },
+  {
+    "described": "正在发送…",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "sending"
+    }
+  },
+  {
+    "described": "邀请你加入此房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "invitation"
+    }
+  },
+  {
+    "described": "消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "type": "message"
+    }
+  },
+  {
+    "described": "用 👍 回应了你的消息“hi”",
+    "locale": "zh_Hans",
+    "preview": {
+      "key": "👍",
+      "message": {
+        "body": "hi",
+        "type": "text"
+      },
+      "type": "reaction"
+    }
+  },
+  {
+    "described": "用 :party: 回应了你的消息“音频”",
+    "locale": "zh_Hans",
+    "preview": {
+      "key": "mxc://localhost/party",
+      "message": {
+        "type": "audio"
+      },
+      "shortcode": ":party:",
+      "type": "reaction"
+    }
+  },
+  {
+    "described": "用 自定义表情 回应了你的消息“hi”",
+    "locale": "zh_Hans",
+    "preview": {
+      "key": "mxc://localhost/party",
+      "message": {
+        "body": "hi",
+        "type": "text"
+      },
+      "type": "reaction"
+    }
+  },
+  {
+    "described": "Grace 加入了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 加入了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 加入了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 加入了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你加入了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你加入了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberJoined",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 离开了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 离开了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 离开了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 离开了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你离开了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你离开了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberLeft",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 邀请了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 邀请了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你邀请了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你邀请了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 邀请了你",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 邀请了你",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberInvited",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 接受了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 接受了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 接受了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 接受了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你接受了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你接受了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 拒绝了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 拒绝了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 拒绝了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 拒绝了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你拒绝了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你拒绝了邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRejected",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 撤回了对 Grace 的邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 撤回了对 Grace 的邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你撤回了对 Grace 的邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你撤回了对 Grace 的邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 撤回了对你的邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 撤回了对你的邀请",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "invitationRevoked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将 Grace 移出了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将 Grace 移出了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将 Grace 移出了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将 Grace 移出了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将你移出了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将你移出了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKicked",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 封禁了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 封禁了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你封禁了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你封禁了 Grace",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 封禁了你",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 封禁了你",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 解除了对 Grace 的封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 解除了对 Grace 的封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你解除了对 Grace 的封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你解除了对 Grace 的封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 解除了对你的封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 解除了对你的封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberUnbanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将 Grace 移出并封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将 Grace 移出并封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将 Grace 移出并封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将 Grace 移出并封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将你移出并封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将你移出并封禁",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "memberKickedAndBanned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 请求加入房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 请求加入房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 请求加入房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 请求加入房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你请求加入房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你请求加入房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRequested",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 同意了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 同意了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你同意了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你同意了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 同意了你的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 同意了你的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockAccepted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 撤回了加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 撤回了加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 撤回了加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Grace 撤回了加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你撤回了加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你撤回了加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockRetracted",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 拒绝了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 拒绝了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你拒绝了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你拒绝了 Grace 的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 拒绝了你的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 拒绝了你的加入请求",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "knockDenied",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将昵称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess 将昵称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将昵称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将昵称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将昵称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess 将昵称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了昵称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess 移除了昵称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了昵称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了昵称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了昵称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Countess 移除了昵称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "displayNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你更换了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你更换了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "avatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 创建了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 创建了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你创建了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你创建了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 创建了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 创建了房间",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomCreated",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间名称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间名称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将房间名称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将房间名称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间名称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间名称改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间名称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间名称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了房间名称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了房间名称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间名称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间名称",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomNameRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间话题改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间话题改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将房间话题改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你将房间话题改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间话题改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 将房间话题改为 Engines",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间话题",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间话题",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了房间话题",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了房间话题",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间话题",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间话题",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "topicRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你更换了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你更换了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更换了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你移除了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 移除了房间头像",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "roomAvatarRemoved",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 启用了端到端加密",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 启用了端到端加密",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你启用了端到端加密",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你启用了端到端加密",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 启用了端到端加密",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 启用了端到端加密",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "encryptionEnabled",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messagePinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 取消置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 取消置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你取消置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你取消置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 取消置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 取消置顶了一条消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "messageUnpinned",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更改了置顶消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更改了置顶消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你更改了置顶消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": null,
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "你更改了置顶消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": "Countess",
+        "senderIsMe": true,
+        "senderName": "Ada",
+        "targetIsMe": false,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更改了置顶消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": null,
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  },
+  {
+    "described": "Ada 更改了置顶消息",
+    "locale": "zh_Hans",
+    "preview": {
+      "event": {
+        "kind": "pinnedMessagesChanged",
+        "previousValue": "Countess",
+        "senderIsMe": false,
+        "senderName": "Ada",
+        "targetIsMe": true,
+        "targetName": "Grace",
+        "value": "Engines"
+      },
+      "type": "roomEvent"
+    }
+  }
+]

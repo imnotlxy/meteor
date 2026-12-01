@@ -60,8 +60,12 @@ class NotificationService {
     bool? isMacOS,
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
     _DeliveredPushRemover? removeDeliveredPushes,
+    Future<void> Function(String eventId)? removeDeliveredEventPushes,
     _FirstToTell? isFirstToTell,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
+       _removeDeliveredEventPushes =
+           removeDeliveredEventPushes ??
+           DarwinPlatform.removeDeliveredEventNotifications,
        _isFirstToTell = isFirstToTell ?? _markToldInHub,
        _removeDeliveredPushes =
            removeDeliveredPushes ?? DarwinPlatform.removeDeliveredNotifications,
@@ -95,6 +99,7 @@ class NotificationService {
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
     Future<void> Function(String roomId, {required String? accountId})?
     removeDeliveredPushes,
+    Future<void> Function(String eventId)? removeDeliveredEventPushes,
     FutureOr<bool> Function(RoomNotification notification, String? accountId)?
     isFirstToTell,
   }) : this._(
@@ -109,6 +114,7 @@ class NotificationService {
          isMacOS: isMacOS,
          windowsCalls: windowsCalls,
          removeDeliveredPushes: removeDeliveredPushes,
+         removeDeliveredEventPushes: removeDeliveredEventPushes ?? (_) async {},
          isFirstToTell: isFirstToTell ?? (_, _) => true,
        );
 
@@ -171,6 +177,7 @@ class NotificationService {
   final String? Function() _runningAccountId;
   final _ActionRunner _runAction;
   final _FirstToTell _isFirstToTell;
+  final Future<void> Function(String eventId) _removeDeliveredEventPushes;
   late final StreamController<NotificationTarget> _tappedTargets =
       StreamController<NotificationTarget>.broadcast(
         onListen: _deliverUnclaimedTap,
@@ -568,10 +575,12 @@ class NotificationService {
           await _avatars.prepareLoaded(
             roomId: roomId,
             avatarUrl: notification.senderAvatarUrl,
+            path: notification.senderAvatarPath,
           ) ??
           await _avatars.prepare(
             roomId: roomId,
             avatarUrl: notification.avatarUrl,
+            path: notification.avatarPath,
           );
       if (!await toldNow()) {
         conversation!.removeLine(notification.line);
@@ -588,6 +597,7 @@ class NotificationService {
     final avatar = await _avatars.prepare(
       roomId: roomId,
       avatarUrl: notification.avatarUrl,
+      path: notification.avatarPath,
     );
 
     if (conversation != null) {
@@ -595,6 +605,7 @@ class NotificationService {
           await _avatars.prepareLoaded(
             roomId: roomId,
             avatarUrl: notification.senderAvatarUrl,
+            path: notification.senderAvatarPath,
           ) ??
           (notification.isDirect ? avatar : null);
       if (senderAvatar != null) {
@@ -659,7 +670,7 @@ class NotificationService {
     final avatarPath = avatar == null
         ? null
         : await _avatars.holdTempPng(
-            avatarUrl: notification.avatarUrl!,
+            avatarUrl: notification.avatarUrl ?? notification.avatarPath!,
             avatar: avatar,
           );
     final interruptionLevel = notification.isMention
@@ -734,6 +745,7 @@ class NotificationService {
     final avatar = await _avatars.prepare(
       roomId: notification.roomId,
       avatarUrl: notification.avatarUrl,
+      path: notification.avatarPath,
     );
     if (_isAndroid) {
       await _serializePluginCall(() async {
@@ -884,12 +896,38 @@ class NotificationService {
     }
 
     await _serializePluginCall(() async {
-      if (_shownEvents[id] != notification.eventId) {
+      if (!await _showsEvent(id, notification.eventId)) {
         return;
       }
       _dropShown(id);
       await _plugin.cancel(id: id);
     });
+  }
+
+  /// Whether the notification [id], which shows a single message, is of
+  /// [eventId]: as this process showed it, or else as the system has it,
+  /// for one that a push handler or the app as it ran before put up.
+  Future<bool> _showsEvent(int id, String? eventId) async {
+    if (_shownEvents.containsKey(id)) {
+      return _shownEvents[id] == eventId;
+    }
+    if (eventId == null) {
+      return false;
+    }
+    const unknown = NotificationTarget(roomId: '');
+    final shown = await _shownTarget(id, ifUnknown: unknown);
+    return shown?.eventId == eventId;
+  }
+
+  /// [withdrawMessage] for a message that was redacted, whose words nothing
+  /// may keep showing: also the push of it that the system showed by itself
+  /// on iOS and macOS goes.
+  Future<void> withdrawRedacted(RoomNotification notification) async {
+    await withdrawMessage(notification);
+    final eventId = notification.eventId;
+    if (eventId != null) {
+      await _removeDeliveredEventPushes(eventId);
+    }
   }
 
   Future<void> _showOnLinux(

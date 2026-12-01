@@ -32,7 +32,7 @@ Future<void> ringFromPush({
     roomId: call.roomId,
     accountId: accountId,
     name: content.isDirect
-        ? content.displayTitle
+        ? content.title ?? content.roomName ?? call.caller
         : content.senderName ?? call.caller,
     eventId: call.eventId,
     callerId: call.caller,

@@ -4,20 +4,21 @@ import 'package:flutter/widgets.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
-import 'package:meteor/models/message_preview.dart';
+import 'package:meteor/models/notification_news.dart';
 import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/call/call_alerts.dart' as call_alerts;
 import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
+import 'package:meteor/services/notification_locales.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/notification_text.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
+import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/services/unread_badge.dart';
 
 /// Tells the platform how pushes show while the app is in front.
@@ -27,13 +28,20 @@ typedef ForegroundRuleTeller = Future<void> Function({
   required String? accountId,
 });
 
-/// Tracks room summary updates and shows local notifications for new messages.
+/// Shows the notifications of the account that runs while the app process is
+/// alive.
 ///
-/// Uses [HubEvents.roomList] and [HubEvents.roomSummary] as the signal source
-/// while the app process is alive. Filtering (active room, lifecycle, own
-/// messages, settings) lives here; platform presentation is delegated to
-/// [NotificationService].
-class NotificationCoordinator {
+/// Rust judges every event sync brings and says what to tell of it, words
+/// and all ([HubEvents.notifications]). What it said may no longer hold by
+/// the time it gets here, the room read on another device meanwhile, so
+/// this asks once more right before showing ([Hub.standingNotification]).
+/// Beyond that it only holds a notification back for what the app alone
+/// knows at that moment (it is in front, or shows the event's room, or the
+/// user just flipped a switch), leaves a ringing call to the alerts of the
+/// call, and hands the rest to [NotificationService]. Room summaries are
+/// followed for the badge and to take the notifications of rooms away once
+/// they are read.
+class NotificationCoordinator with WidgetsBindingObserver {
   NotificationCoordinator({
     required this._settings,
     required this._taps,
@@ -63,16 +71,19 @@ class NotificationCoordinator {
     localizations: () => _l10n,
   );
 
-  final Map<String, _RoomNotificationSnapshot> _snapshots = {};
-  final Set<String> _pendingReadRoomIds = <String>{};
+  /// How far each room of the room list is read, as last summed up.
+  final Map<String, _RoomRead> _rooms = {};
 
-  /// The rooms whose latest message is a call that rings, as last summed up.
-  final Map<String, RoomSummary> _ringingRooms = {};
+  /// The event Rust told of last in each room, and whether a notification
+  /// of it is up.
+  final Map<String, _Told> _told = {};
   late bool _callsEnabled = _settings.callsEnabled;
+  (bool, bool)? _toldSwitches;
 
   StreamSubscription<List<RoomSummary>>? _roomListSubscription;
   StreamSubscription<RoomSummary>? _roomSummarySubscription;
   StreamSubscription<SyncStatus>? _syncSubscription;
+  StreamSubscription<NotificationNews>? _newsSubscription;
   StreamSubscription<NotificationTarget>? _tapSubscription;
 
   AppLifecycleState _lifecycle = AppLifecycleState.resumed;
@@ -101,9 +112,13 @@ class NotificationCoordinator {
     }
     _started = true;
 
+    NotificationAvatarLoader.instance.fetchPath = _fetchAvatar;
     _tapSubscription = _notifications.onNotificationTapped.listen(_taps.open);
     _settings.addListener(_applyNotificationLanguage);
     _applyNotificationLanguage();
+    WidgetsBinding.instance.addObserver(this);
+    _settings.addListener(_tellSwitches);
+    _tellSwitches();
     _callsEnabled = _settings.callsEnabled;
     _settings.addListener(_handOverRingsOnCallsSwitch);
     _settings.addListener(_applyForegroundRule);
@@ -111,12 +126,15 @@ class NotificationCoordinator {
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
     _syncSubscription = HubEvents.syncState.listen(_handleSyncStatus);
+    _newsSubscription = HubEvents.notifications.listen(_handleNews);
     _notifications.watchBackgroundReplies();
     await _notifications.init();
   }
 
   Future<void> stop() async {
     _started = false;
+    WidgetsBinding.instance.removeObserver(this);
+    _settings.removeListener(_tellSwitches);
     _settings.removeListener(_applyNotificationLanguage);
     _settings.removeListener(_handOverRingsOnCallsSwitch);
     _settings.removeListener(_applyForegroundRule);
@@ -125,22 +143,25 @@ class NotificationCoordinator {
     _baselineReady = false;
     _roomsAreFresh = false;
     _activeRoomId = null;
-    _snapshots.clear();
-    _ringingRooms.clear();
-    _pendingReadRoomIds.clear();
+    _rooms.clear();
+    _told.clear();
     _unreadBadge.clear();
-    NotificationAvatarLoader.instance.clear();
+    NotificationAvatarLoader.instance
+      ..fetchPath = null
+      ..clear();
     // Taken synchronously so a start() during the awaits below keeps the
     // subscriptions it makes.
     final subscriptions = [
       _roomListSubscription,
       _roomSummarySubscription,
       _syncSubscription,
+      _newsSubscription,
       _tapSubscription,
     ];
     _roomListSubscription = null;
     _roomSummarySubscription = null;
     _syncSubscription = null;
+    _newsSubscription = null;
     _tapSubscription = null;
     await Future.wait([
       for (final subscription in subscriptions)
@@ -160,31 +181,23 @@ class NotificationCoordinator {
       _session++;
       _baselineReady = false;
       _activeRoomId = null;
-      _snapshots.clear();
-      _ringingRooms.clear();
-      _pendingReadRoomIds.clear();
+      _rooms.clear();
+      _told.clear();
       unawaited(_notifications.cancelAll());
       _unreadBadge.clear();
       return;
     }
 
-    // Wait for the next room list before notifying so session restore does not
-    // replay every unread room as a fresh message.
+    // The rooms as they were cached say nothing of what is read by now: the
+    // next room list is where reading starts to count.
     _baselineReady = false;
     unawaited(_notifications.requestPermission());
-  }
-
-  /// Forgets each room's latest message, so the next summary of every room
-  /// is taken as it is rather than as news. Hiding or showing unknown events
-  /// changes which message is a room's latest, which is nothing new.
-  void rebaseline() {
-    _snapshots.clear();
   }
 
   AppLocalizations get _l10n => appLocalizationsFor(_settings.language);
 
   /// Pushes the system shows while the app is in front follow the rules of
-  /// [_tellOf], or a push the notification service extension marked would
+  /// [_mayShow], or a push the notification service extension marked would
   /// alert nobody, as the app then takes it as told of.
   void _applyForegroundRule() {
     unawaited(
@@ -198,9 +211,59 @@ class NotificationCoordinator {
     );
   }
 
-  void _applyNotificationLanguage() {
+  /// Rust words the notifications, in the language the interface shows.
+  void _applyNotificationLanguage([List<Locale>? systemLocales]) {
+    final locale = resolveAppLocale(_settings.language, systemLocales);
+    unawaited(_tellLanguage(locale));
     unawaited(_notifications.setLocalizations(_l10n));
     _unreadBadge.refreshDescription();
+  }
+
+  static Future<String?> _fetchAvatar(String avatarUrl) async {
+    try {
+      return await Hub.notificationAvatar(avatarUrl);
+    } on HubException {
+      return null;
+    }
+  }
+
+  /// The interface follows the system's languages where the settings name
+  /// none, and so do the words of the notifications.
+  @override
+  void didChangeLocales(List<Locale>? locales) =>
+      _applyNotificationLanguage(locales);
+
+  /// Rust goes by the switches as they are in memory: a settings file that
+  /// can't be written must not keep telling of what the user turned off.
+  void _tellSwitches() {
+    final switches = (
+      _settings.notificationsEnabled,
+      _settings.notifyMentionsOnly,
+    );
+    if (switches == _toldSwitches) return;
+    _toldSwitches = switches;
+    unawaited(_sendSwitches(switches));
+  }
+
+  Future<void> _sendSwitches((bool, bool) switches) async {
+    final (enabled, mentionsOnly) = switches;
+    try {
+      await Hub.setNotificationSwitches(
+        enabled: enabled,
+        mentionsOnly: mentionsOnly,
+      );
+    } on HubException {
+      // Rust then reads the settings file, and [_show] holds back what the
+      // switches as they are here leave out.
+    }
+  }
+
+  Future<void> _tellLanguage(Locale locale) async {
+    try {
+      await Hub.setNotificationLocales(notificationLocalesOf([locale]));
+    } on HubException {
+      // Rust then words by the system's languages, as a push handler has it.
+    }
   }
 
   void setLifecycle(AppLifecycleState state) {
@@ -236,12 +299,7 @@ class NotificationCoordinator {
     _applyForegroundRule();
 
     if (roomId != null) {
-      // The snapshot intentionally keeps the pre-open unread count: the server
-      // count only drops once our read receipt is echoed back, so a stale
-      // re-emission must compare as "not increased" rather than as new mail.
-      // The room stays in the pending set after it is closed until the count
-      // reaches zero.
-      _pendingReadRoomIds.add(roomId);
+      _told[roomId]?.shown = false;
       unawaited(_notifications.cancelRoom(roomId));
     }
   }
@@ -255,15 +313,10 @@ class NotificationCoordinator {
 
     _unreadBadge.setRooms(rooms);
 
-    final nextSnapshots = <String, _RoomNotificationSnapshot>{};
-    for (final room in rooms) {
-      nextSnapshots[room.id] = _snapshotFromRoom(room);
-    }
-
     if (!_baselineReady) {
-      _snapshots
+      _rooms
         ..clear()
-        ..addAll(nextSnapshots);
+        ..addAll({for (final room in rooms) room.id: _RoomRead.of(room)});
       _baselineReady = true;
       if (_roomsAreFresh) {
         _clearNotificationsOfReadRooms();
@@ -274,11 +327,12 @@ class NotificationCoordinator {
     }
 
     for (final room in rooms) {
-      _evaluateRoom(room);
+      _followRoom(room);
     }
 
-    final removedRoomIds = _snapshots.keys
-        .where((roomId) => !nextSnapshots.containsKey(roomId))
+    final listed = {for (final room in rooms) room.id};
+    final removedRoomIds = _rooms.keys
+        .where((roomId) => !listed.contains(roomId))
         .toList(growable: false);
     for (final roomId in removedRoomIds) {
       _forgetRoom(roomId);
@@ -312,20 +366,19 @@ class NotificationCoordinator {
   /// What was read while nothing here watched left its notification up.
   void _clearNotificationsOfReadRooms() {
     final readRooms = {
-      for (final MapEntry(key: roomId, value: room) in _snapshots.entries)
+      for (final MapEntry(key: roomId, value: room) in _rooms.entries)
         if (room.unreadCount == 0)
           roomId: ReadRoom(
-            latestEventId: room.lastMessageEventId,
-            latestTimestamp: room.lastMessageTimestamp,
+            latestEventId: room.latestEventId,
+            latestTimestamp: room.latestTimestamp,
           ),
     };
     unawaited(_notifications.cancelReadRooms(readRooms));
   }
 
   void _forgetRoom(String roomId) {
-    _snapshots.remove(roomId);
-    _ringingRooms.remove(roomId);
-    _pendingReadRoomIds.remove(roomId);
+    _rooms.remove(roomId);
+    _told.remove(roomId);
     _unreadBadge.forgetRoom(roomId);
     NotificationAvatarLoader.instance.forgetRoom(roomId);
     unawaited(_notifications.cancelRoom(roomId));
@@ -344,192 +397,182 @@ class NotificationCoordinator {
     _unreadBadge.updateRoom(room);
 
     if (!_baselineReady) {
-      _snapshots[room.id] = _snapshotFromRoom(room);
+      _rooms[room.id] = _RoomRead.of(room);
       return;
     }
 
-    _evaluateRoom(room);
+    _followRoom(room);
   }
 
-  void _evaluateRoom(RoomSummary room) {
-    final previous = _snapshots[room.id];
-    final next = _snapshotFromRoom(
-      room,
-      notifiedEventId: previous?.notifiedEventId,
-      notifiedUndecrypted: previous?.notifiedUndecrypted ?? false,
-      notificationShown: previous?.notificationShown ?? false,
-    );
-    _snapshots[room.id] = next;
-    if (room.latestMessage?.ringing != null) {
-      _ringingRooms[room.id] = room;
-    } else {
-      _ringingRooms.remove(room.id);
-    }
-
-    if (previous == null) {
+  /// Takes the notification of a room away once the room is read, here or
+  /// on another of the user's devices, or shows in front.
+  void _followRoom(RoomSummary room) {
+    final known = _rooms.containsKey(room.id);
+    _rooms[room.id] = _RoomRead.of(room);
+    if (!known) {
       return;
     }
 
     if (room.unreadCount == 0) {
-      _pendingReadRoomIds.remove(room.id);
+      _told.remove(room.id);
       if (_roomsAreFresh || !_notifications.keepsNotificationsUp) {
         unawaited(_notifications.cancelReadRoom(room.id));
       }
       return;
     }
 
-    if (_pendingReadRoomIds.contains(room.id) &&
-        room.unreadCount <= previous.unreadCount) {
-      return;
-    }
-
     if (room.id == _activeRoomId && _isAppInForeground) {
       unawaited(_notifications.cancelRoom(room.id));
-      return;
     }
-
-    final lastMessage = room.latestMessage;
-    if (lastMessage == null || lastMessage.isOwnMessage) {
-      return;
-    }
-
-    // Everything but what it says is known, so the row goes out; what the
-    // summary without this mark brings is news against what came before.
-    if (lastMessage.awaitsKey) {
-      _snapshots[room.id] = previous;
-      return;
-    }
-
-    if (lastMessage.ringing case final kind? when _alertsTellOf(kind)) {
-      _snapshots[room.id] = next.withNotified(
-        lastMessage.eventId,
-        undecrypted: false,
-        shown: false,
-      );
-      // A key, or the caller's membership, may come only after the message
-      // was shown: the call's alerts tell of it now.
-      if (previous.notificationShown &&
-          lastMessage.eventId == previous.notifiedEventId) {
-        unawaited(
-          _notifications.withdrawMessage(
-            _notificationOf(
-              room,
-              lastMessage,
-              isMention: lastMessage.isMention,
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
-    final unreadIncreased = room.unreadCount > previous.unreadCount;
-    final mentionIncreased =
-        room.unreadMentionsCount > previous.unreadMentionsCount;
-    final messageChanged =
-        !lastMessage.isReplacement &&
-        (lastMessage.timestamp != previous.lastMessageTimestamp ||
-            lastMessage.eventId != previous.lastMessageEventId);
-    final newerOrChangedUnreadMessage =
-        messageChanged &&
-        (previous.lastMessageTimestamp == null ||
-            !lastMessage.timestamp.isBefore(previous.lastMessageTimestamp!));
-    final decrypted =
-        previous.lastMessageUndecrypted &&
-        !_isUndecrypted(lastMessage) &&
-        lastMessage.eventId == previous.lastMessageEventId;
-    final countsRose = unreadIncreased || mentionIncreased;
-
-    // Only the latest message says what there is to notify about. Counts are
-    // written before the timeline this summary's message comes from catches
-    // up, so a rise alone may be describing a message that is yet to show up.
-    // Also accept a newer latest message so a second message in an
-    // already-unread room still updates the notification. Only stable
-    // identifiers are compared: the preview is worded in the app language and
-    // changes along with it.
-    final isNews =
-        newerOrChangedUnreadMessage ||
-        (countsRose && (messageChanged || decrypted));
-    if (!isNews) {
-      if (countsRose) {
-        _snapshots[room.id] = next.withCountsOf(previous);
-      } else if (previous.notifiedUndecrypted &&
-          !_isUndecrypted(lastMessage) &&
-          lastMessage.eventId == previous.notifiedEventId) {
-        // A key may come after its message, which sync brings separately: the
-        // notification is up by then, and only here does it get to read well.
-        _snapshots[room.id] = next.withNotified(
-          lastMessage.eventId,
-          undecrypted: false,
-          shown: true,
-        );
-        unawaited(
-          _notifications.replaceMessage(
-            _notificationOf(
-              room,
-              lastMessage,
-              isMention: lastMessage.isMention,
-            ),
-          ),
-        );
-      }
-      return;
-    }
-
-    // Summaries built concurrently can arrive out of order, which brings an
-    // already announced message back as if it were newer.
-    if (!decrypted &&
-        lastMessage.eventId != null &&
-        lastMessage.eventId == previous.notifiedEventId) {
-      return;
-    }
-
-    // The room's mention count stays above zero while any older mention is
-    // unread, so it cannot tell whether this update brought a new one.
-    _tellOf(
-      room,
-      lastMessage,
-      next,
-      isMention: lastMessage.isMention || mentionIncreased,
-    );
   }
 
+  void _handleNews(NotificationNews news) {
+    if (!_isAuthenticated) {
+      return;
+    }
+    final content = news.notification;
+    switch (news.action) {
+      case NotificationAction.tell:
+        final told = _told[content.roomId] = _Told(content);
+        if (!_alertsTellOfCall(content)) {
+          unawaited(_showIfStanding(told));
+        }
+      case NotificationAction.replace:
+        _replace(content);
+      case NotificationAction.withdraw:
+        if (content.status == PushNotificationStatus.redacted) {
+          _takeBackRedacted(content);
+          return;
+        }
+        final told = _told[content.roomId];
+        if (told == null || told.content.eventId != content.eventId) {
+          return;
+        }
+        _told.remove(content.roomId);
+        _takeBack(told);
+    }
+  }
+
+  /// A redacted message goes out of its room's notification whoever told of
+  /// it: a push, or the app as it ran before, may have put it there, so
+  /// what the system shows decides and not what this remembers telling of.
+  void _takeBackRedacted(PushNotificationContent content) {
+    final told = _told[content.roomId];
+    if (told != null && told.content.eventId == content.eventId) {
+      _told.remove(content.roomId);
+    }
+    unawaited(_notifications.withdrawRedacted(_notificationOf(content)));
+  }
+
+  /// The event of [content] reads differently than when it was told of: its
+  /// key came, or the call it tells of started or stopped ringing. It came
+  /// in earlier to the user, so nothing is shown that was not up before.
+  void _replace(PushNotificationContent content) {
+    final told = _told[content.roomId];
+    if (told == null || told.content.eventId != content.eventId) {
+      return;
+    }
+    if (_alertsTellOfCall(content)) {
+      // A key, or the caller's membership, may come only after the message
+      // was shown: the call's alerts tell of it now.
+      _takeBack(told);
+      told.content = content;
+      return;
+    }
+    told.content = content;
+    if (told.shown && content.shows) {
+      unawaited(_notifications.replaceMessage(_notificationOf(content)));
+    }
+  }
+
+  /// Shows [told] as it stands by now. Rust said to tell of it a moment
+  /// ago, and the room may have been read, left or muted since: a summary
+  /// that says so may even have got here first, with nothing to take away
+  /// yet. So Rust is asked again, and whatever forgets [told] while it
+  /// answers (the room read, a newer event told of, the account gone)
+  /// drops the answer.
+  ///
   /// [inPlaceOfWithdrawn] for a message the call alerts no longer tell of,
   /// which a notification may have told of before they took over.
-  void _tellOf(
-    RoomSummary room,
-    RoomMessageBrief lastMessage,
-    _RoomNotificationSnapshot snapshot, {
-    required bool isMention,
+  Future<void> _showIfStanding(
+    _Told told, {
     bool inPlaceOfWithdrawn = false,
-  }) {
-    if (!_settings.notificationsEnabled) {
+  }) async {
+    if (!_mayShow(told.content)) {
       return;
     }
-
-    if (_isAppInForeground &&
-        !_settings.notifyWhenAppInForeground &&
-        room.id != _activeRoomId) {
+    final roomId = told.content.roomId;
+    final PushNotificationContent standing;
+    try {
+      standing = await Hub.standingNotification(
+        roomId: roomId,
+        eventId: told.content.eventId,
+      );
+    } on HubException {
+      // Nothing can be said of the event now, the session gone or the
+      // store unreadable, and nothing is shown on a guess.
       return;
     }
-
-    if (!_roomAllows(room.notificationMode, isMention: isMention)) {
+    if (!identical(_told[roomId], told) || !standing.shows) {
       return;
     }
+    told.content = standing;
+    if (_alertsTellOfCall(standing)) {
+      return;
+    }
+    _show(told, inPlaceOfWithdrawn: inPlaceOfWithdrawn);
+  }
 
-    _snapshots[room.id] = snapshot.withNotified(
-      lastMessage.eventId,
-      undecrypted: _isUndecrypted(lastMessage),
-      shown: true,
-    );
+  /// Whether the app itself has nothing against showing [content]: it does
+  /// not show it already, with its room open in front or the user wanting
+  /// no notifications while the app is in front, and the switches as the
+  /// user has them at this moment allow it. Only the app knows these now.
+  bool _mayShow(PushNotificationContent content) {
+    if (!content.shows || !_settings.notificationsEnabled) {
+      return false;
+    }
+    if (_settings.notifyMentionsOnly && !content.isMention) {
+      return false;
+    }
+    if (_isAppInForeground) {
+      if (content.roomId == _activeRoomId) {
+        unawaited(_notifications.cancelRoom(content.roomId));
+        return false;
+      }
+      if (!_settings.notifyWhenAppInForeground) {
+        return false;
+      }
+    }
+    return true;
+  }
 
+  void _show(_Told told, {bool inPlaceOfWithdrawn = false}) {
+    final content = told.content;
+    if (!_mayShow(content)) {
+      return;
+    }
+    told.shown = true;
     unawaited(
       _notifications.showMessage(
-        _notificationOf(room, lastMessage, isMention: isMention),
+        _notificationOf(content),
         inPlaceOfWithdrawn: inPlaceOfWithdrawn,
       ),
     );
   }
+
+  void _takeBack(_Told told) {
+    if (!told.shown) {
+      return;
+    }
+    told.shown = false;
+    unawaited(_notifications.withdrawMessage(_notificationOf(told.content)));
+  }
+
+  bool _alertsTellOfCall(PushNotificationContent content) =>
+      switch (content.ringing?.kind) {
+        final kind? => _alertsTellOf(kind),
+        null => false,
+      };
 
   bool _alertsTellOf(IncomingCallKind kind) =>
       _settings.callsEnabled && _callAlertsTellOf(kind);
@@ -541,182 +584,57 @@ class NotificationCoordinator {
     final enabled = _settings.callsEnabled;
     if (enabled == _callsEnabled) return;
     _callsEnabled = enabled;
-    if (!_isAuthenticated || !_baselineReady) return;
-    for (final room in [..._ringingRooms.values]) {
-      _handOverRing(room);
+    if (!_isAuthenticated) return;
+    for (final told in [..._told.values]) {
+      final kind = told.content.ringing?.kind;
+      if (kind == null) continue;
+      if (_alertsTellOf(kind)) {
+        _takeBack(told);
+      } else if (!told.shown) {
+        // Rust said what it said of the call when it came: the room may
+        // have been read, muted or narrowed to mentions since.
+        unawaited(_showIfStanding(told, inPlaceOfWithdrawn: true));
+      }
     }
   }
 
-  void _handOverRing(RoomSummary room) {
-    final snapshot = _snapshots[room.id];
-    final lastMessage = room.latestMessage;
-    final kind = lastMessage?.ringing;
-    if (snapshot == null ||
-        lastMessage == null ||
-        kind == null ||
-        lastMessage.eventId != snapshot.notifiedEventId) {
-      return;
-    }
-    if (_alertsTellOf(kind)) {
-      if (!snapshot.notificationShown) return;
-      _snapshots[room.id] = snapshot.withNotified(
-        lastMessage.eventId,
-        undecrypted: false,
-        shown: false,
-      );
-      unawaited(
-        _notifications.withdrawMessage(
-          _notificationOf(room, lastMessage, isMention: lastMessage.isMention),
-        ),
-      );
-    } else if (!snapshot.notificationShown &&
-        room.unreadCount > 0 &&
-        !(room.id == _activeRoomId && _isAppInForeground)) {
-      _tellOf(
-        room,
-        lastMessage,
-        snapshot,
-        isMention: lastMessage.isMention,
-        inPlaceOfWithdrawn: true,
-      );
-    }
-  }
-
-  RoomNotification _notificationOf(
-    RoomSummary room,
-    RoomMessageBrief lastMessage, {
-    required bool isMention,
-  }) {
-    final sender = lastMessage.isSystem ? null : lastMessage.senderName;
-    String wordedFor({required bool isDirect}) => notificationBody(
-      _l10n,
-      preview: lastMessage.preview,
-      sender: sender,
-      roomName: room.name,
-      isDirect: isDirect,
-      isMention: isMention,
-    );
-
-    return RoomNotification(
-      roomId: room.id,
-      roomName: room.name,
-      isDirect: room.isDirect,
-      isMention: isMention,
-      eventId: lastMessage.eventId,
-      avatarUrl: room.avatarUrl,
-      senderAvatarUrl: lastMessage.senderAvatarUrl,
-      isUnreadable: _isUndecrypted(lastMessage),
-      line: NotificationLine(
-        senderId: lastMessage.senderId,
-        senderName: lastMessage.senderName,
-        text: wordedFor(isDirect: true),
-        body: wordedFor(isDirect: room.isDirect),
-        timestamp: lastMessage.timestamp,
-        eventId: lastMessage.eventId,
-      ),
-    );
-  }
-
-  /// The global switches only narrow a room's own mode, never widen it: a
-  /// room set to all messages still notifies only for mentions while the
-  /// global "mentions only" is on, and a muted room never notifies.
-  bool _roomAllows(RoomNotificationMode mode, {required bool isMention}) {
-    return switch (mode) {
-      RoomNotificationMode.mute => false,
-      RoomNotificationMode.mentionsOnly => isMention,
-      RoomNotificationMode.allMessages =>
-        isMention || !_settings.notifyMentionsOnly,
-    };
-  }
+  RoomNotification _notificationOf(PushNotificationContent content) =>
+      RoomNotification.of(content, accountId: null);
 
   bool get _isAppInForeground {
     return _lifecycle == AppLifecycleState.resumed;
   }
-
-  bool _isUndecrypted(RoomMessageBrief message) =>
-      message.preview.type == MessagePreviewType.unableToDecrypt;
-
-  _RoomNotificationSnapshot _snapshotFromRoom(
-    RoomSummary room, {
-    String? notifiedEventId,
-    bool notifiedUndecrypted = false,
-    bool notificationShown = false,
-  }) {
-    final lastMessage = room.latestMessage;
-    return _RoomNotificationSnapshot(
-      unreadCount: room.unreadCount,
-      unreadMentionsCount: room.unreadMentionsCount,
-      lastMessageEventId: lastMessage?.eventId,
-      lastMessageTimestamp: lastMessage?.timestamp,
-      lastMessageUndecrypted:
-          lastMessage != null && _isUndecrypted(lastMessage),
-      notifiedEventId: notifiedEventId,
-      notifiedUndecrypted: notifiedUndecrypted,
-      notificationShown: notificationShown,
-    );
-  }
 }
 
-class _RoomNotificationSnapshot {
-  const _RoomNotificationSnapshot({
+/// What a room's summary says of how far it is read.
+class _RoomRead {
+  const _RoomRead({
     required this.unreadCount,
-    required this.unreadMentionsCount,
-    required this.lastMessageEventId,
-    required this.lastMessageTimestamp,
-    required this.lastMessageUndecrypted,
-    required this.notifiedEventId,
-    required this.notifiedUndecrypted,
-    required this.notificationShown,
+    required this.latestEventId,
+    required this.latestTimestamp,
   });
 
+  factory _RoomRead.of(RoomSummary room) => _RoomRead(
+    unreadCount: room.unreadCount,
+    latestEventId: room.latestMessage?.eventId,
+    latestTimestamp: room.latestMessage?.timestamp,
+  );
+
   final int unreadCount;
-  final int unreadMentionsCount;
-  final String? lastMessageEventId;
-  final DateTime? lastMessageTimestamp;
-  final bool lastMessageUndecrypted;
+  final String? latestEventId;
+  final DateTime? latestTimestamp;
+}
 
-  /// The latest message a notification was shown for, or that the call
-  /// alerts tell of.
-  final String? notifiedEventId;
+/// An event Rust told of.
+class _Told {
+  _Told(this.content);
 
-  /// Whether that notification says its message could not be read.
-  final bool notifiedUndecrypted;
+  PushNotificationContent content;
 
-  /// Whether a notification of that message is up, which the call alerts
-  /// have yet to take over.
-  final bool notificationShown;
-
-  /// Keeps the rise from [earlier]'s counts unconsumed, so that the message
-  /// behind it is still recognized as unread once it arrives.
-  _RoomNotificationSnapshot withCountsOf(_RoomNotificationSnapshot earlier) {
-    return _RoomNotificationSnapshot(
-      unreadCount: earlier.unreadCount,
-      unreadMentionsCount: earlier.unreadMentionsCount,
-      lastMessageEventId: lastMessageEventId,
-      lastMessageTimestamp: lastMessageTimestamp,
-      lastMessageUndecrypted: lastMessageUndecrypted,
-      notifiedEventId: notifiedEventId,
-      notifiedUndecrypted: notifiedUndecrypted,
-      notificationShown: notificationShown,
-    );
-  }
-
-  _RoomNotificationSnapshot withNotified(
-    String? eventId, {
-    required bool undecrypted,
-    required bool shown,
-  }) {
-    return _RoomNotificationSnapshot(
-      unreadCount: unreadCount,
-      unreadMentionsCount: unreadMentionsCount,
-      lastMessageEventId: lastMessageEventId,
-      lastMessageTimestamp: lastMessageTimestamp,
-      lastMessageUndecrypted: lastMessageUndecrypted,
-      notifiedEventId: eventId,
-      notifiedUndecrypted: undecrypted,
-      notificationShown: shown,
-    );
-  }
+  /// Whether a notification of it is up, as far as this put one up: the
+  /// alerts of a call tell of a ringing call instead, and nothing shows for
+  /// what the app shows in front.
+  bool shown = false;
 }
 
 /// Exposes the app-wide [NotificationCoordinator] below the root widget.

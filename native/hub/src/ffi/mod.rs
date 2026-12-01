@@ -558,6 +558,21 @@ pub unsafe extern "C" fn meteor_mark_told(
     }
 }
 
+/// Tells which languages notifications are worded in where the app's
+/// settings name none: the system's, best first and separated by commas, as
+/// in `zh-Hans-CN,en-US`. The app tells the language its interface shows,
+/// and whatever resolves pushes beside it what the platform prefers. Needs
+/// no runtime, and holds for the process from then on.
+///
+/// # Safety
+/// `locales` must be null or a NUL-terminated string valid for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn meteor_set_notification_locales(locales: *const c_char) {
+    if let Some(locales) = unsafe { optional_c_str(locales) } {
+        meteor_matrix::notify::set_system_locales(locales);
+    }
+}
+
 /// Something a platform can end, for it to hand to `meteor_fetch_notification`
 /// and `meteor_notification_action`. Released with `meteor_work_free`.
 #[unsafe(no_mangle)]

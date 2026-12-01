@@ -1,7 +1,8 @@
 //! `meteor-unifiedpush`: what the session bus starts for a UnifiedPush
 //! distributor's call while Meteor does not run, like the notification
 //! service extension of iOS and macOS. It takes the calls sent to the app's
-//! connector name (see [`bus`]), shows each push as the app would, keeps what
+//! connector name (see [`bus`]), shows each push as `meteor_matrix::notify`
+//! says it shows, which is what it says to the app as well, keeps what
 //! the distributor says of the registration for the app, and ends.
 //!
 //! It decrypts as any process beside the app does (`meteor_matrix::notify`):
@@ -14,8 +15,6 @@ mod bus;
 mod notifications;
 mod present;
 mod registration;
-mod settings;
-mod wording;
 
 // These start a session bus of their own with `dbus-daemon`, which only the
 // Linux the helper is for has.
@@ -27,19 +26,20 @@ mod tests;
 
 use bus::Call;
 use meteor_dto::GatewayPushData;
-use meteor_matrix::notify::{self, NotificationScope, Resolving};
+use meteor_matrix::notify::{self, NotificationScope, NotificationSettings, Resolving};
 use notifications::Outlet;
 use registration::Registration;
-use settings::Settings;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tokio_util::sync::CancellationToken;
-use wording::Wording;
 use zbus::Connection;
 
 const APP_ID: &str = "cc.lxy.meteor";
 /// `AppDataDirectory` puts the app's data here, in its support directory.
 const DATA_DIRECTORY: &str = "meteor";
+/// The `id` of UnifiedPush among the app's push providers
+/// (`PushProviderKind` in `lib/services/push/push_provider.dart`).
+const UNIFIED_PUSH: &str = "unifiedpush";
 
 fn main() -> ExitCode {
     let Some(data_dir) = data_dir() else {
@@ -133,8 +133,8 @@ fn save(registration: &Registration, data_dir: &Path) {
 }
 
 async fn show_push(connection: &Connection, data_dir: &Path, outlet: Outlet, content: &[u8]) {
-    let settings = Settings::load(data_dir);
-    if !settings.takes_pushes() {
+    // Only a push the user still wants through UnifiedPush is looked at.
+    if !NotificationSettings::load(data_dir).takes_pushes_of(UNIFIED_PUSH) {
         return;
     }
     let Some(push) = notify::parse_gateway_push(content) else {
@@ -149,11 +149,7 @@ async fn show_push(connection: &Connection, data_dir: &Path, outlet: Outlet, con
         cancel: CancellationToken::new(),
     };
     let data = notify::fetch(scope, &push.room_id, &push.event_id, resolving, &|_| None).await;
-    let wording = Wording::for_language(
-        settings.language.as_deref(),
-        Wording::system_locale().as_deref(),
-    );
-    let Some(shown) = present::shown(&push, &data, &settings, &wording) else {
+    let Some(shown) = present::shown(&push, &data) else {
         return;
     };
     if told_before(data_dir, &push) {

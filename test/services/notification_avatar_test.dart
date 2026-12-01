@@ -1,142 +1,126 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
-import 'package:meteor/services/account_session.dart';
-import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_avatar.dart';
-
-class _AvatarNative extends MeteorNative {
-  _AvatarNative(this.avatar) : super.forTesting();
-
-  final Uint8List avatar;
-  Completer<void> answer = Completer()..complete();
-
-  /// Answers for single avatar URLs, held back until completed.
-  final Map<String, Completer<void>> answersByUrl = {};
-  int commands = 0;
-
-  @override
-  Stream<NativeEvent> get events => const Stream.empty();
-
-  @override
-  Future<NativeCommandResult> command(
-    String name, [
-    Map<String, Object?> args = const {},
-    Uint8List? payload,
-    String? accountId,
-  ]) async {
-    commands++;
-    await answer.future;
-    await answersByUrl[args['avatarUrl']]?.future;
-    return NativeCommandResult(
-      ok: true,
-      error: null,
-      json: null,
-      bytes: avatar,
-    );
-  }
-}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late Uint8List fullSizeAvatar;
+  late Directory rustCache;
+  late Uint8List png;
 
-  setUpAll(() async {
-    // What the server hands back when it has no thumbnail: the original.
-    fullSizeAvatar = await Isolate.run(() {
-      final image = img.Image(width: 4000, height: 4000);
-      for (final pixel in image) {
-        pixel
-          ..r = pixel.x % 256
-          ..g = pixel.y % 256
-          ..b = (pixel.x ^ pixel.y) % 256;
-      }
-      return img.encodePng(image, level: 1);
-    });
-  });
-
-  late Uint8List smallAvatar;
-  late _AvatarNative native;
-
-  setUpAll(() {
-    smallAvatar = img.encodePng(img.Image(width: 8, height: 8));
-  });
+  /// A picture as Rust keeps it for notifications: a small PNG in a file.
+  String kept(String name, {int side = 8}) {
+    final file = File('${rustCache.path}/$name');
+    file.writeAsBytesSync(
+      name == 'old' ? png : img.encodePng(img.Image(width: side, height: side)),
+    );
+    return file.path;
+  }
 
   setUp(() {
-    native = _AvatarNative(fullSizeAvatar);
-    MeteorNative.instanceForTesting = native;
-    NotificationAvatarLoader.instance.clear();
+    rustCache = Directory.systemTemp.createTempSync('meteor-rust-avatars');
+    png = img.encodePng(img.Image(width: 8, height: 8));
+    NotificationAvatarLoader.instance
+      ..clear()
+      ..fetchPath = null
+      ..decodesPixels = false;
   });
 
   tearDown(() {
-    MeteorNative.instanceForTesting = null;
-    NotificationAvatarLoader.instance.clear();
+    NotificationAvatarLoader.instance
+      ..clear()
+      ..fetchPath = null
+      ..decodesPixels = Platform.isLinux;
+    rustCache.deleteSync(recursive: true);
   });
 
-  test(
-    'decodes a full-size avatar without stalling the caller isolate',
-    () async {
-      var longestStall = Duration.zero;
-      final sinceLastTick = Stopwatch()..start();
-      final ticker = Timer.periodic(const Duration(milliseconds: 5), (_) {
-        if (sinceLastTick.elapsed > longestStall) {
-          longestStall = sinceLastTick.elapsed;
-        }
-        sinceLastTick.reset();
-      });
-      final decoding = Stopwatch()..start();
+  test('hands on the PNG Rust keeps, as it is', () async {
+    final avatar = await NotificationAvatarLoader.instance.prepare(
+      roomId: '!room:localhost',
+      avatarUrl: 'mxc://localhost/avatar',
+      path: kept('old'),
+    );
 
-      final avatar = await NotificationAvatarLoader.instance.prepare(
-        roomId: '!room:localhost',
-        avatarUrl: 'mxc://localhost/avatar',
-      );
+    expect(avatar!.pngBytes, png);
+  });
 
-      decoding.stop();
-      ticker.cancel();
-      if (sinceLastTick.elapsed > longestStall) {
-        longestStall = sinceLastTick.elapsed;
-      }
-      expect(avatar, isNotNull);
-      expect(avatar!.width, NotificationAvatarLoader.iconSize);
-      expect(avatar.rgbaBytes, hasLength(avatar.width * avatar.height * 4));
-      // Decoding on the caller's event loop would stall it for nearly the
-      // whole decode.
-      expect(decoding.elapsed, greaterThan(const Duration(milliseconds: 100)));
-      printOnFailure("stall $longestStall of ${decoding.elapsed}");
-      expect(longestStall * 3, lessThan(decoding.elapsed));
-    },
-  );
+  test('decodes the pixels where the platform takes those', () async {
+    final loader = NotificationAvatarLoader.instance..decodesPixels = true;
 
-  test('an avatar loaded for an account that signed out is not kept', () async {
-    native = _AvatarNative(smallAvatar)..answer = Completer();
-    MeteorNative.instanceForTesting = native;
+    final avatar = await loader.prepare(
+      roomId: '!room:localhost',
+      avatarUrl: 'mxc://localhost/avatar',
+      path: kept('large', side: 128),
+    );
+
+    expect(avatar, isNotNull);
+    expect(avatar!.width, NotificationAvatarLoader.iconSize);
+    expect(avatar.height, NotificationAvatarLoader.iconSize);
+    expect(avatar.rgbaBytes, hasLength(avatar.width * avatar.height * 4));
+  });
+
+  test('a room without a picture Rust kept has no avatar', () async {
+    final loader = NotificationAvatarLoader.instance;
+    final empty = File('${rustCache.path}/empty')..writeAsBytesSync(const []);
+
+    final avatars = [
+      await loader.prepare(roomId: '!a:localhost', avatarUrl: 'mxc://x/a'),
+      await loader.prepare(
+        roomId: '!a:localhost',
+        avatarUrl: 'mxc://x/a',
+        path: '${rustCache.path}/gone',
+      ),
+      await loader.prepare(
+        roomId: '!a:localhost',
+        avatarUrl: 'mxc://x/a',
+        path: empty.path,
+      ),
+      await loader.prepareLoaded(roomId: '!a:localhost', avatarUrl: null),
+    ];
+
+    expect(avatars, everyElement(isNull));
+    expect(loader.cachedRoomCount, 0);
+  });
+
+  test('what is no picture gives no avatar where pixels are taken', () async {
+    final loader = NotificationAvatarLoader.instance..decodesPixels = true;
+    final broken = File('${rustCache.path}/broken')
+      ..writeAsBytesSync(const [1, 2, 3]);
+
+    final avatar = await loader.prepare(
+      roomId: '!a:localhost',
+      avatarUrl: 'mxc://x/a',
+      path: broken.path,
+    );
+
+    expect(avatar, isNull);
+  });
+
+  test('an avatar loading while the account signs out is not kept', () async {
     final loader = NotificationAvatarLoader.instance;
 
     final preparing = loader.prepare(
       roomId: '!room:localhost',
       avatarUrl: 'mxc://localhost/avatar',
+      path: kept('old'),
     );
-    await pumpEventQueue();
-    AccountSession.end();
     loader.clear();
-    native.answer.complete();
+    await preparing;
 
-    expect(await preparing, isNull);
     expect(loader.cachedRoomCount, 0);
   });
 
   test('keeps one avatar per room until the room is forgotten', () async {
-    MeteorNative.instanceForTesting = _AvatarNative(smallAvatar);
     final loader = NotificationAvatarLoader.instance;
+    final (old, latest) = (kept('old'), kept('new'));
 
-    await loader.prepare(roomId: '!a:localhost', avatarUrl: 'mxc://x/old');
-    await loader.prepare(roomId: '!a:localhost', avatarUrl: 'mxc://x/new');
-    await loader.prepare(roomId: '!b:localhost', avatarUrl: 'mxc://x/new');
+    await loader.prepare(roomId: '!a:localhost', avatarUrl: 'x', path: old);
+    await loader.prepare(roomId: '!a:localhost', avatarUrl: 'y', path: latest);
+    await loader.prepare(roomId: '!b:localhost', avatarUrl: 'y', path: latest);
     expect(loader.cachedRoomCount, 2);
 
     loader.forgetRoom('!a:localhost');
@@ -144,51 +128,176 @@ void main() {
   });
 
   test('an avatar loading while its room is forgotten is not kept', () async {
-    native = _AvatarNative(smallAvatar)..answer = Completer();
-    MeteorNative.instanceForTesting = native;
     final loader = NotificationAvatarLoader.instance;
 
     final preparing = loader.prepare(
       roomId: '!left:localhost',
       avatarUrl: 'mxc://localhost/avatar',
+      path: kept('old'),
     );
-    await pumpEventQueue();
     loader.forgetRoom('!left:localhost');
-    native.answer.complete();
 
     expect(await preparing, isNotNull);
     expect(loader.cachedRoomCount, 0);
   });
 
-  test(
-    'an older avatar finishing last does not replace the newer one',
-    () async {
-      native = _AvatarNative(smallAvatar);
-      final oldAnswer = native.answersByUrl['mxc://x/old'] = Completer();
-      final newAnswer = native.answersByUrl['mxc://x/new'] = Completer();
-      MeteorNative.instanceForTesting = native;
-      final loader = NotificationAvatarLoader.instance;
+  test('of two avatars loading for a room the later one is kept, and read '
+      'once', () async {
+    final loader = NotificationAvatarLoader.instance;
+    final (old, latest) = (kept('old'), kept('new'));
 
-      final old = loader.prepare(
-        roomId: '!a:localhost',
-        avatarUrl: 'mxc://x/old',
-      );
-      final latest = loader.prepare(
-        roomId: '!a:localhost',
-        avatarUrl: 'mxc://x/new',
-      );
-      await pumpEventQueue();
-      newAnswer.complete();
-      await latest;
-      oldAnswer.complete();
-      await old;
-      expect(loader.cachedRoomCount, 1);
+    final first = loader.prepare(
+      roomId: '!a:localhost',
+      avatarUrl: 'x',
+      path: old,
+    );
+    final second = loader.prepare(
+      roomId: '!a:localhost',
+      avatarUrl: 'y',
+      path: latest,
+    );
+    await Future.wait([first, second]);
+    expect(loader.cachedRoomCount, 1);
 
-      final commandsBefore = native.commands;
-      await loader.prepare(roomId: '!a:localhost', avatarUrl: 'mxc://x/new');
-      expect(native.commands, commandsBefore);
-    },
-  );
+    File(latest).deleteSync();
+    final again = await loader.prepare(
+      roomId: '!a:localhost',
+      avatarUrl: 'y',
+      path: latest,
+    );
+    expect(again, isNotNull);
+  });
+
+  group('a room\'s picture Rust named no file of', () {
+    late List<String> asked;
+
+    setUp(() => asked = []);
+
+    test('is asked for by its address, and read from where Rust then '
+        'keeps it', () async {
+      final loader = NotificationAvatarLoader.instance
+        ..fetchPath = (avatarUrl) async {
+          asked.add(avatarUrl);
+          return kept('old');
+        };
+
+      final avatar = await loader.prepare(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/avatar',
+      );
+      final again = await loader.prepare(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/avatar',
+      );
+
+      expect(avatar!.pngBytes, png);
+      expect(again, same(avatar));
+      expect(asked, ['mxc://localhost/avatar']);
+    });
+
+    test('is not asked for where Rust named its file', () async {
+      final loader = NotificationAvatarLoader.instance
+        ..fetchPath = (avatarUrl) async {
+          asked.add(avatarUrl);
+          return null;
+        };
+
+      final avatar = await loader.prepare(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/avatar',
+        path: kept('old'),
+      );
+
+      expect(avatar, isNotNull);
+      expect(asked, isEmpty);
+    });
+
+    test('is gone without where a push handler shows it, which has nobody '
+        'to ask', () async {
+      final avatar = await NotificationAvatarLoader.instance.prepare(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/avatar',
+      );
+
+      expect(avatar, isNull);
+    });
+
+    test('is gone without where it can\'t be had', () async {
+      final loader = NotificationAvatarLoader.instance
+        ..fetchPath = (avatarUrl) async => null;
+
+      final none = await loader.prepare(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/avatar',
+      );
+      loader.fetchPath = (avatarUrl) async => throw Exception('no session');
+      final failed = await loader.prepare(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/avatar',
+      );
+
+      expect(none, isNull);
+      expect(failed, isNull);
+      expect(loader.cachedRoomCount, 0);
+    });
+
+    testWidgets('is not waited for longer than a notification may take', (
+      tester,
+    ) async {
+      final loader = NotificationAvatarLoader.instance
+        ..fetchPath = (avatarUrl) => Completer<String?>().future;
+      PreparedNotificationAvatar? avatar;
+      var done = false;
+
+      unawaited(
+        loader
+            .prepare(
+              roomId: '!room:localhost',
+              avatarUrl: 'mxc://localhost/avatar',
+            )
+            .then((prepared) {
+              avatar = prepared;
+              done = true;
+            }),
+      );
+      await tester.pump(const Duration(seconds: 3));
+      expect(done, isFalse);
+      await tester.pump(const Duration(seconds: 2));
+
+      expect(done, isTrue);
+      expect(avatar, isNull);
+    });
+
+    test('is never asked for where it is of a person: only the pictures '
+        'that are kept already show', () async {
+      final loader = NotificationAvatarLoader.instance
+        ..fetchPath = (avatarUrl) async {
+          asked.add(avatarUrl);
+          return kept('old');
+        };
+
+      final avatar = await loader.prepareLoaded(
+        roomId: '!room:localhost',
+        avatarUrl: 'mxc://localhost/ann',
+      );
+
+      expect(avatar, isNull);
+      expect(asked, isEmpty);
+    });
+  });
+
+  test("people's avatars are read from their files and not kept", () async {
+    final loader = NotificationAvatarLoader.instance;
+
+    final avatar = await loader.prepareLoaded(
+      roomId: '!a:localhost',
+      avatarUrl: 'mxc://x/ann',
+      path: kept('old'),
+    );
+
+    expect(avatar!.pngBytes, png);
+    expect(loader.cachedRoomCount, 0);
+  });
 
   test('temporary files are named without hash collisions', () {
     // Both share the 31 bits of `String.hashCode` names used to be made of.

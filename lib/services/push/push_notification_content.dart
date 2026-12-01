@@ -1,14 +1,13 @@
-import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/call_session.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/message_preview.dart';
-import 'package:meteor/services/notification_text.dart';
 
 /// Mirrors `PushNotificationStatus` in `native/meteor-dto/src/push.rs`.
 enum PushNotificationStatus { event, notFound, filteredOut, redacted, failed }
 
-/// Resolved content of an `event_id_only` push, decoded from
-/// `PushNotificationData` (`native/meteor-dto/src/push.rs`).
+/// What Rust says to tell of an event, decoded from `PushNotificationData`
+/// (`native/meteor-dto/src/push.rs`): whether anything shows, and with which
+/// words and pictures. Nothing here decides or words anything.
 class PushNotificationContent {
   const PushNotificationContent({
     required this.status,
@@ -27,7 +26,13 @@ class PushNotificationContent {
     this.timestamp,
     this.ringing,
     this.error,
-  });
+    this.title,
+    this.body,
+    this.text,
+    this.senderAvatarUrl,
+    this.senderAvatarPath,
+    bool? isUnreadable,
+  }) : isUnreadable = isUnreadable ?? status != PushNotificationStatus.event;
 
   final PushNotificationStatus status;
   final String roomId;
@@ -55,6 +60,23 @@ class PushNotificationContent {
   final IncomingCall? ringing;
   final String? error;
 
+  /// The notification's heading, `null` where nothing shows.
+  final String? title;
+
+  /// What the notification says, naming the sender where [title] does not.
+  final String? body;
+
+  /// [body] without the sender, for a platform that shows the sender
+  /// separately.
+  final String? text;
+  final String? senderAvatarUrl;
+
+  /// Local thumbnail of the sender's avatar cached by Rust, if available.
+  final String? senderAvatarPath;
+
+  /// Whether what shows of the event says nothing of what the message says.
+  final bool isUnreadable;
+
   factory PushNotificationContent.fromJson(JsonMap json) {
     final preview = json.mapOrNull('preview');
     final ringing = json.mapOrNull('ringing');
@@ -81,6 +103,12 @@ class PushNotificationContent {
       isNoisy: json.boolean('isNoisy'),
       ringing: ringing == null ? null : IncomingCall.fromJson(ringing),
       error: json.stringOrNull('error'),
+      title: json.stringOrNull('title'),
+      body: json.stringOrNull('body'),
+      text: json.stringOrNull('text'),
+      senderAvatarUrl: json.stringOrNull('senderAvatarUrl'),
+      senderAvatarPath: json.stringOrNull('senderAvatarPath'),
+      isUnreadable: json.booleanOrNull('isUnreadable'),
     );
   }
 
@@ -97,46 +125,33 @@ class PushNotificationContent {
     );
   }
 
-  /// Whether what shows of the push says nothing of what the message says.
-  bool get isUnreadable =>
-      status != PushNotificationStatus.event ||
-      awaitingKey ||
-      switch (preview?.type) {
-        MessagePreviewType.encrypted ||
-        MessagePreviewType.unableToDecrypt => true,
-        _ => false,
-      };
-
-  /// Whether the user should see anything at all for this push.
-  bool get shouldDisplay =>
-      status == PushNotificationStatus.event ||
-      status == PushNotificationStatus.failed;
-
-  String get displayTitle {
-    final name = roomName?.trim();
-    if (name != null && name.isNotEmpty) {
-      return name;
+  /// What shows for a push that Rust gave no answer to, or one that could
+  /// not be read: [failed] made here has no words, where a failure Rust
+  /// reports comes worded. The push did come, so a notification says so in
+  /// words of the app's own, [title] and [body].
+  PushNotificationContent orUnanswered({
+    required String title,
+    required String body,
+  }) {
+    if (status != PushNotificationStatus.failed || shows) {
+      return this;
     }
-    return 'Meteor';
-  }
-
-  String displayBody(AppLocalizations l10n) => _worded(l10n, isDirect);
-
-  /// [displayBody] without naming the sender, for a platform that shows the
-  /// sender separately.
-  String displayText(AppLocalizations l10n) => _worded(l10n, true);
-
-  String _worded(AppLocalizations l10n, bool omitSender) {
-    if (status != PushNotificationStatus.event) {
-      return l10n.notificationGenericBody;
-    }
-    return notificationBody(
-      l10n,
-      preview: preview,
-      sender: senderName ?? senderId,
-      roomName: roomName ?? '',
-      isDirect: omitSender,
-      isMention: isMention,
+    return PushNotificationContent(
+      status: status,
+      roomId: roomId,
+      eventId: eventId,
+      error: error,
+      title: title,
+      body: body,
+      text: body,
     );
   }
+
+  /// Whether a notification shows for the event. One Rust could not look at
+  /// comes as [PushNotificationStatus.failed] with the words that say so.
+  bool get shows =>
+      (status == PushNotificationStatus.event ||
+          status == PushNotificationStatus.failed) &&
+      title != null &&
+      body != null;
 }

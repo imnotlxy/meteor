@@ -1,20 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:image/image.dart' as img;
 import 'package:meteor/services/account_session.dart';
-import 'package:meteor/services/media_byte_cache.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Loads and caches room avatar bytes for system notifications.
+/// Makes the avatars of a notification ready for each platform's
+/// notification API.
 ///
-/// Reuses the existing Rust media pipeline via [Hub.roomAvatar], then
-/// normalizes the image into formats each platform notification API accepts.
+/// Rust fetches the pictures and keeps them as small PNG files
+/// (`native/meteor-matrix/src/notify/avatar.rs`). A push comes with the path
+/// of its room's picture; what sync tells of comes with the paths of the
+/// pictures that are kept already, and the room's is asked for here
+/// ([fetchPath]) while the notification is on its way, as it may take a
+/// request. This reads such a file and hands it on as the platform takes it:
+/// the PNG itself, its pixels, or a file of its own.
 /// Keeps one avatar per room, which [forgetRoom] drops once the room leaves
 /// the room list and [clear] drops for every room once the account signs out.
 class NotificationAvatarLoader {
@@ -29,16 +32,28 @@ class NotificationAvatarLoader {
   /// stays, so a file goes only once this many others were written after it.
   /// Darwin moves each file into its own store when it shows it.
   static const int maxTempFiles = 200;
-  static const Duration _requestTimeout = Duration(seconds: 4);
+
+  /// How long a notification waits for its room's picture, which it shows
+  /// without after that.
+  static const Duration _fetchTimeout = Duration(seconds: 4);
+
+  /// Has Rust fetch the picture at an avatar's address and says where it
+  /// keeps it. Only the app has one: a push handler shows what came with
+  /// the push.
+  Future<String?> Function(String avatarUrl)? fetchPath;
 
   final Map<String, _CachedAvatar> _prepared = {};
-  final Map<String, Future<PreparedNotificationAvatar?>> _inflight = {};
 
   /// The latest load started for each room, the only one whose result may
-  /// still be cached: a forgotten room, or an older avatar URL finishing
-  /// after a newer one, must not be written back.
+  /// still be cached: a forgotten room, or an older avatar finishing after a
+  /// newer one, must not be written back.
   final Map<String, Object> _latestLoads = {};
   Directory? _tempDir;
+
+  /// Whether the platform takes an avatar as pixels, which then are decoded
+  /// along with it. Linux does, in the `image-data` hint.
+  @visibleForTesting
+  bool decodesPixels = Platform.isLinux;
 
   /// How many shows are under way with each file, which nothing removes
   /// until they are through.
@@ -59,7 +74,6 @@ class NotificationAvatarLoader {
 
   void clear() {
     _prepared.clear();
-    _inflight.clear();
     _latestLoads.clear();
   }
 
@@ -82,67 +96,62 @@ class NotificationAvatarLoader {
     beforeLookingAt = null;
   }
 
+  /// The room's avatar from the file at [path], which Rust named for
+  /// [avatarUrl], or else from the file [fetchPath] gets for [avatarUrl];
+  /// null if there is none or it can't be read.
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async {
-    final normalizedUrl = avatarUrl?.trim();
-    if (normalizedUrl == null || normalizedUrl.isEmpty) {
+    final url = avatarUrl?.trim() ?? '';
+    final named = path != null && path.isNotEmpty;
+    if (!named && (url.isEmpty || fetchPath == null)) {
       return null;
     }
 
     final cached = _prepared[roomId];
-    if (cached != null && cached.avatarUrl == normalizedUrl) {
+    if (cached != null &&
+        (named ? cached.path == path : cached.avatarUrl == url)) {
       return cached.avatar;
     }
 
-    final requestKey = '$roomId|$normalizedUrl';
-    final inflight = _inflight[requestKey];
-    if (inflight != null) {
-      return inflight;
-    }
-    final session = AccountSession.current;
     final load = Object();
     _latestLoads[roomId] = load;
-    final request = _load(roomId: roomId, avatarUrl: normalizedUrl);
-    _inflight[requestKey] = request;
+    final file = named ? path : await _fetched(url);
+    final avatar = file == null ? null : await _load(file);
+    if (identical(_latestLoads[roomId], load)) {
+      _latestLoads.remove(roomId);
+      if (avatar != null) {
+        _prepared[roomId] = _CachedAvatar(file!, url, avatar);
+      }
+    }
+    return avatar;
+  }
+
+  /// A picture that takes too long, or that the account that asked for it
+  /// is gone before it comes, is none.
+  Future<String?> _fetched(String avatarUrl) async {
+    final fetch = fetchPath;
+    if (fetch == null) {
+      return null;
+    }
+    final session = AccountSession.current;
     try {
-      final avatar = await request;
-      // A room's avatar loaded for the account that signed out stays out
-      // of the next account's cache.
-      if (!session.isCurrent) {
-        return null;
-      }
-      if (identical(_latestLoads[roomId], load)) {
-        _latestLoads.remove(roomId);
-        if (avatar != null) {
-          _prepared[roomId] = _CachedAvatar(normalizedUrl, avatar);
-        }
-      }
-      return avatar;
-    } finally {
-      if (identical(_inflight[requestKey], request)) {
-        _inflight.remove(requestKey);
-      }
+      final path = await fetch(avatarUrl).timeout(_fetchTimeout);
+      return session.isCurrent && path != null && path.isNotEmpty ? path : null;
+    } on Exception {
+      return null;
     }
   }
 
-  /// The avatar as the app already shows it in [roomId], or null if it has
-  /// not been loaded: unlike [prepare] this never downloads anything, so it
-  /// suits people's avatars, which are many and rarely worth a request of
-  /// their own.
+  /// The avatar of someone in [roomId] from the file at [path]. People are
+  /// many, so theirs are not kept here as the rooms' are.
   Future<PreparedNotificationAvatar?> prepareLoaded({
     required String roomId,
     required String? avatarUrl,
-  }) async {
-    if (avatarUrl == null) {
-      return null;
-    }
-    final bytes = MediaByteCache.instance.bestAvailableBytesFor(
-      avatarCacheKey(roomId, avatarUrl),
-    );
-    return bytes == null ? null : _prepareAvatar(bytes);
-  }
+    String? path,
+  }) async => path == null || path.isEmpty ? null : _load(path);
 
   /// A PNG file of [avatar] for a notification to show, which stays until
   /// [releaseTempPng] says the show is through, null if it can't be written.
@@ -243,60 +252,60 @@ class NotificationAvatarLoader {
   static String tempFileName(String avatarUrl) =>
       'avatar_${sha256.convert(utf8.encode(avatarUrl.trim()))}.png';
 
-  Future<PreparedNotificationAvatar?> _load({
-    required String roomId,
-    required String avatarUrl,
-  }) async {
-    Uint8List? bytes;
+  Future<PreparedNotificationAvatar?> _load(String path) async {
+    final Uint8List png;
     try {
-      bytes = await Hub.roomAvatar(
-        roomId: roomId,
-        avatarUrl: avatarUrl,
-        width: iconSize,
-        height: iconSize,
-      ).timeout(_requestTimeout, onTimeout: () => null);
-    } on HubException {
+      png = await File(path).readAsBytes();
+    } on FileSystemException {
       return null;
     }
-    if (bytes == null || bytes.isEmpty) {
+    if (png.isEmpty) {
       return null;
     }
-    return _prepareAvatar(bytes);
+    if (!decodesPixels) {
+      return PreparedNotificationAvatar(
+        width: 0,
+        height: 0,
+        rgbaBytes: Uint8List(0),
+        pngBytes: png,
+      );
+    }
+    return _withPixels(png);
   }
 
-  Future<PreparedNotificationAvatar?> _prepareAvatar(Uint8List encoded) {
-    // `package:image` is pure Dart, and without a server thumbnail the bytes
-    // are the full-size original, so decoding can take hundreds of
-    // milliseconds that must not stall the UI isolate.
-    return Isolate.run(() => _decodeAvatar(encoded));
-  }
-
-  static PreparedNotificationAvatar? _decodeAvatar(Uint8List encoded) {
-    final decoded = img.decodeImage(encoded);
-    if (decoded == null) {
+  /// The engine decodes off the UI thread, so this stalls nothing.
+  static Future<PreparedNotificationAvatar?> _withPixels(Uint8List png) async {
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      codec = await ui.instantiateImageCodec(
+        png,
+        targetWidth: iconSize,
+        targetHeight: iconSize,
+      );
+      image = (await codec.getNextFrame()).image;
+      final pixels = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+      if (pixels == null) {
+        return null;
+      }
+      return PreparedNotificationAvatar(
+        width: image.width,
+        height: image.height,
+        rgbaBytes: pixels.buffer.asUint8List(
+          pixels.offsetInBytes,
+          pixels.lengthInBytes,
+        ),
+        pngBytes: png,
+      );
+    } on Exception {
+      // No picture the engine reads: the notification goes without it.
       return null;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
     }
-
-    final resized = img.copyResize(
-      decoded,
-      width: iconSize,
-      height: iconSize,
-      interpolation: img.Interpolation.average,
-    );
-    final rgbaImage = resized.numChannels == 4
-        ? resized
-        : resized.convert(numChannels: 4);
-    final rgbaBytes = Uint8List.fromList(
-      rgbaImage.getBytes(order: img.ChannelOrder.rgba),
-    );
-    final pngBytes = Uint8List.fromList(img.encodePng(rgbaImage));
-
-    return PreparedNotificationAvatar(
-      width: rgbaImage.width,
-      height: rgbaImage.height,
-      rgbaBytes: rgbaBytes,
-      pngBytes: pngBytes,
-    );
   }
 
   Future<Directory> _notificationTempDir() async {
@@ -316,13 +325,15 @@ class NotificationAvatarLoader {
 }
 
 class _CachedAvatar {
-  const _CachedAvatar(this.avatarUrl, this.avatar);
+  const _CachedAvatar(this.path, this.avatarUrl, this.avatar);
 
+  final String path;
   final String avatarUrl;
   final PreparedNotificationAvatar avatar;
 }
 
-/// Platform-ready avatar pixels for a notification.
+/// An avatar as the platforms' notification APIs take it: [pngBytes], and
+/// its pixels where [NotificationAvatarLoader.decodesPixels].
 class PreparedNotificationAvatar {
   const PreparedNotificationAvatar({
     required this.width,

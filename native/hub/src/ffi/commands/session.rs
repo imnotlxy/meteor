@@ -9,7 +9,8 @@ use meteor_dto::{
     BrowserLoginPage, ComposerDraftData, ComposerDraftSlotData, SyncState, SyncStatusData,
 };
 use meteor_matrix::accounts::{
-    AppEvent, PasswordLogin, QrGrantStart, QrLoginInput, QrLoginStart, events::LoginCompleted,
+    AppEvent, NotificationSwitches, PasswordLogin, QrGrantStart, QrLoginInput, QrLoginStart,
+    events::LoginCompleted,
 };
 use meteor_matrix::send::LeftDraft;
 use meteor_net::OAuthIntent;
@@ -195,6 +196,21 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             call.manager.settings().set_send_read_receipts(a.send);
             unit()
         })),
+        "set_notification_switches" => Ok(Box::pin(async move {
+            let a: NotificationSwitchesArgs = parse(call.args)?;
+            call.manager
+                .settings()
+                .set_notification_switches(NotificationSwitches {
+                    enabled: a.enabled,
+                    mentions_only: a.mentions_only,
+                });
+            unit()
+        })),
+        "set_notification_locales" => Ok(Box::pin(async move {
+            let a: NotificationLocalesArgs = parse(call.args)?;
+            meteor_matrix::notify::set_system_locales(&a.locales);
+            unit()
+        })),
         _ => Err(call),
     }
 }
@@ -251,6 +267,22 @@ struct HideUnknownEventsArgs {
 #[serde(rename_all = "camelCase")]
 struct SendReadReceiptsArgs {
     send: bool,
+}
+
+/// The device's switches for notifications as the app has them, which the
+/// running accounts go by from here on, whatever the settings file says.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationSwitchesArgs {
+    enabled: bool,
+    mentions_only: bool,
+}
+
+/// The languages to word notifications in where the settings name none, best
+/// first and separated by commas: the one the app's interface shows.
+#[derive(Deserialize)]
+struct NotificationLocalesArgs {
+    locales: String,
 }
 
 #[derive(Deserialize)]

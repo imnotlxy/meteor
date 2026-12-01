@@ -5,18 +5,22 @@ import 'dart:typed_data';
 
 import 'package:dbus/dbus.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/services/accounts.dart';
+import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
+import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_service.dart';
+import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/windows_call_notifications.dart';
 
@@ -94,6 +98,14 @@ class _FakePlugin implements FlutterLocalNotificationsPlugin {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _NoBadge implements AppIconBadge {
+  @override
+  bool isSetByPushes = false;
+
+  @override
+  Future<void> show(int count, {required String description}) async {}
+}
+
 /// Holds every avatar until the test releases it, like a first-time avatar
 /// download that is still in flight.
 class _SlowAvatars implements NotificationAvatarLoader {
@@ -103,6 +115,7 @@ class _SlowAvatars implements NotificationAvatarLoader {
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) {
     final completer = Completer<PreparedNotificationAvatar?>();
     pending.add(completer);
@@ -113,6 +126,7 @@ class _SlowAvatars implements NotificationAvatarLoader {
   Future<PreparedNotificationAvatar?> prepareLoaded({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async => null;
 
   void releaseAll() {
@@ -154,12 +168,14 @@ class _KnownAvatars implements NotificationAvatarLoader {
   Future<PreparedNotificationAvatar?> prepareLoaded({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async => avatarUrl == loadedUrl ? loaded : null;
 
   @override
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async {
     downloads.add(avatarUrl);
     await downloadGate?.future;
@@ -1220,6 +1236,84 @@ void main() {
       expect(plugin.visibleIds, isEmpty);
     });
 
+    group('a redacted message', () {
+      final one = DateTime.fromMillisecondsSinceEpoch(1000);
+      final two = DateTime.fromMillisecondsSinceEpoch(2000);
+
+      /// All that says which message went: its event, who sent it and when.
+      RoomNotification redacted(DateTime at, {String? eventId}) =>
+          roomNotification(roomId: room, body: '', eventId: eventId, at: at);
+
+      /// Shows two messages, then forgets them as a restart does: what the
+      /// system shows of them has no events to go by.
+      Future<NotificationService> restartedWithTwoShown() async {
+        await android.showMessage(
+          roomNotification(roomId: room, body: 'oops', eventId: r'$1', at: one),
+        );
+        await android.showMessage(
+          roomNotification(roomId: room, body: 'fine', eventId: r'$2', at: two),
+        );
+        final restarted = NotificationService.forTesting(
+          plugin: plugin,
+          avatars: gatedAvatars,
+          isAndroid: true,
+          activeStyle: activeStyle,
+          runningAccountId: () => 'account',
+        );
+        await restarted.init();
+        return restarted;
+      }
+
+      test('goes out of its room\'s notification though a newer one was '
+          'shown after it', () async {
+        await android.showMessage(
+          roomNotification(roomId: room, body: 'oops', eventId: r'$1', at: one),
+        );
+        await android.showMessage(
+          roomNotification(roomId: room, body: 'fine', eventId: r'$2', at: two),
+        );
+
+        await android.withdrawRedacted(redacted(one, eventId: r'$1'));
+
+        final messages = _style(plugin).messages!;
+        expect(messages.map((message) => message.text), ['fine']);
+        expect(_android(plugin).onlyAlertOnce, isTrue);
+        expect(plugin.visibleIds, {id});
+      });
+
+      test('goes out of a notification the app showed before it was '
+          'restarted', () async {
+        final restarted = await restartedWithTwoShown();
+
+        await restarted.withdrawRedacted(redacted(one, eventId: r'$1'));
+
+        final messages = _style(plugin).messages!;
+        expect(messages.map((message) => message.text), ['fine']);
+        expect(plugin.visibleIds, {id});
+      });
+
+      test('takes the notification along where it was the last one '
+          'left', () async {
+        final restarted = await restartedWithTwoShown();
+
+        await restarted.withdrawRedacted(redacted(one, eventId: r'$1'));
+        await restarted.withdrawRedacted(redacted(two, eventId: r'$2'));
+
+        expect(plugin.visibleIds, isEmpty);
+      });
+
+      test('changes nothing where no notification shows it', () async {
+        final restarted = await restartedWithTwoShown();
+        final posts = plugin.shownBodies.length;
+        final never = DateTime.fromMillisecondsSinceEpoch(1500);
+
+        await restarted.withdrawRedacted(redacted(never, eventId: r'$other'));
+
+        expect(plugin.shownBodies, hasLength(posts));
+        expect(plugin.visibleIds, {id});
+      });
+    });
+
     /// Shows `two` while [call] is being taken back, after its notification
     /// was read and before the system was told anything.
     Future<void> showWhileWithdrawing(RoomNotification call) async {
@@ -1556,6 +1650,146 @@ void main() {
     );
   });
 
+  /// Rust tells of a message, the app asks how it stands and starts to
+  /// show it, and while the room's picture is fetched the room is read on
+  /// another device.
+  group('what Rust told of, with its picture still on the way', () {
+    const room = '!room:localhost';
+    late Directory dataDir;
+    late AppSettingsController settings;
+    late FakeNative native;
+    late _SlowAvatars avatars;
+    late NotificationCoordinator coordinator;
+
+    Map<String, Object?> summary({required int unread}) => {
+      'id': room,
+      'name': 'Room',
+      'isInvited': false,
+      'isEncrypted': false,
+      'isEncryptionKnown': true,
+      'isPinned': false,
+      'isLowPriority': false,
+      'isDirect': false,
+      'isSpace': false,
+      'activeMembersCount': 3,
+      'joinedMembersCount': 3,
+      'unreadCount': unread,
+      'unreadMentionsCount': 0,
+      'isMarkedUnread': false,
+      'isOutdatedVersion': false,
+      'showsMediaPreviews': true,
+      'canSendMessages': true,
+      'aliases': <String>[],
+      'folders': <String>[],
+      'heroNames': <String>[],
+      'notificationMode': 'allMessages',
+    };
+
+    const notification = <String, Object?>{
+      'status': 'event',
+      'roomId': room,
+      'eventId': r'$new',
+      'roomName': 'Room',
+      'roomAvatarUrl': 'mxc://localhost/room',
+      'isDirect': false,
+      'senderId': '@ann:localhost',
+      'senderName': 'Ann',
+      'timestampMillis': 5,
+      'isMention': false,
+      'isNoisy': true,
+      'awaitingKey': false,
+      'isUnreadable': false,
+      'title': 'Room',
+      'body': 'Ann: hello',
+      'text': 'hello',
+    };
+
+    setUp(() async {
+      dataDir = await Directory.systemTemp.createTemp('meteor_notif_avatar');
+      settings = AppSettingsController(dataDir: dataDir.path);
+      native = FakeNative(
+        responses: {
+          'sync_state': const {'state': 'idle'},
+          'standing_notification': notification,
+        },
+      );
+      MeteorNative.instanceForTesting = native;
+      avatars = _SlowAvatars();
+      final service = NotificationService.forTesting(
+        plugin: plugin,
+        avatars: avatars,
+        isAndroid: false,
+        runningAccountId: () => null,
+      );
+      coordinator = NotificationCoordinator(
+        settings: settings,
+        taps: NotificationTapRouter(),
+        notificationService: service,
+        appIconBadge: _NoBadge(),
+      );
+      await coordinator.start();
+      coordinator
+        ..setAuthenticated(true)
+        ..setLifecycle(AppLifecycleState.paused);
+      native.emitRooms([summary(unread: 0)], wholeList: true);
+      await pumpEventQueue();
+      native.emitRoom(summary(unread: 1));
+      native.emit('notification', {
+        'action': 'tell',
+        'notification': notification,
+      });
+      await pumpEventQueue();
+    });
+
+    tearDown(() async {
+      avatars.releaseAll();
+      await coordinator.stop();
+      MeteorNative.instanceForTesting = null;
+      settings.dispose();
+      await dataDir.delete(recursive: true);
+    });
+
+    test('shows once the picture is there', () async {
+      expect(avatars.pending, hasLength(1));
+      expect(plugin.visibleIds, isEmpty);
+
+      avatars.releaseAll();
+      await pumpEventQueue();
+
+      expect(plugin.shownBodies, ['Ann: hello']);
+    });
+
+    test('never shows once its room was read meanwhile', () async {
+      expect(avatars.pending, hasLength(1));
+
+      native.emitRoom(summary(unread: 0));
+      await pumpEventQueue();
+      avatars.releaseAll();
+      await pumpEventQueue();
+
+      expect(plugin.shownBodies, isEmpty);
+      expect(plugin.visibleIds, isEmpty);
+    });
+
+    test('never shows once the user left its room meanwhile', () async {
+      native.emitRooms(const [], wholeList: true);
+      await pumpEventQueue();
+      avatars.releaseAll();
+      await pumpEventQueue();
+
+      expect(plugin.shownBodies, isEmpty);
+    });
+
+    test('never shows once its room was opened meanwhile', () async {
+      coordinator.setActiveRoom(room);
+      await pumpEventQueue();
+      avatars.releaseAll();
+      await pumpEventQueue();
+
+      expect(plugin.shownBodies, isEmpty);
+    });
+  });
+
   group('without conversations, once a line is decrypted', () {
     const room = '!a:localhost';
     final moment = DateTime.fromMillisecondsSinceEpoch(1);
@@ -1682,6 +1916,55 @@ void main() {
 
       expect(plugin.visibleIds, hasLength(1));
       expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
+    });
+
+    group('a redacted message', () {
+      late List<String> removedPushes;
+
+      NotificationService started() => NotificationService.forTesting(
+        plugin: plugin,
+        avatars: gatedAvatars,
+        isAndroid: false,
+        runningAccountId: () => null,
+        removeDeliveredEventPushes: (eventId) async =>
+            removedPushes.add(eventId),
+      );
+
+      setUp(() => removedPushes = []);
+
+      test('takes away the notification the app showed of it before it was '
+          'restarted', () async {
+        await windows.showMessage(saying('oops'));
+        final restarted = started();
+        await restarted.init();
+
+        await restarted.withdrawRedacted(saying(''));
+
+        expect(plugin.visibleIds, isEmpty);
+      });
+
+      test('leaves the notification of a newer message, which is all the '
+          'system shows of the room', () async {
+        await windows.showMessage(saying('oops'));
+        await windows.showMessage(newer);
+        final restarted = started();
+        await restarted.init();
+
+        await restarted.withdrawRedacted(saying(''));
+
+        expect(plugin.visibleIds, hasLength(1));
+        expect(leadsTo(), r'$newer');
+      });
+
+      test('has the system take away the push it showed of it by '
+          'itself', () async {
+        final service = started();
+        await service.init();
+
+        await service.withdrawRedacted(saying(''));
+
+        expect(removedPushes, [r'$first']);
+      });
     });
 
     test(
@@ -2143,6 +2426,7 @@ class _AvatarFiles implements NotificationAvatarLoader {
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async => _KnownAvatars.downloaded;
 
   @override

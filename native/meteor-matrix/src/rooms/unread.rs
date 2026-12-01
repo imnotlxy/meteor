@@ -127,22 +127,41 @@ struct UnreadPass<'a> {
     walk: UnreadWalk,
 }
 
+/// How the counts take an event the user has not read.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Counted {
+    pub(crate) reading: Reading,
+    /// What the rules say of it, where it adds to the room's notifications
+    /// by them: `None` for what belongs to a thread, comes from someone
+    /// ignored, is a reaction that can't be read, or came before the rules
+    /// could judge.
+    pub(crate) verdict: Option<Verdict>,
+}
+
 impl UnreadPass<'_> {
     /// Stops with the event that is provably read, if any.
     fn visit(&mut self, event: &StoredEvent) -> ControlFlow<Option<OwnedEventId>> {
+        self.take(event).0
+    }
+
+    /// [`Self::visit`], with how the event counted unless it is read.
+    fn take(
+        &mut self,
+        event: &StoredEvent,
+    ) -> (ControlFlow<Option<OwnedEventId>>, Option<Counted>) {
         if self.confirmed.contains(&event.event_id) {
             self.walk.reached_read = true;
-            return ControlFlow::Break(Some(event.event_id.clone()));
+            return (ControlFlow::Break(Some(event.event_id.clone())), None);
         }
         // An echo counts, but only a receipt may stay: the server may yet
         // refuse it, which gives the messages back.
         if self.echo == Some(event.event_id.as_ref()) {
             self.walk.reached_read = true;
-            return ControlFlow::Break(None);
+            return (ControlFlow::Break(None), None);
         }
         if event.sender == self.account.user_id && event.thread_root.is_none() {
             self.walk.reached_read = true;
-            return ControlFlow::Break(Some(event.event_id.clone()));
+            return (ControlFlow::Break(Some(event.event_id.clone())), None);
         }
         self.silent |= self.notifies_after == Some(event.event_id.as_ref());
         let redacts = redaction_target(event);
@@ -155,14 +174,17 @@ impl UnreadPass<'_> {
             self.account.ignored.contains(&event.sender),
         ));
         let counts = !reading.in_thread && !reading.sender_ignored && !reading.is_unread_reaction();
-        if counts {
-            self.walk
-                .count(event, &reading, (!self.silent).then_some(self.push));
-        }
+        let verdict = counts
+            .then(|| {
+                self.walk
+                    .count(event, &reading, (!self.silent).then_some(self.push))
+            })
+            .flatten();
+        let counted = Some(Counted { reading, verdict });
         if self.floor == Some(event.event_id.as_ref()) {
-            return ControlFlow::Break(None);
+            return (ControlFlow::Break(None), counted);
         }
-        ControlFlow::Continue(())
+        (ControlFlow::Continue(()), counted)
     }
 }
 
@@ -208,23 +230,69 @@ pub(crate) fn walk_unread(
     Ok(walk)
 }
 
+/// Goes through what the user has not read as the counts do, newest first,
+/// handing `each` every event with what it counts for, until `each` has
+/// what it looked for or the walk gets to what is read. Whoever tells of
+/// single events asks here, so that an event is unread and notifies for
+/// them exactly where it is and does for the room's counts.
+pub(crate) fn walk_unread_events<B>(
+    tx: &ReadTx<'_>,
+    room: &StoredRoom,
+    push: &RoomPush<'_>,
+    account: &AccountView,
+    mut each: impl FnMut(&StoredEvent, Counted) -> ControlFlow<B>,
+) -> Result<Option<B>, StoreError> {
+    let confirmed = confirmed_reads(tx, room, account)?;
+    let mut pass = UnreadPass {
+        confirmed: &confirmed,
+        echo: room.local_read_echo.as_deref(),
+        floor: room.unread_floor.as_deref(),
+        notifies_after: room.notifies_after.as_deref(),
+        silent: false,
+        redacted: BTreeSet::new(),
+        push,
+        account,
+        walk: UnreadWalk::default(),
+    };
+    let walked = walk_newest_first(tx, &room.room_id, |event| {
+        let (flow, counted) = pass.take(event);
+        if let Some(counted) = counted
+            && let ControlFlow::Break(found) = each(event, counted)
+        {
+            return Ok(ControlFlow::Break(Some(found)));
+        }
+        Ok(match flow {
+            ControlFlow::Break(_) => ControlFlow::Break(None),
+            ControlFlow::Continue(()) => ControlFlow::Continue(()),
+        })
+    })?;
+    Ok(match walked {
+        Walked::Stopped { stopped, .. } => stopped,
+        Walked::Finished { .. } => None,
+    })
+}
+
 impl UnreadWalk {
     /// Without `push` the event only counts as a message. A message taken
     /// back is none, and nothing to lead the user to, but what the user was
-    /// notified of stays counted until read.
-    fn count(&mut self, event: &StoredEvent, reading: &Reading, push: Option<&RoomPush<'_>>) {
+    /// notified of stays counted until read. Returns what the rules said.
+    fn count(
+        &mut self,
+        event: &StoredEvent,
+        reading: &Reading,
+        push: Option<&RoomPush<'_>>,
+    ) -> Option<Verdict> {
         if reading.counts_as_message() {
             self.messages += 1;
         }
-        let Some(push) = push else {
-            return;
-        };
+        let push = push?;
         let verdict = Verdict::kept_of(event).unwrap_or_else(|| push.verdict(effective_raw(event)));
         self.notifications += u64::from(verdict.notifies);
         self.highlights += u64::from(verdict.highlights);
         if verdict.highlights && !reading.redacted {
             self.mentions.push(event.clone());
         }
+        Some(verdict)
     }
 }
 

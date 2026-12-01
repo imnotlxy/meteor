@@ -148,21 +148,6 @@ void main() {
         }
       }
     }
-
-    final preview = _SwiftStruct(swift, 'NotificationPreview');
-    for (final MapEntry(:key, value: optional)
-        in preview.optionalByKey.entries) {
-      expect(
-        previews.any((json) => json.containsKey(key)),
-        isTrue,
-        reason: 'no preview has "$key"',
-      );
-      if (!optional) {
-        for (final json in previews) {
-          expect(json[key], isNotNull, reason: '"$key" must not be null');
-        }
-      }
-    }
   });
 
   test('Swift statuses match the Rust status values', () {
@@ -173,20 +158,43 @@ void main() {
     );
   });
 
-  test('Swift words every preview type Rust writes', () {
-    final textBody = _declarationBody(
-      _declarationBody(swift, 'struct NotificationPreview'),
-      'var text',
+  test('Swift shows the words Rust gives and has none of its own', () {
+    final notification = _SwiftStruct(swift, 'ResolvedNotification');
+    expect(
+      notification.optionalByKey.keys,
+      containsAll(['title', 'body', 'text']),
     );
-    final handled = {
-      for (final caseLine in RegExp(
-        r'^\s*case ("\w+"(?:, "\w+")*):$',
-        multiLine: true,
-      ).allMatches(textBody))
-        for (final literal in RegExp(r'"(\w+)"').allMatches(caseLine[1]!))
-          literal[1]!,
+    expect(notification.optionalByKey.keys, isNot(contains('preview')));
+    expect(swift, isNot(contains('struct NotificationPreview')));
+    for (final json in golden) {
+      final shows = json['status'] == 'event' || json['status'] == 'failed';
+      if (shows && json['roomName'] != null || json['status'] == 'failed') {
+        expect(json['title'], isNotNull, reason: jsonEncode(json));
+        expect(json['body'], isNotNull, reason: jsonEncode(json));
+        expect(json['text'], isNotNull, reason: jsonEncode(json));
+      }
+    }
+    // What the app words in `lib/l10n/app_en.arb`, which Swift once spelled
+    // out for itself.
+    for (final worded in ['New message', 'Encrypted message', 'Voice call']) {
+      expect(swift, isNot(contains('"$worded"')), reason: worded);
+    }
+  });
+
+  test('every entry point Swift looks up in the hub is one it exports', () {
+    final hub = File('native/hub/src/ffi/mod.rs').readAsStringSync();
+    final lookedUp = {
+      for (final match in RegExp(r'symbol\("(meteor_\w+)"').allMatches(swift))
+        match[1]!,
     };
-    expect(handled, previews.map((json) => json['type']).toSet());
+    expect(lookedUp, contains('meteor_set_notification_locales'));
+    for (final name in lookedUp) {
+      expect(
+        hub,
+        matches(RegExp('pub (unsafe )?extern "C" fn $name\\(')),
+        reason: name,
+      );
+    }
   });
 
   test('the platform extensions decode nothing themselves', () {

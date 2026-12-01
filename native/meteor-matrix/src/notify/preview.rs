@@ -9,9 +9,10 @@ pub(super) fn describe(
     raw: &Raw<AnySyncTimelineEvent>,
     event: &AnySyncTimelineEvent,
     hides_unknown_msgtypes: bool,
+    audience: Audience,
 ) -> Option<EventPreview> {
     let options = PreviewOptions {
-        audience: Audience::Notification,
+        audience,
         hide_unknown_msgtypes: hides_unknown_msgtypes,
     };
     event_preview(raw, event, || None, &options)

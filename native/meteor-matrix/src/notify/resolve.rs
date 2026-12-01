@@ -4,16 +4,22 @@
 use super::preview::describe;
 use crate::ops::notification_ringing;
 use crate::rooms::{
-    RoomsModel,
+    NotifiedEvent, RoomsModel,
     event_log::{effective_raw, is_undecrypted, stored_event},
 };
 use crate::rtc::is_notification_type;
-use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
+use meteor_dto::{
+    IncomingCallData, MessagePreviewData, PushNotificationData, PushNotificationStatus,
+};
 use meteor_net::{Net, NetError};
-use meteor_rules::{preview::EventPreview, raw::event_type};
+use meteor_rules::{
+    names::name_without_profile,
+    preview::{Audience, EventPreview},
+    raw::event_type,
+};
 use meteor_store::{Store, StoredEvent};
 use ruma::{
-    EventId, OwnedEventId, OwnedRoomId, RoomId,
+    EventId, OwnedEventId, OwnedRoomId, RoomId, UserId,
     api::{client::room::get_room_event, error::ErrorKind},
     events::AnySyncTimelineEvent,
 };
@@ -81,11 +87,52 @@ pub(super) async fn find_event(
     }
 }
 
+/// How an event came to be told of, which is all that the two ways differ by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Way {
+    /// A push named the event. A call's notification is the call ringing the
+    /// user, and nothing once it no longer rings; an event that lacks its key
+    /// is an encrypted message, whose key may yet come.
+    Push,
+    /// Sync brought the event, and tells of it what the room list shows of
+    /// it: a call's notification stands for the call whether or not it
+    /// rings, and an event told of without its key is one that could not be
+    /// decrypted. Which events sync tells of at all is for [`super::live`].
+    Sync,
+}
+
+impl Way {
+    fn audience(self) -> Audience {
+        match self {
+            Self::Push => Audience::Notification,
+            Self::Sync => Audience::RoomList,
+        }
+    }
+
+    /// Someone the room has no display name of goes by what the room list
+    /// calls them where sync tells of the event. A push leaves the name
+    /// open, for whoever can ask the server for it.
+    fn sender_name(self, known: Option<String>, sender: &UserId) -> Option<String> {
+        match self {
+            Self::Push => known,
+            Self::Sync => Some(known.unwrap_or_else(|| name_without_profile(sender))),
+        }
+    }
+
+    fn undecrypted(self) -> MessagePreviewData {
+        match self {
+            Self::Push => MessagePreviewData::Encrypted,
+            Self::Sync => MessagePreviewData::UnableToDecrypt,
+        }
+    }
+}
+
 /// Decides what becomes of the event, decrypted by now if that is possible.
 pub(super) async fn present_event(
     rooms: &RoomsModel,
     pushed: &Pushed,
     event: &StoredEvent,
+    way: Way,
 ) -> Result<PushNotificationData, String> {
     if event.redacted {
         return Ok(pushed.empty(PushNotificationStatus::Redacted));
@@ -106,26 +153,38 @@ pub(super) async fn present_event(
         ringing = notification_ringing(rooms.store(), &pushed.room_id, rooms.own_user_id(), &raw)
             .await
             .map_err(|error| error.to_string())?;
-        if ringing.is_none() {
-            return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
-        }
     }
+    shown(rooms, pushed, event, facts, ringing, way)
+}
+
+/// What shows of an event that the room and the user's rules take as
+/// `facts` say, and that rings as `ringing` says if it tells of a call.
+pub(super) fn shown(
+    rooms: &RoomsModel,
+    pushed: &Pushed,
+    event: &StoredEvent,
+    facts: NotifiedEvent,
+    ringing: Option<IncomingCallData>,
+    way: Way,
+) -> Result<PushNotificationData, String> {
+    if is_call_notification(event) && ringing.is_none() && way == Way::Push {
+        return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
+    }
+    let raw = effective_raw(event);
     let draft = if is_undecrypted(event) {
-        Some(EventPreview::Message(MessagePreviewData::Encrypted))
+        Some(EventPreview::Message(way.undecrypted()))
     } else {
         let parsed: AnySyncTimelineEvent = raw
             .deserialize()
             .map_err(|error| format!("Invalid event: {error}"))?;
-        describe(&raw, &parsed, rooms.hides_unknown_msgtypes())
+        describe(raw, &parsed, rooms.hides_unknown_msgtypes(), way.audience())
     };
     let Some(draft) = draft else {
         return Ok(pushed.empty(PushNotificationStatus::FilteredOut));
     };
     let sender_id = event.sender.to_string();
-    let shown_sender = facts
-        .sender_name
-        .clone()
-        .unwrap_or_else(|| sender_id.clone());
+    let sender_name = way.sender_name(facts.sender_name, &event.sender);
+    let shown_sender = sender_name.clone().unwrap_or_else(|| sender_id.clone());
     let preview = draft.resolve(&sender_id, shown_sender, rooms.own_user_id().as_str());
     Ok(PushNotificationData {
         status: PushNotificationStatus::Event,
@@ -136,14 +195,15 @@ pub(super) async fn present_event(
         room_avatar_path: None,
         is_direct: facts.room.is_direct,
         sender_id: Some(sender_id),
-        sender_name: facts.sender_name,
+        sender_name,
         timestamp_millis: Some(event.ts.get().into()),
         preview: Some(preview),
         is_mention: facts.verdict.highlights,
         is_noisy: facts.verdict.sounds,
         awaiting_key: false,
         ringing,
-        error: None,
+        sender_avatar_url: facts.sender_avatar_url,
+        ..pushed.empty(PushNotificationStatus::Event)
     })
 }
 
@@ -186,6 +246,6 @@ pub(super) async fn present_invite(
         is_noisy: invite.verdict.sounds,
         awaiting_key: false,
         ringing: None,
-        error: None,
+        ..pushed.empty(PushNotificationStatus::Event)
     }))
 }

@@ -472,7 +472,7 @@ pub(crate) async fn notification_ringing(
     let now = now();
     let (room, own, event) = (room_id.to_owned(), own_user_id.to_owned(), event.clone());
     store
-        .read(move |tx| ringing_of(tx, &room, &own, &event, now))
+        .read(move |tx| notification_ringing_in(tx, &room, &own, &event, now))
         .await
 }
 
@@ -485,12 +485,12 @@ pub(crate) fn ringing_kind(
     event: &Raw<AnySyncTimelineEvent>,
     now: MilliSecondsSinceUnixEpoch,
 ) -> Result<Option<IncomingCallKindData>, StoreError> {
-    Ok(ringing_of(tx, room_id, own_user_id, event, now)?.map(|call| call.kind))
+    Ok(notification_ringing_in(tx, room_id, own_user_id, event, now)?.map(|call| call.kind))
 }
 
-/// What only this device knows plays no part: whatever reads the store
-/// reads the same.
-fn ringing_of(
+/// [`notification_ringing`] as `tx` tells. What only this device knows
+/// plays no part: whatever reads the store reads the same.
+pub(crate) fn notification_ringing_in(
     tx: &ReadTx<'_>,
     room_id: &RoomId,
     own_user_id: &UserId,

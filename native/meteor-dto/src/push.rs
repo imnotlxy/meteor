@@ -1,12 +1,15 @@
 use super::{IncomingCallData, MessagePreviewData};
 use serde::{Deserialize, Serialize};
 
-/// Resolved content of a push notification received as `event_id_only`.
+/// What to tell of an event, all of it: whether anything shows, in which
+/// words, and with which pictures. Whoever shows notifications (the app, its
+/// push handler, the notification service extensions of iOS and macOS, the
+/// UnifiedPush helper) presents this and decides nothing more of it.
 ///
-/// Produced by `meteor_fetch_notification` for the iOS/macOS Notification
-/// Service Extension and the Android background isolate, and mirrored by
+/// Produced by `meteor_fetch_notification` for a push and with the
+/// `notification` event for what sync brings, and mirrored by
 /// `PushNotificationContent` in `lib/services/push/push_notification_content.dart`.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PushNotificationData {
     pub status: PushNotificationStatus,
@@ -35,9 +38,24 @@ pub struct PushNotificationData {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ringing: Option<IncomingCallData>,
     pub error: Option<String>,
+    /// The notification's heading, in the user's language like `body` and
+    /// `text`. `None` where nothing shows.
+    pub title: Option<String>,
+    /// What the notification says, naming the sender where the title does
+    /// not.
+    pub body: Option<String>,
+    /// `body` without the sender, for a platform that shows the sender by
+    /// itself.
+    pub text: Option<String>,
+    pub sender_avatar_url: Option<String>,
+    /// Like `room_avatar_path`, of the sender's picture.
+    pub sender_avatar_path: Option<String>,
+    /// What shows says nothing of what the message says: it is encrypted
+    /// still, or could not be looked at.
+    pub is_unreadable: bool,
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum PushNotificationStatus {
     /// The event was fetched and should be shown.
@@ -50,6 +68,30 @@ pub enum PushNotificationStatus {
     Redacted,
     /// Fetching failed; a generic notification may be shown instead.
     Failed,
+}
+
+/// What sync brought that the app is to tell of, or to take back: the
+/// `notification` event, mirrored by `NotificationNews` in
+/// `lib/models/notification_news.dart`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationNewsData {
+    pub action: NotificationActionData,
+    pub notification: PushNotificationData,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationActionData {
+    /// Nothing told of the event before.
+    Tell,
+    /// The event was told of and reads differently now: it got its key, or
+    /// the call it tells of started or stopped ringing. Nothing alerts the
+    /// user again.
+    Replace,
+    /// The event was told of and is nothing to tell of after all: it was
+    /// redacted, or turned out to be something the rules leave out.
+    Withdraw,
 }
 
 impl PushNotificationData {
@@ -75,6 +117,12 @@ impl PushNotificationData {
             awaiting_key: false,
             ringing: None,
             error: None,
+            title: None,
+            body: None,
+            text: None,
+            sender_avatar_url: None,
+            sender_avatar_path: None,
+            is_unreadable: status != PushNotificationStatus::Event,
         }
     }
 
@@ -102,6 +150,7 @@ mod tests {
     /// Golden JSON shared with the Swift contract test
     /// (`test/services/push/notification_service_contract_test.dart`), which
     /// checks every key the Notification Service Extensions read against it.
+    /// `UPDATE_PUSH_GOLDEN=1` writes it anew.
     const GOLDEN: &str = include_str!("fixtures/push_notification_data.json");
 
     /// Exhaustive so a new variant fails to compile here until it gets a
@@ -214,9 +263,18 @@ mod tests {
             sender_name: Some("Alice".to_owned()),
             timestamp_millis: Some(1_700_000_000_000),
             awaiting_key: matches!(preview, MessagePreviewData::Encrypted),
+            is_unreadable: matches!(
+                preview,
+                MessagePreviewData::Encrypted | MessagePreviewData::UnableToDecrypt
+            ),
             preview: Some(preview),
             is_mention: true,
             is_noisy: true,
+            title: Some("Lounge".to_owned()),
+            body: Some("@ Alice: hi".to_owned()),
+            text: Some("@ hi".to_owned()),
+            sender_avatar_url: Some("mxc://localhost/alice".to_owned()),
+            sender_avatar_path: Some("/data/meteor/push_avatars/alice.png".to_owned()),
             ..PushNotificationData::empty(
                 PushNotificationStatus::Event,
                 "!room:localhost",
@@ -257,11 +315,12 @@ mod tests {
             }),
             ..event(MessagePreviewData::IncomingCall)
         });
-        samples.push(PushNotificationData::failed(
-            "!room:localhost",
-            "$event",
-            "timed out",
-        ));
+        samples.push(PushNotificationData {
+            title: Some("Meteor".to_owned()),
+            body: Some("You have a new message".to_owned()),
+            text: Some("You have a new message".to_owned()),
+            ..PushNotificationData::failed("!room:localhost", "$event", "timed out")
+        });
         samples
     }
 
@@ -274,8 +333,18 @@ mod tests {
 
     #[test]
     fn push_notifications_serialize_like_the_golden_json() -> Result<(), serde_json::Error> {
+        let samples = serde_json::to_value(samples())?;
+        if std::env::var_os("UPDATE_PUSH_GOLDEN").is_some() {
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/src/fixtures/push_notification_data.json"
+            );
+            let written = std::fs::write(path, serde_json::to_string_pretty(&samples)? + "\n");
+            assert!(written.is_ok(), "{written:?}");
+            return Ok(());
+        }
         let golden: serde_json::Value = serde_json::from_str(GOLDEN)?;
-        assert_eq!(serde_json::to_value(samples())?, golden);
+        assert_eq!(samples, golden);
         Ok(())
     }
 }

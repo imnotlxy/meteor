@@ -9,6 +9,7 @@ use meteor_dto::AccountId;
 use meteor_matrix::{
     accounts::{Account, layout::AccountDir},
     notify::{self, ActionOutcome, Mark, NotificationScope, Resolving, Silence},
+    ops,
 };
 use serde::Deserialize;
 use std::{future::Future, path::PathBuf, sync::Arc};
@@ -22,6 +23,17 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
             let found = meteor_net::discover_push_gateway(&a.endpoint).await?;
             CommandOutput::json(&found)
         })),
+        "standing_notification" => Ok(Box::pin(async move {
+            let a: EventArgs = parse(call.args)?;
+            let account = call.account()?;
+            let standing = ops::standing_notification(account, &a.room_id, &a.event_id).await?;
+            CommandOutput::json(&standing)
+        })),
+        "notification_avatar" => Ok(Box::pin(async move {
+            let a: NotificationAvatarArgs = parse(call.args)?;
+            let path = ops::notification_avatar(call.account()?, &a.avatar_url).await?;
+            CommandOutput::json(&path)
+        })),
         _ => Err(call),
     }
 }
@@ -29,6 +41,19 @@ pub(super) fn dispatch(call: Call<'_>) -> Routed<'_> {
 #[derive(Deserialize)]
 struct DiscoverPushGatewayArgs {
     endpoint: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EventArgs {
+    room_id: String,
+    event_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NotificationAvatarArgs {
+    avatar_url: String,
 }
 
 /// Taking in to-device events goes deeper than the threads callers come on

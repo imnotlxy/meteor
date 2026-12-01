@@ -353,6 +353,31 @@ async fn an_account_in_the_background_says_what_waits_in_it() {
     assert_eq!(two.summary_of(alice.id()).await.unread.unread_count, 1);
 }
 
+/// The app shows the notifications of the account in front only, so the
+/// one behind it tells of nothing, and looks at nothing for it.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn only_the_account_in_front_tells_of_what_sync_brings() {
+    let two = two_accounts("background-tells-nothing", SyncPolicy::AllOnline).await;
+    let told = |heard: &[Heard], account: &AccountId| {
+        let of_account = |heard: &&Heard| heard.account.as_ref() == Some(account);
+        heard
+            .iter()
+            .filter(of_account)
+            .filter(|heard| heard.name == "notification")
+            .count()
+    };
+    let looked = pause::arm_of("notify.live.looked", "!news:localhost".to_owned());
+
+    unread_message(&two, &two.alice, &two.app.server, ALICE).await;
+    looked.until_arrived().await;
+    looked.release();
+    unread_message(&two, &two.bob, &two.other, BOB).await;
+    let bob = two.bob.id().clone();
+    two.app.heard.until(|heard| told(heard, &bob) == 1).await;
+
+    assert_eq!(told(&two.app.heard.all(), two.alice.id()), 0);
+}
+
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_total_that_stays_the_same_is_told_once() {
     let two = two_accounts("unread-once", SyncPolicy::AllOnline).await;

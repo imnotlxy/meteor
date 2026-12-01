@@ -2,7 +2,45 @@
 
 Meteor receives pushes while it is not running through Firebase Cloud Messaging (FCM) on Android, iOS and macOS, and through [UnifiedPush](https://unifiedpush.org) on Android and, in the Flatpak, on Linux. The app only knows the `PushProvider` interface (`packages/meteor_push`); `PushManager` registers the endpoint of the provider chosen in the settings as an HTTP pusher (`format: event_id_only`) for the account in front, and removes it on logout, on a switch of provider and when the provider loses the endpoint. Without push, notifications appear only while the app is running.
 
-Pushes that arrive while the app is not in front all end in `handleBackgroundPush`/`handleUnifiedPush` (`lib/services/push/push_background.dart`), which fetch the event through Rust and show it with the same notification code as sync.
+Pushes that arrive while the app is not in front all end in `handleBackgroundPush`/`handleUnifiedPush` (`lib/services/push/push_background.dart`), which have Rust resolve the event and show what it says with the same notification code as sync.
+
+## What a notification says
+
+Rust decides it once, for every way an event is told of: `meteor_matrix::notify` gives a `PushNotificationData` that says whether anything shows (`status`), the title and body in the user's language, and the avatar files. Dart, the notification service extensions of iOS and macOS and the UnifiedPush helper only present it.
+
+- The account's push rules, the ignore list and redactions are judged where the event is read (`notify/resolve.rs`), and the device's switches after that (`notify::conclude`): with notifications off nothing shows, and with "mentions only" only what highlights the user.
+- `notify/settings.rs` is the one Rust reader of the app's `settings.json`, which `AppSettingsController` writes. A process beside the app (a push handler, an extension, the helper) reads it for each event, so none of them has to be told of a switch. The running app tells Rust the two switches as it has them in memory (`set_notification_switches`), which hold over the file for what sync tells of: a file that can't be written must not keep telling of what the user turned off.
+- `notify/wording.rs` words it from the app's translations, which `native/meteor-matrix/build.rs` takes out of `lib/l10n/*.arb`. The language is the one the settings name, or else the first of the system's that the app has: the app tells Rust the language of its interface, also when the system's languages change while it runs, a push handler or extension what the platform prefers (`meteor_set_notification_locales`), and the helper reads the locale of its environment.
+- An event is shown once, whichever way gets to it first: whoever shows it takes its mark right before asking the system to show it (`notify/told.rs`). The mark is not undone when that request then fails or the process dies, so this keeps an event from showing twice, not from never showing.
+- Avatars are the files of `notify/avatar.rs`, small PNGs. A push comes with the path of its room's picture, fetched for it. What sync tells of comes with the paths of the pictures that are kept already, and the app asks for the room's (`notification_avatar`) while it shows the notification; a sender's picture is never fetched for a notification.
+
+### While the app runs
+
+Sync tells of events too (`notify/live.rs`, for the account in front only, as the app shows no other account's notifications):
+
+- Which event is unread and notifies is what the walk that counts a room's unread events says (`rooms/unread.rs`): rules, receipts, the echo of what was just read, the user's own messages, threads, the ignore list and redactions count for a notification as they do for the room's badge. `live.rs` asks it about the events new to the store, in rooms the user was in before the response, and tells of the newest one that notifies; the history a room comes with and what paging back finds are never asked about, and a room the user followed to its new version tells of nothing. See the module's documentation for the rest, such as that nothing is told of while a newer event of the room waits for its key. What is asked about is kept in memory, up to 64 events of a room, so nothing held back for a missing key outlives the process.
+- The app gets a `notification` event with the `PushNotificationData`, and asks once more how the event stands right before it shows it (`standing_notification`): the room may have been read, left or muted by then, and the summary that says so may have got to the app first. A room read while the room's picture is fetched takes the notification back before it shows (`NotificationService` gives each room's shows a generation). `NotificationCoordinator` holds a notification back for what only it knows at that moment: the app is in front and shows the room, the user wants none while it is in front, a switch was just flipped. It leaves a ringing call to the alerts of the call, and asks Rust again when those alerts are turned off and the call's notification takes over.
+- A redacted message is taken out of what the system shows of its room, whichever message was told of last and whoever told of it: Rust passes on the event, its sender and its time, which is what a line is found by.
+
+| Platform | A redacted message |
+| --- | --- |
+| Android | Its line goes out of the room's conversation, also from a notification a push or an earlier run of the app put up; the notification goes once no line is left. |
+| Linux | Its line goes out of the room's notification that this run of the app shows. Notifications of an earlier run are closed when the app starts, and one the UnifiedPush helper showed has no lines to take out: it stays until its room is read. |
+| iOS, macOS, Windows | A room's notification shows one message. It is taken away if it shows the redacted one, as the app showed it in this run or, where the system lists what it still shows, in an earlier one; on iOS and macOS a push the system showed of it by itself is removed too. A notification of a newer message stays. Not tried on a device. |
+
+### What the switches do to a push
+
+"Enable notifications" and "Only notify for mentions" live in the app's settings on the device. The homeserver knows neither, so it sends the push all the same, and what happens to it depends on who gets to resolve it:
+
+| Platform | A push the switches hold back |
+| --- | --- |
+| Android (FCM data message, UnifiedPush) | Shows nothing: the app's handler is all that could show it. |
+| Linux (UnifiedPush helper) | Shows nothing, likewise. |
+| iOS, macOS | The notification service extension hands the system content without title or body, keeping the gateway's badge, as it does for an event the account's push rules leave out. That keeps the message's words out of what shows. Whether the system then shows nothing is the system's to decide while the extension lacks the entitlement to drop a push (`com.apple.developer.usernotifications.filtering`, applied for, see `NotificationService.swift`); and if the system ends the extension before Rust answered, the gateway's generic alert shows. Not tried on a device. |
+
+Holding a push back for good on iOS and macOS takes that entitlement, or not having the server send it: removing the pusher while notifications are off, which `PushManager` does not do. "Only notify for mentions" could only be held back at the server by rewriting the account's push rules, which would change what the user's other clients notify for.
+
+A push the app could not resolve at all on Android (Rust gave no answer, or one that does not decode) shows as "You have a new message" in the app's own words: it came, and nothing says it should not show. A failure Rust reports comes worded by Rust.
 
 ## UnifiedPush
 
@@ -12,7 +50,7 @@ Pushes that arrive while the app is not in front all end in `handleBackgroundPus
 - Linux: the D-Bus specification. While Meteor runs, `LinuxUnifiedPushConnector` (Dart) owns `cc.lxy.meteor.UnifiedPush` and exports `org.unifiedpush.Connector2` at `/org/unifiedpush/Connector`; pushes are dropped there, as sync shows the event. While it does not run, the session bus starts `meteor-unifiedpush` (`native/unifiedpush-helper`) for the call, from the Flatpak's exported `cc.lxy.meteor.UnifiedPush.service`, like the notification service extension of iOS and macOS:
   - It takes the name, gives it back at once and handles every call that came before the answer to `ReleaseName`, then ends: no process stays and nothing waits on a clock. The app asks for the name with `REPLACE_EXISTING` and the helper allows replacement, so one call reaches one process.
   - A push is read with `meteor_matrix::notify::parse_gateway_push` (the same code as Android's background handler) and resolved with `notify::fetch` without waiting for a key: a crypto store reader, no lease, keys the push lacks go to the app through `notify/wanted_keys.rs`. Such a push shows as an encrypted message.
-  - It shows what the app's push handler would show, with the app's translations built in (`wording.rs` reads `lib/l10n/*.arb`): mentions-only, push rules, and a generic notification when resolving fails. In the Flatpak it goes through the notification portal, one per room, whose click activates the app's `open-notification` action (see [system integration](system-integration.md#notifications-shown-while-meteor-did-not-run)); outside it, to `org.freedesktop.Notifications`, whose clicks need the process that showed them.
+  - It shows what `notify::fetch` says to show, as every other way a push is shown does (see [What a notification says](#what-a-notification-says)). In the Flatpak it goes through the notification portal, one per room, whose click activates the app's `open-notification` action (see [system integration](system-integration.md#notifications-shown-while-meteor-did-not-run)); outside it, to `org.freedesktop.Notifications`, whose clicks need the process that showed them.
   - `NewEndpoint` and `Unregistered` are written to `unifiedpush.json` in the data directory, which the connector shares: the app registers the new endpoint, or removes the pusher, on its next start.
   - The Flatpak needs `--talk-name=org.unifiedpush.Distributor.*`; the names under the app id need no `--own-name`.
 

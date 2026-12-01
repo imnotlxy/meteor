@@ -41,6 +41,10 @@ unicode-normalization = "0.1.26"
 unicode-segmentation = "1.13.3"
 zeroize = "1.9.1"
 
+[build-dependencies]
+# Reads the app's translations for the words of notifications.
+serde_json = { workspace = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Asks for the folder documents being saved are written in on the volume of
 # the file they replace, which the sandbox lets the app use.

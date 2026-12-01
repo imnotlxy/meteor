@@ -5,6 +5,7 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/notification_conversation.dart';
+import 'package:meteor/services/notification_locales.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/push/gateway_push.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
@@ -16,9 +17,10 @@ import 'package:meteor/services/push/push_ring.dart';
 /// an FCM data message on Android.
 ///
 /// Runs on a dedicated background isolate, possibly in a fresh process, so it
-/// must not touch `MeteorNative`'s port-based API. It resolves the event via
-/// Rust and presents it with the same local notification plumbing as the
-/// in-app coordinator, honouring the user's notification settings.
+/// must not touch `MeteorNative`'s port-based API. Rust resolves the event
+/// and says whether it shows and in which words, by the account's rules and
+/// the device's notification settings; this presents it with the same local
+/// notification plumbing as the in-app coordinator.
 ///
 /// [standsInForProvider] is for the debug build's `DebugPushReceiver`, which
 /// delivers pushes on devices where no provider can.
@@ -64,13 +66,15 @@ Future<void> _handle(
         waitForKey: waitForKey,
       );
 
+  // Rust words the notification, in the language of the settings or else
+  // the first of these that the app has.
+  tellNotificationLocales(PlatformDispatcher.instance.locales);
   final l10n = appLocalizationsFor(settings.language);
   await presentPush(
     push,
     fetch: fetch,
     notifications: NotificationService.instance,
     l10n: l10n,
-    mentionsOnly: settings.notifyMentionsOnly,
     callsEnabled: settings.callsEnabled,
     ringsInSystem: ringsInSystem,
     ring: (content) => ringFromPush(
@@ -81,6 +85,8 @@ Future<void> _handle(
     ),
   );
 }
+
+const _appName = 'Meteor';
 
 /// Tells of the event of [push] as what [fetch] reads of it says: a ring
 /// where [ringsInSystem] while calls are on, a notification otherwise. An
@@ -93,7 +99,6 @@ Future<void> presentPush(
   fetch,
   required NotificationService notifications,
   required AppLocalizations l10n,
-  required bool mentionsOnly,
   required bool callsEnabled,
   required bool Function(PushNotificationContent content) ringsInSystem,
   required Future<void> Function(PushNotificationContent content) ring,
@@ -101,7 +106,10 @@ Future<void> presentPush(
 }) async {
   bool rings(PushNotificationContent content) =>
       callsEnabled && ringsInSystem(content);
-  final content = await fetch(waitForKey: false);
+  // Rust decides what shows and words it. Only a push it never answered is
+  // told of in words from here: it came, and what it is of can't be known.
+  final content = (await fetch(waitForKey: false))
+      .orUnanswered(title: _appName, body: l10n.notificationGenericBody);
   if (rings(content)) {
     await ring(content);
     return;
@@ -109,9 +117,7 @@ Future<void> presentPush(
   await notifications.setLocalizations(l10n);
   // An invite has no moment of its own.
   final moment = content.timestamp ?? DateTime.now();
-  final shown = _passes(content, mentionsOnly: mentionsOnly)
-      ? _notificationOf(content, push, l10n, moment)
-      : null;
+  final shown = content.shows ? _notificationOf(content, push, moment) : null;
   if (shown != null) {
     await notifications.showMessage(shown);
   }
@@ -124,9 +130,7 @@ Future<void> presentPush(
         fetch(waitForKey: true),
         push,
         notifications,
-        l10n,
         moment,
-        mentionsOnly: mentionsOnly,
         shown: shown,
         ringsInSystem: rings,
         ring: ring,
@@ -135,17 +139,8 @@ Future<void> presentPush(
   }
 }
 
-bool _passes(PushNotificationContent content, {required bool mentionsOnly}) {
-  if (!content.shouldDisplay) {
-    return false;
-  }
-  return !mentionsOnly ||
-      content.status != PushNotificationStatus.event ||
-      content.isMention;
-}
-
 /// Before its key an event can't tell whether it mentions the user, so that
-/// what was held back for that setting comes out here. Nor whether it rings,
+/// what Rust held back for that setting comes out here. Nor whether it rings,
 /// which the system tells of in place of what was [shown] of it, nor whether
 /// it is anything to tell of at all: what was [shown] of a reaction, of a
 /// verification request or of an event redacted since is taken back.
@@ -153,9 +148,7 @@ Future<void> _showWhenReadable(
   Future<PushNotificationContent> reading,
   PushMessage push,
   NotificationService notifications,
-  AppLocalizations l10n,
   DateTime moment, {
-  required bool mentionsOnly,
   required RoomNotification? shown,
   required bool Function(PushNotificationContent content) ringsInSystem,
   required Future<void> Function(PushNotificationContent content) ring,
@@ -173,13 +166,13 @@ Future<void> _showWhenReadable(
   if (content.awaitingKey || content.status == PushNotificationStatus.failed) {
     return;
   }
-  if (!_passes(content, mentionsOnly: mentionsOnly)) {
+  if (!content.shows) {
     if (shown != null) {
       await notifications.withdrawMessage(shown);
     }
     return;
   }
-  final notification = _notificationOf(content, push, l10n, moment);
+  final notification = _notificationOf(content, push, moment);
   await (shown != null
       ? notifications.replaceMessage(notification)
       : notifications.showMessage(notification));
@@ -188,22 +181,5 @@ Future<void> _showWhenReadable(
 RoomNotification _notificationOf(
   PushNotificationContent content,
   PushMessage push,
-  AppLocalizations l10n,
   DateTime moment,
-) => RoomNotification(
-  accountId: push.accountId,
-  roomId: content.roomId,
-  roomName: content.displayTitle,
-  isDirect: content.isDirect,
-  isMention: content.isMention,
-  eventId: content.eventId,
-  isUnreadable: content.isUnreadable,
-  line: NotificationLine(
-    senderId: content.senderId ?? content.roomId,
-    senderName: content.senderName ?? content.senderId ?? content.displayTitle,
-    text: content.displayText(l10n),
-    body: content.displayBody(l10n),
-    timestamp: moment,
-    eventId: content.eventId,
-  ),
-);
+) => RoomNotification.of(content, accountId: push.accountId, moment: moment);

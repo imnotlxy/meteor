@@ -27,6 +27,6 @@ pub use meteor_net::AccountTasks;
 pub use qr_login::{
     GrantStart as QrGrantStart, Input as QrLoginInput, LoginStart as QrLoginStart, QrGrantSupport,
 };
-pub use settings::GlobalSettings;
+pub use settings::{GlobalSettings, NotificationSwitches};
 pub use sign_in::PasswordLogin;
 pub(crate) use standalone::ActionAccount;

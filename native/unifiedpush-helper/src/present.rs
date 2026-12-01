@@ -1,7 +1,7 @@
-//! What to show of a resolved push, by the rules of the app's own push
-//! handler (`presentPush` in `lib/services/push/push_background.dart`).
+//! What shows of a resolved push. Whether it shows and in which words is
+//! decided where it was resolved (`meteor_matrix::notify`), for the helper
+//! as for the app: here it only gets its place among the notifications.
 
-use crate::{settings::Settings, wording::Wording};
 use meteor_dto::{GatewayPushData, PushNotificationData, PushNotificationStatus};
 
 /// A notification to show, and what opens when it is clicked.
@@ -24,22 +24,11 @@ pub struct Target {
     pub event: String,
 }
 
-/// A failure shows that there is a message, as the app's handler shows it;
-/// an event the push rules or the user's settings leave out shows nothing,
-/// and neither does one that is gone.
-pub fn shown(
-    push: &GatewayPushData,
-    data: &PushNotificationData,
-    settings: &Settings,
-    wording: &Wording,
-) -> Option<Shown> {
+/// `None` for what shows nothing: an event the push rules or the user's
+/// settings leave out, or one that is gone.
+pub fn shown(push: &GatewayPushData, data: &PushNotificationData) -> Option<Shown> {
     match data.status {
-        PushNotificationStatus::Event => {
-            if settings.notify_mentions_only && !data.is_mention {
-                return None;
-            }
-        }
-        PushNotificationStatus::Failed => {}
+        PushNotificationStatus::Event | PushNotificationStatus::Failed => {}
         PushNotificationStatus::NotFound
         | PushNotificationStatus::FilteredOut
         | PushNotificationStatus::Redacted => return None,
@@ -47,8 +36,8 @@ pub fn shown(
     let account = push.account_id.clone().unwrap_or_default();
     Some(Shown {
         id: format!("room:{account}:{}", push.room_id),
-        title: wording.title(data),
-        body: wording.body(data),
+        title: data.title.clone()?,
+        body: data.body.clone()?,
         target: Target {
             account,
             room: push.room_id.clone(),

@@ -43,6 +43,25 @@ class _Notifications implements NotificationService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// Keeps what a push showed.
+class _Recording implements NotificationService {
+  _Recording(this.shown);
+
+  final List<RoomNotification> shown;
+
+  @override
+  Future<void> setLocalizations(AppLocalizations l10n) async {}
+
+  @override
+  Future<void> showMessage(
+    RoomNotification notification, {
+    bool inPlaceOfWithdrawn = false,
+  }) async => shown.add(notification);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   const room = '!dm:x';
   const push = PushMessage(roomId: room, eventId: r'$call', accountId: 'a');
@@ -55,13 +74,19 @@ void main() {
     notifications = _Notifications(log);
   });
 
-  PushNotificationContent unreadable() => const PushNotificationContent(
+  // Contents are as Rust resolves them: worded, and held back already for
+  // what the rules or the device's settings leave out.
+  PushNotificationContent unreadable() => PushNotificationContent(
     status: PushNotificationStatus.event,
     roomId: room,
     eventId: r'$call',
     roomName: 'Bob',
-    preview: MessagePreview(type: MessagePreviewType.unableToDecrypt),
+    preview: const MessagePreview(type: MessagePreviewType.unableToDecrypt),
     awaitingKey: true,
+    isUnreadable: true,
+    title: 'Bob',
+    body: l10n.messagePreviewUnableToDecrypt,
+    text: l10n.messagePreviewUnableToDecrypt,
   );
 
   PushNotificationContent call(IncomingCallKind? kind) =>
@@ -71,6 +96,10 @@ void main() {
         eventId: r'$call',
         roomName: 'Bob',
         preview: const MessagePreview(type: MessagePreviewType.call),
+        isUnreadable: false,
+        title: 'Bob',
+        body: 'Voice call',
+        text: 'Voice call',
         ringing: kind == null
             ? null
             : IncomingCall(
@@ -99,7 +128,22 @@ void main() {
         : const MessagePreview(type: MessagePreviewType.text, body: 'hello'),
     isMention: isMention,
     awaitingKey: awaitingKey,
+    isUnreadable: awaitingKey,
+    title: 'Bob',
+    body: awaitingKey ? 'Encrypted message' : 'hello',
+    text: awaitingKey ? 'Encrypted message' : 'hello',
   );
+
+  /// What Rust makes of an event the "mentions only" setting holds back
+  /// while its key, which may show a mention, is yet to come.
+  PushNotificationContent heldBackBeforeItsKey() =>
+      const PushNotificationContent(
+        status: PushNotificationStatus.filteredOut,
+        roomId: room,
+        eventId: r'$call',
+        roomName: 'Bob',
+        awaitingKey: true,
+      );
 
   /// Presents [push] with [read] as what its key brings, and waits for that
   /// too.
@@ -107,7 +151,6 @@ void main() {
     PushNotificationContent first,
     Future<PushNotificationContent> read, {
     bool callsEnabled = true,
-    bool mentionsOnly = false,
   }) async {
     final later = <Future<void>>[];
     await presentPush(
@@ -115,7 +158,6 @@ void main() {
       fetch: ({required waitForKey}) async => waitForKey ? read : first,
       notifications: notifications,
       l10n: l10n,
-      mentionsOnly: mentionsOnly,
       callsEnabled: callsEnabled,
       ringsInSystem: (content) =>
           content.ringing?.kind == IncomingCallKind.ring,
@@ -205,9 +247,8 @@ void main() {
       'nothing is taken back that was never shown: ${status.name}',
       () async {
         await present(
-          unreadable(),
+          heldBackBeforeItsKey(),
           Future.value(showsNothing(status)),
-          mentionsOnly: true,
         );
 
         expect(log, isEmpty);
@@ -222,6 +263,36 @@ void main() {
     expect(log, ['show ${l10n.messagePreviewUnableToDecrypt}']);
   });
 
+  test('what Rust worded is shown as it came', () async {
+    await present(
+      const PushNotificationContent(
+        status: PushNotificationStatus.event,
+        roomId: room,
+        eventId: r'$call',
+        isUnreadable: false,
+        title: '房间',
+        body: 'Bob：你好',
+        text: '你好',
+      ),
+      Completer<PushNotificationContent>().future,
+    );
+
+    expect(log, ['show 你好']);
+  });
+
+  test('an event that came without words shows nothing', () async {
+    await present(
+      const PushNotificationContent(
+        status: PushNotificationStatus.event,
+        roomId: room,
+        eventId: r'$call',
+      ),
+      Completer<PushNotificationContent>().future,
+    );
+
+    expect(log, isEmpty);
+  });
+
   test('what was shown before the key stays when reading it again '
       'fails', () async {
     await present(
@@ -232,12 +303,83 @@ void main() {
     expect(log, ['show ${l10n.messagePreviewUnableToDecrypt}']);
   });
 
+  group('a push whose event could not be resolved', () {
+    // What `PushNotificationFetcher` makes of no answer from Rust, of an
+    // isolate that threw and of an answer that does not decode.
+    PushNotificationContent unanswered() => PushNotificationContent.failed(
+      roomId: room,
+      eventId: r'$call',
+      error: 'Native fetch returned nothing',
+    );
+
+    test('is told of in the app\'s own words where Rust never answered: it '
+        'came, whatever it is of', () async {
+      final shown = <RoomNotification>[];
+      final recording = _Recording(shown);
+
+      await presentPush(
+        push,
+        fetch: ({required waitForKey}) async => unanswered(),
+        notifications: recording,
+        l10n: l10n,
+        callsEnabled: true,
+        ringsInSystem: (content) => false,
+        ring: (content) async {},
+      );
+
+      expect(shown.single.roomName, 'Meteor');
+      expect(shown.single.line.body, l10n.notificationGenericBody);
+      expect(shown.single.line.text, l10n.notificationGenericBody);
+      expect(shown.single.isUnreadable, isTrue);
+      expect(shown.single.eventId, r'$call');
+    });
+
+    test('is told of in the words Rust gave where Rust reports the '
+        'failure', () async {
+      await present(
+        const PushNotificationContent(
+          status: PushNotificationStatus.failed,
+          roomId: room,
+          eventId: r'$call',
+          title: 'Meteor',
+          body: '你有一条新消息',
+          text: '你有一条新消息',
+        ),
+        Completer<PushNotificationContent>().future,
+      );
+
+      expect(log, ['show 你有一条新消息']);
+    });
+
+    test('shows nothing where Rust says the rules or the switches leave it '
+        'out', () async {
+      for (final status in [
+        PushNotificationStatus.filteredOut,
+        PushNotificationStatus.redacted,
+        PushNotificationStatus.notFound,
+      ]) {
+        await present(
+          showsNothing(status),
+          Completer<PushNotificationContent>().future,
+        );
+      }
+
+      expect(log, isEmpty);
+    });
+
+    test('keeps what was shown before the key where only reading it again '
+        'got no answer', () async {
+      await present(unreadable(), Future.value(unanswered()));
+
+      expect(log, ['show ${l10n.messagePreviewUnableToDecrypt}']);
+    });
+  });
+
   test('with mentions only, what passed for a mention before its key is '
       'taken back when it reads as none', () async {
     await present(
       message(isMention: true, awaitingKey: true),
-      Future.value(message()),
-      mentionsOnly: true,
+      Future.value(showsNothing(PushNotificationStatus.filteredOut)),
     );
 
     expect(log, hasLength(2));
@@ -247,9 +389,8 @@ void main() {
 
   test('with mentions only, a mention its key shows comes out then', () async {
     await present(
-      message(awaitingKey: true),
+      heldBackBeforeItsKey(),
       Future.value(message(isMention: true)),
-      mentionsOnly: true,
     );
 
     expect(log, hasLength(1));

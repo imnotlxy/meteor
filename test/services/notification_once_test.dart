@@ -93,12 +93,14 @@ class _NoAvatars implements NotificationAvatarLoader {
   Future<PreparedNotificationAvatar?> prepare({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async => null;
 
   @override
   Future<PreparedNotificationAvatar?> prepareLoaded({
     required String roomId,
     required String? avatarUrl,
+    String? path,
   }) async => null;
 
   @override
@@ -177,9 +179,6 @@ Map<String, Object?> _roomOf({
   'notificationMode': 'allMessages',
 };
 
-const _readable = {'type': 'text', 'body': 'hello'};
-const _unreadable = {'type': 'unableToDecrypt'};
-
 PushNotificationContent _pushed({bool readable = true}) =>
     PushNotificationContent(
       status: PushNotificationStatus.event,
@@ -193,7 +192,35 @@ PushNotificationContent _pushed({bool readable = true}) =>
           ? const MessagePreview(type: MessagePreviewType.text, body: 'hello')
           : const MessagePreview(type: MessagePreviewType.unableToDecrypt),
       awaitingKey: !readable,
+      isUnreadable: !readable,
+      title: 'Room',
+      body: readable ? 'tpl2: hello' : 'tpl2: $_unreadableText',
+      text: readable ? 'hello' : _unreadableText,
     );
+
+const _unreadableText = 'Unable to decrypt message';
+
+/// The `notification` event Rust sends for the message when sync brings it.
+Map<String, Object?> _synced({required bool readable}) => {
+  'action': 'tell',
+  'notification': {
+    'status': 'event',
+    'roomId': _room,
+    'eventId': _event,
+    'roomName': 'Room',
+    'isDirect': false,
+    'senderId': _sender,
+    'senderName': 'tpl2',
+    'timestampMillis': _sentAt,
+    'isMention': false,
+    'isNoisy': true,
+    'awaitingKey': false,
+    'isUnreadable': !readable,
+    'title': 'Room',
+    'body': readable ? 'tpl2: hello' : 'tpl2: $_unreadableText',
+    'text': readable ? 'hello' : _unreadableText,
+  },
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -252,11 +279,12 @@ void main() {
     await dataDir.delete(recursive: true);
   });
 
-  /// The app's sync brings the message, as it goes on in the background.
+  /// The app's sync brings the message, as it goes on in the background,
+  /// and Rust says the same of it when asked how it stands.
   Future<void> synced({bool readable = true}) async {
-    native.emitRoom(
-      _roomOf(unread: 1, preview: readable ? _readable : _unreadable),
-    );
+    final news = _synced(readable: readable);
+    native.responses['standing_notification'] = news['notification'];
+    native.emit('notification', news);
     await pumpEventQueue();
   }
 
@@ -274,7 +302,6 @@ void main() {
           : content ?? _pushed(readable: readable),
       notifications: pushIsolate,
       l10n: l10n,
-      mentionsOnly: false,
       callsEnabled: false,
       ringsInSystem: (_) => false,
       ring: (_) async {},
@@ -313,10 +340,14 @@ void main() {
   test('what the sync read takes the place of what a push that failed '
       'showed, without alerting again', () async {
     await pushed(
-      content: PushNotificationContent.failed(
+      content: PushNotificationContent(
+        status: PushNotificationStatus.failed,
         roomId: _room,
         eventId: _event,
         error: 'offline',
+        title: 'Meteor',
+        body: l10n.notificationGenericBody,
+        text: l10n.notificationGenericBody,
       ),
     );
     expect(system.linesOf(id), [l10n.notificationGenericBody]);

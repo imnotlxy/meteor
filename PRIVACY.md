@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: November 15, 2026
+Last updated: November 30, 2026
 
 Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android, iOS, macOS, Windows and Linux. Meteor is developed by LIU Xinyu and DING Yicui ("we", "us").
 
@@ -46,6 +46,8 @@ Our push gateway uses this information only to deliver notifications. It keeps l
 
 Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On iOS, Meteor tells the system who sent a message, so that it can show the sender's picture with the notification; this stays on your device.
 
+To show a room's picture with a notification, Meteor fetches a small copy of it from your homeserver when it shows the notification, whether a push or the running app brought the message, and keeps it on your device for the next one. With notifications turned off in Settings it fetches none. See [On your device](#on-your-device) for how long these pictures are kept.
+
 ## Calls
 
 Voice and video calls use the call service (a LiveKit server) that your homeserver names, run by your homeserver's operator or someone they chose. Meteor asks your homeserver, or a token service it names, for permission to join, and then sends your audio, video and screen to the call service. In encrypted rooms, call media is end-to-end encrypted, so the call service cannot see or hear it. In unencrypted rooms it is not. The call service sees your IP address and when you join and leave.
@@ -60,6 +62,7 @@ Meteor stores the following on your device, in the app's private storage:
 - your encryption keys
 - your rooms and message history, including messages of encrypted rooms in decrypted form, and a search index of them
 - drafts, a log of your calls, and caches of images and other media you viewed
+- small pictures of the rooms that notifications were shown for, at most the 200 used last; they are shared by the accounts on the device
 - your settings and, if you use one, your app lock PIN, of which only a salted hash is stored
 
 These files are protected by your device's operating system, not encrypted by Meteor. Anyone who can unlock your device and read the app's files can read them. The app lock hides the app but does not encrypt anything. To protect your data, use the screen lock and disk encryption of your device.
@@ -95,7 +98,7 @@ Links in messages and in this policy open in your browser, and signing in with s
 
 ## Deleting your data
 
-- **Signing out** ends the session on your homeserver and deletes that account's data from your device, including its messages, keys, search index and cached media. If you had not set up key backup or another session, you lose access to the history of your encrypted messages. Files you saved elsewhere on your device are kept, and so are the app's settings and app lock, which belong to the device.
+- **Signing out** ends the session on your homeserver and deletes that account's data from your device, including its messages, keys, search index and cached media. The pictures kept for notifications are deleted for every account when you sign out of one, and fetched again for the others when they next show a notification. If you had not set up key backup or another session, you lose access to the history of your encrypted messages. Files you saved elsewhere on your device are kept, and so are the app's settings and app lock, which belong to the device.
 - If your homeserver ends a session of an account you are not using at the moment, Meteor keeps its data until you sign in again or remove the account.
 - **Uninstalling** Meteor deletes everything it stored on Android, iOS and Windows. On macOS and Linux its data folder can remain after the app is removed, so sign out of every account first. With Flatpak, uninstall with `flatpak uninstall --delete-data cc.lxy.meteor`.
 - **Deactivating your account** under Settings → Account permanently disables your account on your homeserver. What happens to your messages there is up to your homeserver and the other servers in your rooms. Accounts that sign in through an account provider are deactivated on the provider's website.

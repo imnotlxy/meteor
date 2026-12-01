@@ -1,3 +1,5 @@
+import 'package:meteor/services/push/push_notification_content.dart';
+
 /// How many of a room's latest messages its notification keeps.
 const maxConversationLines = 6;
 
@@ -93,9 +95,43 @@ class RoomNotification {
     this.accountId,
     this.eventId,
     this.avatarUrl,
+    this.avatarPath,
     this.senderAvatarUrl,
+    this.senderAvatarPath,
     this.isUnreadable = false,
   });
+
+  /// What Rust said to show of an event, as it is: the words are Rust's.
+  /// [moment] stands in for an event that has none of its own, like an
+  /// invite. Only for [content] that [PushNotificationContent.shows].
+  factory RoomNotification.of(
+    PushNotificationContent content, {
+    required String? accountId,
+    DateTime? moment,
+  }) {
+    final title = content.title ?? '';
+    return RoomNotification(
+      accountId: accountId,
+      roomId: content.roomId,
+      roomName: title,
+      isDirect: content.isDirect,
+      isMention: content.isMention,
+      eventId: content.eventId,
+      avatarUrl: content.roomAvatarUrl,
+      avatarPath: content.roomAvatarPath,
+      senderAvatarUrl: content.senderAvatarUrl,
+      senderAvatarPath: content.senderAvatarPath,
+      isUnreadable: content.isUnreadable,
+      line: NotificationLine(
+        senderId: content.senderId ?? content.roomId,
+        senderName: content.senderName ?? content.senderId ?? title,
+        text: content.text ?? '',
+        body: content.body ?? '',
+        timestamp: moment ?? content.timestamp ?? DateTime.now(),
+        eventId: content.eventId,
+      ),
+    );
+  }
 
   /// `null` for the account that is running.
   final String? accountId;
@@ -106,7 +142,13 @@ class RoomNotification {
   final NotificationLine line;
   final String? eventId;
   final String? avatarUrl;
+
+  /// The file Rust keeps a small picture of [avatarUrl] in, if it has one.
+  final String? avatarPath;
   final String? senderAvatarUrl;
+
+  /// Like [avatarPath], of [senderAvatarUrl].
+  final String? senderAvatarPath;
 
   /// Says only that the message is encrypted, which nothing that told of it
   /// already may be replaced with.

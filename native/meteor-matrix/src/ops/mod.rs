@@ -23,6 +23,7 @@ mod calls_view;
 mod direct;
 mod link_previews;
 mod locks;
+mod notifications;
 mod own_profile;
 mod rooms_create;
 mod rooms_discovery;
@@ -75,13 +76,14 @@ pub use calls::{
 };
 pub(crate) use calls::{follow_calls, follow_new_devices, now};
 pub(crate) use calls_ringing::{
-    RingStatus, decline_in, keep_pushed_ring, notification_ringing, pushed_ring, ring_status,
-    ring_status_in, ringing_kind, ringing_worked_out,
+    RingStatus, decline_in, keep_pushed_ring, notification_ringing, notification_ringing_in,
+    pushed_ring, ring_status, ring_status_in, ringing_kind, ringing_worked_out,
 };
 pub use calls_ringing::{answer_call, decline_call, incoming_calls};
 pub use direct::{DirectChatLocks, set_room_direct};
 pub use link_previews::{LinkPreviews, link_preview};
 pub use locks::{IssueOrder, KeyedLocks, Turn};
+pub use notifications::{notification_avatar, standing_notification};
 #[cfg(test)]
 pub(crate) use own_profile::{NOTICING, SETTLING, WATCHING_SYNC};
 pub(crate) use own_profile::{OwnProfile, ProfileSign, SyncWatch, keep_own_profile};

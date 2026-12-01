@@ -10,11 +10,11 @@ use ruma::MilliSecondsSinceUnixEpoch;
 
 const CALL_MEMBER: &str = "org.matrix.msc3401.call.member";
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     MilliSecondsSinceUnixEpoch::now().get().into()
 }
 
-fn bobs_membership() -> Value {
+pub(super) fn bobs_membership() -> Value {
     let mut event = state_event(
         CALL_MEMBER,
         &format!("_{BOB}_BOBDEV_m.call"),
@@ -32,7 +32,7 @@ fn bobs_membership() -> Value {
 }
 
 /// Bob ringing Alice, as Element Call does in a direct chat.
-fn bobs_ring(sender_ts: u64) -> Value {
+pub(super) fn bobs_ring(sender_ts: u64) -> Value {
     json!({
         "type": "org.matrix.msc4075.rtc.notification",
         "event_id": EVENT,

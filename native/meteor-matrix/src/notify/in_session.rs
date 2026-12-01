@@ -12,7 +12,9 @@ use super::standalone::{CalledOff, present_from_server, ring_status_at_server, s
 use super::{
     CALLED_OFF, Resolving,
     avatar::attach_room_avatar,
-    resolve::{Pushed, Trouble, find_event, is_call_notification, present_event, present_invite},
+    resolve::{
+        Pushed, Trouble, Way, find_event, is_call_notification, present_event, present_invite,
+    },
 };
 use crate::accounts::layout::AccountDir;
 use crate::crypto::{Security, pause};
@@ -30,9 +32,9 @@ use tokio::sync::broadcast::error::RecvError;
 
 /// What looking for the push came to.
 enum Found {
-    Event(StoredEvent),
+    Event(Box<StoredEvent>),
     /// All there is to say, without an event.
-    Answer(PushNotificationData),
+    Answer(Box<PushNotificationData>),
 }
 
 pub(super) async fn resolve(
@@ -46,8 +48,8 @@ pub(super) async fn resolve(
     let looking = look_up(session, pushed);
     let looked = resolving.cancel.run_until_cancelled(looking).await;
     let event = match looked.ok_or_else(|| CALLED_OFF.to_owned())?? {
-        Found::Event(event) => event,
-        Found::Answer(data) => return Ok(data),
+        Found::Event(event) => *event,
+        Found::Answer(data) => return Ok(*data),
     };
     let lacks_key = is_undecrypted(&event) && !event.redacted;
     let (event, awaiting_key) = match lacks_key {
@@ -82,7 +84,7 @@ pub(super) async fn resolve(
             }
             data
         }
-        false => present_event(&session.rooms, pushed, &event).await?,
+        false => present_event(&session.rooms, pushed, &event, Way::Push).await?,
     };
     data.awaiting_key = awaiting_key;
     let reach = AvatarReach::Picture;
@@ -94,7 +96,7 @@ pub(super) async fn resolve(
 /// is there to show by then.
 async fn look_up(session: &Session, pushed: &Pushed) -> Result<Found, String> {
     if let Some(invite) = present_invite(&session.rooms, pushed).await? {
-        return Ok(Found::Answer(invite));
+        return Ok(Found::Answer(Box::new(invite)));
     }
     let known = session
         .rooms
@@ -102,9 +104,8 @@ async fn look_up(session: &Session, pushed: &Pushed) -> Result<Found, String> {
         .await
         .map_err(|error| error.to_string())?;
     if known.is_none() {
-        return Ok(Found::Answer(
-            pushed.empty(PushNotificationStatus::NotFound),
-        ));
+        let unknown = pushed.empty(PushNotificationStatus::NotFound);
+        return Ok(Found::Answer(Box::new(unknown)));
     }
     let event = find_event(
         &session.store,
@@ -115,8 +116,8 @@ async fn look_up(session: &Session, pushed: &Pushed) -> Result<Found, String> {
     .await
     .map_err(|error| error.to_string())?;
     Ok(match event {
-        Some(event) => Found::Event(event),
-        None => Found::Answer(pushed.empty(PushNotificationStatus::NotFound)),
+        Some(event) => Found::Event(Box::new(event)),
+        None => Found::Answer(Box::new(pushed.empty(PushNotificationStatus::NotFound))),
     })
 }
 

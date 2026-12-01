@@ -58,6 +58,10 @@ impl Desktop {
 }
 
 fn data_dir(name: &str, provider: &str) -> ScratchDir {
+    data_dir_with(name, json!({"pushProviderId": provider, "language": "en"}))
+}
+
+fn data_dir_with(name: &str, settings: serde_json::Value) -> ScratchDir {
     let dir = scratch_dir(name);
     let registration = Registration {
         distributor: Some("org.unifiedpush.Distributor.test".to_owned()),
@@ -65,12 +69,9 @@ fn data_dir(name: &str, provider: &str) -> ScratchDir {
         endpoint: Some("https://up.example/up/1".to_owned()),
         ended: false,
     };
-    let written = registration.save(&dir).and_then(|()| {
-        fs::write(
-            dir.join("settings.json"),
-            json!({"pushProviderId": provider, "language": "en"}).to_string(),
-        )
-    });
+    let written = registration
+        .save(&dir)
+        .and_then(|()| fs::write(dir.join("settings.json"), settings.to_string()));
     if let Err(error) = written {
         panic!("no data directory: {error}");
     }
@@ -220,6 +221,35 @@ async fn a_push_that_cannot_be_resolved_shows_that_a_message_came() {
         summary_and_body(&shown[0]),
         ("Meteor".to_owned(), "You have a new message".to_owned())
     );
+}
+
+#[tokio::test]
+async fn a_push_shows_in_the_language_of_the_apps_settings() {
+    let bus = TestBus::start("chinese");
+    let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
+    let settings = json!({"pushProviderId": "unifiedpush", "language": "zh_Hans"});
+    let dir = data_dir_with("chinese_data", settings);
+
+    run(&bus, &dir, Outlet::Server, vec![message(TOKEN, push(None))]).await;
+
+    let shown = server.shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(
+        summary_and_body(&shown[0]),
+        ("Meteor".to_owned(), "你有一条新消息".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn shows_nothing_while_notifications_are_off() {
+    let bus = TestBus::start("off");
+    let server = Desktop::serve(&bus, "org.freedesktop.Notifications").await;
+    let settings = json!({"pushProviderId": "unifiedpush", "notificationsEnabled": false});
+    let dir = data_dir_with("off_data", settings);
+
+    run(&bus, &dir, Outlet::Server, vec![message(TOKEN, push(None))]).await;
+
+    assert!(server.shown().is_empty());
 }
 
 #[tokio::test]

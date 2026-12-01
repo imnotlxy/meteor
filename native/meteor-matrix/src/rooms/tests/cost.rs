@@ -443,3 +443,66 @@ async fn starting_up_costs_the_same_however_many_rooms() -> TestResult {
     assert_eq!(many.model.snapshot().rows.len(), MANY_ROOMS + 1);
     Ok(())
 }
+
+/// The stored events of [`with_unread`], as a response that brought them all
+/// names them to whoever tells of its events.
+fn unread_ids(messages: usize) -> Vec<ruma::OwnedEventId> {
+    let ids = (0..messages).map(|number| format!("$m{number}"));
+    ids.filter_map(|id| ruma::OwnedEventId::try_from(id).ok())
+        .collect()
+}
+
+/// Telling of what a response brought looks at its newest events only: at
+/// the newest alone where that one notifies.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn telling_of_a_response_costs_the_same_however_much_it_brought() -> TestResult {
+    let short = with_unread("short-told", SHORT_UNREAD).await?;
+    let long = with_unread("long-told", LONG_UNREAD).await?;
+    let room = room_id(ROOM);
+    let told = |fixture: &Fixture, messages| {
+        let (model, room) = (fixture.model.clone(), room.clone());
+        async move { crate::notify::told_of(&model, &room, unread_ids(messages)).await }
+    };
+    query_stats::take();
+    let of_short = told(&short, SHORT_UNREAD).await?;
+    let with_short = query_stats::take();
+    let of_long = told(&long, LONG_UNREAD).await?;
+    let with_long = query_stats::take();
+    assert_eq!(with_short, with_long);
+    assert_eq!(of_short, unread_ids(SHORT_UNREAD).pop());
+    assert_eq!(of_long, unread_ids(LONG_UNREAD).pop());
+    Ok(())
+}
+
+/// Nothing notifies in a muted room, so every event asked about is looked
+/// at: as many as are asked about at a time, whatever came.
+#[tokio::test(crate = "crate::testing::scoped")]
+async fn telling_of_a_response_to_a_muted_room_costs_no_more_for_a_longer_one() -> TestResult {
+    const SOME: usize = 100;
+    let muted = |room: &str| {
+        let rule = json!({
+            "rule_id": room, "default": false, "enabled": true, "actions": [],
+            "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": room }],
+        });
+        let mut ruleset =
+            serde_json::to_value(ruma::push::Ruleset::server_default(&me())).unwrap_or_default();
+        if let Some(rules) = ruleset["override"].as_array_mut() {
+            rules.insert(0, rule);
+        }
+        json!({ "global": ruleset })
+    };
+    let some = with_unread("some-muted", SOME).await?;
+    let many = with_unread("many-muted", LONG_UNREAD).await?;
+    some.global_data("m.push_rules", muted(ROOM)).await?;
+    many.global_data("m.push_rules", muted(ROOM)).await?;
+    let room = room_id(ROOM);
+    query_stats::take();
+    let of_some = crate::notify::told_of(&some.model, &room, unread_ids(SOME)).await?;
+    let with_some = query_stats::take();
+    let of_many = crate::notify::told_of(&many.model, &room, unread_ids(LONG_UNREAD)).await?;
+    let with_many = query_stats::take();
+    // The rows read differ by where the pages of the walk happen to end.
+    assert_eq!(with_some.statements, with_many.statements);
+    assert_eq!((of_some, of_many), (None, None));
+    Ok(())
+}

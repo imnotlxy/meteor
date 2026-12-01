@@ -76,13 +76,16 @@ impl StoresOpenAtRemoval {
     }
 }
 
-/// The media cache and the notifications' avatars are shared between
-/// accounts, so they go once the last of them is gone. Only for directories
-/// in the app's own layout.
+/// The media cache is shared between accounts, so it goes once the last of
+/// them is gone. The notifications' avatars are shared too, and don't say
+/// whose rooms and people they show: they all go with any account, and those
+/// of the accounts that stay are fetched again when next shown. Only for
+/// directories in the app's own layout.
 fn remove_shared_caches_without_accounts(account: &AccountDir) {
     let Some(app_dir) = account.app_dir() else {
         return;
     };
+    remove_dir_if_present(&app_dir.join(AVATAR_CACHE_DIR));
     if layout::account_dirs(app_dir)
         .iter()
         .any(AccountDir::has_session)
@@ -90,7 +93,6 @@ fn remove_shared_caches_without_accounts(account: &AccountDir) {
         return;
     }
     remove_dir_if_present(&layout::media_cache_dir(app_dir));
-    remove_dir_if_present(&app_dir.join(AVATAR_CACHE_DIR));
 }
 
 fn remove_stores(dir: &Path) {
@@ -340,18 +342,22 @@ mod tests {
     }
 
     #[test]
-    fn notification_avatars_go_with_the_last_account_only() {
+    fn notification_avatars_go_with_any_account() {
         let app = scratch_dir("remove-notification-avatars");
         let first = account(&app, "first");
         let second = account(&app, "second");
         let avatars = app.join(AVATAR_CACHE_DIR);
         let picture = avatars.join("0".repeat(64));
-        let kept = std::fs::create_dir_all(&avatars).and_then(|()| std::fs::write(&picture, b""));
+        let keep =
+            || std::fs::create_dir_all(&avatars).and_then(|()| std::fs::write(&picture, b""));
+        let kept = keep();
         assert!(kept.is_ok(), "{kept:?}");
 
         assert!(remove_account(&first).is_ok());
-        assert!(picture.exists());
+        assert!(!avatars.exists());
 
+        let kept = keep();
+        assert!(kept.is_ok(), "{kept:?}");
         assert!(remove_account(&second).is_ok());
         assert!(!avatars.exists());
     }

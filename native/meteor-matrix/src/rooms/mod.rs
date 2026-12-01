@@ -78,6 +78,7 @@ pub use left_elsewhere::{
 pub(crate) use list::summary as room_summary;
 pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests};
 pub use members::RoomRoster;
+pub(crate) use notification::{NotifiedEvent, UnreadRoom};
 pub use own_state::StateAsked;
 pub use packs::{PackRevisions, ROOM_EMOTES};
 pub(crate) use push::user_defined_mode;

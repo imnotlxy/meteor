@@ -24,7 +24,7 @@
 use super::{
     CALLED_OFF, Resolving, STANDALONE_TURNS,
     avatar::attach_room_avatar,
-    resolve::{Pushed, Trouble, find_event, present_event, present_invite},
+    resolve::{Pushed, Trouble, Way, find_event, present_event, present_invite},
     wanted_keys,
 };
 use crate::accounts::layout::AccountDir;
@@ -637,7 +637,8 @@ pub(super) async fn present_from_server(
     event: &StoredEvent,
     called_off: CalledOff<'_>,
 ) -> Result<PushNotificationData, Trouble> {
-    let present = async |view: &RoomView| present_event(&view.rooms, pushed, event).await;
+    let present =
+        async |view: &RoomView| present_event(&view.rooms, pushed, event, Way::Push).await;
     look_beside_session(session, dir, pushed, called_off, present).await
 }
 
@@ -690,7 +691,7 @@ async fn look_up(
                 },
                 false => event,
             };
-            let mut data = present_event(&view.rooms, pushed, &event).await?;
+            let mut data = present_event(&view.rooms, pushed, &event, Way::Push).await?;
             fill_in_sender_name(net, &pushed.room_id, &mut data).await;
             data
         }

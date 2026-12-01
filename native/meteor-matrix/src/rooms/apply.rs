@@ -87,6 +87,8 @@ pub struct Appended {
     pub moved: bool,
     /// Stored events that a copy showed to have been redacted.
     pub redacted: Vec<OwnedEventId>,
+    /// What the redactions among `fresh` take away.
+    pub taken_back: Vec<OwnedEventId>,
     pub gap_added: bool,
 }
 
@@ -103,6 +105,11 @@ impl Appended {
                 .filter(|event| event_log::is_undecrypted(event))),
             moved: appended.moved,
             redacted: appended.redacted.clone(),
+            taken_back: appended
+                .fresh
+                .iter()
+                .filter_map(event_log::redaction_target)
+                .collect(),
             gap_added: appended.gap_added,
         }
     }

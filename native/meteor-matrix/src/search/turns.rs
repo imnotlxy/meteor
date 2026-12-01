@@ -72,6 +72,10 @@ impl BackfillTurns {
         self.turns.borrow().foreground_account.clone()
     }
 
+    pub(crate) fn is_foreground_account(&self, account: &AccountId) -> bool {
+        self.turns.borrow().foreground_account.as_ref() == Some(account)
+    }
+
     #[cfg(test)]
     pub(crate) async fn until_foreground_work(&self, count: usize) {
         let mut turns = self.turns.subscribe();

@@ -15,7 +15,7 @@ fn preview_of(event_type: &str) -> Option<MessagePreviewData> {
         .cast_unchecked();
     let event: AnySyncTimelineEvent =
         serde_json::from_value(event).unwrap_or_else(|error| panic!("{error}"));
-    match describe(&raw, &event, false)? {
+    match describe(&raw, &event, false, Audience::Notification)? {
         EventPreview::Message(preview) => Some(preview),
         EventPreview::RoomEvent(_) => panic!("a call notification is no room event"),
     }

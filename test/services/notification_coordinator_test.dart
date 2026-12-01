@@ -118,6 +118,13 @@ class _FakeNotificationService implements NotificationService {
     withdrawn.add(notification);
   }
 
+  final List<RoomNotification> withdrawnAsRedacted = [];
+
+  @override
+  Future<void> withdrawRedacted(RoomNotification notification) async {
+    withdrawnAsRedacted.add(notification);
+  }
+
   @override
   Future<void> cancelRoom(String roomId) async {
     cancelledRoomIds.add(roomId);
@@ -224,6 +231,70 @@ Map<String, Object?> _room({
 
 const _syncIdle = {'state': 'idle'};
 
+/// A `notification` event as Rust sends it: what to tell of an event, judged
+/// and worded there.
+Map<String, Object?> _news({
+  String action = 'tell',
+  String roomId = '!room:localhost',
+  String eventId = r'$new',
+  String status = 'event',
+  String title = 'Room',
+  String body = 'Ann: hello',
+  String text = 'hello',
+  bool isMention = false,
+  bool isDirect = false,
+  bool isUnreadable = false,
+  String? ringing,
+  int timestamp = 5,
+}) {
+  final shows = status == 'event';
+  return {
+    'action': action,
+    'notification': {
+      'status': status,
+      'roomId': roomId,
+      'eventId': eventId,
+      'roomName': title,
+      'roomAvatarUrl': 'mxc://localhost/room',
+      'roomAvatarPath': '/avatars/room',
+      'isDirect': isDirect,
+      'senderId': '@ann:localhost',
+      'senderName': 'Ann',
+      'senderAvatarUrl': 'mxc://localhost/ann',
+      'senderAvatarPath': '/avatars/ann',
+      'timestampMillis': timestamp,
+      'isMention': isMention,
+      'isNoisy': true,
+      'awaitingKey': false,
+      'isUnreadable': isUnreadable,
+      'title': shows ? title : null,
+      'body': shows ? body : null,
+      'text': shows ? text : null,
+      if (ringing != null)
+        'ringing': {
+          'roomId': roomId,
+          'eventId': eventId,
+          'caller': '@ann:localhost',
+          'kind': ringing,
+          'intent': 'audio',
+          'expiresAtMillis': 90000,
+        },
+    },
+  };
+}
+
+/// What Rust answers of an event that is nothing to tell of.
+Map<String, Object?> _standsNoMore(Map<String, Object?> args) => {
+  'status': 'filteredOut',
+  'roomId': args['roomId'],
+  'eventId': args['eventId'],
+  'isDirect': false,
+  'isMention': false,
+  'isNoisy': false,
+  'awaitingKey': false,
+  'isUnreadable': true,
+};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -234,10 +305,21 @@ void main() {
   late _FakeAppIconBadge badge;
   late NotificationCoordinator coordinator;
 
+  /// What Rust says of each event when asked how it stands, by event: as
+  /// it told of it, unless a test has it read or taken back since.
+  late Map<String, Map<String, Object?>> standing;
+
   setUp(() async {
     dataDir = await Directory.systemTemp.createTemp('meteor_notif_test');
     settings = AppSettingsController(dataDir: dataDir.path);
-    native = FakeNative(responses: {'sync_state': _syncIdle});
+    standing = {};
+    native = FakeNative(
+      responses: {
+        'sync_state': _syncIdle,
+        'standing_notification': (Map<String, Object?> args) =>
+            standing[args['eventId']] ?? _standsNoMore(args),
+      },
+    );
     MeteorNative.instanceForTesting = native;
     notifications = _FakeNotificationService();
     badge = _FakeAppIconBadge();
@@ -269,32 +351,42 @@ void main() {
     await pumpEventQueue();
   }
 
-  group('what a message notification carries', () {
-    test(
-      'its event, sender and the words with and without the sender',
-      () async {
-        await receive(_room(unread: 0, mentions: 0));
-        await receive(
-          _room(
-            unread: 1,
-            mentions: 0,
-            body: 'hello',
-            eventId: r'$new',
-            senderName: 'Ann',
-            timestamp: 5,
-          ),
-        );
+  /// Rust tells of an event, or of what became of one, and says the same
+  /// of it when asked how it stands.
+  Future<void> told(Map<String, Object?> news) async {
+    final notification = news['notification']! as Map<String, Object?>;
+    if (news['action'] != 'withdraw') {
+      standing[notification['eventId']! as String] = notification;
+    }
+    native.emit('notification', news);
+    await pumpEventQueue();
+  }
 
-        final notification = notifications.shownNotifications.single;
-        expect(notification.eventId, r'$new');
-        expect(notification.isDirect, isFalse);
-        expect(notification.line.senderName, 'Ann');
-        expect(notification.line.text, 'hello');
-        expect(notification.line.body, contains('Ann'));
-        expect(notification.line.body, contains('hello'));
-        expect(notification.line.timestamp.millisecondsSinceEpoch, 5);
-      },
-    );
+  /// Rust would say of the event that nothing is to tell of it by now.
+  void standsNoMore(String eventId) => standing.remove(eventId);
+
+  group('what a message notification carries', () {
+    test('the event, the sender and the words as Rust gave them', () async {
+      await told(_news(body: 'Ann：你好', text: '你好', isMention: true));
+
+      final notification = notifications.shownNotifications.single;
+      expect(notification.roomId, '!room:localhost');
+      expect(notification.roomName, 'Room');
+      expect(notification.eventId, r'$new');
+      expect(notification.isDirect, isFalse);
+      expect(notification.isMention, isTrue);
+      expect(notification.isUnreadable, isFalse);
+      expect(notification.avatarUrl, 'mxc://localhost/room');
+      expect(notification.avatarPath, '/avatars/room');
+      expect(notification.senderAvatarUrl, 'mxc://localhost/ann');
+      expect(notification.senderAvatarPath, '/avatars/ann');
+      expect(notification.line.senderId, '@ann:localhost');
+      expect(notification.line.senderName, 'Ann');
+      expect(notification.line.text, '你好');
+      expect(notification.line.body, 'Ann：你好');
+      expect(notification.line.eventId, r'$new');
+      expect(notification.line.timestamp.millisecondsSinceEpoch, 5);
+    });
 
     test('of the open room goes when the app comes back to it', () async {
       coordinator.setActiveRoom('!room:localhost');
@@ -536,69 +628,369 @@ void main() {
     });
   });
 
-  group('room notification modes', () {
-    Map<String, Object?> plain(String mode, {String id = '!room:localhost'}) =>
+  group('what Rust tells of', () {
+    test('is shown, each event in its turn', () async {
+      await told(_news());
+      await told(_news(eventId: r'$next', body: 'Ann: more', timestamp: 6));
+
+      expect(notifications.shown.map((shown) => shown.body), [
+        'Ann: hello',
+        'Ann: more',
+      ]);
+    });
+
+    test('shows nothing where Rust held it back', () async {
+      await told(_news(status: 'filteredOut'));
+      await told(_news(status: 'redacted'));
+      await told(_news(status: 'notFound'));
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('shows nothing while signed out', () async {
+      coordinator.setAuthenticated(false);
+
+      await told(_news());
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('shows nothing of the room open in front, and clears what is up of '
+        'it', () async {
+      coordinator
+        ..setLifecycle(AppLifecycleState.resumed)
+        ..setActiveRoom('!room:localhost');
+      await pumpEventQueue();
+      notifications.cancelledRoomIds.clear();
+
+      await told(_news());
+
+      expect(notifications.shown, isEmpty);
+      expect(notifications.cancelledRoomIds, ['!room:localhost']);
+    });
+
+    test('shows the open room once the app is no longer in front', () async {
+      coordinator.setActiveRoom('!room:localhost');
+
+      await told(_news());
+
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('shows another room than the one open in front', () async {
+      coordinator
+        ..setLifecycle(AppLifecycleState.resumed)
+        ..setActiveRoom('!open:localhost');
+
+      await told(_news());
+
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('in front, shows nothing unless the user wants notifications '
+        'then', () async {
+      coordinator.setLifecycle(AppLifecycleState.resumed);
+      await settings.setNotifyWhenAppInForeground(false);
+      await told(_news());
+      expect(notifications.shown, isEmpty);
+
+      coordinator.setLifecycle(AppLifecycleState.paused);
+      await told(_news(eventId: r'$next'));
+      expect(notifications.shown, hasLength(1));
+    });
+
+    test('goes once its room is read, here or elsewhere', () async {
+      await receive(_room(unread: 1, mentions: 0, body: 'hello'));
+      await told(_news());
+      notifications.cancelledRoomIds.clear();
+
+      await receive(_room(unread: 0, mentions: 0, body: 'hello'));
+
+      expect(notifications.cancelledRoomIds, ['!room:localhost']);
+    });
+
+    test('stays while its room is unread', () async {
+      await told(_news());
+      notifications.cancelledRoomIds.clear();
+
+      await receive(_room(unread: 1, mentions: 0, body: 'hello'));
+      await receive(_room(unread: 2, mentions: 0, body: 'more'));
+
+      expect(notifications.cancelledRoomIds, isEmpty);
+    });
+
+    group('is asked about once more right before it shows', () {
+      /// Rust's answer to how the event stands, held back until released.
+      Completer<void> asking() =>
+          native.gates['standing_notification'] = Completer<void>();
+
+      test('and shows as Rust says by then', () async {
+        final news = _news(isUnreadable: true, body: 'Ann: Unable to decrypt');
+        standing[r'$new'] =
+            _news(body: 'Ann: secret', text: 'secret')['notification']!
+                as Map<String, Object?>;
+
+        native.emit('notification', news);
+        await pumpEventQueue();
+
+        expect(native.argsOf('standing_notification').single, {
+          'roomId': '!room:localhost',
+          'eventId': r'$new',
+        });
+        final shown = notifications.shownNotifications.single;
+        expect(shown.line.body, 'Ann: secret');
+        expect(shown.isUnreadable, isFalse);
+      });
+
+      test('and shows nothing where its room was read before it got '
+          'here', () async {
+        await receive(_room(unread: 1, mentions: 0, body: 'hello'));
+        await receive(_room(unread: 0, mentions: 0, body: 'hello'));
+        notifications.cancelledRoomIds.clear();
+
+        native.emit('notification', _news());
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      });
+
+      test('and shows nothing where its room is read while Rust '
+          'answers', () async {
+        await receive(_room(unread: 1, mentions: 0, body: 'hello'));
+        final answer = asking();
+        await told(_news());
+        expect(notifications.shown, isEmpty);
+
+        await receive(_room(unread: 0, mentions: 0, body: 'hello'));
+        answer.complete();
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      });
+
+      test('and shows nothing where the user left its room while Rust '
+          'answers', () async {
+        final answer = asking();
+        await told(_news());
+
+        native.emitRooms([
+          _room(id: '!other:localhost', unread: 0, mentions: 0),
+        ], wholeList: true);
+        await pumpEventQueue();
+        answer.complete();
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      });
+
+      test('and shows nothing where notifications are switched off while '
+          'Rust answers', () async {
+        final answer = asking();
+        await told(_news());
+
+        await settings.setNotificationsEnabled(false);
+        answer.complete();
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      });
+
+      test('and shows nothing where its room is opened in front while Rust '
+          'answers', () async {
+        final answer = asking();
+        await told(_news());
+
+        coordinator
+          ..setLifecycle(AppLifecycleState.resumed)
+          ..setActiveRoom('!room:localhost');
+        answer.complete();
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      });
+
+      test('and gives way to a newer event told of while Rust '
+          'answers', () async {
+        final answer = asking();
+        await told(_news(eventId: r'$older', body: 'Ann: older'));
+        await told(_news(eventId: r'$newer', body: 'Ann: newer'));
+
+        answer.complete();
+        await pumpEventQueue();
+
+        expect(notifications.shown.map((shown) => shown.body), ['Ann: newer']);
+      });
+
+      test('and shows nothing where Rust can\'t say', () async {
+        native.responses['standing_notification'] = FakeNative.notFaked;
+
+        native.emit('notification', _news());
+        await pumpEventQueue();
+
+        expect(notifications.shown, isEmpty);
+      });
+    });
+
+    group('by the switches as the app has them', () {
+      Object? toldSwitches() =>
+          native.argsOf('set_notification_switches').lastOrNull;
+
+      test('which Rust is told at the start and with every change', () async {
+        expect(toldSwitches(), {'enabled': true, 'mentionsOnly': false});
+
+        await settings.setNotifyMentionsOnly(true);
+        expect(toldSwitches(), {'enabled': true, 'mentionsOnly': true});
+
+        await settings.setNotificationsEnabled(false);
+        expect(toldSwitches(), {'enabled': false, 'mentionsOnly': true});
+      });
+
+      test('shows nothing with notifications off, whatever Rust tells '
+          'of', () async {
+        await settings.setNotificationsEnabled(false);
+
+        await told(_news(isMention: true));
+
+        expect(notifications.shown, isEmpty);
+      });
+
+      test('shows only mentions with mentions only, whatever Rust tells '
+          'of', () async {
+        await settings.setNotifyMentionsOnly(true);
+
+        await told(_news());
+        await told(_news(eventId: r'$mention', isMention: true));
+
+        expect(notifications.shownNotifications.single.eventId, r'$mention');
+      });
+
+      test('also where the settings file could not be written', () async {
+        // Nothing can be written beside a file that is where the directory
+        // of the settings should be.
+        final file = File('${dataDir.path}/not-a-directory')..createSync();
+        final unwritable = AppSettingsController(dataDir: file.path);
+        final withUnwritable = NotificationCoordinator(
+          settings: unwritable,
+          taps: NotificationTapRouter(),
+          notificationService: notifications,
+          appIconBadge: badge,
+        );
+        await coordinator.stop();
+        await withUnwritable.start();
+        addTearDown(() async {
+          await withUnwritable.stop();
+          unwritable.dispose();
+        });
+        withUnwritable
+          ..setAuthenticated(true)
+          ..setLifecycle(AppLifecycleState.paused);
+        native.emitRooms([_room(unread: 0, mentions: 0)], wholeList: true);
+        await pumpEventQueue();
+
+        await expectLater(
+          unwritable.setNotificationsEnabled(false),
+          throwsA(isA<FileSystemException>()),
+        );
+        await told(_news());
+
+        expect(unwritable.notificationsEnabled, isFalse);
+        expect(toldSwitches(), {'enabled': false, 'mentionsOnly': false});
+        expect(notifications.shown, isEmpty);
+      });
+    });
+
+    group('a message that was redacted', () {
+      Map<String, Object?> redacted(String eventId, int timestamp) {
+        final news = _news(
+          action: 'withdraw',
+          status: 'redacted',
+          eventId: eventId,
+          timestamp: timestamp,
+        );
+        final notification = news['notification']! as Map<String, Object?>;
+        return {
+          'action': 'withdraw',
+          'notification': {
+            'status': 'redacted',
+            'roomId': notification['roomId'],
+            'eventId': eventId,
+            'isDirect': false,
+            'senderId': '@ann:localhost',
+            'timestampMillis': timestamp,
+            'isMention': false,
+            'isNoisy': false,
+            'awaitingKey': false,
+            'isUnreadable': true,
+          },
+        };
+      }
+
+      test('is taken out of its notification though a newer one was told of '
+          'since', () async {
+        await told(_news(eventId: r'$oops', timestamp: 5));
+        final shown = notifications.shownNotifications.single;
+        await told(_news(eventId: r'$fine', timestamp: 6));
+
+        await told(redacted(r'$oops', 5));
+
+        final gone = notifications.withdrawnAsRedacted.single;
+        expect(gone.roomId, '!room:localhost');
+        expect(gone.eventId, r'$oops');
+        expect(gone.line.isSameMessageAs(shown.line), isTrue);
+        expect(gone.line.senderId, '@ann:localhost');
+        expect(gone.line.timestamp, shown.line.timestamp);
+        expect(notifications.withdrawn, isEmpty);
+        expect(notifications.cancelledRoomIds, isEmpty);
+      });
+
+      test('is taken out of what the system shows though this never told '
+          'of it', () async {
+        await told(redacted(r'$pushed', 5));
+
+        expect(notifications.withdrawnAsRedacted.single.eventId, r'$pushed');
+      });
+
+      test('is no longer one to read better or to hand to a call\'s '
+          'alerts', () async {
+        await told(_news(isUnreadable: true));
+        await told(redacted(r'$new', 5));
+
+        await told(_news(action: 'replace', text: 'secret'));
+
+        expect(notifications.replaced, isEmpty);
+      });
+    });
+
+    test('a summary that awaits its key counts at once and shows nothing '
+        'yet', () async {
+      await receive(
         _room(
-          id: id,
-          notificationMode: mode,
           unread: 1,
           mentions: 0,
-          body: 'plain',
-          timestamp: 1,
-        );
+          preview: {'type': 'unableToDecrypt'},
+          eventId: r'$secret',
+          timestamp: 2,
+          awaitsKey: true,
+        ),
+      );
 
-    Map<String, Object?> mention(String mode) => _room(
-      notificationMode: mode,
-      unread: 1,
-      mentions: 1,
-      body: '@tpl1 look',
-      timestamp: 2,
-      isMention: true,
-    );
-
-    test('all messages notifies for plain messages', () async {
-      await receive(plain('allMessages'));
-      expect(notifications.shown, hasLength(1));
-    });
-
-    test('mentions only skips plain messages but notifies mentions', () async {
-      await receive(plain('mentionsOnly'));
       expect(notifications.shown, isEmpty);
-      await receive(mention('mentionsOnly'));
-      expect(notifications.shown.single.isMention, isTrue);
+      expect(badge.counts.last, 1);
     });
 
-    test('mute skips plain messages and mentions', () async {
-      await receive(plain('mute'));
-      await receive(mention('mute'));
+    test('a room summary alone shows nothing, whatever it says', () async {
+      await receive(
+        _room(
+          unread: 3,
+          mentions: 1,
+          body: 'hello',
+          eventId: r'$new',
+          timestamp: 9,
+          isMention: true,
+        ),
+      );
+
       expect(notifications.shown, isEmpty);
-    });
-
-    test('muting one room leaves other rooms notifying', () async {
-      native.emitRooms([
-        _room(unread: 0, mentions: 0, notificationMode: 'mute'),
-        _room(id: '!other:localhost', unread: 0, mentions: 0),
-      ], wholeList: true);
-      await pumpEventQueue();
-
-      await receive(plain('mute'));
-      await receive(plain('allMessages', id: '!other:localhost'));
-
-      expect(notifications.shown, hasLength(1));
-    });
-
-    test('the global switch overrides a room set to all messages', () async {
-      await settings.setNotificationsEnabled(false);
-      await receive(mention('allMessages'));
-      expect(notifications.shown, isEmpty);
-    });
-
-    test('global mentions only narrows a room set to all messages', () async {
-      await settings.setNotifyMentionsOnly(true);
-      await receive(plain('allMessages'));
-      expect(notifications.shown, isEmpty);
-      await receive(mention('allMessages'));
-      expect(notifications.shown, hasLength(1));
     });
   });
 
@@ -617,491 +1009,173 @@ void main() {
     expect(notifications.cancelledRoomIds, contains('!room:localhost'));
   });
 
-  test(
-    'mentions-only notifies for the mention but not later plain messages',
-    () async {
-      await settings.setNotifyMentionsOnly(true);
+  test('what was told of a room goes once the room is followed to its new '
+      'version', () async {
+    await told(_news());
+    notifications.cancelledRoomIds.clear();
 
-      await receive(
-        _room(
-          unread: 1,
-          mentions: 1,
-          body: '@tpl1 look',
-          timestamp: 1,
-          isMention: true,
-        ),
-      );
-      await receive(
-        _room(unread: 2, mentions: 1, body: 'plain one', timestamp: 2),
-      );
-      await receive(
-        _room(unread: 3, mentions: 1, body: 'plain two', timestamp: 3),
-      );
-
-      expect(notifications.shown, hasLength(1));
-      expect(notifications.shown.single.isMention, isTrue);
-      expect(notifications.shown.single.body, contains('@tpl1 look'));
-    },
-  );
-
-  test(
-    'plain messages after an unread mention are not styled as mentions',
-    () async {
-      await receive(
-        _room(
-          unread: 1,
-          mentions: 1,
-          body: '@tpl1 look',
-          timestamp: 1,
-          isMention: true,
-        ),
-      );
-      await receive(
-        _room(unread: 2, mentions: 1, body: 'plain one', timestamp: 2),
-      );
-
-      expect(notifications.shown.map((message) => message.isMention), [
-        true,
-        false,
-      ]);
-    },
-  );
-
-  test('switching the app language notifies nothing', () async {
-    final audio = _room(
-      unread: 1,
-      mentions: 0,
-      preview: {'type': 'audio'},
-      eventId: r'$audio',
-      timestamp: 1,
+    await receive(
+      _room(
+        unread: 1,
+        mentions: 0,
+        body: 'old room',
+        timestamp: 1,
+        isOutdatedVersion: true,
+      ),
     );
-    await receive(audio);
-    expect(notifications.shown, hasLength(1));
+
+    expect(notifications.cancelledRoomIds, contains('!room:localhost'));
+  });
+
+  test('the system\'s languages changing while the app follows them '
+      'changes the language Rust words in', () async {
+    final dispatcher = TestWidgetsFlutterBinding.instance.platformDispatcher;
+    addTearDown(dispatcher.clearLocalesTestValue);
+    List<Object?> toldLocales() => [
+      for (final args in native.argsOf('set_notification_locales'))
+        args['locales'],
+    ];
+    expect(toldLocales().last, 'en');
+
+    dispatcher.localesTestValue = const [
+      Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hans'),
+    ];
+    await pumpEventQueue();
+
+    expect(toldLocales().last, 'zh-Hans');
+  });
+
+  test('Rust is told the language the interface shows, which it words '
+      'notifications in', () async {
+    List<Object?> toldLocales() => [
+      for (final args in native.argsOf('set_notification_locales'))
+        args['locales'],
+    ];
+    expect(toldLocales().last, 'en');
 
     await settings.setLanguage(AppLanguage.simplifiedChinese);
-    native.emitRooms([audio], wholeList: true);
     await pumpEventQueue();
-    await receive(audio);
 
-    expect(notifications.shown, hasLength(1));
+    expect(toldLocales().last, 'zh-Hans');
+    expect(notifications.shown, isEmpty);
   });
 
-  group('a reaction shown over the latest message', () {
-    Map<String, Object?> reacted(Map<String, Object?> room) {
-      final covered = room['lastMessage']! as Map<String, Object?>;
-      return {
-        ...room,
-        'lastMessage': {
-          ...covered,
-          'eventId': r'$reaction',
-          'timestampMillis': 9,
-          'preview': {
-            'type': 'reaction',
-            'key': '👍',
-            'message': {'type': 'text', 'body': 'mine'},
-          },
-          'covered': covered,
-        },
-      };
-    }
+  group('of a message that reads differently later', () {
+    test('has the notification read well once the key comes', () async {
+      await told(
+        _news(body: 'Ann: Unable to decrypt message', isUnreadable: true),
+      );
+      expect(notifications.shownNotifications.single.isUnreadable, isTrue);
 
-    Map<String, Object?> message(String body, String eventId, int timestamp) =>
-        _room(
-          unread: 1,
-          mentions: 0,
-          body: body,
-          eventId: eventId,
-          timestamp: timestamp,
-        );
+      await told(_news(action: 'replace', body: 'Ann: secret', text: 'secret'));
 
-    test('notifies nothing', () async {
-      final one = message('one', r'$one', 1);
-      await receive(one);
-      notifications.shown.clear();
+      final replaced = notifications.replaced.single;
+      expect(replaced.eventId, r'$new');
+      expect(replaced.line.text, 'secret');
+      expect(replaced.isUnreadable, isFalse);
+      expect(notifications.shown, hasLength(1));
+    });
 
-      await receive(reacted(one));
-      await receive(one);
+    test('leaves alone what no notification was shown for', () async {
+      coordinator.setLifecycle(AppLifecycleState.resumed);
+      await settings.setNotifyWhenAppInForeground(false);
+      await told(_news(isUnreadable: true));
+
+      await told(_news(action: 'replace', text: 'secret'));
 
       expect(notifications.shown, isEmpty);
+      expect(notifications.replaced, isEmpty);
     });
 
-    test('lets a message that came with it notify', () async {
-      await receive(message('one', r'$one', 1));
-      notifications.shown.clear();
+    test('leaves alone what the user opened the room for since', () async {
+      await told(_news(isUnreadable: true));
+      coordinator.setActiveRoom('!room:localhost');
 
-      await receive(reacted(message('two', r'$two', 2)));
+      await told(_news(action: 'replace', text: 'secret'));
 
-      expect(notifications.shown.map((message) => message.body), ['tpl2: two']);
+      expect(notifications.replaced, isEmpty);
     });
 
-    test('does not hold back a message timed before it', () async {
-      final one = message('one', r'$one', 1);
-      await receive(one);
-      await receive(reacted(one));
-      notifications.shown.clear();
+    test('leaves the notification when it is of a later message', () async {
+      await told(_news(eventId: r'$old', isUnreadable: true));
+      await told(_news(eventId: r'$new'));
 
-      await receive(message('two', r'$two', 2));
+      await told(_news(action: 'replace', eventId: r'$old', text: 'secret'));
+      await told(_news(action: 'withdraw', eventId: r'$old'));
 
-      expect(notifications.shown.map((message) => message.body), ['tpl2: two']);
-    });
-  });
-
-  test('a newer message in an unread room notifies again', () async {
-    await receive(
-      _room(
-        unread: 1,
-        mentions: 0,
-        body: 'one',
-        eventId: r'$one',
-        timestamp: 1,
-      ),
-    );
-    await receive(
-      _room(
-        unread: 1,
-        mentions: 0,
-        body: 'two',
-        eventId: r'$two',
-        timestamp: 1,
-      ),
-    );
-
-    expect(notifications.shown.map((message) => message.body), [
-      'tpl2: one',
-      'tpl2: two',
-    ]);
-  });
-
-  test(
-    'a latest message that unknown events being shown reveal does not notify',
-    () async {
-      await receive(
-        _room(
-          unread: 1,
-          mentions: 0,
-          body: 'one',
-          eventId: r'$one',
-          timestamp: 1,
-        ),
-      );
-      coordinator.rebaseline();
-      await receive(
-        _room(
-          unread: 1,
-          mentions: 0,
-          body: 'Sunny',
-          eventId: r'$weather',
-          timestamp: 2,
-        ),
-      );
-      await receive(
-        _room(
-          unread: 2,
-          mentions: 0,
-          body: 'two',
-          eventId: r'$two',
-          timestamp: 3,
-        ),
-      );
-
-      expect(notifications.shown.map((message) => message.body), [
-        'tpl2: one',
-        'tpl2: two',
-      ]);
-    },
-  );
-
-  test('an edit standing in for an unread message does not notify', () async {
-    await receive(
-      _room(
-        unread: 1,
-        mentions: 0,
-        body: 'typo',
-        eventId: r'$original',
-        timestamp: 1,
-      ),
-    );
-    await receive(
-      _room(
-        unread: 1,
-        mentions: 0,
-        body: 'fixed',
-        eventId: r'$original',
-        timestamp: 2,
-        isReplacement: true,
-      ),
-    );
-
-    expect(notifications.shown.map((message) => message.body), ['tpl2: typo']);
-  });
-
-  group('a summary whose counts run ahead of its latest message', () {
-    Map<String, Object?> message(
-      String text, {
-      required int unread,
-      int mentions = 0,
-      int? timestamp,
-      bool isMention = false,
-    }) => _room(
-      unread: unread,
-      mentions: mentions,
-      body: text,
-      eventId: '\$$text',
-      timestamp: timestamp ?? unread,
-      isMention: isMention,
-    );
-
-    Iterable<String> shownBodies() =>
-        notifications.shown.map((message) => message.body);
-
-    setUp(() async {
-      await receive(message('one', unread: 1));
-      notifications.shown.clear();
+      expect(notifications.replaced, isEmpty);
+      expect(notifications.withdrawn, isEmpty);
     });
 
-    test('notifies once, with the message the rise was for', () async {
-      await receive(message('one', unread: 2, timestamp: 1));
-      expect(notifications.shown, isEmpty);
+    test('is taken back once it turns out to be nothing to tell of', () async {
+      await told(_news(isUnreadable: true));
+      final shown = notifications.shownNotifications.single;
 
-      await receive(message('two', unread: 2));
+      await told(_news(action: 'withdraw', isUnreadable: true));
 
-      expect(shownBodies(), ['tpl2: two']);
+      final withdrawn = notifications.withdrawn.single;
+      expect(withdrawn.eventId, r'$new');
+      expect(withdrawn.line.isSameMessageAs(shown.line), isTrue);
     });
 
-    test('keeps the rise for a message sent earlier than the last', () async {
-      await receive(message('two', unread: 2, timestamp: 5));
-      notifications.shown.clear();
+    test('takes back only once', () async {
+      await told(_news());
 
-      await receive(message('two', unread: 3, timestamp: 5));
-      await receive(message('delayed', unread: 3, timestamp: 4));
+      await told(_news(action: 'withdraw'));
+      await told(_news(action: 'withdraw'));
 
-      expect(shownBodies(), ['tpl2: delayed']);
+      expect(notifications.withdrawn, hasLength(1));
     });
 
-    test('keeps the rise in mentions for the message it was for', () async {
-      await receive(message('one', unread: 2, mentions: 1, timestamp: 1));
-      await receive(message('@tpl1 look', unread: 2, mentions: 1));
+    test('takes back nothing that was not shown', () async {
+      coordinator.setLifecycle(AppLifecycleState.resumed);
+      await settings.setNotifyWhenAppInForeground(false);
+      await told(_news());
 
-      expect(notifications.shown.single.isMention, isTrue);
-    });
+      await told(_news(action: 'withdraw'));
 
-    test('a count that drops again leaves no rise behind', () async {
-      await receive(message('one', unread: 2, timestamp: 1));
-      await receive(message('one', unread: 1, timestamp: 1));
-      await receive(message('older', unread: 1, timestamp: 0));
-
-      expect(notifications.shown, isEmpty);
-    });
-
-    test('a rise that no message follows shows nothing old', () async {
-      await receive(message('one', unread: 5, mentions: 2, timestamp: 1));
-
-      expect(notifications.shown, isEmpty);
-    });
-
-    test('a summary arriving out of order does not repeat a message', () async {
-      await receive(message('two', unread: 2));
-      await receive(message('one', unread: 2, timestamp: 1));
-      await receive(message('two', unread: 2));
-
-      expect(shownBodies(), ['tpl2: two']);
-    });
-
-    group('of a message decrypted late', () {
-      Map<String, Object?> encrypted({required int unread, String? text}) =>
-          _room(
-            unread: unread,
-            mentions: 0,
-            preview: text == null
-                ? {'type': 'unableToDecrypt'}
-                : {'type': 'text', 'body': text},
-            eventId: r'$secret',
-            timestamp: 2,
-          );
-
-      group('with its key perhaps on the way', () {
-        final awaiting = {
-          ...encrypted(unread: 1),
-          'lastMessage': {
-            ...encrypted(unread: 1)['lastMessage']! as Map<String, Object?>,
-            'awaitsKey': true,
-          },
-        };
-
-        setUp(() async {
-          await receive(
-            _room(
-              unread: 0,
-              mentions: 0,
-              body: 'old',
-              eventId: r'$old',
-              timestamp: 1,
-            ),
-          );
-          notifications.shown.clear();
-          await receive(awaiting);
-        });
-
-        test('counts at once and tells nothing yet', () async {
-          expect(notifications.shown, isEmpty);
-          expect(badge.counts.last, 1);
-        });
-
-        test('tells of the message once it reads', () async {
-          await receive(encrypted(unread: 1, text: 'secret'));
-
-          expect(shownBodies(), ['tpl2: secret']);
-          expect(notifications.replaced, isEmpty);
-        });
-
-        test('tells of the message as unreadable once the wait ends', () async {
-          await receive(encrypted(unread: 1));
-
-          expect(notifications.shown, hasLength(1));
-        });
-
-        test('tells of it once however often the row goes out', () async {
-          await receive(awaiting);
-          await receive(encrypted(unread: 1, text: 'secret'));
-          await receive(encrypted(unread: 1, text: 'secret'));
-
-          expect(shownBodies(), ['tpl2: secret']);
-        });
-      });
-
-      test('notifies when the count rises along with the content', () async {
-        await receive(encrypted(unread: 1));
-        notifications.shown.clear();
-
-        await receive(encrypted(unread: 2, text: 'secret'));
-
-        expect(shownBodies(), ['tpl2: secret']);
-      });
-
-      test('waits for the content when the count rises first', () async {
-        await receive(encrypted(unread: 1));
-        notifications.shown.clear();
-
-        await receive(encrypted(unread: 2));
-        expect(notifications.shown, isEmpty);
-
-        await receive(encrypted(unread: 2, text: 'secret'));
-
-        expect(shownBodies(), ['tpl2: secret']);
-      });
-
-      test('stays quiet when decryption adds nothing unread', () async {
-        await receive(encrypted(unread: 1));
-        notifications.shown.clear();
-
-        await receive(encrypted(unread: 1, text: 'secret'));
-
-        expect(notifications.shown, isEmpty);
-      });
-
-      test('has the notification read well once the key comes', () async {
-        await receive(encrypted(unread: 1));
-
-        await receive(encrypted(unread: 1, text: 'secret'));
-
-        final replaced = notifications.replaced.single;
-        expect(replaced.line.body, 'tpl2: secret');
-        expect(replaced.eventId, r'$secret');
-        expect(
-          replaced.line.timestamp,
-          notifications.shownNotifications.last.line.timestamp,
-        );
-      });
-
-      test(
-        'remembers what it told through summaries that change nothing',
-        () async {
-          await receive(encrypted(unread: 1));
-          await receive(encrypted(unread: 1));
-
-          await receive(encrypted(unread: 1, text: 'secret'));
-
-          expect(notifications.replaced.single.line.body, 'tpl2: secret');
-        },
-      );
-
-      test(
-        'leaves the notification when an older message comes back',
-        () async {
-          await receive(encrypted(unread: 1));
-
-          await receive(
-            _room(
-              unread: 1,
-              mentions: 0,
-              body: 'older',
-              eventId: r'$older',
-              timestamp: 1,
-            ),
-          );
-
-          expect(notifications.replaced, isEmpty);
-        },
-      );
-
-      test('has it read well only once', () async {
-        await receive(encrypted(unread: 1));
-        await receive(encrypted(unread: 1, text: 'secret'));
-        await receive(encrypted(unread: 1));
-        await receive(encrypted(unread: 1, text: 'secret'));
-
-        expect(notifications.replaced, hasLength(1));
-      });
-
-      test('leaves a message alone that was not told as unreadable', () async {
-        await receive(encrypted(unread: 1, text: 'secret'));
-        await receive(encrypted(unread: 1, text: 'secret'));
-
-        expect(notifications.replaced, isEmpty);
-      });
-
-      test('leaves alone what no notification was shown for', () async {
-        await settings.setNotificationsEnabled(false);
-        await receive(encrypted(unread: 1));
-        await settings.setNotificationsEnabled(true);
-
-        await receive(encrypted(unread: 1, text: 'secret'));
-
-        expect(notifications.replaced, isEmpty);
-      });
+      expect(notifications.withdrawn, isEmpty);
     });
   });
 
   group('of a call', () {
     Map<String, Object?> call({
-      required int unread,
+      String action = 'tell',
       String? ringing,
       bool readable = true,
-      bool awaitsKey = false,
-    }) => _room(
-      unread: unread,
-      mentions: 0,
-      preview: readable
-          ? {'type': 'call', 'isVideo': false}
-          : {'type': 'unableToDecrypt'},
+    }) => _news(
+      action: action,
       eventId: r'$ring',
-      timestamp: 2,
+      body: readable ? 'Ann: Voice call' : 'Ann: Unable to decrypt message',
+      text: readable ? 'Voice call' : 'Unable to decrypt message',
+      isUnreadable: !readable,
       ringing: ringing,
-      awaitsKey: awaitsKey,
+      timestamp: 2,
     );
 
-    setUp(() => settings.setCallsEnabled(true));
+    setUp(() async {
+      await settings.setCallsEnabled(true);
+      await receive(_room(unread: 1, mentions: 0, body: 'call'));
+    });
 
     test('ringing leaves it to the alerts of the call', () async {
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(ringing: 'ring'));
 
       expect(notifications.shown, isEmpty);
-      expect(badge.counts.last, 1);
+    });
+
+    test('tells nothing while its key may be on the way', () async {
+      // Rust waits with it for the key, and tells of it as it reads then.
+      await told(call(ringing: 'ring'));
+
+      expect(notifications.shown, isEmpty);
+      expect(notifications.withdrawn, isEmpty);
+      expect(native.commandNames, isNot(contains('standing_notification')));
     });
 
     test('with calls off, ringing is told of as a message', () async {
       await settings.setCallsEnabled(false);
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(ringing: 'ring'));
 
       expect(notifications.shownNotifications.single.eventId, r'$ring');
     });
@@ -1109,19 +1183,19 @@ void main() {
     test('turning calls on while it rings hands it over to the alerts of '
         'the call', () async {
       await settings.setCallsEnabled(false);
-      await receive(call(unread: 1, ringing: 'ring'));
-      final told = notifications.shownNotifications.single;
+      await told(call(ringing: 'ring'));
+      final shown = notifications.shownNotifications.single;
 
       await settings.setCallsEnabled(true);
       await pumpEventQueue();
 
       final withdrawn = notifications.withdrawn.single;
       expect(withdrawn.eventId, r'$ring');
-      expect(withdrawn.line.isSameMessageAs(told.line), isTrue);
+      expect(withdrawn.line.isSameMessageAs(shown.line), isTrue);
     });
 
     test('turning calls off while it rings tells of it as a message', () async {
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(ringing: 'ring'));
 
       await settings.setCallsEnabled(false);
       await pumpEventQueue();
@@ -1131,7 +1205,7 @@ void main() {
     });
 
     test('turning calls off and on again tells of it once', () async {
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(ringing: 'ring'));
 
       await settings.setCallsEnabled(false);
       await settings.setCallsEnabled(true);
@@ -1143,7 +1217,7 @@ void main() {
     });
 
     test('turning calls on takes back nothing that was not told', () async {
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(ringing: 'ring'));
       await settings.setNotificationsEnabled(false);
       await settings.setCallsEnabled(false);
       await settings.setCallsEnabled(true);
@@ -1154,7 +1228,7 @@ void main() {
     });
 
     test('turning calls off leaves alone what was told as a message', () async {
-      await receive(call(unread: 1, ringing: 'notification'));
+      await told(call(ringing: 'notification'));
 
       await settings.setCallsEnabled(false);
       await pumpEventQueue();
@@ -1162,22 +1236,73 @@ void main() {
       expect(notifications.shown, hasLength(1));
     });
 
-    test(
-      'turning calls off tells nothing of a ring that was no news',
-      () async {
-        coordinator.rebaseline();
-        await receive(call(unread: 1, ringing: 'ring'));
+    test('turning calls off tells nothing of a call Rust held back', () async {
+      await told({
+        ...call(ringing: 'ring'),
+        'notification': {
+          ...call(ringing: 'ring')['notification']! as Map<String, Object?>,
+          'status': 'filteredOut',
+          'title': null,
+          'body': null,
+          'text': null,
+        },
+      });
 
-        await settings.setCallsEnabled(false);
-        await pumpEventQueue();
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
 
-        expect(notifications.shown, isEmpty);
-      },
-    );
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('turning calls off tells nothing of a call in a room read '
+        'since', () async {
+      await told(call(ringing: 'ring'));
+      await receive(_room(unread: 0, mentions: 0, body: 'call'));
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('turning calls off asks Rust how the call stands by then', () async {
+      await told(call(ringing: 'ring'));
+      expect(native.commandNames, isNot(contains('standing_notification')));
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(native.argsOf('standing_notification').single, {
+        'roomId': '!room:localhost',
+        'eventId': r'$ring',
+      });
+    });
+
+    test('turning calls off tells nothing of a call in a room muted or '
+        'narrowed to mentions since', () async {
+      await told(call(ringing: 'ring'));
+      standsNoMore(r'$ring');
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shown, isEmpty);
+    });
+
+    test('turning calls off tells nothing of a call with mentions only '
+        'switched on since', () async {
+      await told(call(ringing: 'ring'));
+      await settings.setNotifyMentionsOnly(true);
+
+      await settings.setCallsEnabled(false);
+      await pumpEventQueue();
+
+      expect(notifications.shown, isEmpty);
+    });
 
     test('turning calls off after it rang tells nothing more', () async {
-      await receive(call(unread: 1, ringing: 'ring'));
-      await receive(call(unread: 1));
+      await told(call(ringing: 'ring'));
+      await told(call(action: 'replace'));
 
       await settings.setCallsEnabled(false);
       await pumpEventQueue();
@@ -1186,105 +1311,62 @@ void main() {
     });
 
     test('tells of it where its alerts tell nothing of its kind', () async {
-      await receive(call(unread: 1, ringing: 'notification'));
+      await told(call(ringing: 'notification'));
 
       expect(notifications.shown, hasLength(1));
     });
 
     test('tells of one that did not ring', () async {
-      await receive(call(unread: 1));
+      await told(call());
 
       expect(notifications.shown, hasLength(1));
     });
 
     test('stays quiet once it no longer rings', () async {
-      await receive(call(unread: 1, ringing: 'ring'));
-      await receive(call(unread: 1));
+      await told(call(ringing: 'ring'));
+      await told(call(action: 'replace'));
 
       expect(notifications.shown, isEmpty);
-    });
-
-    test('tells nothing while its key may be on the way', () async {
-      await receive(call(unread: 1, readable: false, awaitsKey: true));
-      await receive(call(unread: 1, ringing: 'ring'));
-
-      expect(notifications.shown, isEmpty);
-      expect(notifications.withdrawn, isEmpty);
+      expect(notifications.replaced, isEmpty);
     });
 
     test('takes back what told of it as unreadable once its key shows it '
         'rings', () async {
-      await receive(call(unread: 1, readable: false));
-      final told = notifications.shownNotifications.single;
+      await told(call(readable: false));
+      final shown = notifications.shownNotifications.single;
 
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(action: 'replace', ringing: 'ring'));
 
       final withdrawn = notifications.withdrawn.single;
       expect(withdrawn.eventId, r'$ring');
-      expect(withdrawn.line.isSameMessageAs(told.line), isTrue);
+      expect(withdrawn.line.isSameMessageAs(shown.line), isTrue);
       expect(notifications.replaced, isEmpty);
       expect(notifications.shown, hasLength(1));
     });
 
     test('takes back what told of it before its caller was known to be in '
         'the call', () async {
-      await receive(call(unread: 1));
-      final told = notifications.shownNotifications.single;
+      await told(call());
+      final shown = notifications.shownNotifications.single;
 
-      await receive(call(unread: 1, ringing: 'ring'));
+      await told(call(action: 'replace', ringing: 'ring'));
 
       final withdrawn = notifications.withdrawn.single;
       expect(withdrawn.eventId, r'$ring');
-      expect(withdrawn.line.isSameMessageAs(told.line), isTrue);
+      expect(withdrawn.line.isSameMessageAs(shown.line), isTrue);
       expect(notifications.shown, hasLength(1));
     });
 
     test(
       'takes back nothing the alerts of the call told of all along',
       () async {
-        await receive(call(unread: 1, ringing: 'ring'));
-        await receive(call(unread: 2, ringing: 'ring'));
+        await told(call(ringing: 'ring'));
+        await told(call(action: 'replace', ringing: 'ring'));
 
         expect(notifications.shown, isEmpty);
         expect(notifications.withdrawn, isEmpty);
       },
     );
-  });
-
-  group('sender prefix', () {
-    test('keeps the name of a member called You', () async {
-      await receive(
-        _room(
-          unread: 1,
-          mentions: 0,
-          body: 'hi',
-          senderName: 'You',
-          timestamp: 1,
-        ),
-      );
-      expect(notifications.shown.single.body, 'You: hi');
-    });
-
-    test('is left out in a direct chat', () async {
-      await receive(
-        _room(unread: 1, mentions: 0, body: 'hi', isDirect: true, timestamp: 1),
-      );
-      expect(notifications.shown.single.body, 'hi');
-    });
-
-    test('is left out for an event without a human sender', () async {
-      await receive(
-        _room(
-          unread: 1,
-          mentions: 0,
-          preview: {'type': 'invitation'},
-          senderName: '',
-          isSystem: true,
-          timestamp: 1,
-        ),
-      );
-      expect(notifications.shown.single.body, isNot(contains(':')));
-    });
   });
 
   test('stopping does not wait for a call lost with the session bus', () async {
@@ -1316,7 +1398,9 @@ void main() {
 
     server.replyGate = Completer();
     final arrived = server.arrivals.first;
-    await receive(_room(unread: 1, mentions: 0, body: 'hi', timestamp: 1));
+    final news = _news(body: 'hi', text: 'hi');
+    standing[r'$new'] = news['notification']! as Map<String, Object?>;
+    native.emit('notification', news);
     await arrived;
 
     await bus.close();

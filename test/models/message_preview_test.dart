@@ -5,7 +5,6 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/room_summary.dart';
-import 'package:meteor/services/push/push_notification_content.dart';
 
 final en = lookupAppLocalizations(const Locale('en'));
 final zh = lookupAppLocalizations(
@@ -286,54 +285,7 @@ void main() {
     expect(undecryptable.displayBody(zh), '无法解密消息');
   });
 
-  test('push notifications do not prefix room events with the sender', () {
-    PushNotificationContent content(Map<String, Object?> preview) =>
-        PushNotificationContent.fromJson({
-          'status': 'event',
-          'roomId': '!room:localhost',
-          'eventId': r'$event',
-          'roomName': 'Lobby',
-          'isDirect': false,
-          'senderId': '@alice:localhost',
-          'senderName': 'Alice',
-          'preview': preview,
-          'isMention': false,
-          'isNoisy': true,
-          'awaitingKey': false,
-        });
-
-    expect(
-      content({
-        'type': 'roomEvent',
-        'event': _eventJson('memberInvited', targetName: 'Bob'),
-      }).displayBody(zh),
-      'Alice 邀请了 Bob',
-    );
-    expect(
-      content({'type': 'image'}).displayBody(en),
-      en.notificationSenderBody('Alice', 'Image'),
-    );
-  });
-
-  test('emotes name their sender in front, in direct chats too', () {
-    PushNotificationContent content({required bool isDirect}) =>
-        PushNotificationContent.fromJson({
-          'status': 'event',
-          'roomId': '!room:localhost',
-          'eventId': r'$event',
-          'roomName': isDirect ? 'Alice' : 'Lobby',
-          'isDirect': isDirect,
-          'senderId': '@alice:localhost',
-          'senderName': 'Alice',
-          'preview': {'type': 'text', 'body': 'waves', 'isEmote': true},
-          'isMention': false,
-          'isNoisy': true,
-          'awaitingKey': false,
-        });
-
-    expect(content(isDirect: false).displayBody(en), '* Alice waves');
-    expect(content(isDirect: true).displayBody(zh), '* Alice waves');
-
+  test('emotes name their sender in front', () {
     final emote = MessagePreview.fromJson({
       'type': 'text',
       'body': 'waves',

@@ -32,6 +32,7 @@ mod view;
 
 use crate::accounts::{Account, AccountEvent, AccountTasks, GlobalSettings, TimelineHistoryGap};
 use crate::crypto::{CryptoDriver, KeyRequest, Security};
+use crate::notify::Arrivals;
 use crate::ops::CallLog;
 use crate::rooms::{ApplyOutcome, RoomsModel, RowHold, RowHolds, is_known_encrypted};
 use crate::runtime::SyncControl;
@@ -110,6 +111,9 @@ pub(crate) struct Commit {
     account_data: bool,
     /// Rooms the user is no longer in.
     left: Vec<OwnedRoomId>,
+    /// Rooms the user came into with this commit, whose events are the
+    /// history a room comes with and no news.
+    entered: BTreeSet<OwnedRoomId>,
     /// Rooms that came up and have yet to show what the send queue holds.
     /// Read in turn with the queue's updates, so no row that went comes back.
     opened: Vec<OwnedRoomId>,
@@ -145,10 +149,12 @@ impl Commit {
             })
             .map(|(room_id, _)| room_id.clone())
             .collect();
+        let entered = outcome.membership_changes.keys().cloned().collect();
         let mut commit = Self {
             rooms: BTreeMap::new(),
             account_data: !batch.account_data.is_empty(),
             left,
+            entered,
             opened: Vec::new(),
             typing_epoch: 0,
             settled: None,
@@ -161,6 +167,7 @@ impl Commit {
                 fresh: appended.fresh,
                 moved: appended.moved,
                 redacted: appended.redacted,
+                taken_back: appended.taken_back,
                 gap_added: appended.gap_added,
                 receipts: room.receipts.is_some(),
                 facts: !room.account_data.is_empty(),
@@ -233,6 +240,8 @@ struct Inner {
     keeping_pause: Mutex<Option<event_source::KeepingPause>>,
     commits: mpsc::UnboundedSender<Commit>,
     commit_receiver: Mutex<Option<mpsc::UnboundedReceiver<Commit>>>,
+    /// Where what arrived is told of once it is readable or given up on.
+    arrivals: Arrivals,
     caught_up: mpsc::UnboundedSender<LackingKeys>,
     caught_up_receiver: Mutex<Option<mpsc::UnboundedReceiver<LackingKeys>>>,
     /// How many commits have events waiting for the e2ee connection's next
@@ -372,6 +381,7 @@ impl Timelines {
                 keeping_pause: Mutex::default(),
                 commits,
                 commit_receiver: Mutex::new(Some(commit_receiver)),
+                arrivals: Arrivals::default(),
                 caught_up,
                 caught_up_receiver: Mutex::new(Some(caught_up_receiver)),
                 awaiting_catch_up: Default::default(),
@@ -391,6 +401,11 @@ impl Timelines {
     /// every account's backfill holds off until then.
     pub(crate) fn foreground_work(&self) -> ForegroundWork {
         self.inner.backfill_turns.foreground_work()
+    }
+
+    /// The events new to the rooms' timelines, for whoever tells of them.
+    pub(crate) fn arrivals(&self) -> &Arrivals {
+        &self.inner.arrivals
     }
 
     /// Hands over what a commit did. Never waits: sync goes on meanwhile.

@@ -1,6 +1,7 @@
 //! Settings of the device rather than of one account. Every account follows
 //! them, and they hold from before the first one starts.
 
+use std::sync::{Mutex, PoisonError};
 use tokio::sync::watch;
 
 /// Dart sets these before anything is restored and again whenever the user
@@ -9,6 +10,15 @@ use tokio::sync::watch;
 pub struct GlobalSettings {
     hide_unknown_events: watch::Sender<bool>,
     send_read_receipts: watch::Sender<bool>,
+    notification_switches: Mutex<Option<NotificationSwitches>>,
+}
+
+/// The switches for notifications as the app has them right now, which is
+/// what it goes by even where it could not write them to its settings file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotificationSwitches {
+    pub enabled: bool,
+    pub mentions_only: bool,
 }
 
 impl Default for GlobalSettings {
@@ -16,6 +26,7 @@ impl Default for GlobalSettings {
         Self {
             hide_unknown_events: watch::Sender::new(false),
             send_read_receipts: watch::Sender::new(true),
+            notification_switches: Mutex::new(None),
         }
     }
 }
@@ -46,6 +57,22 @@ impl GlobalSettings {
 
     pub fn set_send_read_receipts(&self, send: bool) {
         self.send_read_receipts.send_replace(send);
+    }
+
+    /// `None` in a process the app never told them, which reads the
+    /// settings file instead.
+    pub fn notification_switches(&self) -> Option<NotificationSwitches> {
+        *self
+            .notification_switches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_notification_switches(&self, switches: NotificationSwitches) {
+        *self
+            .notification_switches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(switches);
     }
 }
 

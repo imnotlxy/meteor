@@ -4,6 +4,10 @@ import os
 /// Decoded `PushNotificationData` from `native/meteor-dto/src/push.rs`, shared by
 /// the iOS and macOS Notification Service Extensions.
 ///
+/// The hub decides whether the event shows and words it, in the app's
+/// language: `status` says whether, `title`, `body` and `text` what. Nothing
+/// here words anything.
+///
 /// The coding keys are spelled out because
 /// `test/services/push/notification_service_contract_test.dart` checks them
 /// against `native/meteor-dto/src/fixtures/push_notification_data.json`, the
@@ -20,153 +24,50 @@ struct ResolvedNotification: Decodable {
   enum CodingKeys: String, CodingKey {
     case status = "status"
     case roomId = "roomId"
-    case roomName = "roomName"
     case roomAvatarPath = "roomAvatarPath"
     case isDirect = "isDirect"
     case senderId = "senderId"
     case senderName = "senderName"
-    case preview = "preview"
-    case isMention = "isMention"
     case isNoisy = "isNoisy"
     case awaitingKey = "awaitingKey"
+    case title = "title"
+    case body = "body"
+    case text = "text"
   }
 
   let status: Status
   let roomId: String
-  let roomName: String?
   let roomAvatarPath: String?
   let isDirect: Bool
   let senderId: String?
   let senderName: String?
-  let preview: NotificationPreview?
-  let isMention: Bool
   let isNoisy: Bool
   /// Shows as encrypted so far: resolving again waits for the key.
   let awaitingKey: Bool
+  /// The notification's heading, `nil` where nothing shows.
+  let title: String?
+  /// What the notification says, naming the sender where the title does not.
+  let body: String?
+  /// `body` without the sender, for where the system shows the sender itself.
+  let text: String?
 
+  /// The app's name stands in where the hub gave no heading.
   var displayTitle: String {
-    let name = trimmedRoomName
-    return name.isEmpty ? "Meteor" : name
+    title ?? "Meteor"
   }
 
   var displaySender: String {
-    let sender = trimmedSender
+    let sender = (senderName ?? senderId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     return sender.isEmpty ? displayTitle : sender
   }
 
-  /// The message itself, without any sender attribution unless it is an
-  /// emote, which reads as an action of its sender.
+  /// The message itself, without naming its sender in front.
   var messagePreview: String {
-    let text = emoteText ?? previewText
-    return isMention ? "@ \(text)" : text
+    text ?? displayBody
   }
 
-  /// Mirrors `PushNotificationContent.displayBody` in Dart: the sender is
-  /// prefixed in group rooms and omitted in direct chats, while an emote
-  /// always names its sender in front of the action.
   var displayBody: String {
-    let sender = trimmedSender
-    let withSender: String
-    if let emoteText {
-      withSender = emoteText
-    } else if isDirect || sender.isEmpty || sender == trimmedRoomName || preview?.isRoomEvent == true {
-      // Room events already name whoever caused them.
-      withSender = previewText
-    } else {
-      withSender = "\(sender): \(previewText)"
-    }
-    return isMention ? "@ \(withSender)" : withSender
-  }
-
-  /// English wording of `messageEmote` in Dart.
-  private var emoteText: String? {
-    let text = preview?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    let sender = trimmedSender
-    guard preview?.isEmote == true, !text.isEmpty, !sender.isEmpty else { return nil }
-    return "* \(sender) \(text)"
-  }
-
-  private var previewText: String {
-    let text = preview?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    return text.isEmpty ? "New message" : text
-  }
-
-  private var trimmedRoomName: String {
-    roomName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-  }
-
-  private var trimmedSender: String {
-    (senderName ?? senderId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-}
-
-/// Decoded `MessagePreviewData` from `native/meteor-dto/src/previews.rs`. Only
-/// the fields needed for a text alert are read; `type` stays a string so a
-/// variant added on the Rust side still decodes.
-struct NotificationPreview: Decodable {
-  enum CodingKeys: String, CodingKey {
-    case type = "type"
-    case body = "body"
-    case caption = "caption"
-    case name = "name"
-    case question = "question"
-    case isEmote = "isEmote"
-    case isVideo = "isVideo"
-  }
-
-  let type: String
-  let body: String?
-  let caption: String?
-  let name: String?
-  let question: String?
-  let isEmote: Bool?
-  let isVideo: Bool?
-
-  var isRoomEvent: Bool {
-    type == "roomEvent"
-  }
-
-  /// English wording of `MessagePreview.describe` in Dart.
-  var text: String {
-    switch type {
-    case "text":
-      return body ?? ""
-    case "image":
-      return caption ?? "Image"
-    case "video":
-      return caption ?? "Video"
-    case "audio":
-      return "Audio"
-    case "voiceMessage":
-      return "Voice message"
-    case "file":
-      return "File: \(name ?? "Attachment")"
-    case "sticker":
-      return body.map { "\($0) Sticker" } ?? "Sticker"
-    case "poll":
-      return "Poll: \(question ?? "")"
-    case "unableToDecrypt":
-      return "Unable to decrypt message"
-    case "encrypted":
-      return "Encrypted message"
-    case "deleted":
-      return "Message deleted"
-    case "incomingCall":
-      return "Incoming call"
-    case "call":
-      return isVideo == true ? "Video call" : "Voice call"
-    case "sending":
-      return "Sending…"
-    case "invitation":
-      return "Invited you to this room"
-    // Listed so the contract test sees every Rust variant handled on purpose;
-    // room events need the localized wording only the app has, and a reaction
-    // is a preview of the room list alone.
-    case "roomEvent", "message", "reaction":
-      return "Message"
-    default:
-      return "Message"
-    }
+    body ?? ""
   }
 }
 
@@ -190,6 +91,7 @@ enum MeteorHub {
   private typealias MarkTold = @convention(c) (
     UnsafePointer<CChar>, UnsafePointer<CChar>?, UnsafePointer<CChar>, UnsafePointer<CChar>
   ) -> Int32
+  private typealias SetNotificationLocales = @convention(c) (UnsafePointer<CChar>) -> Void
 
   private struct EntryPoints {
     let fetch: FetchNotification
@@ -198,6 +100,7 @@ enum MeteorHub {
     let workCancel: WorkCall
     let workFree: WorkCall
     let markTold: MarkTold
+    let setNotificationLocales: SetNotificationLocales
   }
 
   private static let appGroupIdentifier = "group.cc.lxy.meteor"
@@ -225,7 +128,8 @@ enum MeteorHub {
       let workNew = symbol("meteor_work_new", in: library),
       let workCancel = symbol("meteor_work_cancel", in: library),
       let workFree = symbol("meteor_work_free", in: library),
-      let markTold = symbol("meteor_mark_told", in: library)
+      let markTold = symbol("meteor_mark_told", in: library),
+      let setNotificationLocales = symbol("meteor_set_notification_locales", in: library)
     else {
       return nil
     }
@@ -235,7 +139,9 @@ enum MeteorHub {
       workNew: unsafeBitCast(workNew, to: WorkNew.self),
       workCancel: unsafeBitCast(workCancel, to: WorkCall.self),
       workFree: unsafeBitCast(workFree, to: WorkCall.self),
-      markTold: unsafeBitCast(markTold, to: MarkTold.self)
+      markTold: unsafeBitCast(markTold, to: MarkTold.self),
+      setNotificationLocales: unsafeBitCast(
+        setNotificationLocales, to: SetNotificationLocales.self)
     )
   }()
 
@@ -289,8 +195,13 @@ enum MeteorHub {
     waitForKey: Bool,
     work: Work
   ) -> ResolvedNotification? {
+    guard let hub = entryPoints else {
+      return nil
+    }
+    // The hub words the notification, in the language the app's settings
+    // name or else the first of these that the app has.
+    hub.setNotificationLocales(Locale.preferredLanguages.joined(separator: ","))
     guard
-      let hub = entryPoints,
       let raw = withOptionalCString(accountId, {
         hub.fetch(dataDirectory, $0, roomId, eventId, waitForKey, work.handle)
       })

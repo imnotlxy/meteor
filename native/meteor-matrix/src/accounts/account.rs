@@ -226,6 +226,11 @@ impl Account {
         &self.settings
     }
 
+    /// Whether this is the account the app shows, whose events it tells of.
+    pub(crate) fn is_in_front(&self) -> bool {
+        self.backfill_turns.is_foreground_account(&self.id)
+    }
+
     pub(crate) fn backfill_turns(&self) -> Arc<BackfillTurns> {
         self.backfill_turns.clone()
     }

@@ -555,7 +555,6 @@ class _MainAppState extends State<MainApp> {
       return;
     }
     _hideUnknownEvents = hideUnknownEvents;
-    _notificationCoordinator.rebaseline();
     unawaited(Hub.setHideUnknownEvents(hideUnknownEvents));
   }
 

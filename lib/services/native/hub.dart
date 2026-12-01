@@ -26,7 +26,9 @@ import 'package:meteor/models/message_edit_history.dart';
 import 'package:meteor/models/message_search_filter.dart';
 import 'package:meteor/models/notification_defaults.dart';
 import 'package:meteor/models/pinned_messages.dart';
+import 'package:meteor/models/notification_news.dart';
 import 'package:meteor/models/push_gateway.dart';
+import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/models/qr_login.dart';
 import 'package:meteor/models/room_details.dart';
 import 'package:meteor/models/room_media.dart';
@@ -337,6 +339,26 @@ abstract base class AccountCommands {
     'roomId': roomId,
     'mode': mode.name,
   });
+
+  /// What there is to tell of the event right now, which Rust told of
+  /// through [HubEvents.notifications] a moment ago: it may be read by now,
+  /// taken back, or switched off, and then nothing
+  /// [PushNotificationContent.shows] of it.
+  Future<PushNotificationContent> standingNotification({
+    required String roomId,
+    required String eventId,
+  }) => _decode('standing_notification', {
+    'roomId': roomId,
+    'eventId': eventId,
+  }, PushNotificationContent.fromJson);
+
+  /// The file Rust keeps a small picture of [avatarUrl] in for a
+  /// notification to show, fetched unless it is there; `null` if it can't
+  /// be had.
+  Future<String?> notificationAvatar(String avatarUrl) async {
+    final result = await _run('notification_avatar', {'avatarUrl': avatarUrl});
+    return result.value as String?;
+  }
 
   /// The account's notification defaults as its stored push rules say.
   Future<NotificationDefaults> notificationDefaults() =>
@@ -2246,6 +2268,21 @@ final class ForegroundHub extends AccountCommands {
   Future<void> setSendReadReceipts(bool send) =>
       _noAccount._call('set_send_read_receipts', {'send': send});
 
+  /// The switches for notifications as the app has them, which Rust goes by
+  /// for what it tells of from here on, whatever the settings file says.
+  Future<void> setNotificationSwitches({
+    required bool enabled,
+    required bool mentionsOnly,
+  }) => _noAccount._call('set_notification_switches', {
+    'enabled': enabled,
+    'mentionsOnly': mentionsOnly,
+  });
+
+  /// The languages Rust words notifications in where the settings name
+  /// none, best first and separated by commas: the one the interface shows.
+  Future<void> setNotificationLocales(String locales) =>
+      _noAccount._call('set_notification_locales', {'locales': locales});
+
   /// Makes logins that come back to the app's scheme come back to
   /// [scheme], the one Android's manifest claims for this build.
   Future<void> setBrowserLoginScheme(String scheme) =>
@@ -2650,6 +2687,13 @@ abstract base class AccountEventStreams {
   Stream<RoomKeyDownload> get roomKeyDownload => _on(
     'room_key_download',
     (payload) => RoomKeyDownload.fromJson(payload as JsonMap),
+  );
+
+  /// The events sync brings that are to be told of, each with all that
+  /// shows of it, and what becomes of those told of before.
+  Stream<NotificationNews> get notifications => _on(
+    'notification',
+    (payload) => NotificationNews.fromJson(payload as JsonMap),
   );
 }
 

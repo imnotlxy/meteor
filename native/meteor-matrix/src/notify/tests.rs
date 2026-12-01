@@ -1,6 +1,8 @@
 mod calls;
 mod context;
 mod inbox;
+mod live;
+mod settings;
 mod waiting;
 mod wanted_keys;
 
@@ -517,6 +519,37 @@ impl Sender {
     async fn encrypted(&self, body: &str) -> Value {
         self.encrypted_message(RoomMessageEventContent::text_plain(body))
             .await
+    }
+
+    /// `event` as a sync brings it encrypted: of its type, with its content.
+    async fn encrypted_as(&self, event: &Value) -> Value {
+        let guard = match self.device.driver.guard().await {
+            Ok(guard) => guard,
+            Err(error) => panic!("{error}"),
+        };
+        let event_type = event["type"].as_str().unwrap_or_default();
+        let content = match ruma::serde::Raw::new(&event["content"]) {
+            Ok(content) => content.cast_unchecked(),
+            Err(error) => panic!("{error}"),
+        };
+        let encrypted = guard
+            .encrypt_room_event_raw(&room_id(), event_type, &content)
+            .await;
+        let encrypted = match encrypted {
+            Ok(encrypted) => encrypted,
+            Err(error) => panic!("{error}"),
+        };
+        let content: Result<Value, _> = serde_json::from_str(encrypted.content.json().get());
+        match content {
+            Ok(content) => json!({
+                "type": "m.room.encrypted",
+                "sender": BOB,
+                "event_id": EVENT,
+                "origin_server_ts": event["origin_server_ts"],
+                "content": content,
+            }),
+            Err(error) => panic!("{error}"),
+        }
     }
 
     async fn encrypted_message(&self, content: RoomMessageEventContent) -> Value {

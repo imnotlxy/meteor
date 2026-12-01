@@ -24,13 +24,16 @@ mod avatar;
 mod gateway_push;
 mod in_session;
 mod inbox;
+mod live;
 mod preview;
 mod resolve;
+mod settings;
 mod standalone;
 #[cfg(test)]
 mod tests;
 mod told;
 mod wanted_keys;
+mod wording;
 
 pub(crate) use avatar::{AVATAR_CACHE_DIR, cached_avatar};
 pub(crate) use inbox::INBOX_DIR;
@@ -42,8 +45,14 @@ pub use crate::rtc::Silence;
 pub use actions::ActionOutcome;
 pub use gateway_push::parse_gateway_push;
 pub use inbox::keep_taking_in_actions;
+#[cfg(test)]
+pub(crate) use live::told_of;
+pub(crate) use live::{Arrival, Arrivals};
+pub use live::{keep_telling, standing};
+pub use settings::NotificationSettings;
 pub use told::{Mark, mark_told};
 pub use wanted_keys::keep_asking_for_wanted_keys;
+pub use wording::set_system_locales;
 
 use crate::accounts::{
     Account, GlobalSettings,
@@ -53,8 +62,7 @@ use crate::ops::{KeyedLocks, RingStatus};
 use crate::runtime::Session;
 use actions::lost;
 use inbox::ActionEntry;
-use meteor_dto::{PushNotificationData, PushNotificationStatus};
-use meteor_rules::unknown_msgtypes::{hidden_in_settings, read_receipts_sent_in_settings};
+use meteor_dto::{MessagePreviewData, PushNotificationData, PushNotificationStatus};
 use resolve::Pushed;
 use ruma::{EventId, RoomId};
 use standalone::{AccountFiles, CalledOff};
@@ -66,7 +74,6 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-const SETTINGS_FILE: &str = "settings.json";
 const CALLED_OFF: &str = "The platform ended the work";
 
 /// Work beside the app takes turns per account: two of it in this process
@@ -135,18 +142,72 @@ async fn locate(scope: &NotificationScope) -> io::Result<(File, Located)> {
 
 /// Settings of the device, for a process that has not been told them.
 pub(crate) fn settings_of(app_dir: Option<&Path>) -> GlobalSettings {
-    let bytes = app_dir
-        .and_then(|dir| std::fs::read(dir.join(SETTINGS_FILE)).ok())
-        .unwrap_or_default();
-    let settings = GlobalSettings::default();
-    settings.set_hide_unknown_events(hidden_in_settings(&bytes));
-    settings.set_send_read_receipts(read_receipts_sent_in_settings(&bytes));
-    settings
+    app_dir
+        .map(NotificationSettings::load)
+        .unwrap_or_default()
+        .for_session()
+}
+
+/// What the device's settings leave of what the account's rules found, in
+/// the words it shows with: the last step of every way an event is told of,
+/// so that whoever shows it has nothing left to decide.
+///
+/// An event the settings hold back keeps all that was found of it but its
+/// status: a call still rings where the system rings for calls, and one
+/// whose key is yet to come may turn out to mention the user.
+pub(crate) fn conclude(
+    mut data: PushNotificationData,
+    settings: &NotificationSettings,
+) -> PushNotificationData {
+    let is_event = data.status == PushNotificationStatus::Event;
+    if !settings.notifications_enabled {
+        return PushNotificationData::empty(
+            PushNotificationStatus::FilteredOut,
+            &data.room_id,
+            &data.event_id,
+        );
+    }
+    if is_event && settings.notify_mentions_only && !data.is_mention {
+        data.status = PushNotificationStatus::FilteredOut;
+    }
+    data.is_unreadable = data.status != PushNotificationStatus::Event
+        || data.awaiting_key
+        || matches!(
+            data.preview,
+            Some(MessagePreviewData::Encrypted | MessagePreviewData::UnableToDecrypt)
+        );
+    match data.status {
+        PushNotificationStatus::Event | PushNotificationStatus::Failed => {
+            wording::Wording::of(settings.language.as_deref()).word(&mut data);
+        }
+        PushNotificationStatus::NotFound
+        | PushNotificationStatus::FilteredOut
+        | PushNotificationStatus::Redacted => {}
+    }
+    data
 }
 
 /// Resolves an `event_id_only` push into what to show. Never fails: the status
 /// of what it returns says how it went.
 pub async fn fetch(
+    scope: NotificationScope,
+    room_id: &str,
+    event_id: &str,
+    resolving: Resolving,
+    running: RunningAccount<'_>,
+) -> PushNotificationData {
+    let settings = NotificationSettings::load(&scope.app_dir);
+    if !settings.notifications_enabled {
+        let nothing =
+            PushNotificationData::empty(PushNotificationStatus::FilteredOut, room_id, event_id);
+        return conclude(nothing, &settings);
+    }
+    let found = find(scope, room_id, event_id, resolving, running).await;
+    conclude(found, &settings)
+}
+
+/// What the account's rules and the server say of the pushed event.
+async fn find(
     scope: NotificationScope,
     room_id: &str,
     event_id: &str,
@@ -229,7 +290,7 @@ pub async fn watch_ring(
     }
     let stored = dir.session_store().parse().ok()?.ok()?;
     let files = AccountFiles { dir: &dir, stored };
-    let hides_unknown = settings_of(Some(&scope.app_dir)).hide_unknown_events();
+    let hides_unknown = NotificationSettings::load(&scope.app_dir).hide_unknown_events;
     standalone::watch_ring(files, hold, hides_unknown, &pushed, &cancel).await
 }
 
@@ -275,7 +336,7 @@ async fn resolve_standalone(
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())?;
     let files = AccountFiles { dir, stored };
-    let hides_unknown = settings_of(Some(app_dir)).hide_unknown_events();
+    let hides_unknown = NotificationSettings::load(app_dir).hide_unknown_events;
     standalone::resolve(files, hold, app_dir, hides_unknown, pushed, resolving).await
 }
 

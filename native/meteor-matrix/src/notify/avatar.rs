@@ -60,7 +60,47 @@ pub(crate) async fn cached_avatar(
     }
     let uri = OwnedMxcUri::from(avatar_url.to_owned());
     let bytes = small_avatar(net, &uri, AVATAR_SIDE, reach).await?;
-    cache.keep(avatar_url, &bytes)
+    let png = tokio::task::spawn_blocking(move || as_png(bytes))
+        .await
+        .ok()??;
+    cache.keep(avatar_url, &png)
+}
+
+/// The file of `avatar_url` if it is kept, without fetching it or counting
+/// this as a use of it.
+pub(crate) fn kept_avatar(app_dir: &Path, avatar_url: &str) -> Option<PathBuf> {
+    let path = app_dir.join(AVATAR_CACHE_DIR).join(digest_name(avatar_url));
+    path.is_file().then_some(path)
+}
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// More pixels than a picture drawn small has are not decoded for a
+/// notification: what stayed as the server sent it is small, or an animation
+/// of any size, which then goes without its picture.
+const MAX_DECODED_PIXELS: u64 = (AVATAR_SIDE as u64 * 4) * (AVATAR_SIDE as u64 * 4);
+
+/// A picture that was small enough to stay as the server sent it may be of
+/// any kind, while a notification takes a file by what its name says it is:
+/// every picture kept here is a PNG.
+fn as_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    if bytes.starts_with(PNG_SIGNATURE) {
+        return Some(bytes);
+    }
+    let (width, height) = image::ImageReader::new(io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if u64::from(width) * u64::from(height) > MAX_DECODED_PIXELS {
+        return None;
+    }
+    let picture = image::load_from_memory(&bytes).ok()?;
+    let mut png = Vec::new();
+    picture
+        .write_to(&mut io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
 }
 
 /// The pictures of the device, not of an account: every account and every
@@ -261,19 +301,28 @@ impl Order {
     }
 }
 
+/// Says what every picture kept here is. Builds from before all of them
+/// were PNGs named theirs by the digest alone, and those may be of any
+/// kind: they are not found under these names, and go as anything else
+/// that is no picture of the cache does.
+const PICTURE_SUFFIX: &str = ".png";
+
 fn digest_name(avatar_url: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(avatar_url.as_bytes())
+    let digest: String = Sha256::digest(avatar_url.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect()
+        .collect();
+    format!("{digest}{PICTURE_SUFFIX}")
 }
 
 fn is_digest_name(name: &str) -> bool {
-    name.len() == 64
-        && name
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    name.strip_suffix(PICTURE_SUFFIX).is_some_and(|digest| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 #[cfg(test)]
@@ -606,5 +655,65 @@ mod tests {
         assert_eq!(found, in_app);
         assert_eq!(rig.server.count("/thumbnail/"), 2);
         assert_eq!(rig.server.count("/download/"), 1);
+    }
+    fn picture(format: image::ImageFormat, side: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let written = image::DynamicImage::new_rgb8(side, side)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), format);
+        assert!(written.is_ok(), "{written:?}");
+        bytes
+    }
+
+    /// A notification takes a picture by what its file's name says it is,
+    /// and the app names them all PNG.
+    #[test]
+    fn every_picture_kept_is_a_png() {
+        let png = picture(image::ImageFormat::Png, 8);
+        let jpeg = picture(image::ImageFormat::Jpeg, 8);
+
+        let from_jpeg = super::as_png(jpeg.clone());
+
+        assert_eq!(super::as_png(png.clone()), Some(png));
+        assert_ne!(from_jpeg.as_ref(), Some(&jpeg));
+        assert!(from_jpeg.is_some_and(|bytes| bytes.starts_with(super::PNG_SIGNATURE)));
+    }
+
+    /// Builds before every picture was made a PNG kept small pictures as the
+    /// server sent them, under the digest alone.
+    #[tokio::test(crate = "crate::testing::scoped")]
+    async fn a_picture_an_earlier_build_kept_as_it_came_is_fetched_anew_as_a_png() {
+        let rig = Rig::start("notification-avatar-upgrade").await;
+        let jpeg = picture(image::ImageFormat::Jpeg, 8);
+        rig.server.serve("face", Content::bytes(jpeg.clone()));
+        let app_dir = rig.path("app");
+        let url = "mxc://localhost/face";
+        let dir = app_dir.join(AVATAR_CACHE_DIR);
+        let earlier = dir.join(digest_name(url).trim_end_matches(super::PICTURE_SUFFIX));
+        let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&earlier, &jpeg));
+        assert!(kept.is_ok(), "{kept:?}");
+
+        assert_eq!(super::kept_avatar(&app_dir, url), None);
+        let found = cached_avatar(rig.net(), &app_dir, url, AvatarReach::Picture).await;
+
+        let Some(found) = found else {
+            panic!("no picture");
+        };
+        assert_ne!(found, earlier);
+        assert_eq!(
+            found.extension().and_then(|kind| kind.to_str()),
+            Some("png")
+        );
+        let bytes = std::fs::read(&found).unwrap_or_default();
+        assert!(bytes.starts_with(super::PNG_SIGNATURE));
+        assert!(!earlier.exists());
+        assert_eq!(super::kept_avatar(&app_dir, url), Some(found));
+    }
+
+    #[test]
+    fn what_is_no_picture_or_too_large_to_decode_is_not_kept() {
+        let huge = picture(image::ImageFormat::Jpeg, super::AVATAR_SIDE * 5);
+
+        assert_eq!(super::as_png(b"no picture".to_vec()), None);
+        assert_eq!(super::as_png(huge), None);
     }
 }

@@ -3,6 +3,7 @@
 use super::{Commit, Inner, RoomChange, Timelines, lock, pagination::ids_of};
 use crate::accounts::AccountEvent;
 use crate::crypto::{FetchedRoomKeys, KeyReport, KeyRequest, KeysOnScreen, pause};
+use crate::notify::Arrival;
 use crate::rooms::{
     RowHold, RowRefresh,
     event_log::{is_undecrypted, with_decrypted},
@@ -32,6 +33,9 @@ const DECRYPTION: DecryptionSettings = DecryptionSettings {
 #[derive(Debug)]
 pub(super) struct Lacking {
     ids: Vec<OwnedEventId>,
+    /// Whether the events are news to tell of once the wait is over, which
+    /// the history a room comes with is not.
+    news: bool,
     _hold: Option<RowHold>,
 }
 
@@ -200,10 +204,31 @@ impl Timelines {
             tried.insert(room_id.clone());
             if !ids.is_empty() {
                 let _hold = hold;
-                lacking.insert(room_id.clone(), Lacking { ids, _hold });
+                let news = !commit.entered.contains(room_id);
+                lacking.insert(room_id.clone(), Lacking { ids, news, _hold });
             }
         }
         self.refresh_rooms(tried).await;
+        for (room_id, room) in &commit.rooms {
+            if commit.entered.contains(room_id) {
+                continue;
+            }
+            let change = &room.change;
+            self.inner.arrivals.tell(Arrival {
+                room_id: room_id.clone(),
+                event_ids: change.fresh.clone(),
+                waiting: lacking
+                    .get(room_id)
+                    .map(|lacking| lacking.ids.clone())
+                    .unwrap_or_default(),
+                taken_back: change
+                    .redacted
+                    .iter()
+                    .chain(&change.taken_back)
+                    .cloned()
+                    .collect(),
+            });
+        }
         self.catch_up_for(lacking);
         if commit.account_data {
             self.account_data_changed().await;
@@ -249,6 +274,7 @@ impl Timelines {
         self.inner.awaiting_catch_up.fetch_add(1, Ordering::SeqCst);
         self.inner.tasks.spawn(async move {
             crypto.catch_up().settled().await;
+            pause::at("timelines.keys.waited").await;
             let _ = caught_up.send(lacking);
         });
     }
@@ -257,10 +283,13 @@ impl Timelines {
     /// come, which [`Self::retry_keys`] sees to.
     async fn try_after_catching_up(&self, lacking: LackingKeys) {
         let mut rooms = BTreeSet::new();
-        for (room_id, Lacking { ids, _hold }) in lacking {
-            let decrypted = self.decrypt_ids(&room_id, ids).await;
+        for (room_id, Lacking { ids, news, _hold }) in lacking {
+            let decrypted = self.decrypt_ids(&room_id, ids.clone()).await;
             if !decrypted.is_empty() {
                 self.show_rewritten(&room_id, decrypted).await;
+            }
+            if news {
+                self.inner.arrivals.waited(&room_id, ids);
             }
             rooms.insert(room_id);
         }
@@ -661,6 +690,16 @@ impl Timelines {
         self.note_decrypted(room_id, stored.clone());
         self.show_decrypted(room_id, stored).await;
         Ok(())
+    }
+
+    /// [`Self::keep_decrypted`] for a test that plays the key arriving.
+    #[cfg(test)]
+    pub(crate) async fn decrypt_as(
+        &self,
+        room_id: &RoomId,
+        clear: StoredEvent,
+    ) -> Result<(), StoreError> {
+        self.keep_decrypted(room_id, clear).await
     }
 
     /// Holds every decryption attempt but those of "View source" until the

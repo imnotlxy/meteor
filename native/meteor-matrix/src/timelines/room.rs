@@ -185,6 +185,8 @@ pub(crate) struct RoomChange {
     pub(crate) moved: bool,
     /// Stored events that a copy showed to have been redacted.
     pub(crate) redacted: Vec<OwnedEventId>,
+    /// What the redactions among `fresh` take away.
+    pub(crate) taken_back: Vec<OwnedEventId>,
     pub(crate) gap_added: bool,
     pub(crate) receipts: bool,
     /// Room state or room account data arrived.
