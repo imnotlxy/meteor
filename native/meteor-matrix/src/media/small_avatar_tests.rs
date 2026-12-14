@@ -219,8 +219,8 @@ async fn a_whole_photo_sent_as_its_thumbnail_is_drawn_small() {
     assert_eq!(rig.server.count("/download/"), 0);
 }
 
-/// The notification extension of iOS has no memory for a photo's pixels, and
-/// so it does not ask for one.
+/// The share extension of iOS has no memory for a photo's pixels, and so it
+/// does not ask for one.
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn an_extension_goes_without_an_avatar_the_server_has_no_thumbnail_of() {
     let rig = Rig::start("avatar-extension-no-thumbnail").await;

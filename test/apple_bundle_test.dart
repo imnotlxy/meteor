@@ -12,7 +12,7 @@ import 'support/xcode_project.dart';
 /// app's category and entitlements macOS knows.
 
 const _platforms = ['ios', 'macos'];
-const _extensions = ['NotificationService', 'ShareExtension'];
+const _extensions = ['ShareExtension'];
 const _targets = ['Runner', ..._extensions];
 
 /// The reasons Apple accepts for each category of required reason API.
@@ -84,10 +84,6 @@ const _accessedApis = {
       _diskSpace: {'E174.1'},
       _systemBootTime: {'35F9.1'},
     },
-    'NotificationService': {
-      _fileTimestamp: {'C617.1'},
-      _diskSpace: {'E174.1'},
-    },
     'ShareExtension': {
       _fileTimestamp: {'3B52.1', 'C617.1'},
       _diskSpace: {'E174.1'},
@@ -98,32 +94,12 @@ const _accessedApis = {
       _fileTimestamp: {'3B52.1', 'C617.1'},
       _diskSpace: {'E174.1'},
     },
-    'NotificationService': {
-      _fileTimestamp: {'C617.1'},
-      _diskSpace: {'E174.1'},
-    },
     'ShareExtension': {
       _fileTimestamp: {'3B52.1', 'C617.1'},
       _diskSpace: {'E174.1'},
     },
   },
 };
-
-/// What the push gateway and FCM receive and keep in their logs, as
-/// PRIVACY.md describes it: the push token, the random identifier of the
-/// account, and the room ID, message ID and unread count. The gateway logs
-/// them together, so all of them count as linked to the user.
-final _collectedByApp = [
-  for (final type in ['DeviceID', 'UserID', 'OtherDataTypes'])
-    {
-      'NSPrivacyCollectedDataType': 'NSPrivacyCollectedDataType$type',
-      'NSPrivacyCollectedDataTypeLinked': true,
-      'NSPrivacyCollectedDataTypeTracking': false,
-      'NSPrivacyCollectedDataTypePurposes': [
-        'NSPrivacyCollectedDataTypePurposeAppFunctionality',
-      ],
-    },
-];
 
 /// The value of a property list in XML form, failing on anything else.
 Object _plistValue(XmlElement element) => switch (element.name.local) {
@@ -345,10 +321,10 @@ void main() {
           }
         });
 
-        test('$target declares the data it collects', () {
+        test('$target declares that it collects no data', () {
           expect(
             _readPlist(manifestPath)['NSPrivacyCollectedDataTypes'],
-            unorderedEquals(target == 'Runner' ? _collectedByApp : []),
+            isEmpty,
           );
         });
 

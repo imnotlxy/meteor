@@ -174,7 +174,7 @@ These are served by the process itself rather than by the app's dispatcher, beca
 | `download_room_keys` | `roomId`, plus the command's `accountId` | The number of the room's keys in the backup that the device did not have, or `null` if it has no access to a backup. |
 | `wait_for_backup_key_request` | none, plus the command's `accountId` | `null`, once another device of the account has asked this one for the backup key, right away if it already has. Holds one of the commands in flight until then. |
 
-`fetch_notification` and `notification_action` need no `configure_storage`, like the C entry points they stand for, which run in notification extensions. Running them in a separate process on the data directory of a live client is how a tool exercises that case. They block for as long as the entry points do, and other commands keep running meanwhile. In these two commands `accountId` is an argument inside `args`, as in the C entry points, and may be absent.
+`fetch_notification` and `notification_action` need no `configure_storage`, like the C entry points they stand for, which run in processes that show pushes. Running them in a separate process on the data directory of a live client is how a tool exercises that case. They block for as long as the entry points do, and other commands keep running meanwhile. In these two commands `accountId` is an argument inside `args`, as in the C entry points, and may be absent.
 
 ### Differences from the app
 

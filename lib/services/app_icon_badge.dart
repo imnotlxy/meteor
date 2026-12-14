@@ -16,10 +16,6 @@ abstract interface class AppIconBadge {
     return const _NoAppIconBadge();
   }
 
-  /// Whether pushes set this badge while the app is away. iOS and macOS apply
-  /// the `badge` of a push themselves, without the app hearing of it.
-  bool get isSetByPushes;
-
   /// Shows [count], or no badge at all for zero. [description] says what the
   /// number means, for platforms that hand it to assistive technology.
   ///
@@ -31,17 +27,11 @@ class _NoAppIconBadge implements AppIconBadge {
   const _NoAppIconBadge();
 
   @override
-  bool get isSetByPushes => false;
-
-  @override
   Future<void> show(int count, {required String description}) async {}
 }
 
 class _DarwinAppIconBadge implements AppIconBadge {
   const _DarwinAppIconBadge();
-
-  @override
-  bool get isSetByPushes => true;
 
   @override
   Future<void> show(int count, {required String description}) =>
@@ -57,9 +47,6 @@ class WindowsTaskbarBadge implements AppIconBadge {
 
   /// The overlay is about 16 pixels wide, with no room for more digits.
   static const _largestExactCount = 99;
-
-  @override
-  bool get isSetByPushes => false;
 
   @override
   Future<void> show(int count, {required String description}) async {

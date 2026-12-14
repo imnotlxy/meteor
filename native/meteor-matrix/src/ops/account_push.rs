@@ -28,10 +28,9 @@ use serde_json::json;
 
 const APP_DISPLAY_NAME: &str = "Meteor";
 /// Names the account's directory in the push, so that it can be traced back
-/// to the account it is for. Sent inside [`DEFAULT_PAYLOAD_PUSHER_DATA`]: of
-/// the pusher's data, that is all Sygnal copies into a push, at its top level,
-/// while hedwig passes the whole data on as JSON in the push's `devices`. The
-/// push entry points read both.
+/// to the account it is for. Sent inside [`DEFAULT_PAYLOAD_PUSHER_DATA`], which
+/// a Matrix gateway forwards with the rest of the notify request in its
+/// `devices`, where `notify::parse_gateway_push` reads it.
 pub(crate) const ACCOUNT_PUSHER_DATA: &str = "meteor_account";
 pub(crate) const DEFAULT_PAYLOAD_PUSHER_DATA: &str = "default_payload";
 const MODE_FAILURE: &str = "Failed to update the room notification mode";

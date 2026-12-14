@@ -10,7 +10,6 @@ import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor/services/darwin_call_notifications.dart';
-import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/linux_desktop_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
@@ -27,11 +26,6 @@ typedef _FirstToTell = FutureOr<bool> Function(
   RoomNotification notification,
   String? accountId,
 );
-
-typedef _DeliveredPushRemover = Future<void> Function(
-  String roomId, {
-  required String? accountId,
-});
 
 /// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
 /// [LinuxDesktopNotifications], for Meteor.
@@ -59,18 +53,11 @@ class NotificationService {
     _ActionRunner? runAction,
     bool? isMacOS,
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
-    _DeliveredPushRemover? removeDeliveredPushes,
-    Future<void> Function(String eventId)? removeDeliveredEventPushes,
     _FirstToTell? isFirstToTell,
     Future<String> Function()? dataDir,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
        _dataDir = dataDir ?? AppDataDirectory.resolve,
-       _removeDeliveredEventPushes =
-           removeDeliveredEventPushes ??
-           DarwinPlatform.removeDeliveredEventNotifications,
        _isFirstToTell = isFirstToTell ?? _markToldInHub,
-       _removeDeliveredPushes =
-           removeDeliveredPushes ?? DarwinPlatform.removeDeliveredNotifications,
        _avatars = avatars ?? NotificationAvatarLoader.instance,
        _raiseWindow = raiseWindow ?? _raiseWindowsWindow,
        _isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
@@ -99,9 +86,6 @@ class NotificationService {
     runAction,
     bool? isMacOS,
     WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
-    Future<void> Function(String roomId, {required String? accountId})?
-    removeDeliveredPushes,
-    Future<void> Function(String eventId)? removeDeliveredEventPushes,
     FutureOr<bool> Function(RoomNotification notification, String? accountId)?
     isFirstToTell,
     Future<String> Function()? dataDir,
@@ -116,8 +100,6 @@ class NotificationService {
          runAction: runAction,
          isMacOS: isMacOS,
          windowsCalls: windowsCalls,
-         removeDeliveredPushes: removeDeliveredPushes,
-         removeDeliveredEventPushes: removeDeliveredEventPushes ?? (_) async {},
          isFirstToTell: isFirstToTell ?? (_, _) => true,
          dataDir: dataDir,
        );
@@ -175,13 +157,10 @@ class NotificationService {
   final Future<void> Function() _raiseWindow;
   final bool _isAndroid;
 
-  /// Takes away the pushes the system shows on Apple platforms.
-  final _DeliveredPushRemover _removeDeliveredPushes;
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
   final String? Function() _runningAccountId;
   final _ActionRunner _runAction;
   final _FirstToTell _isFirstToTell;
-  final Future<void> Function(String eventId) _removeDeliveredEventPushes;
   late final StreamController<NotificationTarget> _tappedTargets =
       StreamController<NotificationTarget>.broadcast(
         onListen: _deliverUnclaimedTap,
@@ -482,7 +461,7 @@ class NotificationService {
 
   /// Tells of the message of [notification], unless something told of it
   /// before: this isolate or another one, such as the one pushes come on,
-  /// a notification service extension, or the same push delivered again. A
+  /// Linux's `meteor-unifiedpush`, or the same push delivered again. A
   /// message that reads better now than when it was told of is then shown as
   /// [replaceMessage] does.
   ///
@@ -512,9 +491,9 @@ class NotificationService {
   }
 
   /// Marks the message as told of, right before the system is asked to show
-  /// it: iOS may suspend the app at any time, and a mark of a message the
-  /// system never got keeps the notification service extension from telling
-  /// of it. One that can't be marked is told of.
+  /// it: the system may end or suspend the app at any time, and a mark of a
+  /// message the system never got keeps a push of it from telling of it. One
+  /// that can't be marked is told of.
   Future<bool> _isFirst(
     RoomNotification notification,
     String? accountId,
@@ -901,15 +880,9 @@ class NotificationService {
   }
 
   /// [withdrawMessage] for a message that was redacted, whose words nothing
-  /// may keep showing: also the push of it that the system showed by itself
-  /// on iOS and macOS goes.
-  Future<void> withdrawRedacted(RoomNotification notification) async {
-    await withdrawMessage(notification);
-    final eventId = notification.eventId;
-    if (eventId != null) {
-      await _removeDeliveredEventPushes(eventId);
-    }
-  }
+  /// may keep showing.
+  Future<void> withdrawRedacted(RoomNotification notification) =>
+      withdrawMessage(notification);
 
   /// The words on a room's notification on Linux, in the app's language.
   LinuxNotificationLabels get linuxLabels => LinuxNotificationLabels(
@@ -1098,7 +1071,6 @@ class NotificationService {
 
   Future<void> _cancelTarget(NotificationTarget target) => _cancelIds(
     target.roomId,
-    target.accountId,
     [notificationIdFor(target.accountId, target.roomId)],
   );
 
@@ -1122,7 +1094,6 @@ class NotificationService {
   /// the reply it carries is still on its way.
   Future<void> cancelRoom(String roomId) => _cancelIds(
     roomId,
-    _runningAccountId(),
     _idsOfRunningAccount(roomId),
     unless: _isReplyUnderway,
   );
@@ -1131,7 +1102,6 @@ class NotificationService {
   /// away a reply the user just sent, which is what read the room.
   Future<void> cancelReadRoom(String roomId) => _cancelIds(
     roomId,
-    _runningAccountId(),
     _idsOfRunningAccount(roomId),
     unless: _staysThoughRead,
   );
@@ -1140,7 +1110,6 @@ class NotificationService {
   /// started while the calls before this one ran.
   Future<void> _cancelIds(
     String roomId,
-    String? accountId,
     Iterable<int> ids, {
     bool Function(int id)? unless,
   }) async {
@@ -1165,7 +1134,6 @@ class NotificationService {
       () => Future.wait([
         for (final id in cancelled)
           if (cancels(id)) _plugin.cancel(id: id),
-        _removeDeliveredPushes(roomId, accountId: accountId),
       ]),
     );
   }

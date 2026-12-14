@@ -25,9 +25,6 @@ class _FakeAppIconBadge implements AppIconBadge {
   final List<int> counts = [];
 
   @override
-  bool isSetByPushes = false;
-
-  @override
   Future<void> show(int count, {required String description}) async {
     counts.add(count);
   }
@@ -536,64 +533,6 @@ void main() {
       native.emitRoom(_room(id: other, unread: 4, mentions: 0), 'next');
       await pumpEventQueue();
       expect(badge.counts.last, 4);
-    });
-
-    group('after pushes may have set it', () {
-      Future<void> comeBack() async {
-        coordinator
-          ..setLifecycle(AppLifecycleState.paused)
-          ..setLifecycle(AppLifecycleState.resumed);
-        await pumpEventQueue();
-      }
-
-      setUp(() {
-        coordinator.setLifecycle(AppLifecycleState.resumed);
-        badge
-          ..isSetByPushes = true
-          ..counts.clear();
-      });
-
-      test('coming back restores the count, even an unchanged one', () async {
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        await comeBack();
-        expect(badge.counts, [2, 2]);
-      });
-
-      test('coming back reads the rooms, as sync may tell nothing', () async {
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        native.setRooms([
-          _room(unread: 2, mentions: 0),
-          _room(id: other, unread: 3, mentions: 0),
-          _room(id: '!old:localhost', unread: 9, mentions: 0)
-            ..['isOutdatedVersion'] = true,
-        ]);
-        await comeBack();
-        expect(badge.counts.last, 5);
-      });
-
-      test('without a list to read it waits for the next one', () async {
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        native.dropRooms();
-        await comeBack();
-        expect(badge.counts, [2]);
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        expect(badge.counts, [2, 2]);
-      });
-
-      test('nothing is read while signed out', () async {
-        coordinator.setAuthenticated(false);
-        final reads = native.roomListReads;
-        await comeBack();
-        expect(native.roomListReads, reads);
-      });
-
-      test('staying in the foreground reads nothing', () async {
-        await listRooms([_room(unread: 2, mentions: 0)]);
-        final reads = native.roomListReads;
-        coordinator.setLifecycle(AppLifecycleState.resumed);
-        await pumpEventQueue();
-        expect(native.roomListReads, reads);
-      });
     });
 
     test('a badge only the app sets is not sent again on return', () async {
@@ -1548,35 +1487,6 @@ void main() {
         expect(native.commandNames, contains('desktop_close_all'));
       },
     );
-  });
-
-  test('pushes shown while the app is in front follow its rules', () async {
-    final told = <(bool, String?, String?)>[];
-    final telling = NotificationCoordinator(
-      settings: settings,
-      taps: NotificationTapRouter(),
-      notificationService: _FakeNotificationService(),
-      appIconBadge: _FakeAppIconBadge(),
-      runningAccountId: () => 'a',
-      tellForegroundRule: ({
-        required notifies,
-        required openRoomId,
-        required accountId,
-      }) async => told.add((notifies, openRoomId, accountId)),
-    );
-    await telling.start();
-    addTearDown(telling.stop);
-
-    telling.setActiveRoom('!open:localhost');
-    await settings.setNotifyWhenAppInForeground(false);
-    telling.setActiveRoom(null);
-
-    expect(told, [
-      (true, null, 'a'),
-      (true, '!open:localhost', 'a'),
-      (false, '!open:localhost', 'a'),
-      (false, null, 'a'),
-    ]);
   });
 
   test('a stop while starting leaves nothing subscribed', () async {

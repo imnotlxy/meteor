@@ -88,7 +88,7 @@ impl TokenExpiry {
     /// half its lifetime, where DHCP renews a lease (RFC 2131) for the same
     /// reason: whatever lifetime the server picks, a token the app leaves
     /// behind has at least half of it left for the processes the system cuts
-    /// short, like the notification service extension, while the app refreshes
+    /// short, like the one that shows a push, while the app refreshes
     /// at most twice as often as the server makes it. A clock set back or
     /// forth only moves the refresh, which a rejected token still brings on.
     pub fn is_past_half_life(&self, now: SystemTime) -> bool {

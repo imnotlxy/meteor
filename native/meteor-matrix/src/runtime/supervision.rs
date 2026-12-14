@@ -489,8 +489,8 @@ pub(super) fn start(account: &Arc<Account>, session: Arc<Session>, on_session_ov
 
 /// Each answer that sync takes in is a moment to look at how long the access
 /// token has left. A refresh is the most likely to be lost in the processes
-/// the system cuts short, like the notification service extension, so the
-/// app takes it on while it runs, and they find tokens with time left.
+/// the system cuts short, like the one that shows a push, so the app takes it
+/// on while it runs, and they find tokens with time left.
 async fn refresh_tokens_ahead(running: Arc<Running>) {
     let mut progress = running.control().subscribe_to_reachable();
     while progress.changed().await.is_ok() {

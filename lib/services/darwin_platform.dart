@@ -5,9 +5,8 @@ import 'package:flutter/services.dart';
 
 /// Small iOS/macOS-only bridge (`cc.lxy.meteor/darwin_platform` in
 /// `AppDelegate` / `MainFlutterWindow`) for capabilities Flutter plugins do
-/// not cover: the App Group container shared with the notification service
-/// extension, keeping the data directory out of backups, and the app icon
-/// badge.
+/// not cover: the App Group container shared with the share extension,
+/// keeping the data directory out of backups, and the app icon badge.
 abstract final class DarwinPlatform {
   static const appGroupIdentifier = 'group.cc.lxy.meteor';
 
@@ -50,72 +49,6 @@ abstract final class DarwinPlatform {
       await _channel.invokeMethod<void>('setBadgeCount', {'count': count});
     } on PlatformException {
       // Badge is cosmetic; never surface failures.
-    } on MissingPluginException {
-      // Same as above.
-    }
-  }
-
-  /// Tells the app's delegate of notifications how a push shows while the
-  /// app is in front, by the rules the app's own notifications go by: none
-  /// unless [notifies], none of [openRoomId], and only for [accountId].
-  static Future<void> setForegroundRule({
-    required bool notifies,
-    required String? openRoomId,
-    required String? accountId,
-  }) async {
-    if (!isSupported) {
-      return;
-    }
-    try {
-      await _channel.invokeMethod<void>('setForegroundRule', {
-        'notifies': notifies,
-        'openRoomId': ?openRoomId,
-        'accountId': ?accountId,
-      });
-    } on PlatformException {
-      // The system's own way of showing pushes stays.
-    } on MissingPluginException {
-      // Same as above.
-    }
-  }
-
-  /// Removes delivered remote (push) notifications for [roomId] of
-  /// [accountId]. Pushes are presented by the system rather than
-  /// `flutter_local_notifications`, so they are matched by the
-  /// `threadIdentifier` / `room_id` the gateway and notification service
-  /// extension attach, and by the account their pusher names. Without
-  /// [accountId] those of every account go.
-  static Future<void> removeDeliveredNotifications(
-    String roomId, {
-    required String? accountId,
-  }) async {
-    if (!isSupported) {
-      return;
-    }
-    try {
-      await _channel.invokeMethod<void>('removeDeliveredNotifications', {
-        'roomId': roomId,
-        'accountId': ?accountId,
-      });
-    } on PlatformException {
-      // Stale notifications are cosmetic; never surface failures.
-    } on MissingPluginException {
-      // Same as above.
-    }
-  }
-
-  /// Removes the delivered pushes of [eventId], which the notification
-  /// service extension showed while the app showed its own notification.
-  static Future<void> removeDeliveredEventNotifications(String eventId) async {
-    if (!isSupported) {
-      return;
-    }
-    try {
-      await _channel.invokeMethod<void>('removeDeliveredEventNotifications', {
-        'eventId': eventId,
-      });
-    } on PlatformException {
-      // Stale notifications are cosmetic; never surface failures.
     } on MissingPluginException {
       // Same as above.
     }

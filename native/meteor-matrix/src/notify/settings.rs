@@ -1,9 +1,8 @@
 //! What the app's `settings.json` says of notifications, as
 //! `AppSettingsController` (`lib/app_settings.dart`) writes it. Every process
 //! that tells of an event reads it here, each time it has one to tell of: the
-//! app, its push handlers, the notification service extensions and the
-//! UnifiedPush helper then go by the same switches, flipped a moment ago or
-//! long before the process started.
+//! app, its push handlers and the UnifiedPush helper then go by the same
+//! switches, flipped a moment ago or long before the process started.
 
 use crate::accounts::{GlobalSettings, NotificationSwitches};
 use meteor_rules::unknown_msgtypes::{hidden_in_settings, read_receipts_sent_in_settings};

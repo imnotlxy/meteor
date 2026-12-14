@@ -8,8 +8,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
-import 'package:meteor/models/account_summary.dart';
-import 'package:meteor/services/accounts.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_desktop_notifications.dart';
@@ -98,9 +96,6 @@ class _FakePlugin implements FlutterLocalNotificationsPlugin {
 
 class _NoBadge implements AppIconBadge {
   @override
-  bool isSetByPushes = false;
-
-  @override
   Future<void> show(int count, {required String description}) async {}
 }
 
@@ -187,13 +182,6 @@ AndroidNotificationDetails _android(_FakePlugin plugin) =>
 
 MessagingStyleInformation _style(_FakePlugin plugin) =>
     _android(plugin).styleInformation! as MessagingStyleInformation;
-
-const _accountA = AccountSummary(
-  id: 'a',
-  userId: '@a:localhost',
-  homeserverUrl: 'http://localhost',
-  isActive: true,
-);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -447,68 +435,6 @@ void main() {
     await shown;
 
     expect(plugin.shownBodies, ['other room']);
-  });
-
-  group('the pushes the system shows', () {
-    late List<(String, String?)> removed;
-    late NotificationService apple;
-
-    setUp(() async {
-      removed = [];
-      apple = NotificationService.forTesting(
-        plugin: plugin,
-        avatars: avatars,
-        runningAccountId: () => 'mine',
-        runAction: (_, _) async => NotificationActionOutcome.done,
-        removeDeliveredPushes: (roomId, {required accountId}) async =>
-            removed.add((roomId, accountId)),
-      );
-      await apple.init();
-    });
-
-    test('of a room read go only for the running account', () async {
-      await apple.cancelRoom('!a:localhost');
-      await apple.cancelReadRoom('!b:localhost');
-
-      expect(removed, [('!a:localhost', 'mine'), ('!b:localhost', 'mine')]);
-    });
-
-    for (final (name, listed) in [
-      ('still lists the account switched from', const [_accountA]),
-      ('lists no account yet', const <AccountSummary>[]),
-    ]) {
-      test('of a room read go for the account in front while the account '
-          'list $name', () async {
-        final native = FakeNative();
-        MeteorNative.instanceForTesting = native;
-        AccountsStore.instance.accountsForTesting = listed;
-        addTearDown(() {
-          AccountsStore.instance.accountsForTesting = const [];
-          MeteorNative.instanceForTesting = null;
-        });
-        final apple = NotificationService.forTesting(
-          plugin: plugin,
-          avatars: avatars,
-          removeDeliveredPushes: (roomId, {required accountId}) async =>
-              removed.add((roomId, accountId)),
-        );
-        await apple.init();
-        native.emit('foreground_account', 'b');
-
-        await apple.cancelReadRoom('!a:localhost');
-        await apple.cancelRoom('!c:localhost');
-
-        expect(removed, [('!a:localhost', 'b'), ('!c:localhost', 'b')]);
-      });
-    }
-
-    test('of a room marked read go for the account of the target', () async {
-      await apple.performAction(
-        const NotificationTarget(accountId: 'other', roomId: '!a:localhost'),
-      );
-
-      expect(removed, [('!a:localhost', 'other')]);
-    });
   });
 
   group('a cancel while the plugin is still showing', () {
@@ -1956,18 +1882,12 @@ void main() {
     });
 
     group('a redacted message', () {
-      late List<String> removedPushes;
-
       NotificationService started() => NotificationService.forTesting(
         plugin: plugin,
         avatars: gatedAvatars,
         isAndroid: false,
         runningAccountId: () => null,
-        removeDeliveredEventPushes: (eventId) async =>
-            removedPushes.add(eventId),
       );
-
-      setUp(() => removedPushes = []);
 
       test('takes away the notification the app showed of it before it was '
           'restarted', () async {
@@ -1991,16 +1911,6 @@ void main() {
 
         expect(plugin.visibleIds, hasLength(1));
         expect(leadsTo(), r'$newer');
-      });
-
-      test('has the system take away the push it showed of it by '
-          'itself', () async {
-        final service = started();
-        await service.init();
-
-        await service.withdrawRedacted(saying(''));
-
-        expect(removedPushes, [r'$first']);
       });
     });
 

@@ -45,7 +45,7 @@ With UnifiedPush on:
 
 The gateway and the push server are run by the UnifiedPush project or by whoever runs your distributor's server, not by us, and their own privacy policies apply. You can turn off push notifications in Settings, and notifications then appear only while Meteor is open.
 
-Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On Linux, Meteor hands each notification to the desktop's notification service with its title, its text and the picture of the room or sender, also when its helper shows a pushed message while Meteor is not running; the picture is one Meteor keeps on the device already. On iOS, Meteor tells the system who sent a message, so that it can show the sender's picture with the notification; this stays on your device.
+Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On Linux, Meteor hands each notification to the desktop's notification service with its title, its text and the picture of the room or sender, also when its helper shows a pushed message while Meteor is not running; the picture is one Meteor keeps on the device already.
 
 To show a room's picture with a notification, Meteor fetches a small copy of it from your homeserver when it shows the notification, whether a push or the running app brought the message, and keeps it on your device for the next one. With notifications turned off in Settings it fetches none. See [On your device](#on-your-device) for how long these pictures are kept.
 

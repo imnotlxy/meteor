@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// What to tell of an event, all of it: whether anything shows, in which
 /// words, and with which pictures. Whoever shows notifications (the app, its
-/// push handler, the notification service extensions of iOS and macOS, the
-/// UnifiedPush helper) presents this and decides nothing more of it.
+/// push handler, the UnifiedPush helper) presents this and decides nothing
+/// more of it.
 ///
 /// Produced by `meteor_fetch_notification` for a push and with the
 /// `notification` event for what sync brings, and mirrored by
@@ -153,10 +153,9 @@ mod tests {
     };
     use std::collections::HashSet;
 
-    /// Golden JSON shared with the Swift contract test
-    /// (`test/services/push/notification_service_contract_test.dart`), which
-    /// checks every key the Notification Service Extensions read against it.
-    /// `UPDATE_PUSH_GOLDEN=1` writes it anew.
+    /// Golden JSON shared with the Dart test
+    /// (`test/services/push/push_notification_golden_test.dart`), which
+    /// decodes it. `UPDATE_PUSH_GOLDEN=1` writes it anew.
     const GOLDEN: &str = include_str!("fixtures/push_notification_data.json");
 
     /// Exhaustive so a new variant fails to compile here until it gets a

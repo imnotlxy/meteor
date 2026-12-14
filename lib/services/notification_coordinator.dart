@@ -9,7 +9,6 @@ import 'package:meteor/models/room_summary.dart';
 import 'package:meteor/models/sync_state.dart';
 import 'package:meteor/services/app_icon_badge.dart';
 import 'package:meteor/services/call/call_alerts.dart' as call_alerts;
-import 'package:meteor/services/darwin_platform.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_locales.dart';
 import 'package:meteor/services/notification_conversation.dart';
@@ -17,16 +16,8 @@ import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/native/hub.dart';
-import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/push/push_notification_content.dart';
 import 'package:meteor/services/unread_badge.dart';
-
-/// Tells the platform how pushes show while the app is in front.
-typedef ForegroundRuleTeller = Future<void> Function({
-  required bool notifies,
-  required String? openRoomId,
-  required String? accountId,
-});
 
 /// Shows the notifications of the account that runs while the app process is
 /// alive.
@@ -53,14 +44,7 @@ class NotificationCoordinator with WidgetsBindingObserver {
     NotificationService? notificationService,
     AppIconBadge? appIconBadge,
     bool Function(IncomingCallKind kind)? callAlertsTellOf,
-    ForegroundRuleTeller? tellForegroundRule,
-    String? Function()? runningAccountId,
   }) : _notifications = notificationService ?? NotificationService.instance,
-       _tellForegroundRule =
-           tellForegroundRule ?? DarwinPlatform.setForegroundRule,
-       _runningAccountId =
-           runningAccountId ??
-           (() => MeteorNative.foregroundAccountIdIfRunning),
        _appIconBadge = appIconBadge ?? AppIconBadge.forPlatform(),
        _callAlertsTellOf = callAlertsTellOf ?? call_alerts.callAlertsTellOf;
 
@@ -69,8 +53,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
   final NotificationService _notifications;
   final AppIconBadge _appIconBadge;
   final bool Function(IncomingCallKind kind) _callAlertsTellOf;
-  final ForegroundRuleTeller _tellForegroundRule;
-  final String? Function() _runningAccountId;
   late final UnreadBadge _unreadBadge = UnreadBadge(
     icon: _appIconBadge,
     localizations: () => _l10n,
@@ -126,8 +108,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
     _tellSwitches();
     _callsEnabled = _settings.callsEnabled;
     _settings.addListener(_handOverRingsOnCallsSwitch);
-    _settings.addListener(_applyForegroundRule);
-    _applyForegroundRule();
     _settings.addListener(_tellPresence);
     _roomListSubscription = HubEvents.roomList.listen(_handleRoomList);
     _roomSummarySubscription = HubEvents.roomSummary.listen(_handleRoomSummary);
@@ -144,7 +124,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
     _settings.removeListener(_tellSwitches);
     _settings.removeListener(_applyNotificationLanguage);
     _settings.removeListener(_handOverRingsOnCallsSwitch);
-    _settings.removeListener(_applyForegroundRule);
     _settings.removeListener(_tellPresence);
     _isAuthenticated = false;
     _tellPresence();
@@ -185,7 +164,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
     }
     _isAuthenticated = authenticated;
     _roomsAreFresh = false;
-    _applyForegroundRule();
     _tellPresence();
     if (!authenticated) {
       _session++;
@@ -205,21 +183,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
   }
 
   AppLocalizations get _l10n => appLocalizationsFor(_settings.language);
-
-  /// Pushes the system shows while the app is in front follow the rules of
-  /// [_mayShow], or a push the notification service extension marked would
-  /// alert nobody, as the app then takes it as told of.
-  void _applyForegroundRule() {
-    unawaited(
-      _tellForegroundRule(
-        notifies:
-            _settings.notificationsEnabled &&
-            _settings.notifyWhenAppInForeground,
-        openRoomId: _activeRoomId,
-        accountId: _runningAccountId(),
-      ),
-    );
-  }
 
   /// What Rust shows of what it tells of on Linux goes by what only the app
   /// knows: whether it is signed in, in front and showing a room, whether
@@ -307,19 +270,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
     if (cameBack && openRoomId != null) {
       unawaited(_notifications.cancelRoom(openRoomId));
     }
-    if (cameBack && _isAuthenticated && _appIconBadge.isSetByPushes) {
-      _reclaimBadge();
-    }
-  }
-
-  /// Takes the icon back from the pushes that set it while the app was away.
-  /// Reads the room list because sync tells nothing when nothing has changed.
-  void _reclaimBadge() {
-    _unreadBadge.distrustIcon();
-    final rooms = Hub.roomList();
-    if (rooms != null && _unreadBadge.awaitsRooms) {
-      _unreadBadge.setRooms(rooms.where(_isListed));
-    }
   }
 
   /// A room the user followed to its new version is hidden from the room
@@ -328,7 +278,6 @@ class NotificationCoordinator with WidgetsBindingObserver {
 
   void setActiveRoom(String? roomId) {
     _activeRoomId = roomId;
-    _applyForegroundRule();
     _tellPresence();
 
     if (roomId != null) {

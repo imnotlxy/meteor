@@ -28,7 +28,6 @@ class _Calls {
             ready: () async => log.add('ready'),
             registerCategory: ({required answer, required decline}) async =>
                 log.add('category $answer/$decline'),
-            removePushes: (eventId) async => log.add('remove pushes $eventId'),
           )
           ..callHandlers = CallNotificationHandlers(
             onOpened: (call, token) => log.add('open ${call.callId} $token'),
@@ -96,11 +95,7 @@ void main() {
       expect(macOS.presentSound, isFalse);
       expect(macOS.interruptionLevel, InterruptionLevel.timeSensitive);
       expect(DarwinCallNotifications.callIdOf(shown.payload), r'$ring');
-      expect(calls.log, [
-        'ready',
-        'category Answer/Decline',
-        r'remove pushes $ring',
-      ]);
+      expect(calls.log, ['ready', 'category Answer/Decline']);
     });
 
     test('that the app does not ring for keeps the sound', () async {
@@ -128,7 +123,7 @@ void main() {
       ]);
     });
 
-    test('is taken back with its push', () async {
+    test('is taken back', () async {
       final calls = _Calls();
       await calls.show(r'$ring');
       calls.log.clear();
@@ -136,7 +131,6 @@ void main() {
       await calls.notifications.closeCall(r'$ring');
 
       expect(calls.plugin.delivered, isEmpty);
-      expect(calls.log, ['ready', r'remove pushes $ring']);
     });
 
     test('taken back while it is shown does not stay', () async {
@@ -164,14 +158,12 @@ void main() {
       calls.plugin.refusesToShow = true;
       await calls.show(r'$ring');
       expect(calls.plugin.delivered, isEmpty);
-      expect(calls.log, isNot(contains(r'remove pushes $ring')));
     });
 
-    test('closing a call never shown takes its push away', () async {
+    test('closing a call never shown touches no notification', () async {
       final calls = _Calls();
       await calls.notifications.closeCall(r'$ring');
       expect(calls.plugin.log, isEmpty);
-      expect(calls.log, ['ready', r'remove pushes $ring']);
     });
   });
 

@@ -104,7 +104,6 @@ class MainFlutterWindow: NSWindow {
   private func configureDarwinPlatformChannel(
     flutterViewController: FlutterViewController
   ) {
-    ForegroundPushPresenter.shared.install()
     let channel = FlutterMethodChannel(
       name: "cc.lxy.meteor/darwin_platform",
       binaryMessenger: flutterViewController.engine.binaryMessenger
@@ -147,41 +146,6 @@ class MainFlutterWindow: NSWindow {
         let count = (call.arguments as? [String: Any])?["count"] as? Int ?? 0
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
         result(nil)
-      case "setForegroundRule":
-        let arguments = call.arguments as? [String: Any]
-        let presenter = ForegroundPushPresenter.shared
-        presenter.rule = ForegroundRule(
-          notifies: arguments?["notifies"] as? Bool ?? true,
-          openRoomId: arguments?["openRoomId"] as? String,
-          accountId: arguments?["accountId"] as? String
-        )
-        presenter.install()
-        result(nil)
-      case "removeDeliveredNotifications":
-        let arguments = call.arguments as? [String: Any]
-        guard let roomId = arguments?["roomId"] as? String else {
-          result(FlutterError(
-            code: "invalid_arguments",
-            message: "Expected a room id",
-            details: nil
-          ))
-          return
-        }
-        Self.removeDeliveredNotifications(
-          roomId: roomId,
-          accountId: arguments?["accountId"] as? String,
-          result: result
-        )
-      case "removeDeliveredEventNotifications":
-        guard let eventId = (call.arguments as? [String: Any])?["eventId"] as? String else {
-          result(FlutterError(
-            code: "invalid_arguments",
-            message: "Expected an event id",
-            details: nil
-          ))
-          return
-        }
-        Self.removeDeliveredNotifications(eventId: eventId, result: result)
       case "setCallNotificationCategory":
         guard
           let arguments = call.arguments as? [String: Any],
@@ -201,66 +165,9 @@ class MainFlutterWindow: NSWindow {
       }
     }
   }
-
-  /// Remote pushes are presented by the system, not by
-  /// `flutter_local_notifications`, so they are matched by the room they
-  /// carry rather than by a local notification id.
-  private static func removeDeliveredNotifications(
-    roomId: String,
-    accountId: String?,
-    result: @escaping FlutterResult
-  ) {
-    let center = UNUserNotificationCenter.current()
-    center.getDeliveredNotifications { notifications in
-      let identifiers = RoomPushes.identifiers(
-        in: notifications.map {
-          DeliveredPush(
-            identifier: $0.request.identifier,
-            threadIdentifier: $0.request.content.threadIdentifier,
-            userInfo: $0.request.content.userInfo
-          )
-        },
-        roomId: roomId,
-        accountId: accountId
-      )
-      if !identifiers.isEmpty {
-        center.removeDeliveredNotifications(withIdentifiers: identifiers)
-      }
-      DispatchQueue.main.async {
-        result(nil)
-      }
-    }
-  }
 }
 
 extension MainFlutterWindow {
-  /// The notification service extension shows a call's push as well when
-  /// the app is not in front, which the app's own notification of the call
-  /// stands in for.
-  fileprivate static func removeDeliveredNotifications(
-    eventId: String,
-    result: @escaping FlutterResult
-  ) {
-    let center = UNUserNotificationCenter.current()
-    center.getDeliveredNotifications { notifications in
-      let identifiers = EventPushes.identifiers(
-        in: notifications.map {
-          DeliveredNotification(
-            identifier: $0.request.identifier,
-            userInfo: $0.request.content.userInfo
-          )
-        },
-        eventId: eventId
-      )
-      if !identifiers.isEmpty {
-        center.removeDeliveredNotifications(withIdentifiers: identifiers)
-      }
-      DispatchQueue.main.async {
-        result(nil)
-      }
-    }
-  }
-
   /// Set from Dart rather than with the plugin's other categories, as the
   /// labels follow the app's language, which may change while it runs.
   fileprivate static func setCallNotificationCategory(

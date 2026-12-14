@@ -134,7 +134,7 @@ commands! {
         catch_up_other_accounts();
         /// Refreshes the tokens of the running accounts whose access token is past
         /// half its life, so that the processes the system cuts short, like the
-        /// notification service extension, rarely have to. Returns before that.
+        /// one that shows a push, rarely have to. Returns before that.
         #[app]
         refresh_tokens_ahead();
         /// Returns once the answers to the refresh tokens that went out are stored,

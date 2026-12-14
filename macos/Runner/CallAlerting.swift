@@ -2,9 +2,8 @@ import Cocoa
 import UserNotifications
 
 // What the app does on its own for a call ringing, apart from Flutter so that
-// `macos/checks` can run it: the Dock icon asking for attention, the
-// notification category with the call's buttons, and finding the pushes of a
-// call that the notification service extension showed.
+// `macos/checks` can run it: the Dock icon asking for attention and the
+// notification category with the call's buttons.
 
 /// What asking for the user's attention takes of `NSApplication`.
 protocol AttentionRequesting: AnyObject {
@@ -78,21 +77,6 @@ enum CallNotificationCategory {
     with category: UNNotificationCategory
   ) -> Set<UNNotificationCategory> {
     categories.filter { $0.identifier != category.identifier }.union([category])
-  }
-}
-
-/// A delivered notification, as far as finding the pushes of an event goes.
-struct DeliveredNotification {
-  let identifier: String
-  let userInfo: [AnyHashable: Any]
-}
-
-enum EventPushes {
-  /// The pushes the gateway sent for [eventId], which name it in `event_id`.
-  static func identifiers(in delivered: [DeliveredNotification], eventId: String) -> [String] {
-    delivered
-      .filter { $0.userInfo["event_id"] as? String == eventId }
-      .map(\.identifier)
   }
 }
 

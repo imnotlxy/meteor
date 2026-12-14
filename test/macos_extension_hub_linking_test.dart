@@ -2,19 +2,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Keeps the macOS app extensions linking the Rust hub while their process
+/// Keeps the macOS share extension linking the Rust hub while its process
 /// starts. The sandbox refuses an extension the app's `hub.framework` once it
 /// runs unless the app is in `/Applications`, so loading it at run time works
 /// on a developer's machine and fails elsewhere, which no build would show.
 const _projectPath = 'macos/Runner.xcodeproj/project.pbxproj';
 const _stubPath = 'macos/hub.tbd';
-const _sharedNotificationSwiftPath =
-    'darwin/NotificationService/ResolvedNotification.swift';
 const _hubFfiPath = 'native/hub/src/ffi';
-const _extensionBundleIds = [
-  'cc.lxy.meteor.NotificationService',
-  'cc.lxy.meteor.ShareExtension',
-];
+const _extensionBundleIds = ['cc.lxy.meteor.ShareExtension'];
 const _hubInstallName = '@rpath/hub.framework/hub';
 const _linkStubFlag = r'"-Wl,-needed_library,$(SRCROOT)/hub.tbd"';
 
@@ -41,13 +36,6 @@ List<String> _listSetting(String buildSettings, String name) {
       if (line.trim().isNotEmpty) line.trim().replaceFirst(RegExp(r',$'), ''),
   ];
 }
-
-/// What [swift] compiles on macOS: the first branch of each `#if os(macOS)`
-/// and everything outside of them.
-String _macosSource(String swift) => swift.replaceAllMapped(
-  RegExp(r'#if os\(macOS\)(.*?)(?:#else.*?)?#endif', dotAll: true),
-  (match) => match[1]!,
-);
 
 Set<String> _exportedHubFunctions() => {
   for (final file in Directory(_hubFfiPath).listSync(recursive: true))
@@ -90,24 +78,5 @@ void main() {
       expect(symbol, startsWith('_'));
       expect(exported, contains(symbol.substring(1)));
     }
-  });
-
-  test('the notification extension does not load the hub at run time on '
-      'macOS', () {
-    final swift = File(_sharedNotificationSwiftPath).readAsStringSync();
-    expect(swift, contains('dlopen('), reason: 'iOS loads it at run time');
-    expect(_macosSource(swift), isNot(contains('dlopen(')));
-  });
-
-  test('the notification extension asks only for what the hub exports', () {
-    final swift = File(_sharedNotificationSwiftPath).readAsStringSync();
-    final lookedUp = {
-      for (final match in RegExp(
-        r'symbol\("(\w+)", in: library\)',
-      ).allMatches(swift))
-        match[1]!,
-    };
-    expect(lookedUp, isNotEmpty);
-    expect(exported, containsAll(lookedUp));
   });
 }

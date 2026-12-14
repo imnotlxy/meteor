@@ -1,6 +1,6 @@
-//! A push for an account that nothing runs in this process: the iOS and macOS
-//! notification service extension, or Android with the app's process gone, all
-//! next to a main app that may well run in another process.
+//! A push for an account that nothing runs in this process: Linux's
+//! `meteor-unifiedpush`, or Android with the app's process gone, all next to a
+//! main app that may well run in another process.
 //!
 //! Looking up the event takes no lease, which the main app may be holding to
 //! save a sync answer: one sync on a connection of its own brings the room into
@@ -565,8 +565,6 @@ async fn look(
     drop(turn);
     let mut looked = looked.ok_or_else(|| Trouble::Other(CALLED_OFF.to_owned()))??;
     let net = &standalone.net;
-    // On iOS this is the notification extension, which has no memory for a
-    // whole picture.
     let reach = AvatarReach::beside_the_app();
     attach_room_avatar(net, viewing.app_dir, &mut looked.data, cancel, reach).await;
     Ok(looked)

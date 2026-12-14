@@ -1,7 +1,7 @@
 //! The [`RefreshLock`] of every platform where a process either runs or dies.
 //!
 //! iOS has a third state, suspended, in which a process keeps its file locks:
-//! a notification extension would wait for the suspended app for good, and
+//! the share extension would wait for the suspended app for good, and
 //! holding the lock there gets the app killed. So this doesn't exist on iOS,
 //! and building for it takes a lock that lets a suspended holder lose it.
 

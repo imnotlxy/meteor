@@ -93,18 +93,6 @@ do {
   )
 }
 
-do {
-  let delivered = [
-    DeliveredNotification(identifier: "a", userInfo: ["event_id": "$ring", "room_id": "!r"]),
-    DeliveredNotification(identifier: "b", userInfo: ["event_id": "$message", "room_id": "!r"]),
-    DeliveredNotification(identifier: "c", userInfo: ["payload": "{}"]),
-  ]
-  check(
-    "only the pushes of the event are found",
-    EventPushes.identifiers(in: delivered, eventId: "$ring") == ["a"]
-  )
-}
-
 func panelArguments(avatar: Data? = nil) -> [String: Any] {
   [
     "accountId": "@me:x",
