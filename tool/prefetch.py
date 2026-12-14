@@ -209,9 +209,8 @@ def pub_pins(host, lock):
 
 
 def app_packages(host):
-    """What `flutter pub get` takes from pub.dev, with and without `just fcm`."""
+    """What `flutter pub get` takes from pub.dev."""
     yield from pub_pins(host, REPO / 'pubspec.lock')
-    yield from pub_pins(host, REPO / 'packages' / 'meteor_fcm' / 'app.pubspec.lock')
 
 
 def flutter_tool_packages(host):

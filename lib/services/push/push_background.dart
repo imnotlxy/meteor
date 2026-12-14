@@ -13,38 +13,16 @@ import 'package:meteor/services/push/push_notification_fetcher.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_ring.dart';
 
-/// Handles the data of a push delivered while the app is not running, such as
-/// an FCM data message on Android.
+/// Handles the body of a UnifiedPush message delivered while the app is not
+/// in front, which a Matrix gateway forwards as it got it from the homeserver.
 ///
 /// Runs on a dedicated background isolate, possibly in a fresh process, so it
 /// must not touch `MeteorNative`'s port-based API. Rust resolves the event
 /// and says whether it shows and in which words, by the account's rules and
 /// the device's notification settings; this presents it with the same local
 /// notification plumbing as the in-app coordinator.
-///
-/// [standsInForProvider] is for the debug build's `DebugPushReceiver`, which
-/// delivers pushes on devices where no provider can.
-Future<void> handleBackgroundPush(
-  Map<String, Object?> data, {
-  bool standsInForProvider = false,
-}) => _handle(
-  PushMessage.fromData(data),
-  isFromProvider: (kind) =>
-      standsInForProvider || kind != PushProviderKind.disabled,
-);
-
-/// Handles the body of a UnifiedPush message, which a Matrix gateway forwards
-/// as it got it from the homeserver, the way [handleBackgroundPush] handles
-/// FCM's data.
-Future<void> handleUnifiedPush(Uint8List content) => _handle(
-  gatewayPushOf(content),
-  isFromProvider: (kind) => kind == PushProviderKind.unifiedPush,
-);
-
-Future<void> _handle(
-  PushMessage? push, {
-  required bool Function(PushProviderKind kind) isFromProvider,
-}) async {
+Future<void> handleUnifiedPush(Uint8List content) async {
+  final push = gatewayPushOf(content);
   if (push == null) {
     return;
   }
@@ -53,7 +31,7 @@ Future<void> _handle(
   final settings = AppSettingsController(dataDir: dataDir);
   await settings.load();
   if (!settings.notificationsEnabled ||
-      !isFromProvider(settings.pushProviderKind)) {
+      settings.pushProviderKind != PushProviderKind.unifiedPush) {
     return;
   }
 

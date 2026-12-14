@@ -66,11 +66,6 @@ app.*.map.json
 /linux/libwebrtc/
 /windows/libwebrtc/
 
-# SwiftPM pins exist only with FCM enabled; tool/fcm.sh copies them in from
-# packages/meteor_fcm/apple
-/ios/**/xcshareddata/swiftpm/Package.resolved
-/macos/**/xcshareddata/swiftpm/Package.resolved
-
 # Test camera build output
 /tool/testcamera/build/
 

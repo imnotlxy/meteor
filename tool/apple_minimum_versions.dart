@@ -11,8 +11,7 @@ import 'package:xml/xml.dart';
 /// ```
 ///
 /// The second form checks what `flutter build <target>` with those arguments
-/// produced; `just build` and `just fcm-build` run it after building for iOS
-/// and macOS. Running the file without `dart run` keeps Dart from running the
+/// produced; `just build` runs it after building for iOS and macOS. Running the file without `dart run` keeps Dart from running the
 /// package's build hooks for the host first.
 ///
 /// No bundle in the app (the app, its extensions and frameworks) may be built

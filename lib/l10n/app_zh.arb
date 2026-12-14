@@ -498,7 +498,6 @@
   "settingsFullScreenCalls": "全屏显示来电",
   "settingsFullScreenCallsDescription": "Android 目前只用通知显示来电。允许 Meteor 使用全屏通知后，来电会显示在锁屏上。",
   "settingsPushProviderDisabledDescription": "仅在 Meteor 运行时通知",
-  "settingsPushProviderFcmDescription": "Meteor 关闭时通过 Google/Apple 推送服务送达通知",
   "settingsPushService": "推送服务",
   "settingsPushUnavailable": "此版本的 Meteor 暂不支持推送。",
   "settingsPushProviderUnifiedPushDescription": "Meteor 关闭时通过 UnifiedPush 分发器应用送达通知",

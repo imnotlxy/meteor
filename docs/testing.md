@@ -61,7 +61,7 @@ await pumpChatRoom(tester, roomId: '!a:localhost', messages: [chatMessage(body: 
 
 ## Package tests
 
-The app and the packages under `packages/` are one pub workspace: `flutter pub get` at the root resolves them together into the root `pubspec.lock`, so a package is analyzed and tested with the versions the app ships. Run a package's tests with `flutter test` in its directory. `packages/meteor_fcm` stays outside, as the committed tree does not depend on Firebase, and has its own `pubspec.lock`.
+The app and the packages under `packages/` are one pub workspace: `flutter pub get` at the root resolves them together into the root `pubspec.lock`, so a package is analyzed and tested with the versions the app ships. Run a package's tests with `flutter test` in its directory.
 
 The Kotlin of `packages/meteor_media` has JVM unit tests, run from `android/`:
 

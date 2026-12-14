@@ -31,13 +31,12 @@ The build checks that the key's certificate is the upload certificate Play knows
 
 ## Build
 
-Play Store builds are app bundles with Firebase Cloud Messaging (see [Push notifications](push.md)):
+Play Store builds are app bundles:
 
 ```sh
-METEOR_UPLOAD_PROPERTIES=<path>/meteor-upload.properties just fcm-build appbundle
-just fcm-off
+METEOR_UPLOAD_PROPERTIES=<path>/meteor-upload.properties just build appbundle
 ```
 
-`just fcm-build` and `just build` set `versionCode` to the commit count, from a clean checkout only (see [Build numbers](building.md#build-numbers)); `versionName` is the version in `pubspec.yaml`. App bundles carry `armeabi-v7a`, `arm64-v8a` and `x86_64` unless the arguments include `--target-platform`. Leave out `just fcm`/`fcm-build` for a build without Firebase, e.g. `just build apk --release --target-platform android-arm64`.
+`just build` sets `versionCode` to the commit count, from a clean checkout only (see [Build numbers](building.md#build-numbers)); `versionName` is the version in `pubspec.yaml`. App bundles carry `armeabi-v7a`, `arm64-v8a` and `x86_64` unless the arguments include `--target-platform`. For an APK, e.g. `just build apk --release --target-platform android-arm64`.
 
 The bundle is at `build/app/outputs/bundle/release/app-release.aab`.

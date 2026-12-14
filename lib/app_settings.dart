@@ -345,8 +345,8 @@ class AppSettingsController extends ChangeNotifier {
     defaultValue: false,
   );
 
-  /// `null` until the user picks one, so the default follows what this
-  /// platform supports instead of being fixed by the first save.
+  /// `null` until the user picks one. A provider this build no longer has,
+  /// such as FCM, reads as `null` too.
   static final _pushProviderKind = AppSetting<PushProviderKind?>(
     'pushProviderId',
     defaultValue: null,
@@ -524,7 +524,7 @@ class AppSettingsController extends ChangeNotifier {
   /// turned off.
   bool get callsEnabled => _get(_callsEnabled);
   PushProviderKind get pushProviderKind =>
-      _get(_pushProviderKind) ?? PushProviderKind.platformDefault;
+      _get(_pushProviderKind) ?? PushProviderKind.disabled;
 
   /// The server the login page was last used with, as the user typed it.
   String? get lastLoginServer => _get(_lastLoginServer);

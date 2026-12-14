@@ -41,7 +41,6 @@ class PushRegistrationStore {
           pushkey: pushkey,
           appId: appId,
           gatewayUrl: gatewayUrl,
-          dataMessage: json['dataMessage'] as String?,
         ),
       );
     } catch (_) {
@@ -57,7 +56,6 @@ class PushRegistrationStore {
         'pushkey': registration.endpoint.pushkey,
         'appId': registration.endpoint.appId,
         'gatewayUrl': registration.endpoint.gatewayUrl,
-        'dataMessage': registration.endpoint.dataMessage,
       }),
     );
   }

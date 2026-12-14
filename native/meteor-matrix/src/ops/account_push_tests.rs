@@ -146,7 +146,6 @@ fn new_pusher(name: Option<&str>) -> NewPusher {
         pushkey: "key".to_owned(),
         app_id: "app".to_owned(),
         gateway_url: "https://push.localhost/_matrix/push/v1/notify".to_owned(),
-        data_message: Some("message".to_owned()),
         device_display_name: name.map(str::to_owned),
         lang: "en".to_owned(),
     }
@@ -169,7 +168,6 @@ async fn a_pusher_joins_those_of_other_accounts_on_the_device() -> Result<(), Op
     assert_eq!(body["kind"], "http");
     assert_eq!(body["device_display_name"], "Phone");
     assert_eq!(body["data"]["format"], "event_id_only");
-    assert_eq!(body["data"]["data_message"], "message");
     let id = account.id().to_string();
     assert_eq!(body["data"]["default_payload"][ACCOUNT_PUSHER_DATA], id);
     Ok(())

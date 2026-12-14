@@ -23,7 +23,6 @@
 /* Begin PBXBuildFile section */
 		7980A55D0C3E4B1A9F2D6E12 /* PushAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7980A55D0C3E4B1A9F2D6E11 /* PushAccount.swift */; };
 		7980A55D0C3E4B1A9F2D6E13 /* PushAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7980A55D0C3E4B1A9F2D6E11 /* PushAccount.swift */; };
-		04C7A5C012F1A651D303D275 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = F41591DCF54AE4A59D452358 /* GoogleService-Info.plist */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
@@ -129,7 +128,6 @@
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		89991F923055C75B00425720 /* NotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = NotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
-		F41591DCF54AE4A59D452358 /* GoogleService-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "Runner/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		FC94B6415914791E67004D25 /* ResolvedNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResolvedNotification.swift; sourceTree = "<group>"; };
 		89B2DEEED959E597B760B235 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		3BD660DC21D0626E7E325E65 /* ShareStaging.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareStaging.swift; sourceTree = "<group>"; };
@@ -223,7 +221,6 @@
 				89991F933055C75B00425720 /* NotificationService */,
 				BA71AAD3F076807E87A5CEA1 /* SharedNotificationService */,
 				33CC10EE2044A3C60003C045 /* Products */,
-				F41591DCF54AE4A59D452358 /* GoogleService-Info.plist */,
 				081D4FE462819CE8808E96CB /* ShareExtension */,
 				20222EB52169FA59F0DD1528 /* SharedSharing */,
 				E9629B648FF6DE961761A278 /* SharedStorage */,
@@ -480,7 +477,6 @@
 			files = (
 				33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */,
 				33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */,
-				04C7A5C012F1A651D303D275 /* GoogleService-Info.plist in Resources */,
 				B5A67D25B63C0D889D99A709 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -16,8 +16,8 @@ import 'package:meteor/services/push/push_registration_store.dart';
 
 import '../../support/fake_native.dart';
 
-/// Hands out the launch notification once, the way
-/// `FirebaseMessaging.getInitialMessage` does on a cold start.
+/// Hands out the launch notification once, the way a provider does on a cold
+/// start.
 class _LaunchedFromPushProvider implements PushProvider {
   _LaunchedFromPushProvider(String? launchRoomId, {String? accountId})
     : _launchPush = launchRoomId == null
@@ -57,7 +57,7 @@ class _LaunchedFromPushProvider implements PushProvider {
   Future<void> stop() async {}
 }
 
-/// Already holds a transport token, like FCM after its first launch.
+/// Already holds an endpoint, like a provider after its first launch.
 class _RegisteredProvider extends _LaunchedFromPushProvider {
   _RegisteredProvider(this.endpoint) : super(null);
 
@@ -67,8 +67,8 @@ class _RegisteredProvider extends _LaunchedFromPushProvider {
   Future<PushEndpoint?> currentEndpoint() async => endpoint;
 }
 
-/// Hands out the launch notification only once [launchPush] completes,
-/// like `getInitialMessage` waiting on a slow Firebase initialization.
+/// Hands out the launch notification only once [launchPush] completes, like
+/// a provider waiting on a slow initialization.
 class _SlowLaunchProvider extends _LaunchedFromPushProvider {
   _SlowLaunchProvider() : super(null);
 
@@ -82,8 +82,8 @@ class _SlowLaunchProvider extends _LaunchedFromPushProvider {
   }
 }
 
-/// Finishes [start] only once [started] completes, like FCM waiting on the
-/// permission prompt, and records its lifecycle calls.
+/// Finishes [start] only once [started] completes, like a provider waiting on
+/// its distributor, and records its lifecycle calls.
 class _SlowStartProvider extends _RegisteredProvider {
   _SlowStartProvider(super.endpoint);
 
@@ -174,7 +174,7 @@ void main() {
   setUp(() async {
     dataDir = await Directory.systemTemp.createTemp('meteor_push_test');
     settings = AppSettingsController(dataDir: dataDir.path);
-    await settings.setPushProviderKind(PushProviderKind.fcm);
+    await settings.setPushProviderKind(PushProviderKind.unifiedPush);
   });
 
   tearDown(() async {
@@ -200,9 +200,10 @@ void main() {
       taps: taps,
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => _LaunchedFromPushProvider('!launch:localhost'),
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => _LaunchedFromPushProvider(
+          '!launch:localhost',
+        ),
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
     addTearDown(manager.dispose);
@@ -256,9 +257,8 @@ void main() {
         taps: taps,
         dataDir: dataDir.path,
         createProvider: (kind) => switch (kind) {
-          PushProviderKind.fcm => provider,
-          PushProviderKind.disabled ||
-          PushProviderKind.unifiedPush => DisabledPushProvider(),
+          PushProviderKind.unifiedPush => provider,
+          PushProviderKind.disabled => DisabledPushProvider(),
         },
       );
       addTearDown(manager.dispose);
@@ -284,9 +284,8 @@ void main() {
       taps: NotificationTapRouter(),
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => provider,
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => provider,
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
 
@@ -310,7 +309,7 @@ void main() {
     final store = _SlowStore(
       dataDir.path,
       PushRegistration(
-        providerId: PushProviderKind.fcm.id,
+        providerId: PushProviderKind.unifiedPush.id,
         endpoint: _endpoint('old-token'),
       ),
     );
@@ -320,9 +319,10 @@ void main() {
       dataDir: dataDir.path,
       store: store,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => _RegisteredProvider(_endpoint('new-token')),
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => _RegisteredProvider(
+          _endpoint('new-token'),
+        ),
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
     _disposeWhenIdle(manager);
@@ -371,9 +371,8 @@ void main() {
         taps: taps,
         dataDir: dataDir.path,
         createProvider: (kind) => switch (kind) {
-          PushProviderKind.fcm => provider,
-          PushProviderKind.disabled ||
-          PushProviderKind.unifiedPush => DisabledPushProvider(),
+          PushProviderKind.unifiedPush => provider,
+          PushProviderKind.disabled => DisabledPushProvider(),
         },
       );
       addTearDown(manager.dispose);
@@ -481,9 +480,8 @@ void main() {
       taps: NotificationTapRouter(),
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => provider,
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => provider,
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
     _disposeWhenIdle(manager);
@@ -508,7 +506,8 @@ void main() {
     addTearDown(() => MeteorNative.instanceForTesting = null);
     await PushRegistrationStore(dataDir: dataDir.path).save(
       PushRegistration(
-        providerId: PushProviderKind.unifiedPush.id,
+        // A provider of an earlier version, such as FCM.
+        providerId: 'fcm',
         endpoint: _endpoint('other'),
       ),
     );
@@ -518,9 +517,8 @@ void main() {
       taps: NotificationTapRouter(),
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => provider,
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => provider,
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
     _disposeWhenIdle(manager);
@@ -533,7 +531,7 @@ void main() {
     expect(native.pusherCommands, isEmpty);
     expect(
       (await PushRegistrationStore(dataDir: dataDir.path).load())?.providerId,
-      PushProviderKind.unifiedPush.id,
+      'fcm',
     );
   });
 
@@ -547,9 +545,8 @@ void main() {
       taps: NotificationTapRouter(),
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => provider,
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => provider,
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
     _disposeWhenIdle(manager);
@@ -576,9 +573,8 @@ void main() {
       taps: NotificationTapRouter(),
       dataDir: dataDir.path,
       createProvider: (kind) => switch (kind) {
-        PushProviderKind.fcm => provider,
-        PushProviderKind.disabled ||
-        PushProviderKind.unifiedPush => DisabledPushProvider(),
+        PushProviderKind.unifiedPush => provider,
+        PushProviderKind.disabled => DisabledPushProvider(),
       },
     );
     _disposeWhenIdle(manager);

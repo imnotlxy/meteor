@@ -10,22 +10,6 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Firebase is only part of builds that ran `tool/fcm.sh enable`. Keying the
-// google-services plugin on the resolved Flutter plugins keeps it in step with
-// the Dart dependencies, with no separate switch to forget.
-val usesFirebase: Boolean = run {
-    val pluginList = rootProject.file("../.flutter-plugins-dependencies")
-    if (!pluginList.exists()) {
-        return@run false
-    }
-    val dependencies = groovy.json.JsonSlurper().parse(pluginList) as Map<*, *>
-    val plugins = dependencies["plugins"] as Map<*, *>
-    (plugins["android"] as List<*>).any { (it as Map<*, *>)["name"] == "firebase_core" }
-}
-if (usesFirebase) {
-    apply(plugin = "com.google.gms.google-services")
-}
-
 // The app of the end-to-end scenarios, which tool/e2e/android/build.sh builds
 // with `-P meteorE2eJniLibs=<directory>`: an app of its own next to Meteor on
 // the same device, so that clearing its data between scenarios never touches

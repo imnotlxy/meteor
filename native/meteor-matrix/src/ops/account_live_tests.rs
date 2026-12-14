@@ -763,7 +763,6 @@ async fn a_pusher_is_registered_and_deleted() {
         pushkey: "live-key".to_owned(),
         app_id: "cc.lxy.meteor.test".to_owned(),
         gateway_url: "https://push.example.org/_matrix/push/v1/notify".to_owned(),
-        data_message: None,
         device_display_name: None,
         lang: "en".to_owned(),
     };
