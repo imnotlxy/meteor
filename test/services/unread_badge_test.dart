@@ -9,9 +9,6 @@ class _RecordingIcon implements AppIconBadge {
   final List<(int, String)> shown = [];
 
   @override
-  bool get isSetByPushes => false;
-
-  @override
   Future<void> show(int count, {required String description}) async {
     shown.add((count, description));
   }
@@ -104,29 +101,6 @@ void main() {
         ..setRooms([_room('!c', unread: 1)])
         ..updateRoom(_room('!c', unread: 2));
       expect(icon.shown.map((shown) => shown.$1), [5, 7, 1, 2]);
-    });
-
-    test('restores a same total once the icon cannot be trusted', () {
-      badge
-        ..setRooms([_room('!a', unread: 2)])
-        ..distrustIcon()
-        ..setRooms([_room('!a', unread: 2)]);
-      expect(icon.shown.map((shown) => shown.$1), [2, 2]);
-    });
-
-    test('leaves a distrusted icon alone until the room list is known', () {
-      badge
-        ..setRooms([_room('!a', unread: 2), _room('!b', unread: 3)])
-        ..distrustIcon()
-        ..updateRoom(_room('!a'))
-        ..forgetRoom('!b')
-        ..refreshDescription();
-      expect(icon.shown, hasLength(1));
-      expect(badge.awaitsRooms, isTrue);
-
-      badge.setRooms([_room('!b', unread: 1)]);
-      expect(icon.shown.last.$1, 1);
-      expect(badge.awaitsRooms, isFalse);
     });
 
     test('clears at zero', () {

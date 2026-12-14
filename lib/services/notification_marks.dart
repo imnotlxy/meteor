@@ -18,8 +18,8 @@ external int _markTold(
 
 /// Marks [eventId] of [roomId] as told of by a notification of the account,
 /// through `meteor_mark_told`: `true` for the first to mark it of the app's
-/// isolates and processes, among them the notification service extensions of
-/// Apple platforms, and `false` for any after it. `null` if it could not be
+/// isolates and processes, among them Linux's `meteor-unifiedpush`, and
+/// `false` for any after it. `null` if it could not be
 /// marked, as for an account that signed out.
 ///
 /// That entry point instead of [Hub] because pushes arrive on a background

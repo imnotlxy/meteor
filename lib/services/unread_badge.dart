@@ -22,15 +22,12 @@ class UnreadBadge {
   final AppLocalizations Function() _localizations;
 
   /// Null until the room list is known: a few rooms' summaries would add up
-  /// to less than the total, which on iOS a push has already set.
+  /// to less than the total.
   Map<String, int>? _countsByRoom;
   int _total = 0;
 
   int? _shownCount;
   String? _shownDescription;
-
-  /// Whether the next [setRooms] is still needed for a total to show.
-  bool get awaitsRooms => _countsByRoom == null;
 
   void setRooms(Iterable<RoomSummary> rooms) {
     final counts = {for (final room in rooms) room.id: unreadBadgeCount(room)};
@@ -57,15 +54,6 @@ class UnreadBadge {
     }
     _total -= counts.remove(roomId) ?? 0;
     _show(_total);
-  }
-
-  /// Starts over from the next room list, for when something other than this
-  /// class may have set the icon. Whatever it shows now is left alone until
-  /// then, and that list is sent even if its total is the one last sent.
-  void distrustIcon() {
-    _countsByRoom = null;
-    _shownCount = null;
-    _shownDescription = null;
   }
 
   /// Takes the badge away, for when no account is running. The next account

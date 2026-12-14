@@ -25,11 +25,8 @@ class DarwinCallNotifications implements CallNotifications {
     required this._ready,
     Future<void> Function({required String answer, required String decline})?
     registerCategory,
-    Future<void> Function(String eventId)? removePushes,
   }) : _registerCategory =
-           registerCategory ?? DarwinPlatform.setCallNotificationCategory,
-       _removePushes =
-           removePushes ?? DarwinPlatform.removeDeliveredEventNotifications;
+           registerCategory ?? DarwinPlatform.setCallNotificationCategory;
 
   /// Named the same in `macos/Runner/CallAlerting.swift`.
   static const categoryIdentifier = 'meteor.incoming_call';
@@ -44,7 +41,6 @@ class DarwinCallNotifications implements CallNotifications {
   final Future<void> Function() _ready;
   final Future<void> Function({required String answer, required String decline})
   _registerCategory;
-  final Future<void> Function(String eventId) _removePushes;
 
   @override
   CallNotificationHandlers? get callHandlers => _handlers;
@@ -139,20 +135,17 @@ class DarwinCallNotifications implements CallNotifications {
         return;
       }
       shown = true;
-      await _removePushes(callId);
     });
     return shown;
   }
 
-  /// Called for every call that stops ringing, notified of or not: the
-  /// notification service extension may have shown its push all the same.
+  /// Called for every call that stops ringing, notified of or not.
   @override
   Future<void> closeCall(String callId) {
     final shown = _wanted.remove(callId);
     _closed.add(callId);
     return _enqueue(() async {
       if (shown) await _cancel(notificationIdFor(callId));
-      await _removePushes(callId);
     });
   }
 

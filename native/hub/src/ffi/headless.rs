@@ -190,12 +190,12 @@ pub async fn device_published() -> Result<(), HubError> {
     Ok(())
 }
 
-/// How long a notification service extension gets from its platform, which
-/// this process stands in for: nothing else ends the wait for a key.
+/// How long a process that shows a push gets from its platform, which this
+/// process stands in for: nothing else ends the wait for a key.
 const PLATFORM_WINDOW: Duration = Duration::from_secs(20);
 
 /// The JSON of a `PushNotificationData`, `None` if the push could not be
-/// resolved. Goes through the two steps of an extension: blocks like
+/// resolved. Goes through the two steps of such a process: blocks like
 /// `meteor_fetch_notification` with the wait for the key, until the window of
 /// the platform is over.
 pub fn fetch_notification(

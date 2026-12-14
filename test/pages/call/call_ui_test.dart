@@ -405,7 +405,6 @@ void main() {
         ready: () async {},
         registerCategory: ({required answer, required decline}) async =>
             alerts.log.add('category $answer/$decline'),
-        removePushes: (_) async {},
       );
       await harness.center.start();
       await pumpCallApp(
@@ -463,7 +462,6 @@ void main() {
       final notifications = DarwinCallNotifications(
         plugin: plugin,
         ready: () async {},
-        removePushes: (_) async {},
         registerCategory: ({required answer, required decline}) async {},
       );
       // What the system hands over at launch, before any account is up.

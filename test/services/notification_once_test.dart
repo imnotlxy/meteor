@@ -110,9 +110,6 @@ class _NoAvatars implements NotificationAvatarLoader {
 
 class _Badge implements AppIconBadge {
   @override
-  bool isSetByPushes = false;
-
-  @override
   Future<void> show(int count, {required String description}) async {}
 }
 

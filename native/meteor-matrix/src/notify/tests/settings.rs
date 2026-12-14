@@ -1,6 +1,6 @@
 //! What the device's settings leave of a push, and the words it shows with:
-//! the rules the app's push handler, the UnifiedPush helper and the
-//! notification service extensions each had for themselves.
+//! the rules the app's push handler and the UnifiedPush helper each had for
+//! themselves.
 
 use super::{
     ALICE, BOB, EVENT, ROOM, assert_status, message, push_response, room_with, signed_in_and_gone,

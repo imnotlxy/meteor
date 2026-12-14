@@ -32,10 +32,11 @@ const SIDES: [u32; 4] = [64, 128, 256, 512];
 /// long as its shape makes it.
 const LONGEST_FOR_ITS_SIDE: u32 = 4;
 
-/// What the notification extension of iOS takes of a thumbnail. iOS ends
-/// that process once it holds about 24 MB, of which reading the event
-/// already takes a good part, so the picture and its pixels have to fit in
-/// a few megabytes: these make 1 MiB of bytes and 4 MiB of pixels.
+/// What the share extension of iOS takes of a thumbnail. iOS ends an
+/// extension's process once it holds a few tens of megabytes, of which the
+/// rest of its work already takes a good part, so the picture and its pixels
+/// have to fit in a few megabytes: these make 1 MiB of bytes and 4 MiB of
+/// pixels.
 const EXTENSION_THUMBNAIL: CopyLimit = CopyLimit {
     bytes: 1 << 20,
     pixels: 1024 * 1024,
@@ -202,9 +203,9 @@ pub(crate) enum AvatarReach {
 }
 
 impl AvatarReach {
-    /// For the processes beside the app: the notification extension and the
-    /// share extension of iOS live within tens of megabytes, while Android's
-    /// notification process and the extensions of macOS have the room the
+    /// For the processes beside the app: the share extension of iOS lives
+    /// within tens of megabytes, while Android's notification process, the
+    /// UnifiedPush helper and the share extension of macOS have the room the
     /// app has.
     pub(crate) fn beside_the_app() -> Self {
         if cfg!(target_os = "ios") {

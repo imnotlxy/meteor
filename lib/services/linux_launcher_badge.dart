@@ -41,9 +41,6 @@ class LinuxLauncherBadge implements AppIconBadge {
   }
 
   @override
-  bool get isSetByPushes => false;
-
-  @override
   Future<void> show(int count, {required String description}) async {
     _count = count;
     await _bus.run(_sendCount);

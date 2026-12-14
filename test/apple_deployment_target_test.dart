@@ -39,19 +39,13 @@ const _platforms = [
     project: 'ios/Runner.xcodeproj/project.pbxproj',
     setting: 'IPHONEOS_DEPLOYMENT_TARGET',
     swiftPlatform: 'iOS',
-    targets: {'Runner', 'RunnerTests', 'NotificationService', 'ShareExtension'},
+    targets: {'Runner', 'RunnerTests', 'ShareExtension'},
   ),
   _Platform(
     project: 'macos/Runner.xcodeproj/project.pbxproj',
     setting: 'MACOSX_DEPLOYMENT_TARGET',
     swiftPlatform: 'macOS',
-    targets: {
-      'Runner',
-      'RunnerTests',
-      'NotificationService',
-      'ShareExtension',
-      'Flutter Assemble',
-    },
+    targets: {'Runner', 'RunnerTests', 'ShareExtension', 'Flutter Assemble'},
   ),
 ];
 

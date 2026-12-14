@@ -1,6 +1,0 @@
-// Base configuration for the NotificationService target. Generated.xcconfig
-// carries the version and build number `flutter build` was given, which the
-// extension's must equal the app's; Local.xcconfig the git-ignored,
-// developer-specific signing settings.
-#include "Generated.xcconfig"
-#include? "Local.xcconfig"

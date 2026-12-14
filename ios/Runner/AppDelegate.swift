@@ -25,7 +25,6 @@ import UserNotifications
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorCallAudioRoutes") {
       CallAudioRoutes.register(with: registrar)
     }
-    ForegroundPushPresenter.shared.install()
     guard let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MeteorDarwinPlatform") else {
       return
     }
@@ -76,63 +75,8 @@ import UserNotifications
         UNUserNotificationCenter.current().setBadgeCount(count) { _ in
           result(nil)
         }
-      case "setForegroundRule":
-        let arguments = call.arguments as? [String: Any]
-        let presenter = ForegroundPushPresenter.shared
-        presenter.rule = ForegroundRule(
-          notifies: arguments?["notifies"] as? Bool ?? true,
-          openRoomId: arguments?["openRoomId"] as? String,
-          accountId: arguments?["accountId"] as? String
-        )
-        presenter.install()
-        result(nil)
-      case "removeDeliveredNotifications":
-        let arguments = call.arguments as? [String: Any]
-        guard let roomId = arguments?["roomId"] as? String else {
-          result(FlutterError(
-            code: "invalid_arguments",
-            message: "Expected a room id",
-            details: nil
-          ))
-          return
-        }
-        Self.removeDeliveredNotifications(
-          roomId: roomId,
-          accountId: arguments?["accountId"] as? String,
-          result: result
-        )
       default:
         result(FlutterMethodNotImplemented)
-      }
-    }
-  }
-
-  /// Remote pushes are grouped by the notification service extension via
-  /// `threadIdentifier`; the raw gateway payload carries `room_id` as a
-  /// fallback when the extension did not run.
-  private static func removeDeliveredNotifications(
-    roomId: String,
-    accountId: String?,
-    result: @escaping FlutterResult
-  ) {
-    let center = UNUserNotificationCenter.current()
-    center.getDeliveredNotifications { notifications in
-      let identifiers = RoomPushes.identifiers(
-        in: notifications.map {
-          DeliveredPush(
-            identifier: $0.request.identifier,
-            threadIdentifier: $0.request.content.threadIdentifier,
-            userInfo: $0.request.content.userInfo
-          )
-        },
-        roomId: roomId,
-        accountId: accountId
-      )
-      if !identifiers.isEmpty {
-        center.removeDeliveredNotifications(withIdentifiers: identifiers)
-      }
-      DispatchQueue.main.async {
-        result(nil)
       }
     }
   }

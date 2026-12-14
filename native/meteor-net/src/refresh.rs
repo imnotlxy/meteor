@@ -35,7 +35,7 @@
 //! grace still take.
 //!
 //! Those losses are likeliest in the processes the system cuts short, the
-//! notification service extension above all, so the main app refreshes ahead
+//! one that shows a push above all, so the main app refreshes ahead
 //! of the end of the access token while it runs, see
 //! [`crate::TokenExpiry::is_past_half_life`], and leaves them tokens that
 //! still work.

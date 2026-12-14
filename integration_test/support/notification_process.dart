@@ -6,9 +6,9 @@ import 'e2e_environment.dart';
 import 'processes.dart';
 
 /// A process of its own that resolves pushes on the app's data directory
-/// while the app runs, as the notification service extension of iOS and
-/// macOS does: a `meteor-headless` process that is only ever asked to
-/// `fetch_notification`.
+/// while the app runs, as Linux's `meteor-unifiedpush` and Android's push
+/// handler in a process of its own do: a `meteor-headless` process that is
+/// only ever asked to `fetch_notification`.
 class NotificationProcess {
   NotificationProcess._(this._process);
 
