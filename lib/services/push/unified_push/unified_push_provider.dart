@@ -92,7 +92,6 @@ class UnifiedPushProvider implements PushProvider {
     this._beforeStart,
   });
 
-  /// The same as FCM's, as the pusher's key tells the two apart.
   static const appId = 'cc.lxy.meteor';
 
   /// The provider in use, for the settings to show and to choose through.

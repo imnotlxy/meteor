@@ -8,7 +8,6 @@ import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/push/disabled_push_provider.dart';
-import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_provider.dart';
 import 'package:meteor/services/push/push_registration_store.dart';
 import 'package:meteor/services/push/unified_push/push_gateway_choice.dart';
@@ -254,8 +253,6 @@ class PushManager {
   static PushProvider _createProvider(PushProviderKind kind, String dataDir) {
     return switch (kind) {
       PushProviderKind.disabled => DisabledPushProvider(),
-      PushProviderKind.fcm =>
-        fcmTransport?.createProvider() ?? DisabledPushProvider(),
       PushProviderKind.unifiedPush => switch (unifiedPushConnector(dataDir)) {
         final connector? => UnifiedPushProvider(
           connector: connector,
@@ -318,7 +315,6 @@ class PushManager {
         pushkey: endpoint.pushkey,
         appId: endpoint.appId,
         gatewayUrl: endpoint.gatewayUrl,
-        dataMessage: endpoint.dataMessage,
         lang: PlatformDispatcher.instance.locale.toLanguageTag(),
       );
     } on HubException catch (error) {

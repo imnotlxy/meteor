@@ -116,7 +116,7 @@ just prefetch flatpak    # one or more of the groups below
 
 | Group | Fetches, pinned in | Into |
 | --- | --- | --- |
-| `app` (the default) | the packages of `pubspec.lock` and of `packages/meteor_fcm/app.pubspec.lock` | the pub cache |
+| `app` (the default) | the packages of `pubspec.lock` | the pub cache |
 | | flutter_webrtc's prebuilt libwebrtc on Linux and Windows, `flatpak/generated-sources/libwebrtc.json` and `libwebrtc-windows.json` | the package in the pub cache |
 | | the GStreamer installer on Windows, `packages/meteor_gstreamer/hook/src/windows_gstreamer.dart` | `%LOCALAPPDATA%\meteor-build\gstreamer` |
 | `flutter` | the packages the Flutter SDK on `PATH` builds its tool from on its first run, its `pubspec.lock` | the pub cache |
@@ -153,6 +153,6 @@ A rule replaces the start of a URL, like git's `insteadOf`, and the first rule t
 - **Flutter artifacts outside Flatpak** (Dart SDK, engine): Flutter pins none of them. `FLUTTER_STORAGE_BASE_URL` works, on trust.
 - **Android SDK, NDK and CMake**: no mirror setting; install them beforehand.
 - **The Gradle distribution and Gradle dependencies**: the init script above moves the dependencies, on trust. The wrapper downloads the distribution from the URL in `android/gradle/wrapper/gradle-wrapper.properties`, unless it is already in `~/.gradle/wrapper/dists`.
-- **Swift packages on iOS and macOS** (flutter_webrtc's `WebRTC.xcframework`, Firebase with `just fcm`): their URLs are in the packages; they are checked against the checksums and revisions of the packages.
+- **Swift packages on iOS and macOS** (flutter_webrtc's `WebRTC.xcframework`): their URLs are in the packages; they are checked against the checksums and revisions of the packages.
 - **Container images**: see the table; pulled by tag.
 - **`just flatpak-sources`**: it makes the pins, so it has to download from the origins.

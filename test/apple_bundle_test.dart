@@ -562,9 +562,8 @@ void main() {
     /// Runs `just [arguments]` in a clean checkout of the justfile,
     /// `tool/build_number.sh` and `tool/play_abis.sh` with [commits] commits,
     /// with a `flutter` and a `dart` that record their arguments in
-    /// [recordedFlutterArguments] and [dartArguments], and a `tool/fcm.sh`
-    /// that changes a tracked file like enabling FCM does. A
-    /// [failingPlayAbis] replaces `tool/play_abis.sh` with one that fails.
+    /// [recordedFlutterArguments] and [dartArguments]. A [failingPlayAbis]
+    /// replaces `tool/play_abis.sh` with one that fails.
     ProcessResult runJust(
       List<String> arguments, {
       int commits = 4,
@@ -582,9 +581,6 @@ void main() {
         File('$checkout/tool/play_abis.sh')
             .writeAsStringSync('#!/bin/sh\nexit 1\n');
       }
-      File('$checkout/tool/fcm.sh').writeAsStringSync(
-        '#!/bin/sh\necho enabled >> "\$(dirname "\$0")/../pubspec.yaml"\n',
-      );
       File('${bin.path}/flutter').writeAsStringSync(
         '#!/bin/sh\nprintf "%s\\n" "\$@" > "${recorded.path}"\n',
       );
@@ -592,7 +588,6 @@ void main() {
         '#!/bin/sh\nprintf "%s\\n" "\$@" > "${dartArguments().path}"\n',
       );
       for (final executable in [
-        '$checkout/tool/fcm.sh',
         '$checkout/tool/play_abis.sh',
         '${bin.path}/flutter',
         '${bin.path}/dart',
@@ -652,26 +647,22 @@ void main() {
       });
     }
 
-    for (final recipe in ['build', 'fcm-build']) {
-      test('$recipe appbundle numbers the build and carries the Play ABIs', () {
-        expect(flutterArguments([recipe, 'appbundle']), [
-          'build',
-          'appbundle',
-          '--build-number',
-          '4',
-          '--target-platform',
-          'android-arm,android-arm64,android-x64',
-        ]);
-      });
-    }
+    test('build appbundle numbers the build and carries the Play ABIs', () {
+      expect(flutterArguments(['build', 'appbundle']), [
+        'build',
+        'appbundle',
+        '--build-number',
+        '4',
+        '--target-platform',
+        'android-arm,android-arm64,android-x64',
+      ]);
+    });
 
-    for (final recipe in ['build', 'fcm-build']) {
-      test('$recipe appbundle stops when the Play ABIs are unknown', () {
-        final result = runJust([recipe, 'appbundle'], failingPlayAbis: true);
-        expect(result.exitCode, isNot(0));
-        expect(recordedFlutterArguments().existsSync(), isFalse);
-      });
-    }
+    test('build appbundle stops when the Play ABIs are unknown', () {
+      final result = runJust(['build', 'appbundle'], failingPlayAbis: true);
+      expect(result.exitCode, isNot(0));
+      expect(recordedFlutterArguments().existsSync(), isFalse);
+    });
 
     for (final platforms in [
       ['--target-platform', 'android-arm64'],
@@ -688,28 +679,23 @@ void main() {
       });
     }
 
-    for (final recipe in ['build', 'fcm-build']) {
-      for (final target in ['ios', 'ipa', 'macos']) {
-        test(
-          '$recipe $target checks the minimum versions of what it built',
-          () {
-            flutterArguments([recipe, target, '--release', '--no-codesign']);
-            expect(dartArguments().readAsLinesSync(), [
-              'tool/apple_minimum_versions.dart',
-              '--flutter-build',
-              target,
-              '--release',
-              '--no-codesign',
-            ]);
-          },
-        );
-      }
-
-      test('$recipe apk checks no minimum versions', () {
-        flutterArguments([recipe, 'apk', '--release']);
-        expect(dartArguments().existsSync(), isFalse);
+    for (final target in ['ios', 'ipa', 'macos']) {
+      test('build $target checks the minimum versions of what it built', () {
+        flutterArguments(['build', target, '--release', '--no-codesign']);
+        expect(dartArguments().readAsLinesSync(), [
+          'tool/apple_minimum_versions.dart',
+          '--flutter-build',
+          target,
+          '--release',
+          '--no-codesign',
+        ]);
       });
     }
+
+    test('build apk checks no minimum versions', () {
+      flutterArguments(['build', 'apk', '--release']);
+      expect(dartArguments().existsSync(), isFalse);
+    });
 
     test('build linux keeps the number in pubspec.yaml', () {
       expect(flutterArguments(['build', 'linux', '--release']), [
@@ -717,27 +703,6 @@ void main() {
         'linux',
         '--release',
       ]);
-    });
-
-    test('fcm-build counts the commits before enabling FCM', () {
-      expect(
-        flutterArguments([
-          'fcm-build',
-          'apk',
-          '--release',
-          '--target-platform',
-          'android-arm64',
-        ]),
-        [
-          'build',
-          'apk',
-          '--build-number',
-          '4',
-          '--release',
-          '--target-platform',
-          'android-arm64',
-        ],
-      );
     });
   });
 }

@@ -12,7 +12,7 @@ import io.flutter.view.FlutterCallbackInformation
 
 /**
  * The engine the app's background handler runs in, one for the life of the
- * process as FCM keeps one, started for the first push. Pushes wait until
+ * process, started for the first push. Pushes wait until
  * the handler has called `UnifiedPushBackground.listen`, then go to it one by
  * one; each one's `done` runs once the handler is through with it.
  */
@@ -86,8 +86,7 @@ internal object UnifiedPushBackgroundEngine {
 
     /**
      * Hands the handler the next push once it is through with the one
-     * before, as FCM's handler takes them: the handler expects them one by
-     * one.
+     * before: the handler expects them one by one.
      */
     private fun sendNext() {
         val channel = channel ?: return

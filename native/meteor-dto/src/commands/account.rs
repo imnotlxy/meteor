@@ -88,7 +88,6 @@ pub struct SetPusherArgs {
     pub pushkey: String,
     pub app_id: String,
     pub gateway_url: String,
-    pub data_message: Option<String>,
     pub device_display_name: Option<String>,
     pub lang: String,
 }

@@ -13,7 +13,7 @@ import org.unifiedpush.android.connector.data.PushMessage
  * Hears the distributor: keeps the endpoint, tells a running app of it, and
  * hands each push to [UnifiedPushJobService], which keeps the process up
  * while the app's background handler shows it. Pushes are dropped while the
- * app is in front, as FCM's are: sync shows those already.
+ * app is in front: sync shows those already.
  */
 class UnifiedPushReceiver : MessagingReceiver() {
     override fun onNewEndpoint(context: Context, endpoint: PushEndpoint, instance: String) {
@@ -39,7 +39,6 @@ class UnifiedPushReceiver : MessagingReceiver() {
         }
     }
 
-    /** As `firebase_messaging` tells it apart for FCM's pushes. */
     private fun isInFront(context: Context): Boolean {
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (keyguard.isKeyguardLocked) {

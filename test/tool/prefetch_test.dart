@@ -154,7 +154,6 @@ void main() {
     );
     final lock = _lockFile({'tiny': ('1.0.0', _sha256(tiny))});
     _write(_in(_checkout, 'pubspec.lock'), lock);
-    _write(_in(_checkout, 'packages/meteor_fcm/app.pubspec.lock'), lock);
     _write(_in(_checkout, 'flatpak/generated-sources/libwebrtc.json'), '[]');
     _mirrorEverything();
   });
@@ -259,10 +258,6 @@ modules:
     final notAnArchive = utf8.encode('not an archive');
     _write(
       _in(_checkout, 'pubspec.lock'),
-      _lockFile({'tiny': ('1.0.0', _sha256(notAnArchive))}),
-    );
-    _write(
-      _in(_checkout, 'packages/meteor_fcm/app.pubspec.lock'),
       _lockFile({'tiny': ('1.0.0', _sha256(notAnArchive))}),
     );
     _mirror.files['/pub/tiny/1.0.0.tar.gz'] = notAnArchive;
@@ -639,14 +634,10 @@ modules:
 
     test('lists every hosted package of the lock files once', () async {
       final locked = {
-        for (final lock in [
-          'pubspec.lock',
-          'packages/meteor_fcm/app.pubspec.lock',
-        ])
-          for (final match in RegExp(
-            r'sha256: "?([0-9a-f]{64})',
-          ).allMatches(File(lock).readAsStringSync()))
-            match[1]!,
+        for (final match in RegExp(
+          r'sha256: "?([0-9a-f]{64})',
+        ).allMatches(File('pubspec.lock').readAsStringSync()))
+          match[1]!,
       };
 
       final pins = [

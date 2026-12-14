@@ -12,9 +12,8 @@ import android.util.Base64
 import android.util.Log
 
 /**
- * Runs one push through the app's background handler, as FCM's own job
- * service does for its pushes: a running job keeps the process from being
- * frozen or ended until the handler is done.
+ * Runs one push through the app's background handler: a running job keeps
+ * the process from being frozen or ended until the handler is done.
  */
 class UnifiedPushJobService : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {

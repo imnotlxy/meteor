@@ -21,8 +21,8 @@ pub struct NotificationSettings {
     pub notify_mentions_only: bool,
     /// Calls ring with alerts of their own where the platform has them.
     pub calls_enabled: bool,
-    /// The `id` of the push provider the user chose; `None` leaves it to the
-    /// platform's default.
+    /// The `id` of the push provider the user chose; `None` while they chose
+    /// none, which is no push.
     pub push_provider: Option<String>,
     /// `en`, `zh_Hans`, or anything else to follow the system.
     pub language: Option<String>,

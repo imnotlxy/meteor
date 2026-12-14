@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated: December 1, 2026
+Last updated: December 14, 2026
 
 Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android, iOS, macOS, Windows and Linux. Meteor is developed by LIU Xinyu and DING Yicui ("we", "us").
 
@@ -8,7 +8,7 @@ Meteor is an open-source client for [Matrix](https://matrix.org), an open networ
 
 - Meteor has no accounts or servers of its own for your messages. You sign in to a Matrix homeserver of your choice, and that homeserver stores your account and your conversations.
 - Meteor contains no advertising, analytics, tracking or crash reporting, and we do not sell or share your information.
-- The only server we run is a push gateway that wakes the app when a message arrives. It receives no message content, no sender and no room name.
+- We run no servers. Push notifications, if you turn them on, go through a UnifiedPush service you choose, which receives no message content, no sender and no room name.
 - Messages in encrypted rooms are end-to-end encrypted. New direct chats are always encrypted, and new rooms are encrypted by default.
 - Your messages, keys and settings stay on your device and on your homeserver. Meteor keeps them out of system backups wherever the system lets it.
 
@@ -34,15 +34,16 @@ Before sending a photo, Meteor removes its metadata, such as the location where 
 
 ## Push notifications
 
-To notify you when the app is not running, the builds of Meteor we publish for Android, iOS and macOS use Firebase Cloud Messaging (FCM), a service of Google. Meteor for Windows and Linux does not use FCM, and neither do builds made from the source code unless whoever builds them turns it on; these show notifications only while Meteor is running. You can turn off push notifications in Settings, and notifications then appear only while Meteor is open.
+To notify you when the app is not running, Meteor on Android and Linux can use [UnifiedPush](https://unifiedpush.org). It is off until you turn it on in Settings and choose a distributor, an app such as ntfy that you install yourself and that keeps a connection to its push server. Meteor uses no push service of Google or Apple. Without UnifiedPush, and on iOS, macOS and Windows, Meteor shows notifications only while it is running.
 
-With push notifications on:
+With UnifiedPush on:
 
-- Meteor gets a push token from FCM and registers it with your homeserver, together with the address of our push gateway, the name of your session, your language and a random identifier of the account on your device.
-- When a message arrives, your homeserver sends our push gateway the push token, the room ID, the message ID and your unread count, together with what Meteor registered with the token: the app's ID, your kind of device (Android or Apple) and the random identifier of the account on your device. It never sends the content of the message, its sender or the room name. The gateway passes this on to FCM, so Google receives it too, and FCM delivers it to your device, on iOS and macOS through Apple Push Notification service.
+- The distributor gives Meteor an address on its push server. Meteor asks that server whether it offers a Matrix push gateway. If it does not, Meteor uses the public gateway of the UnifiedPush project, `matrix.gateway.unifiedpush.org`.
+- Meteor registers the address with your homeserver, together with the address of the gateway, the name of your session, your language and a random identifier of the account on your device.
+- When a message arrives, your homeserver sends the gateway the address, the room ID, the message ID, your unread count and the random identifier of the account. It never sends the content of the message, its sender or the room name. The gateway passes this on to the push server, which delivers it to the distributor on your device, and the distributor hands it to Meteor.
 - Meteor then fetches the message from your homeserver and decrypts it on your device to show the notification.
 
-Our push gateway uses this information only to deliver notifications. It keeps logs of the pushes it handles, which contain this information, to run the service and fix problems with it, and deletes them once they are no longer needed for that. Google's handling of FCM data is described in the [Firebase privacy information](https://firebase.google.com/support/privacy). Meteor uses no Firebase product other than Cloud Messaging, and turns off Firebase's analytics collection.
+The gateway and the push server are run by the UnifiedPush project or by whoever runs your distributor's server, not by us, and their own privacy policies apply. You can turn off push notifications in Settings, and notifications then appear only while Meteor is open.
 
 Notifications show the room name, the sender in group chats, and the beginning of the message. Use your system's notification settings to hide them on the lock screen. On Linux, Meteor hands each notification to the desktop's notification service with its title, its text and the picture of the room or sender, also when its helper shows a pushed message while Meteor is not running; the picture is one Meteor keeps on the device already. On iOS, Meteor tells the system who sent a message, so that it can show the sender's picture with the notification; this stays on your device.
 
@@ -114,4 +115,4 @@ When Meteor starts handling information differently, we update this policy and t
 
 ## Contact
 
-Meteor is open source, so you can check everything this policy says in its source code at [github.com/imnotlxy/meteor](https://github.com/imnotlxy/meteor). For questions about this policy or Meteor's push gateway, open an issue there. For questions about your account or the data on your homeserver, contact your homeserver's operator.
+Meteor is open source, so you can check everything this policy says in its source code at [github.com/imnotlxy/meteor](https://github.com/imnotlxy/meteor). For questions about this policy, open an issue there. For questions about your account or the data on your homeserver, contact your homeserver's operator.

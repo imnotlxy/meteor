@@ -40,7 +40,6 @@ pub struct NewPusher {
     pub pushkey: String,
     pub app_id: String,
     pub gateway_url: String,
-    pub data_message: Option<String>,
     pub device_display_name: Option<String>,
     pub lang: String,
 }
@@ -56,10 +55,6 @@ pub async fn set_pusher(account: &Account, pusher: NewPusher) -> Result<(), OpEr
 
     let mut data = HttpPusherData::new(pusher.gateway_url);
     data.format = Some(PushFormat::EventIdOnly);
-    if let Some(data_message) = pusher.data_message {
-        data.data
-            .insert("data_message".to_owned(), json!(data_message));
-    }
     data.data.insert(
         DEFAULT_PAYLOAD_PUSHER_DATA.to_owned(),
         json!({ ACCOUNT_PUSHER_DATA: account.id().to_string() }),

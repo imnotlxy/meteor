@@ -715,9 +715,8 @@ commands! {
         #[dart(name = "setOwnPresenceByName")]
         set_own_presence(SetOwnPresenceArgs);
         /// Registers (or replaces) the HTTP pusher for this device on the
-        /// homeserver. [dataMessage] selects the gateway's payload flavour
-        /// (`android` / `ios` for hedwig). An empty [deviceDisplayName] lets Rust
-        /// fall back to the device name known to the homeserver.
+        /// homeserver. An empty [deviceDisplayName] lets Rust fall back to the
+        /// device name known to the homeserver.
         set_pusher(SetPusherArgs);
         delete_pusher(DeletePusherArgs);
         #[dart(positional(room_id, mode))]

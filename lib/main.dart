@@ -42,7 +42,6 @@ import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/services/own_presence_reporter.dart';
 import 'package:meteor/services/permalinks/matrix_link_router.dart';
 import 'package:meteor/services/incoming_shares.dart';
-import 'package:meteor/services/push/fcm_registration.dart';
 import 'package:meteor/services/push/push_manager.dart' show PushManager;
 import 'package:meteor/services/sign_out.dart';
 import 'package:meteor/services/app_lock/app_lock_controller.dart';
@@ -62,10 +61,6 @@ import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/root_page_switcher.dart';
 import 'package:meteor/widgets/snapshot_boundary.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
-
-// Keeps the entrypoint of the debug build's DebugPushReceiver in the program,
-// which nothing else refers to.
-export 'package:meteor/services/push/debug_push.dart' show debugPushMain;
 
 /// What the share extensions of iOS and macOS start instead of [main]. It is
 /// here because the macOS engine only finds entrypoints of the root library.
@@ -88,7 +83,6 @@ Future<void> main() async {
   final dataDir = await AppDataDirectory.prepare();
   MeteorNative.initialize();
   await NotificationService.instance.init();
-  await fcmTransport?.beforeRunApp();
   // Loaded before the first frame so it already uses the saved theme and
   // language instead of flashing the defaults.
   final settings = AppSettingsController(dataDir: dataDir);

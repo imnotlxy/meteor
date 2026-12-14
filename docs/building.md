@@ -69,9 +69,9 @@ The Chinese translation is in `app_zh.arb`: gen-l10n wants a file for the base l
 
 ## Build numbers
 
-Builds for the stores are numbered by the commits up to `HEAD`: `just build apk`, `appbundle`, `ios`, `ipa` and `macos`, and `just fcm-build`, which enables Firebase first, pass the count `tool/build_number.sh` prints as `--build-number`, which becomes Android's `versionCode` and Apple's `CFBundleVersion`. Other targets, and builds run with `flutter build` directly, keep the number in `pubspec.yaml`.
+Builds for the stores are numbered by the commits up to `HEAD`: `just build apk`, `appbundle`, `ios`, `ipa` and `macos` pass the count `tool/build_number.sh` prints as `--build-number`, which becomes Android's `versionCode` and Apple's `CFBundleVersion`. Other targets, and builds run with `flutter build` directly, keep the number in `pubspec.yaml`.
 
-The count only grows along main, so build what you upload from a clean checkout of main. The script refuses a tree with uncommitted changes, which would ship under the number of a commit without them; as enabling Firebase changes tracked files, run `just fcm-off` between two `just fcm-build`s. It also refuses a shallow clone (`git fetch --unshallow` first) and a copy without git.
+The count only grows along main, so build what you upload from a clean checkout of main. The script refuses a tree with uncommitted changes, which would ship under the number of a commit without them. It also refuses a shallow clone (`git fetch --unshallow` first) and a copy without git.
 
 ## iOS and macOS
 
@@ -82,8 +82,6 @@ cp ios/Flutter/Local.xcconfig.example ios/Flutter/Local.xcconfig
 cp macos/Runner/Configs/Local.xcconfig.example macos/Runner/Configs/Local.xcconfig
 ```
 
-Release builds for the App Store and macOS need Firebase Cloud Messaging enabled first, see [Push notifications](push.md).
+Build with `just build ipa` or `just build macos`, which number builds as described in [Build numbers](#build-numbers); the extensions take the app's version and build number.
 
-Build with `just build ipa`, `just build macos` or `just fcm-build`, which number builds as described in [Build numbers](#build-numbers); the extensions take the app's version and build number.
-
-The Rust libraries are built for the deployment version Flutter gives build hooks, not for the Xcode projects' later one: Flutter writes that version into the `Info.plist` of the framework it wraps each library in, and App Store Connect rejects a framework built for a later system than its `Info.plist` states. After an iOS or macOS build, `just build` and `just fcm-build` run `dart tool/apple_minimum_versions.dart` (not `dart run`, which would run the build hooks for the host first). It fails when an extension or framework is built for a later system than its `Info.plist` states or lacks an architecture for the platform built for, and when any binary in the app, loose libraries, nested apps and XPC services included, needs a later system than the app; it also takes an `.app`, `.xcarchive` or `.ipa` to check.
+The Rust libraries are built for the deployment version Flutter gives build hooks, not for the Xcode projects' later one: Flutter writes that version into the `Info.plist` of the framework it wraps each library in, and App Store Connect rejects a framework built for a later system than its `Info.plist` states. After an iOS or macOS build, `just build` runs `dart tool/apple_minimum_versions.dart` (not `dart run`, which would run the build hooks for the host first). It fails when an extension or framework is built for a later system than its `Info.plist` states or lacks an architecture for the platform built for, and when any binary in the app, loose libraries, nested apps and XPC services included, needs a later system than the app; it also takes an `.app`, `.xcarchive` or `.ipa` to check.

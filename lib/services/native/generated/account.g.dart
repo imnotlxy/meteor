@@ -87,21 +87,18 @@ base mixin AccountCommandsOfRust on CommandRunner {
       _call('set_own_presence', {'presence': presence});
 
   /// Registers (or replaces) the HTTP pusher for this device on the
-  /// homeserver. [dataMessage] selects the gateway's payload flavour
-  /// (`android` / `ios` for hedwig). An empty [deviceDisplayName] lets Rust
-  /// fall back to the device name known to the homeserver.
+  /// homeserver. An empty [deviceDisplayName] lets Rust fall back to the
+  /// device name known to the homeserver.
   Future<void> setPusher({
     required String pushkey,
     required String appId,
     required String gatewayUrl,
-    String? dataMessage,
     String? deviceDisplayName,
     required String lang,
   }) => _call('set_pusher', {
     'pushkey': pushkey,
     'appId': appId,
     'gatewayUrl': gatewayUrl,
-    'dataMessage': dataMessage,
     'deviceDisplayName': deviceDisplayName,
     'lang': lang,
   });

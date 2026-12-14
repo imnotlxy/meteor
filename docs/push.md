@@ -1,8 +1,8 @@
 # Push notifications
 
-Meteor receives pushes while it is not running through Firebase Cloud Messaging (FCM) on Android, iOS and macOS, and through [UnifiedPush](https://unifiedpush.org) on Android and, in the Flatpak, on Linux. The app only knows the `PushProvider` interface (`packages/meteor_push`); `PushManager` registers the endpoint of the provider chosen in the settings as an HTTP pusher (`format: event_id_only`) for the account in front, and removes it on logout, on a switch of provider and when the provider loses the endpoint. Without push, notifications appear only while the app is running.
+Meteor receives pushes while it is not running only through [UnifiedPush](https://unifiedpush.org), on Android and, in the Flatpak, on Linux; it has no FCM or APNs transport. Push is off until the user picks UnifiedPush in the settings. The app only knows the `PushProvider` interface (`lib/services/push/push_provider.dart`); `PushManager` registers the endpoint of the provider chosen in the settings as an HTTP pusher (`format: event_id_only`) for the account in front, and removes it on logout, on a switch of provider and when the provider loses the endpoint. Without push, and on iOS, macOS and Windows, notifications appear only while the app is running. A registration or a setting left by a provider the app no longer has, such as FCM, reads as no push, and its pusher is removed on the next start.
 
-Pushes that arrive while the app is not in front all end in `handleBackgroundPush`/`handleUnifiedPush` (`lib/services/push/push_background.dart`), which have Rust resolve the event and show what it says with the same notification code as sync.
+Pushes that arrive while the app is not in front all end in `handleUnifiedPush` (`lib/services/push/push_background.dart`), which have Rust resolve the event and show what it says with the same notification code as sync.
 
 ## What a notification says
 
@@ -35,7 +35,7 @@ Sync tells of events too (`notify/live.rs`, for the account in front only, as th
 
 | Platform | A push the switches hold back |
 | --- | --- |
-| Android (FCM data message, UnifiedPush) | Shows nothing: the app's handler is all that could show it. |
+| Android (UnifiedPush) | Shows nothing: the app's handler is all that could show it. |
 | Linux (UnifiedPush helper) | Shows nothing, likewise. |
 | iOS, macOS | The notification service extension hands the system content without title or body, keeping the gateway's badge, as it does for an event the account's push rules leave out. That keeps the message's words out of what shows. Whether the system then shows nothing is the system's to decide while the extension lacks the entitlement to drop a push (`com.apple.developer.usernotifications.filtering`, applied for, see `NotificationService.swift`); and if the system ends the extension before Rust answered, the gateway's generic alert shows. Not tried on a device. |
 
@@ -47,7 +47,7 @@ A push the app could not resolve at all on Android (Rust gave no answer, or one 
 
 `packages/meteor_unifiedpush` registers with a distributor app (such as ntfy) and `UnifiedPushProvider` turns its endpoint into a pusher. The pusher's `pushkey` is the endpoint; its `data.url` is the Matrix gateway that turns the homeserver's notify request into a push to the endpoint, forwarding the request's body (`{"notification": {...}}`) unchanged.
 
-- Android: UnifiedPush's connector library (`org.unifiedpush.android:connector`) does the distributor protocol. `UnifiedPushReceiver` keeps the endpoint and hands each push to `UnifiedPushJobService`, a job that keeps the process alive while `unifiedPushBackgroundMain` handles the push in an engine of its own, as FCM's job service does. Pushes are dropped while the app is in front, where sync shows the event.
+- Android: UnifiedPush's connector library (`org.unifiedpush.android:connector`) does the distributor protocol. `UnifiedPushReceiver` keeps the endpoint and hands each push to `UnifiedPushJobService`, a job that keeps the process alive while `unifiedPushBackgroundMain` handles the push in an engine of its own. Pushes are dropped while the app is in front, where sync shows the event.
 - Linux: the D-Bus specification, spoken by `native/meteor-dbus/src/unifiedpush` for the app and the helper alike, which is the only reader and writer of `unifiedpush.json`. While Meteor runs, its `Connector` owns `cc.lxy.meteor.UnifiedPush` and answers `org.unifiedpush.Connector2` at `/org/unifiedpush/Connector`; Dart reaches it through the `unified_push_*` commands and the `unified_push` event (`LinuxUnifiedPushConnector`), and pushes are dropped there, as sync shows the event. While it does not run, the session bus starts `meteor-unifiedpush` (`native/unifiedpush-helper`) for the call, from the Flatpak's exported `cc.lxy.meteor.UnifiedPush.service`, like the notification service extension of iOS and macOS:
   - It takes the name, gives it back at once and handles every call that came before the answer to `ReleaseName`, then ends: no process stays and nothing waits on a clock. The app asks for the name with `REPLACE_EXISTING` and the helper allows replacement, so one call reaches one process. Both sides of this are in `unifiedpush/name.rs`, which says why no push is lost or taken twice while the name changes hands.
   - A push is read with `meteor_matrix::notify::parse_gateway_push` (the same code as Android's background handler) and resolved with `notify::fetch` without waiting for a key: a crypto store reader, no lease, keys the push lacks go to the app through `notify/wanted_keys.rs`. Such a push shows as an encrypted message.
@@ -66,28 +66,3 @@ The gateway is picked as Element X does (`PushGatewayChoice`, `meteor_net::disco
 The public gateway sees, for each push, the homeserver that sends it, the endpoint it forwards to and the notify request: room ID, event ID, unread count, priority and the pusher's data (the account's directory name). With `event_id_only` it never sees message content or sender names.
 
 Tests never reach the public gateway: unit tests pass a local `defaultGateway`, and the end-to-end scenarios (`integration_test/unified_push_*_test.dart`, with a distributor on the sandbox's session bus in `integration_test/support/test_distributor.dart`) set `PushGatewayChoice.debugDefaultGatewayOverride`. `unified_push_closed_test.dart` has the sandbox's bus start the helper (`tool/e2e/session-bus.conf` gives it a service directory in the sandbox's `/tmp`).
-
-## FCM
-
-The committed tree does not depend on Firebase: the FCM transport is `packages/meteor_fcm`, outside the app's dependencies.
-
-| Build | FCM |
-| --- | --- |
-| Android for the Play Store, iOS, macOS release | enable first |
-| Windows, Linux, Flatpak | build as is |
-
-Enable it with [just](https://github.com/casey/just) (or `tool/fcm.sh enable`), then build as usual:
-
-```sh
-just fcm                      # add meteor_fcm to the app
-flutter build appbundle
-just fcm-off                  # back to the build without Firebase
-just fcm-build ipa --release  # enable and build in one step, numbered for the store
-just fcm-off                  # back to the build without Firebase
-```
-
-- Enabling edits tracked files (`pubspec.yaml`, `pubspec.lock`, `lib/services/push/fcm_registration.dart`, the generated plugin registrants). Don't commit them; `just fcm-off` restores them. Both directions are idempotent and undo themselves if `flutter pub` fails.
-- Don't build Windows with FCM enabled: `firebase_core`'s Windows plugin fails to link on ARM64.
-- Builds with FCM are pinned: `packages/meteor_fcm/app.pubspec.lock` is the app's lockfile with FCM, and `packages/meteor_fcm/apple/Package.resolved` pins the Firebase Swift packages; enabling copies it into the Xcode workspaces.
-- When `just fcm` warns that the recorded lockfile is stale, or after upgrading `firebase_core` or `firebase_messaging`, let Xcode resolve once with FCM enabled, run `just fcm-lock` and commit both files.
-- Test the FCM package on its own: `cd packages/meteor_fcm && flutter analyze && flutter test`. Its `pubspec.lock` pins that; after `just fcm-lock`, copy `app.pubspec.lock` over it and run `flutter pub get` there to keep the two at the same versions.

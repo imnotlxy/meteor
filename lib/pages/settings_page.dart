@@ -496,7 +496,6 @@ class _PushProviderSection extends StatelessWidget {
   static String _label(AppLocalizations l10n, PushProviderKind kind) {
     return switch (kind) {
       PushProviderKind.disabled => l10n.settingsPushProviderDisabled,
-      PushProviderKind.fcm => 'Firebase Cloud Messaging',
       PushProviderKind.unifiedPush => 'UnifiedPush',
     };
   }
@@ -504,7 +503,6 @@ class _PushProviderSection extends StatelessWidget {
   static String _description(AppLocalizations l10n, PushProviderKind kind) {
     return switch (kind) {
       PushProviderKind.disabled => l10n.settingsPushProviderDisabledDescription,
-      PushProviderKind.fcm => l10n.settingsPushProviderFcmDescription,
       PushProviderKind.unifiedPush =>
         Platform.isLinux
             ? l10n.settingsPushProviderUnifiedPushLinuxDescription

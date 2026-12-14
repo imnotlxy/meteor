@@ -10,7 +10,7 @@ Start with [`AGENTS.md`](../AGENTS.md) for the architecture and the coding rules
 - [Test camera on macOS](test-camera.md): a virtual camera for the QR scanner and calls on Macs without one.
 - [Call testing](calls.md): the throwaway MatrixRTC environment and the call tests that use it.
 - [Patched libwebrtc](libwebrtc.md): building the Linux libwebrtc that captures through the portals.
-- [Push notifications](push.md): enabling Firebase Cloud Messaging for the builds that need it.
+- [Push notifications](push.md): UnifiedPush on Android and Linux, and how its gateway is picked.
 - [System integration](system-integration.md): single instance and opening `matrix:` links.
 - [App lock](app-lock.md): where the lock lives, what it hides, and its native parts.
 - [Backups and device transfer](backups.md): why no platform backs up or transfers the data directory, and how each keeps it out.

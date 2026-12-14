@@ -94,7 +94,6 @@ pub(super) async fn set_pusher(call: Call<'_>, a: SetPusherArgs) -> HubResult<()
         pushkey: a.pushkey,
         app_id: a.app_id,
         gateway_url: a.gateway_url,
-        data_message: a.data_message,
         device_display_name: a.device_display_name,
         lang: a.lang,
     };
