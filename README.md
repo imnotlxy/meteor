@@ -10,7 +10,7 @@ Meteor is a fast, cross-platform client for the [Matrix](https://matrix.org) cha
 - Native on Linux and Android: Flutter for the interface, Rust for the Matrix protocol
 
 > [!NOTE]
-> Meteor now targets Linux and Android only. The macOS, iOS and Windows code has been removed.
+> Meteor used to uspport macOS, iOS and Windows, but now it targets Linux and Android only. The macOS, iOS and Windows code has been removed.
 
 ## Platforms
 
