@@ -56,19 +56,19 @@ The host's camera can only be captured by one peer at a time, so local peers hol
 
 ## Calls with other machines
 
-Every service listens on 127.0.0.1 only: Linux takes a packet for any of its addresses in by any interface, so an address on a bridge to VMs would be reachable from the LAN too. Other machines get in through tunnels, for checking call media on Windows, Android and macOS.
+Every service listens on 127.0.0.1 only: Linux takes a packet for any of its addresses in by any interface, so an address on a bridge to VMs would be reachable from the LAN too. Other machines get in through tunnels, for checking call media on Android or on another machine.
 
 - `RTC_TURN_TCP=1` is for a machine that reaches this host only through an ssh tunnel. It is off by default; `up` restarts the environment when it changes. It adds coturn on 127.0.0.1 at base + 10, TCP-only for clients and relaying only to 127.0.0.1. Forward base + 3 and base + 10 to the machine's own 127.0.0.1.
 
 `just rtc flutter-check` runs the peer elsewhere when `RTC_PEER_LAUNCH` is set: a shell command that starts the peer there and lasts as long as it does. Build that peer with `--dart-define=RTC_PEER_CONTROL=127.0.0.1:<base + 19>`.
 
 - Android: `adb reverse` base + 3 and base + 19.
-- A VM, Windows included: `ssh -R` base + 3, base + 10 and base + 19 to its own 127.0.0.1, with `RTC_TURN_TCP=1`.
+- A VM: `ssh -R` base + 3, base + 10 and base + 19 to its own 127.0.0.1, with `RTC_TURN_TCP=1`.
 - `RTC_PEER_VIDEO=none` publishes only audio, for a machine without a camera.
 
 ## Phone audio
 
-On Android the call belongs to Telecom (`packages/meteor_telecom`), on iOS to `AppleCallSystem`. Both tell `CallCenter` the routes through `CallSystem.actions`, and it is the only place that decides: a voice call starts at the earpiece, one with the camera at the speaker, a headset wins over both.
+On Android the call belongs to Telecom (`packages/meteor_telecom`), which tells `CallCenter` the routes through `CallSystem.actions`, and that is the only place that decides: a voice call starts at the earpiece, one with the camera at the speaker, a headset wins over both.
 
 To check Android without hearing anything, in a call:
 
@@ -81,9 +81,7 @@ Sharing the screen on Android is the call's service too (`MediaProjectionShares`
 - `adb shell dumpsys activity services cc.lxy.meteor`: the call's service has `types=0x000000A4` while sharing (phone call, microphone, media projection), `0x00000084` otherwise.
 - `adb shell dumpsys media_projection` names the app while it captures, and `null` after every way a share ends.
 
-On iOS LiveKit would choose the session's category by whether the microphone is captured, and a call that only listens (microphone denied, or muted) would lose the earpiece. So `AppleCallSystem` has LiveKit apply one play-and-record configuration when the call begins, which also stops LiveKit from configuring the session by itself, and turns between the earpiece, the speaker and a headset on `AVAudioSession` directly (`CallAudioRoutes` in `ios/Runner/AppDelegate.swift`). Once the call ended and LiveKit's audio engine is silent, the session is deactivated and LiveKit configures it again. LiveKit applies no second configuration during a call: WebRTC counts each as an activation, and the one deactivation at the end would not balance them. A route that is gone when chosen is left to the next list of routes; one the session refuses shows as a banner in the call.
-
-Emulators and the iOS simulator have no earpiece, so the route button and the proximity sensor need a device.
+Emulators have no earpiece, so the route button and the proximity sensor need a device.
 
 ## Building blocks
 
@@ -102,30 +100,4 @@ On Linux the app bundles a libwebrtc built from source with the patches in `tool
 
 A build without the patched library (see the warning of `flutter build linux`) has neither: both classes find no `meteor_*` functions. Cameras are then left to what flutter_webrtc does by itself. Screens are not shared on Wayland at all, as flutter_webrtc's own list of screens opens a portal session that lasts as long as the app; the call has no button for it (`ScreenSharePlatform`). On X11 sharing works as with the patched library.
 
-## macOS capture
-
-On macOS the screen is shared through the system's picker (`SCContentSharingPicker`), which `packages/meteor_screen_share` presents: what the user picks there is theirs to share, so the app is never asked for the screen recording permission. flutter_webrtc has no way to take such a pick. Its `getDisplayMedia` lists screens and windows itself, which needs that permission, and tells nothing when the system ends a capture. So the plugin captures the pick with an `SCStream` of its own and feeds the frames into a video track it registers with flutter_webrtc's plugin through that plugin's public Objective-C interface. Dart wraps the track as a local stream (`SystemScreenPicker`), and the call publishes it like any other share (`RoomScreenShare`).
-
-A picker the user closes cancels the share, which the call shows nothing for. The system has no way to put its picker away, so one that is open when the call ends stays until the user closes it, and a pick made there captures nothing.
-
-A capture is starting, running, stopping or stopped (`CaptureLifecycle`). It keeps its stream until the system confirms that it stopped: a stop asked for while it starts is done when it has started, stops asked for together wait for one answer, and a stop the system fails is tried again with every later stop rather than taken for done. The system ending the capture, as when the app of the shared window quits, its display goes away or the user stops sharing from the menu bar, ends the share, and so does a stream the system reports inactive. How it ended is told by the error's domain and code (`ShareEnd`): the user stopping it and its source going away are a plain end, a refusal to record the screen shows the banner that leads to System Settings, and anything else the banner of a failed share.
-
-A shared window the user closes while its app runs on, or minimizes, only suspends the capture: the system keeps the window for the stream, sends no frames, calls neither delegate method and still shows it as shared in the menu bar, so the share stays on until the user stops it. A window that changes its size is followed. System audio is not shared.
-
-macOS does not tell a plugin that its engine goes away. What is captured ends when the plugin is released, when the app terminates, and when a Dart side starts (`MeteorScreenShare.attach` at startup), which covers a hot restart that left a capture nobody can stop.
-
-The plugin's logic that needs no Flutter has checks in `packages/meteor_screen_share/macos/checks/main.swift`; its header says how to run them.
-
-## Windows capture
-
-On Windows the share is captured by flutter_webrtc's `getDisplayMedia` with the source the user picks in the app's own picker (`ScreenSharePicker.app`), which lists flutter_webrtc's desktop sources with their thumbnails, as on X11. A screen is captured with DXGI desktop duplication, falling back to GDI, and a window with GDI; the shared window is brought to the front when the share starts. Windows' own `GraphicsCapturePicker` is not used: what it picks names no window or monitor flutter_webrtc could capture, and flutter_webrtc offers no way to publish frames captured elsewhere.
-
-flutter_webrtc tells Dart nothing when its capture stops. So `packages/meteor_screen_share` watches the picked source (`ScreenSourceWatch`) and the call ends the share when it goes away (`RoomScreenShare.sources`): a window once it is closed, its process exits, or it is minimized, hidden or cloaked (as on another virtual desktop), and a screen once its display device is no longer active. WebRTC captures a window it cannot see as a 1x1 frame, which flutter_webrtc's pipeline fails on and never sends anything again, so ending the share there is the only way the call does not go on showing a frozen frame. The watches of a Dart side a hot restart replaced are dropped when the new one starts.
-
-The app bundles a libwebrtc.dll built from source with the patches in `tool/libwebrtc/patches` ([libwebrtc.md](libwebrtc.md#windows)), as on Linux. Of them `0006` and `0007` change what Windows runs: the capturer tells flutter_webrtc of a capture error without waiting for it, so a window that closes while its share is being stopped no longer ends the app, and a thumbnail request is answered with the picture its capture took. A capture that took none, as when DXGI and GDI both failed for a moment, answers with no picture, and the picker asks again a second later for as long as it is open and the source has none. The picker asks the plugin's `getDesktopSourceThumbnail` itself (`WebRtcScreenShareSources.takeThumbnail`): flutter_webrtc's `getThumbnail` fails on every picture it gets.
-
-`systemAudio` is on: sharing a screen also captures what other apps play, sharing a window what the window's app plays, and never the call's own sound (process loopback, Windows 10 2004 or later). If the system refuses the loopback, the share has no sound.
-
-Stopping a share also stops the transceivers its tracks were sent on (`LiveKitCallMediaRoom`). livekit_client only takes a track off its sender when unpublishing and adds a new transceiver for the next one, so each share would otherwise keep its encoder queues and, in an encrypted call, its frame cryptor's transformer for the rest of the call, on every platform.
-
-The MSIX package declares no capability for any of this.
+Stopping a share also stops the transceivers its tracks were sent on (`LiveKitCallMediaRoom`). livekit_client only takes a track off its sender when unpublishing and adds a new transceiver for the next one, so each share would otherwise keep its encoder queues and, in an encrypted call, its frame cryptor's transformer for the rest of the call.

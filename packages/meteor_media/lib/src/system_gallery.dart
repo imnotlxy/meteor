@@ -15,9 +15,8 @@ enum GallerySaveError {
 
 typedef GallerySaveException = PlatformCallException<GallerySaveError>;
 
-/// Saves images to the photo library: MediaStore's Pictures/Meteor on
-/// Android and the Photos library on iOS. Other platforms have no
-/// implementation.
+/// Saves images to the photo library, MediaStore's Pictures/Meteor on
+/// Android. Other platforms have no implementation.
 abstract final class SystemGallery {
   static const MethodChannel _channel = MethodChannel(
     'cc.lxy.meteor/image_saver',

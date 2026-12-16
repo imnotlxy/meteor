@@ -36,7 +36,6 @@ class _FakeMediaPicker implements MediaPicker {
   List<PickedMedia> picked = const [];
   PickedMedia? photo;
   PickedMedia? video;
-  PickedMedia? captured;
   bool hasCameraApp = true;
   final List<String> calls = [];
 
@@ -44,15 +43,6 @@ class _FakeMediaPicker implements MediaPicker {
   Future<List<PickedMedia>> pickMedia({required String filterLabel}) async {
     calls.add('pick');
     return picked;
-  }
-
-  @override
-  Future<PickedMedia?> captureMedia() async {
-    calls.add('camera');
-    if (!hasCameraApp) {
-      throw const NoCameraAppException();
-    }
-    return captured;
   }
 
   @override
@@ -188,24 +178,9 @@ void main() {
     expect(find.byIcon(Icons.photo_library_outlined), findsOne);
     expect(find.text('Take photo'), findsOne);
     expect(find.text('Record video'), findsOne);
-    expect(find.text('Camera'), findsNothing);
     expect(find.text('File'), findsOne);
     expect(find.text('Poll'), findsOne);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  testWidgets('iOS offers one camera for photos and videos', (tester) async {
-    await openRoom(tester);
-
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Media'), findsOne);
-    expect(find.text('Camera'), findsOne);
-    expect(find.text('Take photo'), findsNothing);
-    expect(find.text('Record video'), findsNothing);
-    expect(find.text('File'), findsOne);
-    expect(find.text('Poll'), findsOne);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('desktops offer photos and videos without a camera', (
     tester,
@@ -291,40 +266,27 @@ void main() {
     expect(_sends(native), isEmpty);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('a video recorded with the iOS camera goes through the preview', (
+  testWidgets('a video recorded with the camera app goes through the preview', (
     tester,
   ) async {
-    picker.captured = (
+    picker.video = (
       path: file('camera.mov', [1, 2, 3]).path,
       mimeType: 'video/quicktime',
     );
     await openRoom(tester);
 
-    await choose(tester, 'Camera');
+    await choose(tester, 'Record video');
     await pumpUntilFound(
       tester,
       find.textContaining('0:42'),
       matcher: findsWidgets,
     );
 
-    expect(picker.calls, ['camera']);
+    expect(picker.calls, ['video']);
     expect(find.text('Send attachment'), findsOne);
     expect(find.text('camera.mov'), findsOne);
     expect(_sends(native), isEmpty);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-  testWidgets('an iPhone without a camera says so beside the composer', (
-    tester,
-  ) async {
-    picker.hasCameraApp = false;
-    await openRoom(tester);
-
-    await choose(tester, 'Camera');
-    await tester.pumpAndSettle();
-
-    expect(find.text('No camera app is available'), findsOne);
-    expect(find.byType(SnackBar), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a phone without a camera app says so beside the composer', (
     tester,
@@ -343,7 +305,6 @@ void main() {
     ('Media', TargetPlatform.android),
     ('Take photo', TargetPlatform.android),
     ('Record video', TargetPlatform.android),
-    ('Camera', TargetPlatform.iOS),
   ]) {
     testWidgets('backing out of "$item" changes nothing', (tester) async {
       await openRoom(tester);

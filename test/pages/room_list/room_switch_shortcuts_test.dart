@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,10 +48,8 @@ void main() {
     required bool down,
     bool unread = false,
   }) async {
-    final isApple = defaultTargetPlatform == TargetPlatform.macOS;
     final modifiers = [
       LogicalKeyboardKey.altLeft,
-      if (isApple) LogicalKeyboardKey.metaLeft,
       if (unread) LogicalKeyboardKey.shiftLeft,
     ];
     for (final modifier in modifiers) {
@@ -83,7 +80,7 @@ void main() {
     return context!.findAncestorWidgetOfExactType<ChatRoomPage>()?.roomId;
   }
 
-  final desktop = TargetPlatformVariant.desktop();
+  final desktop = TargetPlatformVariant.only(TargetPlatform.linux);
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);
 
   testWidgets('steps through the rooms in list order from the composer', (

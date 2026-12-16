@@ -388,7 +388,6 @@ struct ToolProcess(Child);
 
 impl ToolProcess {
     fn spawn(command: &mut Command) -> Self {
-        #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(command, 0);
         Self(must(command.spawn()))
     }

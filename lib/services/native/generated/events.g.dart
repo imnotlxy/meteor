@@ -229,12 +229,6 @@ base mixin AppEventsOfRust on HubEventSource {
     (payload) => MediaFileProgress.fromJson(payload as JsonMap),
   );
 
-  /// How far the share the extension is sending has got.
-  Stream<ShareProgress> get shareProgress => _on(
-    HubEventNames.shareProgress,
-    (payload) => ShareProgress.fromJson(payload as JsonMap),
-  );
-
   /// What the user did with a room's notification on the Linux
   /// desktop, with what it leads to by then.
   Stream<DesktopNotificationEvent> get desktopNotifications => _on(

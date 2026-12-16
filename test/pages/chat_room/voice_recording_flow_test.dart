@@ -963,22 +963,7 @@ void main() {
     variant: TargetPlatformVariant({
       TargetPlatform.android,
       TargetPlatform.linux,
-      TargetPlatform.windows,
     }),
-  );
-
-  testWidgets(
-    "records AAC on Apple's systems",
-    (tester) async {
-      final recorder = _FakeRecorder(tester);
-      await _openRoom(tester);
-      await recorder.startLockedByMouse();
-
-      expect(recorder.starts.single.encoder, AudioEncoder.aacLc);
-      expect(recorder.starts.single.path, endsWith('.m4a'));
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-    variant: TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.macOS}),
   );
 
   testWidgets('going to the background pauses on a phone', (tester) async {

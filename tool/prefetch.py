@@ -2,8 +2,7 @@
 """Downloads what builds would download, into the caches they look in first.
 
 Everything comes from the pins the repository already has: the pub lock files,
-the Flatpak sources, the archives of the libwebrtc build, the GStreamer
-installer and the homeserver of the end-to-end tests. Each download is checked
+the Flatpak sources and the homeserver of the end-to-end tests. Each download is checked
 against its SHA-256 before it is put in place, so it may come from any mirror:
 the rules of a mirrors.toml say which URL stands in for which. A download that
 fails the check is deleted, and nothing is taken from elsewhere in its place.
@@ -35,7 +34,6 @@ PARTIAL = '.prefetch-'
 PUB_DEV = 'https://pub.dev'
 PLACEHOLDER = re.compile(r'\{(\w+)\}')
 FLATPAK_ARCHES = {'aarch64': 'aarch64', 'arm64': 'aarch64', 'x86_64': 'x86_64', 'amd64': 'x86_64'}
-WINDOWS_ARCHITECTURES = {'aarch64': 'arm64', 'x86_64': 'x64'}
 
 
 class Problem(Exception):
@@ -83,11 +81,7 @@ class Host:
     @property
     def pub_cache(self):
         """Where pub looks, by its own rules."""
-        if self.system != 'Windows' or self.env.get('PUB_CACHE'):
-            return self.directory('PUB_CACHE', '.pub-cache')
-        if not self.env.get('LOCALAPPDATA'):
-            raise Problem('neither PUB_CACHE nor LOCALAPPDATA is set, so pub has no cache')
-        return Path(self.env['LOCALAPPDATA'], 'Pub', 'Cache')
+        return self.directory('PUB_CACHE', '.pub-cache')
 
     @property
     def cache(self):
@@ -95,8 +89,6 @@ class Host:
 
     @property
     def mirrors(self):
-        if self.system == 'Windows':
-            return self.directory('APPDATA', 'AppData', 'Roaming') / 'meteor-build' / 'mirrors.toml'
         return self.directory('XDG_CONFIG_HOME', '.config') / 'meteor-build' / 'mirrors.toml'
 
 
@@ -248,9 +240,10 @@ def flatpak_sources(host):
 
 
 def prebuilt_libwebrtc(host):
-    """The library flutter_webrtc's CMake downloads unless its package has it."""
-    name = {'Linux': 'libwebrtc.json', 'Windows': 'libwebrtc-windows.json'}.get(host.system)
-    if name is None:
+    """The library flutter_webrtc's CMake downloads for a Linux build unless its
+    package has it."""
+    name = 'libwebrtc.json'
+    if host.system != 'Linux':
         return
     for source in downloads_of(generated_sources(name), host):
         # Where the Flatpak build has it, whose pub cache is `.pub-cache`.
@@ -265,54 +258,6 @@ def prebuilt_libwebrtc(host):
             root=host.pub_cache / 'hosted' / 'pub.dev',
             needs=downloads.parent,
         )
-
-
-def gstreamer_installer(host):
-    """The installer the hook of meteor_gstreamer runs on Windows."""
-    if host.system != 'Windows':
-        return
-    where = REPO / 'packages' / 'meteor_gstreamer' / 'hook' / 'src' / 'windows_gstreamer.dart'
-    hook = read(where)
-    architecture = WINDOWS_ARCHITECTURES.get(host.arch)
-    release = re.search(
-        rf"Architecture\.{architecture} => \(\s*'(\w+)',\s*'([0-9a-f]{{64}})',\s*\)", hook)
-    if release is None:
-        raise Problem(f'{where} pins no GStreamer for {host.arch}')
-    variables = {'name': release[1], '_version': only(r"_version = '([^']+)'", hook, where)[1]}
-    variables['installer'] = substitute(only(r"installer = '([^']+)'", hook, where)[1], variables)
-    download = only(r"Uri\.https\(\s*'([^']+)',\s*'([^']+)',\s*\)", hook, where)
-    cache = host.directory('USERPROFILE').joinpath(
-        *only(r"resolve\('(AppData/[^']+)'\)", hook, where)[1].split('/'))
-    yield Pin(
-        url=f'https://{download[1]}{substitute(download[2], variables)}',
-        sha256=release[2],
-        path=cache / segment(variables['installer'], where),
-        root=cache,
-    )
-
-
-def libwebrtc_sources():
-    return json.loads(read(REPO / 'tool' / 'libwebrtc' / 'sources.json'))
-
-
-def libwebrtc_download(host, archive):
-    downloads = host.cache / 'meteor-libwebrtc' / 'downloads'
-    return Pin(
-        url=archive['url'],
-        sha256=archive['sha256'],
-        path=downloads / file_name(archive['url']),
-        root=downloads,
-    )
-
-
-def windows_runtime(host):
-    """The runtime library `just libwebrtc-windows` links, which builds for this
-    machine's architecture only."""
-    runtimes = libwebrtc_sources()['windows']['runtimes']
-    cpu = WINDOWS_ARCHITECTURES.get(host.arch)
-    if cpu not in runtimes:
-        raise Problem(f'tool/libwebrtc/sources.json pins no Windows runtime for {host.arch}')
-    yield libwebrtc_download(host, runtimes[cpu])
 
 
 def continuwuity(host):
@@ -338,10 +283,9 @@ def continuwuity(host):
 
 
 GROUPS = {
-    'app': (app_packages, prebuilt_libwebrtc, gstreamer_installer),
+    'app': (app_packages, prebuilt_libwebrtc),
     'flutter': (flutter_tool_packages,),
     'flatpak': (flatpak_sources,),
-    'libwebrtc-windows': (windows_runtime,),
     'e2e': (continuwuity,),
 }
 

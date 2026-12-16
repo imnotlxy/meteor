@@ -1,13 +1,13 @@
-# The hold command of tool/e2e/remote.sh on a Mac, run by bash there before
-# the checkout is copied: makes the run the only user of the Mac's desktop,
-# by the ~/gui.lock that everything driving that desktop takes, from before it
-# copies the checkout until it cleaned up, and keeps the display awake, as a
-# window does not become active on a sleeping one. It runs until its input
-# ends, or the ssh connection does.
+# The hold command of tool/e2e/remote.sh on the Mac that hosts the Android
+# emulator, run by bash there before the checkout is copied, as
 #
-# Given a command, as `bash -c <this script> hold.sh <command>...`, it runs
-# that under the lock instead, which then says when it is ready, and ends
-# with it, as tool/e2e/android/emulator.sh does for the Android emulator.
+#   bash -c <this script> hold.sh <command>...
+#
+# Makes the run the only user of the Mac's desktop, by the ~/gui.lock that
+# everything driving that desktop takes, from before it copies the checkout
+# until it cleaned up: it runs the command under the lock, which then says
+# when it is ready, and ends with it, as tool/e2e/android/emulator.sh does
+# for the emulator.
 #
 # The lock is a directory made by mkdir, which others take and remove by hand
 # as well. This script writes who holds it into it, so that a lock left by a
@@ -38,7 +38,7 @@ started() {
 # The holder of a lock, as written into it: a pid alone may be taken by
 # another process, and comes again after a restart.
 holder() {
-  printf 'tool/e2e/macos/hold.sh\n%s\n%s\n%s' "$1" "$2" "$3"
+  printf 'tool/e2e/android/hold.sh\n%s\n%s\n%s' "$1" "$2" "$3"
 }
 
 boot=$(boot_session) && [ -n "$boot" ] || exit 1
@@ -55,7 +55,7 @@ gone() {
       { IFS= read -r held_start || [ -n "$held_start" ]; }
   } <"$1" || return 1
   [ "$(holder "$held_boot" "$pid" "$held_start")" = "$(cat "$1")" ] || return 1
-  [ "$tag" = tool/e2e/macos/hold.sh ] && [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+  [ "$tag" = tool/e2e/android/hold.sh ] && [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
   [ "$held_boot" = "$boot" ] || return 0
   if now=$(started "$pid"); then
     [ "$now" != "$held_start" ]
@@ -92,9 +92,7 @@ take() {
   fi
 }
 
-awake=
 release() {
-  [ -z "$awake" ] || kill "$awake" 2>/dev/null
   # Removed only while it is this run's, which it may not have become, or
   # someone may have taken over.
   [ "$(cat "$lock/$holder_file" 2>/dev/null)" = "$me" ] || return
@@ -109,13 +107,4 @@ printf '%s' "$me" >"$written" && take
 status=$?
 rm -f "$written"
 [ $status = 0 ] || exit $status
-if [ $# != 0 ]; then
-  "$@"
-  exit
-fi
-# Wakes the display and keeps it on, and ends with this shell even if it is
-# killed without a word.
-caffeinate -d -u -w $$ &
-awake=$!
-echo ready
-cat >/dev/null
+"$@"

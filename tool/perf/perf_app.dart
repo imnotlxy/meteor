@@ -5,7 +5,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/pages/chat_room/chat_room_page.dart';
@@ -33,9 +32,7 @@ const windowHeight = 720;
 Future<void> wait(int milliseconds) =>
     Future<void>.delayed(Duration(milliseconds: milliseconds));
 
-/// The app has no way to read its data directory from outside on macOS (the
-/// App Group container is off limits to ssh sessions), so the test itself
-/// keeps the snapshot next to it.
+/// Keeps a snapshot of the app's data directory next to it.
 ///
 /// - `login`: start from an empty directory and sign in with the password
 ///   (the app only offers OAuth against the test server).
@@ -83,23 +80,17 @@ Future<void> _copyDirectory(Directory from, Directory to) async {
 }
 
 /// Resizes the real window, so the measured frames include the platform's
-/// surface resize. On Linux this needs a sway session; on macOS the runner
-/// built with METEOR_PERF (tool/perf/run.sh macos).
+/// surface resize. This needs a sway session.
 Future<void> resizeWindow(int width, int height) async {
-  if (Platform.isMacOS) {
-    await const MethodChannel(
-      'cc.lxy.meteor/perf_window',
-    ).invokeMethod<void>('setContentSize', {'width': width, 'height': height});
-  } else if (Platform.isLinux && Platform.environment.containsKey('SWAYSOCK')) {
-    final result = await Process.run('swaymsg', [
-      '[pid=$pid] floating enable, resize set $width $height, '
-          'move position 0 0',
-    ]);
-    if (result.exitCode != 0) {
-      throw StateError('swaymsg failed: ${result.stdout}${result.stderr}');
-    }
-  } else {
-    throw UnsupportedError('Resizing the window needs sway or macOS');
+  if (!Platform.environment.containsKey('SWAYSOCK')) {
+    throw UnsupportedError('Resizing the window needs sway');
+  }
+  final result = await Process.run('swaymsg', [
+    '[pid=$pid] floating enable, resize set $width $height, '
+        'move position 0 0',
+  ]);
+  if (result.exitCode != 0) {
+    throw StateError('swaymsg failed: ${result.stdout}${result.stderr}');
   }
 }
 

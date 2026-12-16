@@ -1,7 +1,6 @@
 //! The databases a test has open, for it to see that what it drove closed a
-//! store rather than leaving it to close by itself some time later, which on
-//! Windows keeps its files from being deleted until then. The stores record
-//! themselves here in the scope of whoever opened them.
+//! store rather than leaving it to close by itself some time later. The
+//! stores record themselves here in the scope of whoever opened them.
 
 use super::scope;
 use std::{

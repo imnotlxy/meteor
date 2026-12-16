@@ -1,5 +1,5 @@
-/// Audio and voice messages: their players, the playback that continues
-/// through a chat's voice messages, and their transcription.
+/// Audio and voice messages: their players and the playback that continues
+/// through a chat's voice messages.
 library;
 
 import 'dart:async';
@@ -21,14 +21,11 @@ import 'package:meteor/services/playback_problem.dart';
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/video_thumbnail.dart';
 import 'package:meteor/widgets/playback_problem_view.dart';
-import 'package:meteor_speech/meteor_speech.dart';
 import 'package:meteor/pages/chat_room/message_text/message_text.dart';
 import 'package:meteor/theme/motion.dart';
-import 'package:meteor/widgets/motion_animated_size.dart';
 import 'package:meteor/widgets/motion_reveal.dart';
 
 part 'message_audio_repository.dart';
-part 'message_audio_transcription.dart';
 part 'voice_playback_bar.dart';
 
 @visibleForTesting
@@ -143,7 +140,6 @@ class AudioMessageContent extends StatelessWidget {
                 : Theme.of(context).colorScheme.primary,
           ),
         ),
-        _AudioTranscriptionContent(roomId: roomId, message: message),
         if (message.body.isNotEmpty) ...[
           const SizedBox(height: 8),
           MessageText(
@@ -162,155 +158,6 @@ class AudioMessageContent extends StatelessWidget {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _AudioTranscriptionContent extends StatefulWidget {
-  final String roomId;
-  final ChatMessage message;
-
-  const _AudioTranscriptionContent({
-    required this.roomId,
-    required this.message,
-  });
-
-  @override
-  State<_AudioTranscriptionContent> createState() =>
-      _AudioTranscriptionContentState();
-}
-
-class _AudioTranscriptionContentState
-    extends State<_AudioTranscriptionContent> {
-  static final MessageAudioTranscriptionRepository _repository =
-      MessageAudioTranscriptionRepository.instance;
-
-  KeyedSubscription? _subscription;
-  String? _activeKey;
-  AudioTranscriptionSnapshot _snapshot = AudioTranscriptionSnapshot.idle;
-
-  @override
-  void initState() {
-    super.initState();
-    _syncSubscription();
-  }
-
-  @override
-  void didUpdateWidget(covariant _AudioTranscriptionContent oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.roomId != widget.roomId ||
-        oldWidget.message.audio?.source != widget.message.audio?.source) {
-      _syncSubscription();
-    }
-  }
-
-  @override
-  void dispose() {
-    _subscription?.cancel();
-    super.dispose();
-  }
-
-  void _syncSubscription() {
-    final audioSource = widget.message.audio?.source;
-    if (audioSource == null) {
-      return;
-    }
-
-    final key = MessageAudioRepository.instance.buildKey(
-      widget.roomId,
-      audioSource,
-    );
-    if (_activeKey != key) {
-      _subscription?.cancel();
-      _activeKey = key;
-      _subscription = _repository.watch(key, _handleTranscriptionChanged);
-    }
-    _snapshot = _repository.snapshotFor(key);
-  }
-
-  void _handleTranscriptionChanged() {
-    if (!mounted) {
-      return;
-    }
-
-    setState(_syncSubscription);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_snapshot.status == AudioTranscriptionStatus.idle) {
-      return const SizedBox.shrink();
-    }
-
-    final colorScheme = Theme.of(context).colorScheme;
-    final isMe = widget.message.isMe;
-    final foreground = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
-    final subtleForeground = isMe
-        ? colorScheme.onPrimary.withValues(alpha: 0.76)
-        : colorScheme.onSurfaceVariant;
-    final dividerColor = isMe
-        ? colorScheme.onPrimary.withValues(alpha: 0.18)
-        : colorScheme.outlineVariant.withValues(alpha: 0.72);
-    final isLoading = _snapshot.status == AudioTranscriptionStatus.loading;
-    final isError = _snapshot.status == AudioTranscriptionStatus.error;
-    final body = _snapshot.text ?? _snapshot.message(context.l10n) ?? '';
-
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: MotionAnimatedSize(
-        duration: Motion.of(context).short4,
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 224, maxWidth: 320),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Divider(height: 1, thickness: 1, color: dividerColor),
-              const SizedBox(height: 9),
-              Row(
-                children: [
-                  if (isLoading)
-                    SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: subtleForeground,
-                      ),
-                    )
-                  else
-                    Icon(
-                      isError
-                          ? Icons.info_outline_rounded
-                          : Icons.auto_awesome_rounded,
-                      size: 16,
-                      color: subtleForeground,
-                    ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      isError
-                          ? context.l10n.transcriptionUnavailable
-                          : context.l10n.transcriptionTitle,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: subtleForeground,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              SelectableText(
-                body,
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: foreground, height: 1.35),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

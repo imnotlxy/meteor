@@ -19,9 +19,8 @@ class SystemVideoInfo {
   });
 }
 
-/// Reads [SystemVideoInfo] with MediaMetadataRetriever on Android,
-/// AVAssetImageGenerator on iOS and macOS and Media Foundation on Windows.
-/// Other platforms have no implementation.
+/// Reads [SystemVideoInfo] with MediaMetadataRetriever on Android. Other
+/// platforms have no implementation.
 abstract final class SystemVideoReader {
   static const MethodChannel _channel = MethodChannel(
     'cc.lxy.meteor/video_metadata',

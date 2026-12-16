@@ -1,7 +1,5 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart'
-    show NotificationResponse, NotificationResponseType;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:material_ui/material_ui.dart';
@@ -21,11 +19,9 @@ import 'package:meteor/services/call/call_media_controller.dart';
 import 'package:meteor/services/call/call_media_devices.dart';
 import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/call/call_system.dart';
-import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_target.dart';
 
-import '../../support/fake_darwin_notification_plugin.dart';
 import '../../support/test_settings.dart';
 import 'call_fakes.dart';
 import '../../support/app_harness.dart';
@@ -314,184 +310,6 @@ void main() {
       expect(alerts.log, contains('clear attention'));
     });
 
-    testWidgets('on macOS, the panel shows while the window is not in front, '
-        'in the app\'s colors and words, and answers as the app does', (
-      tester,
-    ) async {
-      final harness = CallHarness();
-      final alerts = AlertHarness();
-      await harness.center.start();
-      final light = ThemeData(colorScheme: lightScheme);
-      await pumpCallApp(
-        tester,
-        harness,
-        locale: _zh,
-        theme: light,
-        alertOutlets: alerts.outletsWithPanel,
-      );
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      addTearDown(
-        () => tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        ),
-      );
-      harness.directory.ring([incoming()]);
-      await tester.pumpAndSettle();
-
-      final shown = alerts.panel.shown!;
-      expect((shown.title, shown.subtitle), ('Bob', '语音来电'));
-      expect((shown.answer, shown.decline), ('接听', '拒绝'));
-      expect(shown.colors, light.colorScheme);
-
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-      expect(alerts.panel.shown, isNull);
-
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-      await tester.pumpAndSettle();
-      expect(alerts.panel.shown, isNotNull);
-
-      final dark = ThemeData(colorScheme: darkScheme);
-      await pumpCallApp(
-        tester,
-        harness,
-        locale: _zh,
-        theme: dark,
-        alertOutlets: alerts.outletsWithPanel,
-      );
-      expect(alerts.panel.shown!.colors, dark.colorScheme);
-
-      alerts.panel.callHandlers!.onAnswered(notified(r'$ring'), null);
-      await tester.pumpAndSettle();
-      expect(harness.log, contains('join $dm audio mic=true camera=false'));
-      expect(find.byType(CallPage), findsOneWidget);
-      expect(alerts.log, contains('present null'));
-      expect(alerts.panel.shown, isNull);
-    });
-
-    testWidgets('on macOS, the panel\'s decline declines as the app does', (
-      tester,
-    ) async {
-      final harness = CallHarness();
-      final alerts = AlertHarness();
-      await harness.center.start();
-      await pumpCallApp(tester, harness, alertOutlets: alerts.outletsWithPanel);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-      addTearDown(
-        () => tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        ),
-      );
-      harness.directory.ring([incoming()]);
-      await tester.pumpAndSettle();
-      expect(alerts.panel.shown, isNotNull);
-
-      alerts.panel.callHandlers!.onDeclined(notified(r'$ring'));
-      await tester.pumpAndSettle();
-      expect(harness.log, contains('decline $dm \$ring'));
-
-      harness.directory.ring([]);
-      await tester.pumpAndSettle();
-      expect(alerts.panel.shown, isNull);
-    });
-
-    testWidgets('on macOS, the buttons of its notification answer and '
-        'decline as the app does', (tester) async {
-      final harness = CallHarness();
-      final alerts = AlertHarness();
-      final plugin = FakeDarwinNotificationPlugin();
-      final notifications = DarwinCallNotifications(
-        plugin: plugin,
-        ready: () async {},
-        registerCategory: ({required answer, required decline}) async =>
-            alerts.log.add('category $answer/$decline'),
-      );
-      await harness.center.start();
-      await pumpCallApp(
-        tester,
-        harness,
-        alertOutlets: CallAlertOutlets(
-          notifications: notifications,
-          ringtone: alerts.ringtone,
-          attention: alerts.attention,
-        ),
-      );
-      harness.directory.ring([
-        incoming(),
-        incoming(roomId: '!other:x', eventId: r'$other'),
-      ]);
-      await tester.pumpAndSettle();
-      final ringId = DarwinCallNotifications.notificationIdFor(r'$ring');
-      final otherId = DarwinCallNotifications.notificationIdFor(r'$other');
-      expect(plugin.delivered.keys, unorderedEquals([ringId, otherId]));
-      expect(alerts.log, contains('category Answer/Decline'));
-      expect(alerts.log, contains('ask attention'));
-
-      bool press(int id, String action) => notifications.handleResponse(
-        NotificationResponse(
-          notificationResponseType:
-              NotificationResponseType.selectedNotificationAction,
-          id: id,
-          actionId: action,
-          payload: plugin.delivered[id]!.payload,
-        ),
-      );
-
-      expect(press(otherId, DarwinCallNotifications.declineAction), isTrue);
-      await tester.pumpAndSettle();
-      expect(harness.log, contains(r'decline !other:x $other'));
-
-      expect(press(ringId, DarwinCallNotifications.answerAction), isTrue);
-      await tester.pumpAndSettle();
-      expect(harness.log, contains('join $dm audio mic=true camera=false'));
-      expect(find.byType(CallPage), findsOneWidget);
-      expect(alerts.log, contains('present null'));
-
-      harness.directory.ring([]);
-      await tester.pumpAndSettle();
-      expect(plugin.delivered, isEmpty);
-      expect(alerts.ringtone.playing, isFalse);
-      expect(alerts.log, contains('clear attention'));
-    });
-
-    testWidgets('on macOS, answering from a notification that starts the '
-        'app answers once the call rings again', (tester) async {
-      final harness = CallHarness();
-      final alerts = AlertHarness();
-      final plugin = FakeDarwinNotificationPlugin();
-      final notifications = DarwinCallNotifications(
-        plugin: plugin,
-        ready: () async {},
-        registerCategory: ({required answer, required decline}) async {},
-      );
-      // What the system hands over at launch, before any account is up.
-      notifications.handleResponse(
-        NotificationResponse(
-          notificationResponseType:
-              NotificationResponseType.selectedNotificationAction,
-          actionId: DarwinCallNotifications.answerAction,
-          payload: DarwinCallNotifications.payloadOf(notified(r'$ring')),
-        ),
-      );
-      await harness.center.start();
-      await pumpCallApp(
-        tester,
-        harness,
-        alertOutlets: CallAlertOutlets(
-          notifications: notifications,
-          ringtone: alerts.ringtone,
-          attention: alerts.attention,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(harness.log, isNot(contains(startsWith('join'))));
-
-      harness.directory.ring([incoming()]);
-      await tester.pumpAndSettle();
-      expect(harness.log, contains('join $dm audio mic=true camera=false'));
-      expect(find.byType(CallPage), findsOneWidget);
-    });
-
     testWidgets('answering another account\'s call from its notification '
         'switches to that account and answers there', (tester) async {
       const them = '@them:x';
@@ -551,81 +369,6 @@ void main() {
         contains('join $theirRoom audio mic=true camera=false'),
       );
       expect(find.byType(CallPage), findsOneWidget);
-    });
-
-    testWidgets('on macOS, the panel tells of a call of an account in the '
-        'background, and stays up through the switch its answer asks for', (
-      tester,
-    ) async {
-      const them = '@them:x';
-      const theirRoom = '!theirs:x';
-      final mine = CallHarness();
-      final theirs = CallHarness(accountId: them);
-      final alerts = AlertHarness();
-      final accounts = FakeAccountsRinging(alerts.log);
-      final declined = <NotifiedCall>[];
-      final switched = <String>[];
-      final center = ValueNotifier<CallCenter?>(mine.center);
-      addTearDown(center.dispose);
-      await mine.center.start();
-      final navigatorKey = GlobalKey<NavigatorState>();
-      await pumpApp(
-        tester,
-        const Scaffold(),
-        navigatorKey: navigatorKey,
-        builder: (context, child) => ValueListenableBuilder(
-          valueListenable: center,
-          builder: (context, center, _) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(disableAnimations: true),
-            child: CallLayer(
-              center: center,
-              navigatorKey: navigatorKey,
-              alertOutlets: alerts.outletsWithPanel,
-              accountsRinging: () => accounts,
-              declineInAccount: (call) async => declined.add(call),
-              switchToAccount: (accountId) async => switched.add(accountId),
-              child: child!,
-            ),
-          ),
-        ),
-      );
-      final call = notified(r'$ring', roomId: theirRoom, accountId: them);
-
-      // The window in front shows no call of that account.
-      accounts.ring(them, [incoming(roomId: theirRoom)]);
-      await tester.pumpAndSettle();
-      expect(alerts.panel.shown!.call, call);
-
-      alerts.panel.callHandlers!.onDeclined(call);
-      await tester.pumpAndSettle();
-      expect(declined, [call]);
-
-      alerts.panel.callHandlers!.onAnswered(call, null);
-      await tester.pumpAndSettle();
-      expect(switched, [them]);
-      expect(alerts.log, contains('present null'));
-      alerts.log.clear();
-
-      center.value = null;
-      await tester.pumpAndSettle();
-      // With no account in front, its buttons still reach the call's.
-      alerts.panel.callHandlers!.onDeclined(call);
-      await tester.pumpAndSettle();
-      expect(declined, [call, call]);
-      theirs.directory.incoming = [incoming(roomId: theirRoom)];
-      await theirs.center.start();
-      center.value = theirs.center;
-      await tester.pumpAndSettle();
-      expect(
-        theirs.log,
-        contains('join $theirRoom audio mic=true camera=false'),
-      );
-      expect(alerts.log.where((line) => line.contains('panel')), [
-        'close panel',
-      ]);
-
-      await tester.pumpWidget(const SizedBox());
-      expect(accounts.disposed, isTrue);
     });
 
     testWidgets('an answer from another account\'s notification is not '
@@ -1121,10 +864,15 @@ void main() {
     });
 
     group('the device menu', () {
-      // As flutter_webrtc lists them on a Mac mini without a microphone.
-      const macDevices = [
-        MediaDevice('default', 'Mac mini扬声器', 'audiooutput', null),
-        MediaDevice('BuiltInSpeakerDevice', 'Mac mini扬声器', 'audiooutput', null),
+      // A speaker after the system's entry for it, and no microphone.
+      const speakerOnly = [
+        MediaDevice(
+          'default: Speaker',
+          'default: Speaker',
+          'audiooutput',
+          null,
+        ),
+        MediaDevice('Speaker', 'Speaker', 'audiooutput', null),
         MediaDevice('', '', 'audioinput', null),
       ];
       const systemFirst = CallDeviceChoice(
@@ -1189,37 +937,37 @@ void main() {
         final log = await pumpMenu(
           tester,
           listedDevices(
-            macDevices,
-            inUse: {CallDeviceKind.audioOutput: macDevices.first},
+            speakerOnly,
+            inUse: {CallDeviceKind.audioOutput: speakerOnly.first},
           ),
         );
-        expect(item('Mac mini扬声器'), findsOneWidget);
+        expect(item('Speaker'), findsOneWidget);
         expect(markOf(tester, 'System default'), Icons.radio_button_checked);
-        expect(markOf(tester, 'Mac mini扬声器'), Icons.radio_button_unchecked);
+        expect(markOf(tester, 'Speaker'), Icons.radio_button_unchecked);
         expect(item('No microphone found'), findsOneWidget);
         expect(enabled(tester, 'No microphone found'), isFalse);
         expect(find.byType(MenuItemButton), findsNWidgets(3));
 
-        await tester.tap(item('Mac mini扬声器'));
+        await tester.tap(item('Speaker'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Audio devices'));
         await tester.pumpAndSettle();
         await tester.tap(item('System default'));
         await tester.pumpAndSettle();
-        expect(log, ['use BuiltInSpeakerDevice', 'use default']);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+        expect(log, ['use Speaker', 'use default: Speaker']);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('marks the device chosen, not the system\'s', (tester) async {
         await pumpMenu(
           tester,
           listedDevices(
-            macDevices,
-            inUse: {CallDeviceKind.audioOutput: macDevices[1]},
+            speakerOnly,
+            inUse: {CallDeviceKind.audioOutput: speakerOnly[1]},
           ),
         );
         expect(markOf(tester, 'System default'), Icons.radio_button_unchecked);
-        expect(markOf(tester, 'Mac mini扬声器'), Icons.radio_button_checked);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+        expect(markOf(tester, 'Speaker'), Icons.radio_button_checked);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('shows PulseAudio\'s default sink by no second name', (
         tester,
@@ -1263,13 +1011,13 @@ void main() {
         expect(item('Speakers'), findsOneWidget);
         expect(item('Headset'), findsOneWidget);
         expect(item('No microphone found'), findsOneWidget);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('says there is no speaker', (tester) async {
         await pumpMenu(tester, listedDevices(const [], choice: systemFirst));
         expect(item('No speaker found'), findsOneWidget);
         expect(enabled(tester, 'No speaker found'), isFalse);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('asks for the microphone the user did not allow', (
         tester,
@@ -1277,7 +1025,7 @@ void main() {
         final log = await pumpMenu(
           tester,
           listedDevices(const [
-            ...macDevices,
+            ...speakerOnly,
             MediaDevice('default', 'USB mic', 'audioinput', null),
             MediaDevice('usb', 'USB mic', 'audioinput', null),
           ]),
@@ -1289,7 +1037,7 @@ void main() {
         await tester.tap(item('Allow microphone'));
         await tester.pumpAndSettle();
         expect(log, ['allow microphone']);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('lists every camera, as none is the system\'s', (
         tester,
@@ -1313,7 +1061,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(item('Built-in'), findsOneWidget);
         expect(item('USB camera'), findsOneWidget);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
       testWidgets('is not there until the devices are listed', (tester) async {
         await pumpCallView(
@@ -1327,7 +1075,7 @@ void main() {
         );
         expect(find.byTooltip('Audio devices'), findsNothing);
         expect(find.byTooltip('Devices'), findsNothing);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     });
 
     group('where the system routes the audio', () {

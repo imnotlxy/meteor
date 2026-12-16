@@ -45,14 +45,6 @@ zeroize = "1.9.1"
 # Reads the app's translations for the words of notifications.
 serde_json = { workspace = true }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-# Asks for the folder documents being saved are written in on the volume of
-# the file they replace, which the sandbox lets the app use.
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSFileManager", "NSPathUtilities", "NSURL"] }
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem"] }
-
 [dev-dependencies]
 # Finds a server's address in copied stores without reading them at debug speed.
 memchr = "2.8.3"

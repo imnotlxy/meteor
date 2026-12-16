@@ -7,8 +7,7 @@ import io.flutter.plugin.common.MethodChannel
 
 /**
  * Registers the `cc.lxy.meteor/video_metadata`, `cc.lxy.meteor/image_saver`,
- * `cc.lxy.meteor/qr_camera` and `cc.lxy.meteor/chat_sounds` channels. The camera for photos is
- * image_picker's on Android, so there is no `cc.lxy.meteor/camera`.
+ * `cc.lxy.meteor/qr_camera` and `cc.lxy.meteor/chat_sounds` channels.
  */
 class MeteorMediaPlugin : FlutterPlugin, ActivityAware {
     private var videoMetadataChannel: MethodChannel? = null

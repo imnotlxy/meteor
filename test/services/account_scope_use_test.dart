@@ -12,8 +12,8 @@ void main() {
   /// and the one member it may use there. Anything else in the same file
   /// goes through the scope like everywhere.
   const exceptions = {
-    // Avatars and emoticons also show without a session, as in the share
-    // extension, and are kept in the app-wide cache of image bytes.
+    // Avatars and emoticons also show without a session, and are kept in the
+    // app-wide cache of image bytes.
     ('lib/widgets/avatar.dart', 'Hub', 'accountAvatar'),
     ('lib/widgets/avatar.dart', 'Hub', 'roomAvatar'),
     ('lib/widgets/mxc_image.dart', 'Hub', 'mxcImage'),

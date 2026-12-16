@@ -1030,30 +1030,35 @@ void richHtmlTests() {
         '<p>before</p><details><summary>Spoiler-free <b>summary</b>'
         '</summary><p>hidden body</p></details><p>after</p>';
 
-    testWidgets('start collapsed and expand when the summary is tapped', (
-      tester,
-    ) async {
-      await _pumpMessageText(
-        tester,
-        text: 'fallback',
-        formattedText: html,
-        scope: 'details-tap',
-        selectable: true,
-      );
+    testWidgets(
+      'start collapsed and expand when the summary is tapped',
+      (tester) async {
+        await _pumpMessageText(
+          tester,
+          text: 'fallback',
+          formattedText: html,
+          scope: 'details-tap',
+          selectable: true,
+        );
 
-      expect(_richText('Spoiler-free summary'), findsOneWidget);
-      expect(_richText('hidden body'), findsNothing);
-      expect(_richText('before'), findsOneWidget);
-      expect(_richText('after'), findsOneWidget);
+        expect(_richText('Spoiler-free summary'), findsOneWidget);
+        expect(_richText('hidden body'), findsNothing);
+        expect(_richText('before'), findsOneWidget);
+        expect(_richText('after'), findsOneWidget);
 
-      await tester.tap(_richText('Spoiler-free summary'));
-      await tester.pumpAndSettle();
-      expect(_richText('hidden body'), findsOneWidget);
+        await tester.tap(_richText('Spoiler-free summary'));
+        await tester.pumpAndSettle();
+        expect(_richText('hidden body'), findsOneWidget);
 
-      await tester.tap(_richText('Spoiler-free summary'));
-      await tester.pumpAndSettle();
-      expect(_richText('hidden body'), findsNothing);
-    }, variant: TargetPlatformVariant.all());
+        await tester.tap(_richText('Spoiler-free summary'));
+        await tester.pumpAndSettle();
+        expect(_richText('hidden body'), findsNothing);
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      }),
+    );
 
     testWidgets('stay expanded when the message is rebuilt', (tester) async {
       await _pumpMessageText(

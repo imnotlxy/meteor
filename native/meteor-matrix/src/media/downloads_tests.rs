@@ -3,8 +3,8 @@
 
 use super::super::replace::{
     NOTING_A_STAGED_FILE, OPENING_THE_DESTINATION, RENAMING_ACROSS_VOLUMES,
-    REPLACED_THE_DESTINATION, ReplacementFolderStandIn, STAGING_BESIDE, SYNCING_THE_FOLDER,
-    SaveChunkPause, WRITING_A_SAVED_CHUNK, WROTE_A_SAVED_CHUNK, WROTE_THE_SAVED_FILE,
+    REPLACED_THE_DESTINATION, STAGING_BESIDE, SYNCING_THE_FOLDER, SaveChunkPause,
+    WRITING_A_SAVED_CHUNK, WROTE_A_SAVED_CHUNK, WROTE_THE_SAVED_FILE,
 };
 use super::{
     super::{
@@ -384,14 +384,12 @@ fn write(path: &Path, bytes: &[u8]) {
     }
 }
 
-#[cfg(unix)]
 fn link(path: &Path, to: &str) {
     if let Err(error) = std::os::unix::fs::symlink(to, path) {
         panic!("{path:?}: {error}");
     }
 }
 
-#[cfg(unix)]
 fn is_link(path: &Path) -> bool {
     path.symlink_metadata()
         .is_ok_and(|metadata| metadata.file_type().is_symlink())
@@ -399,10 +397,8 @@ fn is_link(path: &Path) -> bool {
 
 /// Takes away what may be done in a folder until dropped, so that the
 /// test's scratch directory can be removed.
-#[cfg(unix)]
 struct FolderMode(PathBuf);
 
-#[cfg(unix)]
 impl FolderMode {
     fn set(folder: &Path, mode: u32) -> Self {
         use std::os::unix::fs::PermissionsExt;
@@ -414,7 +410,6 @@ impl FolderMode {
     }
 }
 
-#[cfg(unix)]
 impl Drop for FolderMode {
     fn drop(&mut self) {
         use std::os::unix::fs::PermissionsExt;
@@ -478,13 +473,11 @@ async fn a_save_over_a_file_replaces_it() {
     rig.server.serve("file", Content::bytes(body()));
     std::fs::create_dir_all(rig.path("chosen")).ok();
     write(&rig.path("chosen/saved.bin"), b"what the user had");
-    #[cfg(unix)]
     let mode = || {
         use std::os::unix::fs::PermissionsExt;
         std::fs::metadata(rig.path("chosen/saved.bin"))
             .map(|metadata| metadata.permissions().mode())
     };
-    #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let shared = std::fs::Permissions::from_mode(0o640);
@@ -499,7 +492,6 @@ async fn a_save_over_a_file_replaces_it() {
 
     assert_eq!(read(&rig.path("chosen/saved.bin")), body());
     assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
-    #[cfg(unix)]
     assert_eq!(mode().ok().map(|mode| mode & 0o777), Some(0o640));
 }
 
@@ -521,7 +513,6 @@ async fn a_save_cancelled_once_it_replaced_a_file_keeps_the_new_one() {
     assert_eq!(read(&rig.path("chosen/saved.bin")), body());
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_folder_that_takes_no_new_files_has_the_file_written_in_place() {
     use std::os::unix::fs::PermissionsExt;
@@ -563,7 +554,6 @@ async fn a_save_cancelled_while_its_file_is_synced_keeps_the_file() {
     assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_write_in_place_that_cannot_open_the_file_keeps_it() {
     let rig = Rig::start("save-in-place-unopened").await;
@@ -600,7 +590,6 @@ async fn a_write_in_place_across_volumes_that_cannot_open_the_file_keeps_it() {
     assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn saving_a_new_file_into_a_folder_that_takes_none_fails_and_leaves_nothing() {
     let rig = Rig::start("save-new-in-place").await;
@@ -621,7 +610,6 @@ async fn saving_a_new_file_into_a_folder_that_takes_none_fails_and_leaves_nothin
     assert!(saved_folder(&rig, "chosen/saved.bin").is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_save_over_a_read_only_file_is_denied() {
     use std::os::unix::fs::PermissionsExt;
@@ -663,50 +651,6 @@ async fn a_save_that_cannot_note_its_file_fails_and_keeps_the_file() {
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]
-async fn where_the_folder_takes_no_new_file_the_replacement_folder_holds_it() {
-    let rig = Rig::start("save-replacement-folder").await;
-    rig.server.serve("file", Content::bytes(body()));
-    write(&rig.path("chosen/saved.bin"), b"what the user had");
-    ReplacementFolderStandIn::set(rig.path("replacing"));
-    pause::fail_next(STAGING_BESIDE);
-
-    let id = save(&rig, plain("file"), "chosen/saved.bin");
-    let ended = until_ended(&rig, &id).await;
-    until_saves_end(&rig, "chosen/saved.bin").await;
-
-    assert_eq!(ended.phase, TransferPhase::Completed, "{ended:?}");
-    assert_eq!(read(&rig.path("chosen/saved.bin")), body());
-    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
-    let handed_out = ReplacementFolderStandIn::handed_out();
-    assert_eq!(handed_out.len(), 1);
-    assert!(!handed_out[0].exists(), "{handed_out:?}");
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn cancelling_a_save_in_the_replacement_folder_keeps_the_file() {
-    let rig = Rig::start("save-replacement-folder-cancel").await;
-    rig.server.serve("file", Content::bytes(body()));
-    write(&rig.path("chosen/saved.bin"), b"what the user had");
-    ReplacementFolderStandIn::set(rig.path("replacing"));
-    pause::fail_next(STAGING_BESIDE);
-    let wrote = pause::arm(WROTE_A_SAVED_CHUNK);
-
-    let id = save(&rig, plain("file"), "chosen/saved.bin");
-    wrote.until_arrived().await;
-    assert!(rig.media.cancel_download(&id));
-    wrote.release();
-    rig.until_phase(&id, TransferPhase::Cancelled).await;
-    until_saves_end(&rig, "chosen/saved.bin").await;
-
-    assert_eq!(read(&rig.path("chosen/saved.bin")), b"what the user had");
-    assert_eq!(saved_folder(&rig, "chosen/saved.bin"), ["saved.bin"]);
-    let handed_out = ReplacementFolderStandIn::handed_out();
-    assert_eq!(handed_out.len(), 1);
-    assert!(!handed_out[0].exists(), "{handed_out:?}");
-}
-
-#[cfg(unix)]
-#[tokio::test(crate = "crate::testing::scoped")]
 async fn a_save_to_a_link_replaces_the_file_it_points_to() {
     let rig = Rig::start("save-link").await;
     rig.server.serve("file", Content::bytes(body()));
@@ -726,7 +670,6 @@ async fn a_save_to_a_link_replaces_the_file_it_points_to() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn cancelling_a_save_to_a_link_keeps_the_file_it_points_to() {
     let rig = Rig::start("save-link-cancel").await;
@@ -750,7 +693,6 @@ async fn cancelling_a_save_to_a_link_keeps_the_file_it_points_to() {
     );
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_save_to_a_link_to_no_file_makes_that_file() {
     let rig = Rig::start("save-dangling-link").await;
@@ -767,7 +709,6 @@ async fn a_save_to_a_link_to_no_file_makes_that_file() {
     assert_eq!(read(&rig.path("chosen/real.bin")), body());
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn a_save_through_a_link_waits_its_turn_with_saves_to_the_file() {
     let rig = Rig::start("save-link-turn").await;

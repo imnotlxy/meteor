@@ -59,17 +59,6 @@ libwebrtc cpu=arch() work=(cache_directory() / "meteor-libwebrtc"):
         --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
         tool/libwebrtc/build.py "{{ work }}" --cpu {{ cpu }} --out linux/libwebrtc
 
-# Build the patched libwebrtc.dll for Windows into windows/libwebrtc, from an archive of MSVC and the Windows SDK; see docs/libwebrtc.md
-libwebrtc-windows cpu=(if arch() == "aarch64" { "arm64" } else { "x64" }) toolchain=(cache_directory() / "meteor-libwebrtc" / "msvc-sdk.tar") work=(cache_directory() / "meteor-libwebrtc"):
-    #!/usr/bin/env bash
-    set -euo pipefail
-    toolchain="$(realpath "{{ toolchain }}")"
-    mkdir -p "{{ work }}"
-    flatpak run --share=network --filesystem="{{ justfile_directory() }}" --filesystem="{{ work }}" \
-        --filesystem="$toolchain:ro" --cwd="{{ justfile_directory() }}" --command=python3 org.gnome.Sdk//51 \
-        tool/libwebrtc/build.py "{{ work }}" --os windows --cpu {{ cpu }} --toolchain "$toolchain" \
-        --out windows/libwebrtc
-
 # Check the portal code of the built libwebrtc against a portal of the test's own; see docs/libwebrtc.md
 libwebrtc-test *checks:
     tool/libwebrtc/test/run.py {{ checks }}
@@ -77,10 +66,6 @@ libwebrtc-test *checks:
 # Check the built libwebrtc's cameras and screen sharing on a headless desktop of the test's own; see docs/libwebrtc.md
 libwebrtc-desktop-test *checks:
     tool/libwebrtc/test/desktop.py {{ checks }}
-
-# On Windows, build the signed MSIX; a test certificate needs importing once, as the output says
-msix:
-    dart run tool/msix.dart
 
 # Regenerate localizations and fail if any message lacks a translation
 l10n:
@@ -93,7 +78,7 @@ icons:
     @command -v resvg >/dev/null || { echo "resvg not found; install it with: cargo install resvg --locked" >&2; exit 1; }
     dart run tool/icons.dart
 
-# Build like `flutter build`, numbering Android, iOS and macOS builds by their commit count, app bundles for Play's ABIs and checking Apple builds with tool/apple_minimum_versions.dart, e.g. `just build appbundle`
+# Build like `flutter build`, numbering Android builds by their commit count and building app bundles for Play's ABIs, e.g. `just build appbundle`
 build target *args:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -102,11 +87,6 @@ build target *args:
             build_number="$(tool/build_number.sh)"
             play_abis="$(tool/play_abis.sh {{ target }} {{ args }})"
             exec flutter build {{ target }} --build-number "$build_number" $play_abis {{ args }}
-            ;;
-        ios | ipa | macos)
-            build_number="$(tool/build_number.sh)"
-            flutter build {{ target }} --build-number "$build_number" {{ args }}
-            exec dart tool/apple_minimum_versions.dart --flutter-build {{ target }} {{ args }}
             ;;
         *) exec flutter build {{ target }} {{ args }} ;;
     esac
@@ -138,21 +118,9 @@ stress filter count='20':
 e2e filter="":
     tool/e2e/run.sh {{ filter }}
 
-# Run the end-to-end scenarios with the app on a Windows VM, e.g. `just e2e-windows search`; see docs/testing.md
-e2e-windows filter="":
-    tool/e2e/remote.sh windows {{ filter }}
-
-# Run the end-to-end scenarios with the app on a Mac, e.g. `just e2e-macos search`; see docs/testing.md
-e2e-macos filter="":
-    tool/e2e/remote.sh macos {{ filter }}
-
 # Run the end-to-end scenarios with the app on the Android emulator of a Mac, e.g. `just e2e-android search`; see docs/testing.md
 e2e-android filter="":
-    tool/e2e/remote.sh android {{ filter }}
-
-# Run the end-to-end scenarios with the app on an iOS simulator of a Mac, e.g. `just e2e-ios search`; see docs/testing.md
-e2e-ios filter="":
-    tool/e2e/remote.sh ios {{ filter }}
+    tool/e2e/remote.sh {{ filter }}
 
 # The throwaway MatrixRTC environment, see docs/calls.md: `just rtc up|down|status|env|check|probe`
 rtc *args:

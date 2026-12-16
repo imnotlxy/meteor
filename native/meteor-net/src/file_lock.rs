@@ -1,9 +1,8 @@
-//! The [`RefreshLock`] of every platform where a process either runs or dies.
+//! The [`RefreshLock`] for processes that either run or die.
 //!
-//! iOS has a third state, suspended, in which a process keeps its file locks:
-//! the share extension would wait for the suspended app for good, and
-//! holding the lock there gets the app killed. So this doesn't exist on iOS,
-//! and building for it takes a lock that lets a suspended holder lose it.
+//! A suspended process keeps its file locks, and whoever waits for one of
+//! them waits for as long as it stays suspended. A process the system may
+//! suspend takes a lock that lets a suspended holder lose it instead.
 
 use crate::{
     refresh::{Acquiring, RefreshLease, RefreshLock},

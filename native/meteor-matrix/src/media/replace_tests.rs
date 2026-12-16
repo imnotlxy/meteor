@@ -86,7 +86,6 @@ fn an_entry_naming_anything_but_a_staged_file_removes_nothing() {
     assert!(names_in(&journal).is_empty());
 }
 
-#[cfg(unix)]
 #[test]
 fn an_entry_naming_a_link_removes_the_link_alone() {
     let scratch = scratch_dir("replace-crash-link");
@@ -106,26 +105,4 @@ fn an_entry_naming_a_link_removes_the_link_alone() {
         Some(&b"what the user had"[..])
     );
     assert!(names_in(&journal).is_empty());
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-fn macos_hands_out_a_replacement_folder_on_the_volume_of_the_file() {
-    use std::os::unix::fs::MetadataExt;
-    let scratch = scratch_dir("replace-macos-folder");
-    let existing = scratch.join("saved.bin");
-    write(&existing, b"what the user had");
-    let volume = |path: &Path| match std::fs::metadata(path) {
-        Ok(metadata) => metadata.dev(),
-        Err(error) => panic!("{path:?}: {error}"),
-    };
-
-    for target in [existing.clone(), scratch.join("new.bin")] {
-        let Some(folder) = platform_replacement_folder(&target) else {
-            panic!("no replacement folder for {target:?}");
-        };
-        assert_eq!(volume(&folder), volume(&scratch), "{folder:?}");
-        assert!(names_in(&folder).is_empty(), "{folder:?}");
-        let _ = std::fs::remove_dir(&folder);
-    }
 }

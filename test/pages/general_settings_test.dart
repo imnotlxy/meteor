@@ -232,12 +232,6 @@ void main() {
       expect(group.groupValue, SendMessageShortcut.primaryModifierEnter);
     });
 
-    testWidgets('names ⌘ on macOS', (tester) async {
-      await pumpPage(tester, TargetPlatform.macOS);
-
-      expect(find.text('⌘Enter to send, Enter for a new line'), findsOne);
-    });
-
     testWidgets('is not offered on phones', (tester) async {
       await pumpPage(tester, TargetPlatform.android);
       expect(find.byType(SegmentedButton<EmojiSkinTone>), findsOne);

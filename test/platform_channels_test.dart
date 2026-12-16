@@ -12,53 +12,32 @@ import 'support/platform_channel_scan.dart';
 void main() {
   const prefix = 'cc.lxy.meteor/';
   const android = Target.android;
-  const ios = Target.ios;
-  const macos = Target.macos;
   const linux = Target.linux;
-  const windows = Target.windows;
 
-  /// Which targets register each channel, keyed by package. A channel on
-  /// [macos] is also on [Target.macosPerf], which adds only perf_window.
+  /// Which targets register each channel, keyed by package.
   const manifest = <String, Map<String, Set<Target>>>{
     '.': {
-      'system_links': {android, ios, macos, linux, windows},
+      'system_links': {android, linux},
       'shared_content': {android},
       'night_mode': {android},
-      'share_extension': {ios, macos},
-      'window_attention': {linux, macos, windows},
-      'darwin_platform': {ios, macos},
-      'trackpad': {macos},
-      'call_panel': {macos},
-      'call_audio': {ios},
+      'window_attention': {linux},
       'window_frame': {linux},
       'notification_activation': {linux},
-      'taskbar_badge': {windows},
-      'window': {windows},
-      'toast_history': {windows},
-      'perf_window': {Target.macosPerf},
     },
     'packages/meteor_app_lock': {
-      'app_lock': {android, ios, macos, windows},
+      'app_lock': {android},
     },
     'packages/meteor_files': {
-      'file_exporter': {android, ios},
-      'image_clipboard': {linux, android, ios},
-      'attachment_transfer': {linux, android, ios},
-      'browser_sign_in': {android, ios},
+      'file_exporter': {android},
+      'image_clipboard': {linux, android},
+      'attachment_transfer': {linux, android},
+      'browser_sign_in': {android},
     },
     'packages/meteor_media': {
-      'video_metadata': {android, ios, macos, windows},
-      'image_saver': {android, ios},
-      'camera': {ios},
-      'qr_camera': {android, ios, macos, windows},
-      'chat_sounds': {android, ios, macos},
-    },
-    'packages/meteor_screen_share': {
-      'screen_share': {macos},
-      'screen_sources': {windows},
-    },
-    'packages/meteor_speech': {
-      'audio_transcription': {ios, macos},
+      'video_metadata': {android},
+      'image_saver': {android},
+      'qr_camera': {android},
+      'chat_sounds': {android},
     },
     'packages/meteor_unifiedpush': {
       'unifiedpush': {android},
@@ -70,12 +49,10 @@ void main() {
     },
   };
 
-  bool isOn(Set<Target> targets, Target target) =>
-      targets.contains(target) ||
-      (target == Target.macosPerf && targets.contains(macos));
+  bool isOn(Set<Target> targets, Target target) => targets.contains(target);
 
   /// Every way the package at [root] disagrees with [manifest], one line
-  /// each, such as "camera: missing on ios".
+  /// each, such as "qr_camera: missing on android".
   List<String> problemsOf(
     String root, {
     Map<String, String> overrides = const {},
@@ -139,9 +116,9 @@ void main() {
 
   group('the scan', () {
     const mediaPlugin =
-        'packages/meteor_media/darwin/meteor_media/Sources/meteor_media/'
-        'MeteorMediaPlugin.swift';
-    const macosWindow = 'macos/Runner/MainFlutterWindow.swift';
+        'packages/meteor_media/android/src/main/kotlin/cc/lxy/meteor/media/'
+        'MeteorMediaPlugin.kt';
+    const linuxSystemLinks = 'linux/runner/system_links.cc';
 
     String edited(String path, String from, String to) {
       final source = File(path).readAsStringSync();
@@ -152,15 +129,15 @@ void main() {
     test('reads names from constructions, not from comments', () {
       final misnamed = edited(
         mediaPlugin,
-        'name: "cc.lxy.meteor/camera"',
-        'name: "cc.lxy.other/camera"',
+        '"cc.lxy.meteor/image_saver"',
+        '"cc.lxy.other/image_saver"',
       );
-      expect(misnamed, contains('`cc.lxy.meteor/camera`'));
+      expect(misnamed, contains('`cc.lxy.meteor/image_saver`'));
       expect(
         problemsOf('packages/meteor_media', overrides: {mediaPlugin: misnamed}),
         unorderedEquals([
-          'camera: missing on ios',
-          'cc.lxy.other/camera: unexpected on ios',
+          'image_saver: missing on android',
+          'cc.lxy.other/image_saver: unexpected on android',
         ]),
       );
     });
@@ -168,12 +145,10 @@ void main() {
     test('ignores a construction that is commented out', () {
       expect(
         channelNamesIn(
-          '// FlutterMethodChannel(name: "cc.lxy.meteor/x", '
-              'binaryMessenger: m)\n'
-              '/* FlutterMethodChannel(name: "cc.lxy.meteor/y", '
-              'binaryMessenger: m) */',
-          Language.swift,
-          'test.swift',
+          '// MethodChannel(messenger, "cc.lxy.meteor/x")\n'
+              '/* MethodChannel(messenger, "cc.lxy.meteor/y") */',
+          Language.kotlin,
+          'Test.kt',
         ),
         isEmpty,
       );
@@ -206,9 +181,9 @@ void main() {
         ('MethodChannel(channelName)', Language.dart),
         ('MethodChannel(m, "cc.lxy.meteor/\$suffix")', Language.kotlin),
         (
-          'let name = "cc.lxy.meteor/a"\nlet name = "cc.lxy.meteor/b"\n'
-              'FlutterMethodChannel(name: name, binaryMessenger: m)',
-          Language.swift,
+          'val name = "cc.lxy.meteor/a"\nval name = "cc.lxy.meteor/b"\n'
+              'MethodChannel(m, name)',
+          Language.kotlin,
         ),
       ]) {
         expect(
@@ -222,8 +197,8 @@ void main() {
     test('fails on a registration in a real file it cannot resolve', () {
       final computed = edited(
         mediaPlugin,
-        'name: "cc.lxy.meteor/camera"',
-        'name: "cc.lxy.meteor/" + "camera"',
+        '"cc.lxy.meteor/image_saver"',
+        '"cc.lxy.meteor/" + "image_saver"',
       );
       expect(
         () => problemsOf(
@@ -234,47 +209,19 @@ void main() {
       );
     });
 
-    test('notices a registration missing on macOS only', () {
-      final withoutDarwinPlatform =
-          edited(
-            macosWindow,
-            '    configureDarwinPlatformChannel(flutterViewController: '
-                'flutterViewController)\n',
-            '',
-          ).replaceFirst(
-            RegExp(
-              r'  private func configureDarwinPlatformChannel\(.*?\n  }\n',
-              dotAll: true,
-            ),
-            '',
-          );
+    test('notices a registration missing on Linux only', () {
+      final misnamed = edited(
+        linuxSystemLinks,
+        '"cc.lxy.meteor/system_links"',
+        '"cc.lxy.other/system_links"',
+      );
       expect(
-        problemsOf('.', overrides: {macosWindow: withoutDarwinPlatform}),
+        problemsOf('.', overrides: {linuxSystemLinks: misnamed}),
         unorderedEquals([
-          'darwin_platform: missing on macos',
-          'darwin_platform: missing on macosPerf',
+          'system_links: missing on linux',
+          'cc.lxy.other/system_links: unexpected on linux',
         ]),
       );
-    });
-
-    test('keeps perf_window to the METEOR_PERF build', () {
-      final unguarded = edited(
-        macosWindow,
-        '  #if METEOR_PERF\n    /// Lets tool/perf',
-        '  #if os(macOS)\n    /// Lets tool/perf',
-      );
-      expect(problemsOf('.', overrides: {macosWindow: unguarded}), [
-        'cc.lxy.meteor/perf_window: unexpected on macos',
-      ]);
-
-      final withoutPerfWindow = edited(
-        macosWindow,
-        'name: "cc.lxy.meteor/perf_window"',
-        'name: "cc.lxy.meteor/darwin_platform"',
-      );
-      expect(problemsOf('.', overrides: {macosWindow: withoutPerfWindow}), [
-        'perf_window: missing on macosPerf',
-      ]);
     });
 
     test('fails on a C or C++ registration behind a build condition', () {
@@ -285,13 +232,6 @@ void main() {
               '#endif\n',
           'test.cc',
         ),
-        throwsA(isA<ChannelScanException>()),
-      );
-    });
-
-    test('fails on a Swift build condition it does not know', () {
-      expect(
-        () => activeSwift('#if DEBUG\n#endif\n', Target.ios, 'test.swift'),
         throwsA(isA<ChannelScanException>()),
       );
     });

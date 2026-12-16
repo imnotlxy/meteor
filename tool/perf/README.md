@@ -11,9 +11,9 @@ scenarios; see [Memory](#memory).
 |---|---|
 | `seed.py` | Creates the test rooms on a homeserver and writes `perf.json` |
 | `hs-data.sh` | Saves or restores the homeserver's database |
-| `run.sh` | Prepares the app's data, then runs measurements on Linux or macOS |
+| `run.sh` | Prepares the app's data, then runs measurements |
 | `timeline_perf_test.dart` | The frame timing scenarios (an `integration_test`, run by `flutter drive`) |
-| `mem_test.dart` | The memory scenarios (Linux only) |
+| `mem_test.dart` | The memory scenarios |
 | `perf_app.dart` | Helpers both tests share: the snapshot, the window, finding rooms |
 | `perf_driver.dart` | Writes a `TimelineSummary` per scenario, and `metrics.json` |
 | `analyze.py` | Median tables, branch comparisons, slow-frame breakdowns and memory tables |
@@ -42,7 +42,7 @@ what `lib/main.dart` reaches.
 
   `HS_PID_FILE` keeps `mt-hs down perf` working after the restarts.
 - **Python 3 and ffmpeg** for seeding (the media is generated, not checked in).
-- **Linux:** a sway session on a real GPU. Without a GPU, Flutter rasterizes on
+- **A sway session on a real GPU.** Without a GPU, Flutter rasterizes on
   llvmpipe and the raster numbers mean nothing. The window is resized with
   `swaymsg`, so other compositors are not supported. With the mt kit:
 
@@ -57,17 +57,6 @@ what `lib/main.dart` reaches.
   (`org.freedesktop.Notifications` on its D-Bus session bus), which a bare
   sway session does not have. New messages raise notifications, and when one
   fails, so does the test.
-- **macOS:** a Mac you can reach over ssh, with Flutter, rustup (the arm64
-  target) and the signing setup for `flutter build macos`. `run.sh` copies this
-  checkout there with rsync and runs the build there. A reverse ssh tunnel
-  makes the homeserver reachable on the Mac under the same URL.
-
-  ```sh
-  export PERF_MAC_HOST=user@mac PERF_MAC_DIR=src/meteor-perf
-  export PERF_MAC_PATH='/opt/homebrew/opt/rustup/bin:$HOME/flutter/bin:'
-  export PERF_MAC_KEYCHAIN_PASSWORD_FILE=~/mac-password   # optional, to unlock signing over ssh
-  ```
-
 All state goes into `PERF_WORK` (default `build/perf` in the checkout). Use the
 same `PERF_WORK` when you compare checkouts.
 
@@ -92,10 +81,10 @@ fresh server (fixed random seed), and its docstring describes their contents:
 account that sends incoming messages (`tpl2`) and the room ids. It is passed to
 the test with `--dart-define-from-file`.
 
-## Preparing a platform
+## Preparing the app's data
 
 ```sh
-tool/perf/run.sh linux prepare     # or: macos
+tool/perf/run.sh prepare
 ```
 
 This step:
@@ -104,24 +93,20 @@ This step:
 2. starts the app with an empty data directory and logs in with the password,
    from inside the app;
 3. opens each perf room once;
-4. saves the homeserver database as `PERF_WORK/<platform>/hs-snapshot`;
+4. saves the homeserver database as `PERF_WORK/linux/hs-snapshot`;
 5. starts the app again, and the test copies the app's data directory to
    `<data dir>-perf-snapshot`.
 
-The login and the copies happen inside the app process for two reasons:
+The login happens inside the app process because the test server only offers
+OAuth in the UI.
 
-- The test server only offers OAuth in the UI.
-- macOS does not let an ssh session write the app's App Group container.
-
-On Linux the data directory is under `PERF_WORK/linux/xdg-data`, so your own
-Meteor profile is never touched. On macOS it is the app's real container, so
-the measurements replace whatever account was signed in there. Prepare again
-whenever the seeded data changes.
+The data directory is under `PERF_WORK/linux/xdg-data`, so your own Meteor
+profile is never touched. Prepare again whenever the seeded data changes.
 
 ## Measuring
 
 ```sh
-tool/perf/run.sh linux measure main 3
+tool/perf/run.sh measure main 3
 tool/perf/analyze.py table build/perf/out/main-r{1,2,3}
 ```
 
@@ -141,8 +126,8 @@ runs so slow drift on the machine affects both branches equally:
 ```sh
 export PERF_WORK=~/perf-work    # shared: perf.json, snapshots, results
 for r in 1 2 3; do
-  ~/wt/main/tool/perf/run.sh linux measure main-r$r
-  ~/wt/fix/tool/perf/run.sh linux measure fix-r$r
+  ~/wt/main/tool/perf/run.sh measure main-r$r
+  ~/wt/fix/tool/perf/run.sh measure fix-r$r
 done
 tool/perf/analyze.py table $PERF_WORK/out/main-r? --compare $PERF_WORK/out/fix-r? --markdown
 ```
@@ -178,23 +163,13 @@ newest messages.
 ### How the window is resized
 
 The `resize` scenario resizes the real window, so the frames include the
-platform's surface resize:
+platform's surface resize: `swaymsg` makes the window float and sets its size.
+The test also uses this to set the 1280×720 size at startup.
 
-- **Linux:** `swaymsg` makes the window float and sets its size.
-- **macOS:** the runner gets a `cc.lxy.meteor/perf_window` method channel. It is
-  compiled only when the Swift condition `METEOR_PERF` is set, and `run.sh`
-  sets it through the `METEOR_PERF_SWIFT_CONDITION` build setting
-  (`macos/Runner/Configs/Release.xcconfig`). Every other build leaves the
-  setting empty, so no shipped app contains the channel.
-
-The test also uses this to set the 1280×720 size at startup. A macOS window
-starts at 800×600, which is below the two-pane breakpoint.
-
-Overriding `tester.view.physicalSize` from Dart would avoid the platform code.
+Overriding `tester.view.physicalSize` from Dart would avoid the compositor.
 But it only changes the size the framework lays out at, while the surface
-stays the same, and macOS would still need a real resize to reach two-pane at
-startup. The build numbers would be comparable, but the raster numbers would
-not.
+stays the same. The build numbers would be comparable, but the raster numbers
+would not.
 
 ## Reading the results
 
@@ -205,22 +180,21 @@ not.
   the slowest frame. Averages hide jank, so look at p99, worst and the counts.
 - **>8.3** and **>16.7** count the frames over the 120 Hz and 60 Hz budgets
   (in ms).
-- Both platforms trace a semantics phase (AT-SPI on Linux, the integration test
-  binding on macOS), so absolute build times are a little higher than in normal
-  use.
+- The trace has a semantics phase (AT-SPI), so absolute build times are a
+  little higher than in normal use.
 
 Typical noise across three runs of the same build:
 
 - `worst` usually differs by 1–5 ms between runs.
 - The `>16.7` count differs by 0–2.
-- On Linux, `resize` and `paginate` occasionally have a single outlier.
+- `resize` and `paginate` occasionally have a single outlier.
 
 Treat only changes clearly outside that range as real. Run at least three
 times, and compare medians.
 
-On Linux, `resize` has high raster times on every branch. The surface is
+`resize` has high raster times on every branch. The surface is
 reallocated on every step, and on this setup that is slow. Compare it between
-branches, not across platforms.
+branches only.
 
 ### Finding what a slow frame does
 
@@ -277,7 +251,7 @@ and prepare as usual:
 ```sh
 tool/perf/seed.py http://localhost:PORT "$PERF_WORK" --mem-rooms
 tool/perf/hs-data.sh save PORT "$PERF_HS_DATA" "$PERF_WORK/hs-seeded"
-tool/perf/run.sh linux prepare
+tool/perf/run.sh prepare
 ```
 
 The extra rooms are newer than the perf rooms and push them down the room list,
@@ -305,8 +279,8 @@ the test records the two values as missing.
 ### Running
 
 ```sh
-tool/perf/run.sh linux mem SCENARIO NAME [N] [EVERY]
-tool/perf/run.sh linux mem cycle cycle-main 30 3
+tool/perf/run.sh mem SCENARIO NAME [N] [EVERY]
+tool/perf/run.sh mem cycle cycle-main 30 3
 ```
 
 Like `measure`, this restores both snapshots first. It writes
@@ -397,9 +371,5 @@ stable to a few KB once nothing changes.
 
 ## Cleaning up
 
-- `PERF_WORK` holds about 0.7 GB per snapshot (the seeded one plus one per
-  prepared platform) and about 140 MB per run.
-- On macOS, the app's container keeps `meteor-perf-snapshot` next to its data
-  directory.
-- `PERF_MAC_DIR` keeps `build/` and `target/` for fast rebuilds. Delete them
-  when you are done.
+`PERF_WORK` holds about 0.7 GB per snapshot (the seeded one and the prepared
+one) and about 140 MB per run.

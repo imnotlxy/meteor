@@ -13,31 +13,25 @@ enum ScreenSharePicker {
   /// Screen sharing does not work here yet.
   unsupported,
 
-  /// The system does, as the ScreenCast portal does on Wayland, Android
-  /// does before it lets the screen be captured and the system's picker on
-  /// macOS: the app asks nothing itself, which would only ask twice.
+  /// The system does, as the ScreenCast portal does on Wayland and Android
+  /// does before it lets the screen be captured: the app asks nothing
+  /// itself, which would only ask twice.
   system,
 
-  /// Nothing does unless the app asks, as on X11 and Windows.
+  /// Nothing does unless the app asks, as on X11.
   app,
 }
 
 /// What sharing the screen can do here.
 @immutable
 class ScreenSharePlatform {
-  const ScreenSharePlatform({required this.picker, this.systemAudio = false});
+  const ScreenSharePlatform({required this.picker});
 
+  /// A share sends the picture only: on Linux WebRTC could only take
+  /// everything the default output plays, the call's own sound with it,
+  /// which would play the others their own voices back, and on Android
+  /// WebRTC captures the screen's picture only.
   final ScreenSharePicker picker;
-
-  /// Whether a share also sends what the system plays. On Windows
-  /// flutter_webrtc takes what every other app plays for a screen, and what
-  /// the window's app plays for a window, so the call's own sound is never
-  /// sent back. Not on Linux, where WebRTC could only take everything the
-  /// default output plays, the call's own sound with it, which would play
-  /// the others their own voices back, not on Android, where WebRTC
-  /// captures the screen's picture only, and not on macOS, where
-  /// flutter_webrtc takes no sound from outside for a track.
-  final bool systemAudio;
 
   bool get supported => picker != ScreenSharePicker.unsupported;
 
@@ -45,8 +39,6 @@ class ScreenSharePlatform {
   static final current = detect(
     linux: Platform.isLinux,
     android: Platform.isAndroid,
-    macos: Platform.isMacOS,
-    windows: Platform.isWindows,
     environment: Platform.environment,
     portal: NativeScreenCastPortal.native != null,
   );
@@ -59,18 +51,10 @@ class ScreenSharePlatform {
     required Map<String, String> environment,
     required bool portal,
     bool android = false,
-    bool macos = false,
-    bool windows = false,
   }) {
     if (linux) return _linux(environment, portal: portal);
-    if (windows) {
-      return const ScreenSharePlatform(
-        picker: ScreenSharePicker.app,
-        systemAudio: true,
-      );
-    }
     return ScreenSharePlatform(
-      picker: android || macos
+      picker: android
           ? ScreenSharePicker.system
           : ScreenSharePicker.unsupported,
     );

@@ -12,7 +12,6 @@ mod push;
 mod rooms;
 mod search;
 mod session;
-mod share;
 mod shared;
 mod timeline;
 
@@ -26,6 +25,5 @@ pub use push::*;
 pub use rooms::*;
 pub use search::*;
 pub use session::*;
-pub use share::*;
 pub use shared::*;
 pub use timeline::*;

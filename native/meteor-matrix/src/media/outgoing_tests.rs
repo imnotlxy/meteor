@@ -431,14 +431,12 @@ async fn a_video_whose_metadata_cannot_be_found_waits_for_the_user() {
     let unknown = b"\x1A\x45\xDF\xA3 a WebM file";
 
     let refused = staged_video(&rig, unknown, KeepMetadata::Never).await;
-    let shared = expect(staged_video(&rig, unknown, KeepMetadata::WhenNotRemovable).await);
     let original = expect(staged_video(&rig, &recorded_video(), KeepMetadata::Always).await);
 
     assert_eq!(
         refused.err().map(|error| error.code),
         Some(ErrorCode::MetadataNotRemovable)
     );
-    assert!(shared.blanks.is_empty());
     assert!(original.blanks.is_empty());
 }
 

@@ -98,14 +98,8 @@ pub(super) fn put_for_good(directory: &Path, name: &str, contents: &[u8]) -> io:
     sync_directory(directory)
 }
 
-#[cfg(unix)]
 fn sync_directory(path: &Path) -> io::Result<()> {
     File::open(path)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 /// In the order of the presses. What can't be read goes unread: it can only

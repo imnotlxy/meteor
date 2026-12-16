@@ -288,8 +288,8 @@ void main() {
     expect(harness.fired, isEmpty);
   });
 
-  test('macOS binds Cmd instead of Ctrl', () {
-    final bindings = appShortcutBindings(TargetPlatform.macOS);
+  test('the primary modifier is Ctrl', () {
+    final bindings = appShortcutBindings();
     final switcher = bindings.entries.singleWhere(
       (entry) => entry.value is OpenRoomSwitcherIntent,
     );
@@ -297,22 +297,21 @@ void main() {
       switcher.key,
       isA<SingleActivator>()
           .having((a) => a.trigger, 'trigger', LogicalKeyboardKey.keyK)
-          .having((a) => a.meta, 'meta', isTrue)
-          .having((a) => a.control, 'control', isFalse),
+          .having((a) => a.meta, 'meta', isFalse)
+          .having((a) => a.control, 'control', isTrue),
     );
     expect(
-      bindings.keys.whereType<SingleActivator>().where((a) => a.control),
+      bindings.keys.whereType<SingleActivator>().where((a) => a.meta),
       isEmpty,
     );
   });
 
   group('room switching keys', () {
-    SingleActivator activatorOf(
-      TargetPlatform platform, {
+    SingleActivator activatorOf({
       required bool forward,
       bool unreadOnly = false,
     }) {
-      return appShortcutBindings(platform).entries
+      return appShortcutBindings().entries
               .singleWhere(
                 (entry) =>
                     entry.value is SwitchRoomIntent &&
@@ -323,39 +322,18 @@ void main() {
           as SingleActivator;
     }
 
-    test('are Alt+arrows on Linux and Windows', () {
-      for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
-        final next = activatorOf(platform, forward: true);
-        expect(next.trigger, LogicalKeyboardKey.arrowDown);
-        expect(
-          (next.alt, next.meta, next.control, next.shift),
-          (true, false, false, false),
-        );
-        final previousUnread = activatorOf(
-          platform,
-          forward: false,
-          unreadOnly: true,
-        );
-        expect(previousUnread.trigger, LogicalKeyboardKey.arrowUp);
-        expect((previousUnread.alt, previousUnread.shift), (true, true));
-        expect(roomSwitchShortcutLabel('↑ ↓', platform), 'Alt+↑ ↓');
-      }
-    });
-
-    test('leave Option+arrows to text editing on macOS', () {
-      final bindings = appShortcutBindings(TargetPlatform.macOS);
+    test('are Alt+arrows', () {
+      final next = activatorOf(forward: true);
+      expect(next.trigger, LogicalKeyboardKey.arrowDown);
       expect(
-        bindings.keys.whereType<SingleActivator>().where(
-          (activator) => activator.alt && !activator.meta,
-        ),
-        isEmpty,
+        (next.alt, next.meta, next.control, next.shift),
+        (true, false, false, false),
       );
-      final next = activatorOf(TargetPlatform.macOS, forward: true);
-      expect((next.alt, next.meta), (true, true));
-      expect(
-        roomSwitchShortcutLabel('↑ ↓', TargetPlatform.macOS, shift: true),
-        '⌥⇧⌘↑ ↓',
-      );
+      final previousUnread = activatorOf(forward: false, unreadOnly: true);
+      expect(previousUnread.trigger, LogicalKeyboardKey.arrowUp);
+      expect((previousUnread.alt, previousUnread.shift), (true, true));
+      expect(roomSwitchShortcutLabel('↑ ↓'), 'Alt+↑ ↓');
+      expect(roomSwitchShortcutLabel('↑ ↓', shift: true), 'Alt+Shift+↑ ↓');
     });
   });
 

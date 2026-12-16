@@ -56,13 +56,12 @@ import 'package:meteor/widgets/back_scope.dart';
 
 /// Forgets what the chat room keeps for the app as a whole rather than in
 /// the account's scope, so none of it outlives the session it was loaded
-/// in: the voice message player with its files and transcripts, which plays
+/// in: the voice message player with its files, which plays
 /// on whatever page shows, and the parsed message documents, which are
 /// kept by their HTML alone.
 void clearChatRoomCaches() {
   MessageAudioPlaybackController.instance.forgetSession();
   MessageAudioRepository.instance.clear();
-  MessageAudioTranscriptionRepository.instance.clear();
   MessageDocumentCache.instance.clear();
 }
 

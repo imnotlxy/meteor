@@ -102,14 +102,7 @@ fn try_create(parent: &Path, name: &str) -> io::Result<Option<ScratchDir>> {
 /// Turns a lock file just created in `parent` into a [`ScratchDir`], or
 /// returns `None` like [`try_create`] when a reclaimer took it first.
 pub(super) fn claim(parent: &Path, lock: NamedTempFile) -> io::Result<Option<ScratchDir>> {
-    let (lock, lock_path) = match lock.keep() {
-        Ok(kept) => kept,
-        // Windows finds the file by its name to keep it, and a reclaimer may
-        // already have unlinked that name. Unix keeps it without a lookup and
-        // learns the same from `still_names` below.
-        Err(error) if error.error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.error),
-    };
+    let (lock, lock_path) = lock.keep().map_err(|error| error.error)?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Ok(None),
@@ -187,7 +180,6 @@ fn dir_of(lock_path: &Path) -> PathBuf {
 
 /// Whether `lock` is still the file at `lock_path`. A lock on a file a
 /// reclaimer already unlinked always succeeds and protects nothing.
-#[cfg(unix)]
 fn still_names(lock_path: &Path, lock: &File) -> bool {
     use std::os::unix::fs::MetadataExt;
 
@@ -195,11 +187,4 @@ fn still_names(lock_path: &Path, lock: &File) -> bool {
         (Ok(at_path), Ok(locked)) => at_path.dev() == locked.dev() && at_path.ino() == locked.ino(),
         _ => false,
     }
-}
-
-/// Stable Rust has no file identity outside Unix. Names are random, so an
-/// unlinked file reappearing under the same name is not worth more here.
-#[cfg(not(unix))]
-fn still_names(lock_path: &Path, _lock: &File) -> bool {
-    lock_path.exists()
 }

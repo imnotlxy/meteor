@@ -86,10 +86,9 @@ fn logins() -> (Arc<Host>, Arc<BrowserLogins>) {
     logins_on(System::Desktop)
 }
 
-/// Logins that an authentication session brings back, whichever kind they
-/// are of.
+/// Logins that an authentication session brings back.
 fn session_logins() -> (Arc<Host>, Arc<BrowserLogins>) {
-    logins_on(System::Ios)
+    logins_on(System::Android)
 }
 
 fn logins_on(system: System) -> (Arc<Host>, Arc<BrowserLogins>) {
@@ -1095,35 +1094,6 @@ async fn a_legacy_login_goes_to_the_chosen_provider_and_comes_back_with_a_state(
     logins.abort(login.attempt);
 }
 
-#[tokio::test]
-async fn a_legacy_session_login_comes_back_to_the_scheme_of_the_app() {
-    let (host, logins) = session_logins();
-    let (homeserver, _) = legacy_sso_server(Route::ok(json!({
-        "user_id": "@me:localhost",
-        "access_token": "access",
-        "device_id": "DEVICE",
-    })))
-    .await;
-
-    let login = started_sso_login(&logins, &homeserver).await;
-
-    assert_eq!(login.redirect_uri.as_deref(), Some(APP_REDIRECT_URI));
-    let back = sso_redirect_of(&login, "loginToken=token");
-    assert_eq!(back.scheme(), parsed(APP_REDIRECT_URI).scheme());
-    assert_eq!(back.path(), parsed(APP_REDIRECT_URI).path());
-    assert!(!query_value(&back, "state").is_empty());
-    assert_eq!(
-        login.redirect_state.as_deref(),
-        Some(query_value(&back, "state").as_str())
-    );
-
-    logins
-        .complete_from_redirect(login.attempt, back.as_str())
-        .await;
-
-    assert_eq!(locked(&host.installed).len(), 1);
-}
-
 /// RFC 8252 §8.1: Android gives a scheme to any app that claims it. A code
 /// that came back that way is no use without its PKCE verifier, but a login
 /// token is a session for whoever holds it, so it must not go that way.
@@ -1158,10 +1128,6 @@ async fn android_brings_an_oauth_login_back_to_the_scheme_of_the_app() {
 /// comes back to a scheme.
 #[test]
 fn each_system_has_its_ways_back() {
-    let scheme_for_all = WaysBack {
-        oauth: WayBack::AppScheme,
-        legacy_sso: WayBack::AppScheme,
-    };
     let loopback_for_all = WaysBack {
         oauth: WayBack::Loopback,
         legacy_sso: WayBack::Loopback,
@@ -1174,7 +1140,6 @@ fn each_system_has_its_ways_back() {
             legacy_sso: WayBack::Loopback,
         }
     );
-    assert_eq!(WaysBack::of(System::Ios), scheme_for_all);
     assert_eq!(WaysBack::of(System::Desktop), loopback_for_all);
 }
 

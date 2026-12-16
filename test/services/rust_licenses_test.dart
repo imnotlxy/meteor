@@ -19,7 +19,7 @@ void main() {
         {
           'name': 'tokio',
           'version': '1.0.0',
-          'os': ['linux', 'windows'],
+          'os': ['linux', 'android'],
           'licenses': [0],
         },
         {
@@ -29,9 +29,9 @@ void main() {
           'licenses': [0, 1],
         },
         {
-          'name': 'windows-sys',
-          'version': '0.61.2',
-          'os': ['windows'],
+          'name': 'jni',
+          'version': '0.21.1',
+          'os': ['android'],
           'licenses': [1],
         },
       ],
@@ -56,15 +56,10 @@ void main() {
 
     final linux = _crates(asset, 'linux');
     expect(linux, containsAll(['tokio', 'ruma', 'gstreamer']));
-    expect(linux, isNot(contains('objc2')));
     expect(linux, isNot(contains('jni')));
 
-    final macos = _crates(asset, 'macos');
-    expect(macos, containsAll(['tokio', 'objc2']));
-    expect(macos, isNot(contains('gstreamer')));
-
-    expect(_crates(asset, 'android'), contains('jni'));
-    expect(_crates(asset, 'windows'), contains('gstreamer'));
+    final android = _crates(asset, 'android');
+    expect(android, containsAll(['tokio', 'jni']));
   });
 
   test('neither build tools nor proc macros are in the asset', () {
@@ -72,8 +67,7 @@ void main() {
       File(rustLicensesPath).readAsStringSync(),
     ) as Map<String, Object?>;
     final everywhere = {
-      for (final os in ['android', 'ios', 'linux', 'macos', 'windows'])
-        ..._crates(asset, os),
+      for (final os in ['android', 'linux']) ..._crates(asset, os),
     };
 
     expect(everywhere, isNot(contains('cc')));

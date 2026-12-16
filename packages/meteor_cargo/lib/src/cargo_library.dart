@@ -11,19 +11,12 @@ import 'package:hooks/hooks.dart';
 /// Flutter, `cargo nextest` and other checkouts sharing the sccache setup in
 /// `.cargo/config.toml` stay incremental. Only the target triple, the profile
 /// and, for Android, the NDK toolchain come from the hook input.
-///
-/// Libraries for iOS and macOS are built for the deployment version Flutter
-/// hands the hook, not the Xcode project's: Flutter writes that same version
-/// into the `Info.plist` of the framework it wraps the library in, and App
-/// Store Connect rejects a framework whose binary requires a later system
-/// than its `Info.plist` states.
 final class CargoLibrary {
   const CargoLibrary({
     required this.crateDirectory,
     required this.assetName,
     this.targetOSes,
     this.features = const [],
-    this.environment = const {},
     this.cargo = 'cargo',
     this.rustc = 'rustc',
   });
@@ -39,10 +32,6 @@ final class CargoLibrary {
 
   /// Cargo features of the crate to enable.
   final List<String> features;
-
-  /// Variables added to cargo's environment, for build scripts that look
-  /// for a library the hook provides.
-  final Map<String, String> environment;
 
   /// The `cargo` and `rustc` executables, looked up on `PATH` by default.
   final String cargo;
@@ -90,22 +79,16 @@ final class CargoLibrary {
       // for a debug build with the symbols and DWARF of every dependency
       // (900 MB for hub) would be the slowest part of an incremental build.
       if (!release) ...['-C', 'strip=symbols'],
-      ...switch (code.targetOS) {
-        // Flutter renames the library's install name to its framework path.
-        OS.iOS ||
-        OS.macOS => ['-C', 'link-arg=-Wl,-headerpad_max_install_names'],
-        // A library loaded by a plugin is only found again by its name once
-        // its soname says so.
-        OS.linux || OS.android => ['-C', 'link-arg=-Wl,-soname,$fileName'],
-        _ => <String>[],
-      },
+      // A library loaded by a plugin is only found again by its name once
+      // its soname says so.
+      '-C', 'link-arg=-Wl,-soname,$fileName',
     ];
 
     final process = await Process.start(
       cargo,
       arguments,
       workingDirectory: crateRoot.toFilePath(),
-      environment: {..._environment(input, target), ...environment},
+      environment: _environment(input, target),
     );
     // Flutter reports a hook's stderr as errors, and cargo's progress goes there.
     final stderrDone = process.stderr.forEach(stdout.add);
@@ -195,21 +178,12 @@ final class CargoLibrary {
       workingDirectory: crateRoot,
       cargoHome: _cargoHome(),
     );
-    try {
-      return [
-        for (final (index, configuration) in configurations.indexed)
-          (await Link.fromUri(directory.uri.resolve('$index'))
-                  .create(configuration.toFilePath()))
-              .uri,
-      ];
-    } on FileSystemException {
-      // Windows only lets Developer Mode create symbolic links; then only
-      // changes to the existing configuration files rerun the hook.
-      return [
-        for (final configuration in configurations)
-          if (File.fromUri(configuration).existsSync()) configuration,
-      ];
-    }
+    return [
+      for (final (index, configuration) in configurations.indexed)
+        (await Link.fromUri(directory.uri.resolve('$index'))
+                .create(configuration.toFilePath()))
+            .uri,
+    ];
   }
 
   static Uri _cargoHome() {
@@ -217,7 +191,7 @@ final class CargoLibrary {
     if (environment['CARGO_HOME'] case final cargoHome?) {
       return Uri.directory(cargoHome);
     }
-    final home = environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
+    final home = environment['HOME'];
     if (home == null) {
       throw StateError('Cannot find the cargo home without a home directory');
     }
@@ -226,29 +200,10 @@ final class CargoLibrary {
 
   Map<String, String> _environment(BuildInput input, String target) {
     final code = input.config.code;
-    switch (code.targetOS) {
-      case OS.android:
-        return _androidEnvironment(code, target);
-      case OS.iOS:
-        return {
-          'IPHONEOS_DEPLOYMENT_TARGET': _version(code.iOS.deploymentVersion),
-          ..._withoutXcodePath(),
-        };
-      case OS.macOS:
-        return {
-          'MACOSX_DEPLOYMENT_TARGET': _version(code.macOS.deploymentVersion),
-          ..._withoutXcodePath(),
-        };
-      default:
-        return const {};
-    }
+    return code.targetOS == OS.android
+        ? _androidEnvironment(code, target)
+        : const {};
   }
-
-  static String _version(AppleVersion version) => [
-    version.major,
-    version.minor,
-    if (version.patch != 0) version.patch,
-  ].join('.');
 
   /// Points cargo and the `cc` crate at the NDK clang wrapper for the app's
   /// minimum API level, which also selects the matching sysroot libraries.
@@ -262,10 +217,9 @@ final class CargoLibrary {
       _ => target,
     };
     final api = code.android.targetNdkApi;
-    final script = Platform.isWindows ? '.cmd' : '';
     final bin = compiler.compiler.resolve('.');
-    final clang = bin.resolve('$clangTarget$api-clang$script').toFilePath();
-    final clangxx = bin.resolve('$clangTarget$api-clang++$script').toFilePath();
+    final clang = bin.resolve('$clangTarget$api-clang').toFilePath();
+    final clangxx = bin.resolve('$clangTarget$api-clang++').toFilePath();
     if (!File(clang).existsSync()) {
       throw StateError('$clang not found; the NDK is too old or incomplete');
     }
@@ -275,21 +229,6 @@ final class CargoLibrary {
       'CXX_$envTarget': clangxx,
       'AR_$envTarget': compiler.archiver.toFilePath(),
       'CARGO_TARGET_${envTarget.toUpperCase()}_LINKER': clang,
-    };
-  }
-
-  /// Xcode prepends its platform tool directories to `PATH`, whose `cc` and
-  /// `ld` would build host build scripts against the target SDK.
-  Map<String, String> _withoutXcodePath() {
-    final path = Platform.environment['PATH'];
-    if (path == null) {
-      return const {};
-    }
-    return {
-      'PATH': path
-          .split(':')
-          .where((entry) => !entry.contains('/Contents/Developer/'))
-          .join(':'),
     };
   }
 
@@ -348,26 +287,10 @@ String rustTarget(CodeConfig code) {
       Architecture.riscv64 => 'riscv64-linux-android',
       _ => null,
     },
-    OS.iOS => switch ((architecture, code.iOS.targetSdk)) {
-      (Architecture.arm64, IOSSdk.iPhoneOS) => 'aarch64-apple-ios',
-      (Architecture.arm64, IOSSdk.iPhoneSimulator) => 'aarch64-apple-ios-sim',
-      (Architecture.x64, IOSSdk.iPhoneSimulator) => 'x86_64-apple-ios',
-      _ => null,
-    },
-    OS.macOS => switch (architecture) {
-      Architecture.arm64 => 'aarch64-apple-darwin',
-      Architecture.x64 => 'x86_64-apple-darwin',
-      _ => null,
-    },
     OS.linux => switch (architecture) {
       Architecture.arm64 => 'aarch64-unknown-linux-gnu',
       Architecture.x64 => 'x86_64-unknown-linux-gnu',
       Architecture.riscv64 => 'riscv64gc-unknown-linux-gnu',
-      _ => null,
-    },
-    OS.windows => switch (architecture) {
-      Architecture.arm64 => 'aarch64-pc-windows-msvc',
-      Architecture.x64 => 'x86_64-pc-windows-msvc',
       _ => null,
     },
     _ => null,

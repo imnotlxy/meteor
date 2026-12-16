@@ -269,14 +269,6 @@ void main() {
       expect(find.byType(SnackBar), findsOneWidget);
     });
 
-    testWidgets('a clipboard another app holds leaves the copy unsaid', (
-      tester,
-    ) async {
-      await copyFailing(tester, ImageClipboardError.busy);
-
-      expect(find.byType(SnackBar), findsNothing);
-    });
-
     testWidgets('copying is not offered without an image clipboard', (
       tester,
     ) async {
@@ -306,7 +298,10 @@ void main() {
               : findsOneWidget,
         );
       },
-      variant: TargetPlatformVariant.all(),
+      variant: TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      }),
     );
   });
 

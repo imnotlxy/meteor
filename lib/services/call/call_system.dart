@@ -1,8 +1,7 @@
 // The operating system's view of calls: Android's Telecom, its phone call
 // foreground service and the call notifications. The call center reports
 // what its calls do, and hears what the user did to them outside the app's
-// screens. iOS only tells where a call plays (apple_call_system.dart), and
-// elsewhere there is no such system and nothing is told.
+// screens. Elsewhere there is no such system and nothing is told.
 //
 // LiveKit's only way to leave Android's audio mode, focus and routing alone
 // is experimental.
@@ -16,7 +15,6 @@ import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
 import 'package:meteor_telecom/meteor_telecom.dart';
 
-import 'apple_call_system.dart';
 import 'call_center.dart';
 import 'ring_watch.dart';
 
@@ -139,7 +137,6 @@ class TelecomCallSystem implements CallSystem {
 
   /// The system of this platform.
   static CallSystem platform(AppLocalizations Function() l10n) {
-    if (Platform.isIOS) return AppleCallSystem();
     if (!Platform.isAndroid) return const NoCallSystem();
     unawaited(
       MeteorTelecom.instance.setDeclineHandler(declineFromNotificationMain),

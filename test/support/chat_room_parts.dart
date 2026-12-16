@@ -406,12 +406,6 @@ class FakeChatRoomEffects implements ChatRoomEffects {
     }
   }
 
-  final List<ChatMessage> transcribed = [];
-
-  @override
-  Future<void> transcribeAudio(ChatMessage message) async =>
-      transcribed.add(message);
-
   @override
   bool reducesMotion = false;
 

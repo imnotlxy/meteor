@@ -31,7 +31,6 @@ pub(crate) use members::{
 };
 pub(crate) use replaced_stores::keep_drafts_of;
 pub use room_list::room_list_changed;
-pub(crate) use server::ServerApi;
 pub use session::Session;
 pub(crate) use session::{STATE_DATABASE, SessionRole};
 pub use supervision::SyncControl;

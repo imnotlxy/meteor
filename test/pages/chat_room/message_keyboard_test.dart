@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -151,10 +150,7 @@ void main() {
     await tester.pump();
   }
 
-  LogicalKeyboardKey primaryModifier() =>
-      defaultTargetPlatform == TargetPlatform.macOS
-      ? LogicalKeyboardKey.metaLeft
-      : LogicalKeyboardKey.controlLeft;
+  LogicalKeyboardKey primaryModifier() => LogicalKeyboardKey.controlLeft;
 
   Future<void> pressWith(
     WidgetTester tester,
@@ -210,7 +206,7 @@ void main() {
   }
 
   final l10n = lookupAppLocalizations(const Locale('en'));
-  final desktop = TargetPlatformVariant.desktop();
+  final desktop = TargetPlatformVariant.only(TargetPlatform.linux);
 
   group('↑ in the composer', () {
     testWidgets('edits the last editable own message when empty', (

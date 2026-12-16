@@ -56,10 +56,6 @@ abstract interface class CallDirectory {
 
   /// `null` for a user without a profile the account may see.
   Future<RoomMemberProfile?> member(String roomId, String userId);
-
-  /// The picture at [avatarUrl], of a member or of [roomId] itself, scaled to
-  /// [size] pixels a side; `null` when there is none to be had.
-  Future<Uint8List?> avatar(String roomId, String avatarUrl, int size);
 }
 
 class HubCallDirectory implements CallDirectory {
@@ -114,15 +110,6 @@ class HubCallDirectory implements CallDirectory {
     final found = await _hub.roomMemberProfiles(roomId, [userId]);
     return found.profiles.where((p) => p.userId == userId).firstOrNull;
   }
-
-  @override
-  Future<Uint8List?> avatar(String roomId, String avatarUrl, int size) =>
-      _hub.roomAvatar(
-        roomId: roomId,
-        avatarUrl: avatarUrl,
-        width: size,
-        height: size,
-      );
 }
 
 /// Asks for the microphone where the platform makes apps ask.
@@ -131,14 +118,14 @@ abstract interface class MicrophoneAccess {
   Future<bool> request();
 }
 
-/// Android, iOS and macOS ask the user once; the desktops without such a
-/// prompt let every app record.
+/// Android asks the user once; Linux has no such prompt and lets every app
+/// record.
 class PlatformMicrophoneAccess implements MicrophoneAccess {
   const PlatformMicrophoneAccess();
 
   @override
   Future<bool> request() async {
-    if (!(Platform.isAndroid || Platform.isIOS || Platform.isMacOS)) {
+    if (!Platform.isAndroid) {
       return true;
     }
     final recorder = AudioRecorder();

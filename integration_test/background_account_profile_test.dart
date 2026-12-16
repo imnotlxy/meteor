@@ -58,7 +58,7 @@ void main() {
     await app.shot('switcher');
     // A phone syncs only the account in front (SyncPolicy), and hears of the
     // others only through push, which carries no profile changes.
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (Platform.isAndroid) {
       return;
     }
 

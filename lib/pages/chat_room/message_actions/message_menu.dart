@@ -152,10 +152,8 @@ extension _MessageMenu on ChatMessageActions {
       try {
         await ImageClipboard.instance.write(bytes, mimeType: image.mimeType);
         copied = true;
-      } on ImageClipboardException catch (e) {
-        if (e.error == ImageClipboardError.busy) {
-          return;
-        }
+      } on ImageClipboardException {
+        // Reported below with every other way the copy did not happen.
       }
     }
     if (!copied) {
@@ -455,8 +453,6 @@ class _ChatMessageRowActions implements MessageRowActions {
         await _actions._confirmAndReportMessage(message);
       case MessageMenuAction.delete:
         await _actions._confirmAndDeleteMessage(message);
-      case MessageMenuAction.transcribeAudio:
-        await _actions._effects.transcribeAudio(message);
       case MessageMenuAction.addToMyStickers:
         await _actions._addImageToUserPack(message);
       case MessageMenuAction.viewSource:

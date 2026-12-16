@@ -814,8 +814,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
   }
 
   void _openAuthUrl(BrowserLoginUrl response) {
-    if (defaultTargetPlatform
-        case TargetPlatform.android || TargetPlatform.iOS) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_signInWithSystemSession(response));
     } else {
       unawaited(_launchInBrowser(response));
@@ -857,8 +856,7 @@ class _SsoLoginSectionState extends State<_SsoLoginSection> {
 
   /// A page that came back to Rust is still in front of the app.
   void _closeSystemSession() {
-    if (defaultTargetPlatform
-        case TargetPlatform.android || TargetPlatform.iOS) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       unawaited(BrowserSignIn.close().catchError((Object _) {}));
     }
   }

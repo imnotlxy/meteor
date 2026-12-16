@@ -69,7 +69,7 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     expect(await file.readAsString(), 'old');
-  }, testOn: 'linux || mac-os');
+  }, testOn: 'linux');
 
   test('a failed rename removes its temp file and rethrows', () async {
     final file = File('${dir.path}/state.json');

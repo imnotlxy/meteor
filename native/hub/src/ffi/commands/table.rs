@@ -3,21 +3,18 @@
 use super::commands;
 use super::support::Bytes;
 use meteor_dto::{
-    ChangeDesktopMessageArgs, DataDirArgs, DesktopCallArgs, DesktopOwnLineArgs,
-    DesktopPresenceArgs, DesktopShownData, ShowDesktopCallArgs, ShowDesktopMessageArgs,
-    UnifiedPushDistributorsData, UnifiedPushReachData, UnifiedPushRegisterArgs,
-    UnifiedPushRegistrationData, WithdrawDesktopMessageArgs,
     AcceptFlowArgs, AcceptedMessage, AccountArgs, AccountAvatarArgs, AccountInfoData,
     AccountManagementData, AccountsData, AddImageToUserPackArgs, AddMessageImageToUserPackArgs,
     AddRoomAliasArgs, AddRoomsToSpaceArgs, AddRoomsToSpaceData, AddedRoomAliasData,
     BrowserLoginAttemptArgs, BrowserLoginSchemeArgs, BrowserLoginUrl, CallLogArgs, CallLogPageData,
-    CallMediaKeyData, CallSessionData, CallSlotOpenedData, CallTokenData, ChangePasswordArgs,
-    ComposerDraftData, CreateRoomArgs, CreateSpaceArgs, CreatedRoomData, DeactivateAccountArgs,
-    DeclineKnockRequestArgs, DeleteDeviceArgs, DeleteDeviceOutcome, DeletePusherArgs,
-    DeleteRoomFolderArgs, DeviceInfoData, DirectChatUserData, DiscoverPushGatewayArgs,
-    DiscoverRoomData, DiscoverRoomsArgs, DraftArgs, EditMessageArgs, EditPollArgs, EmojiListArgs,
-    EventSourceData, FileDownloadArgs, FlowArgs, FocusedTimelineArgs, FocusedTimelineData,
-    ForwardMessagesArgs, ForwardMessagesResultData, GlobalMessageSearchArgs,
+    CallMediaKeyData, CallSessionData, CallSlotOpenedData, CallTokenData, ChangeDesktopMessageArgs,
+    ChangePasswordArgs, ComposerDraftData, CreateRoomArgs, CreateSpaceArgs, CreatedRoomData,
+    DataDirArgs, DeactivateAccountArgs, DeclineKnockRequestArgs, DeleteDeviceArgs,
+    DeleteDeviceOutcome, DeletePusherArgs, DeleteRoomFolderArgs, DesktopCallArgs,
+    DesktopOwnLineArgs, DesktopPresenceArgs, DesktopShownData, DeviceInfoData, DirectChatUserData,
+    DiscoverPushGatewayArgs, DiscoverRoomData, DiscoverRoomsArgs, DraftArgs, EditMessageArgs,
+    EditPollArgs, EmojiListArgs, EventSourceData, FileDownloadArgs, FlowArgs, FocusedTimelineArgs,
+    FocusedTimelineData, ForwardMessagesArgs, ForwardMessagesResultData, GlobalMessageSearchArgs,
     GlobalMessageSearchPage, HideUnknownEventsArgs, IdentityResetStep, ImagePackData,
     IncomingCallData, InterruptedRoomFolderSaveArgs, InterruptedRoomFolderSaveData, JoinCallArgs,
     JoinRoomArgs, JoinSpaceRoomArgs, JoinSpaceRoomOutcomeData, KeepComposerDraftsArgs,
@@ -46,14 +43,15 @@ use meteor_dto::{
     SetRoomCanonicalAliasArgs, SetRoomDirectArgs, SetRoomDirectoryVisibilityArgs,
     SetRoomFavouriteOrdersArgs, SetRoomFoldersArgs, SetRoomHistoryVisibilityArgs,
     SetRoomJoinRuleArgs, SetRoomMarkedUnreadArgs, SetRoomNameArgs, SetRoomNotificationModeArgs,
-    SetRoomPriorityArgs, SetRoomTopicArgs, SetUserIgnoredArgs, ShareAccountArgs, ShareAccountsData,
-    ShareAvatarArgs, ShareCancelArgs, ShareRoomsData, ShareScopeArgs, ShareSendArgs, SpaceArgs,
-    SpaceRoomData, SpaceRoomListData, SsoLoginArgs, SsoProviderIconArgs, StorageArgs,
-    SyncStatusData, ThreadArgs, ThreadEventPreviewData, TimelineEventArgs, TimelinePageArgs,
-    ToggleReactionArgs, TransactionArgs, TransferArgs, TransferData, TypingUsersData,
-    UpdateAccountProfileArgs, UserArgs, UserPresenceData, UserPresencesArgs,
-    UserVerificationStatusResponse, VerificationScanResultData, VerificationStatusResponse,
-    VerifyDeviceArgs, VerifyUserArgs,
+    SetRoomPriorityArgs, SetRoomTopicArgs, SetUserIgnoredArgs, ShowDesktopCallArgs,
+    ShowDesktopMessageArgs, SpaceArgs, SpaceRoomData, SpaceRoomListData, SsoLoginArgs,
+    SsoProviderIconArgs, StorageArgs, SyncStatusData, ThreadArgs, ThreadEventPreviewData,
+    TimelineEventArgs, TimelinePageArgs, ToggleReactionArgs, TransactionArgs, TransferArgs,
+    TransferData, TypingUsersData, UnifiedPushDistributorsData, UnifiedPushReachData,
+    UnifiedPushRegisterArgs, UnifiedPushRegistrationData, UpdateAccountProfileArgs, UserArgs,
+    UserPresenceData, UserPresencesArgs, UserVerificationStatusResponse,
+    VerificationScanResultData, VerificationStatusResponse, VerifyDeviceArgs, VerifyUserArgs,
+    WithdrawDesktopMessageArgs,
 };
 use meteor_matrix::accounts::QrGrantSupport;
 
@@ -938,21 +936,5 @@ commands! {
         /// Lets go of the app's UnifiedPush name on the bus, which the next
         /// UnifiedPush command takes again.
         unified_push_close();
-    }
-    share {
-        #[share]
-        share_accounts(ShareScopeArgs) -> ShareAccountsData;
-        #[share]
-        share_rooms(ShareAccountArgs) -> ShareRoomsData;
-        #[share]
-        share_refresh_rooms(ShareAccountArgs) -> ShareRoomsData;
-        #[share]
-        share_avatar(ShareAvatarArgs) -> Option<String>;
-        #[share]
-        share_send(ShareSendArgs);
-        #[share]
-        share_cancel(ShareCancelArgs);
-        #[share]
-        share_close();
     }
 }

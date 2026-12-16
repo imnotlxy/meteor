@@ -510,7 +510,6 @@ fn a_session_that_could_not_reach_the_disk_does_not_count_as_stored() {
     }
 }
 
-#[cfg(unix)]
 fn mode_of(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     match fs::metadata(path) {
@@ -519,7 +518,6 @@ fn mode_of(path: &Path) -> u32 {
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn only_the_user_can_read_the_session_also_after_a_refresh() {
     crate::testing::let_others_read_new_files();
@@ -543,7 +541,6 @@ fn only_the_user_can_read_the_session_also_after_a_refresh() {
     assert_eq!(mode_of(&session_file), 0o600);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_temporary_file_left_by_a_dead_process_of_the_same_id_is_replaced() {
     crate::testing::let_others_read_new_files();

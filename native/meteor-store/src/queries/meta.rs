@@ -14,9 +14,6 @@ pub enum MetaKey {
     /// This device's call memberships and their delayed leaves, see
     /// `meteor_matrix::ops::calls_handover`.
     CallHandovers,
-    /// Set in the store a share keeps the rooms to choose from in, once it
-    /// has had the whole list, see `meteor_matrix::share`.
-    ShareListWhole,
     /// When the call log was first drawn: missed calls from before count as
     /// seen, see `meteor_matrix::ops::call_log`.
     CallLogSince,
@@ -34,7 +31,6 @@ impl MetaKey {
             Self::SeenKnocks => "seen_knocks",
             Self::KeysLookedUpInBackup => "keys_looked_up_in_backup",
             Self::CallHandovers => "call_handovers",
-            Self::ShareListWhole => "share_list_whole",
             Self::CallLogSince => "call_log_since",
             Self::ListedRowsStamp => "listed_rows_stamp",
         }

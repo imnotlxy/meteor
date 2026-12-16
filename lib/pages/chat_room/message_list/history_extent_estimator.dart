@@ -6,13 +6,6 @@ class _HistoryExtentEstimator {
   static const double _bubbleVerticalPadding = 20;
   static const double _audioContentExtent = 48;
   static const double _fileContentExtent = 48;
-  static const double _audioTranscriptionTopPadding = 10;
-  static const double _audioTranscriptionDividerExtent = 1;
-  static const double _audioTranscriptionLabelGap = 9;
-  static const double _audioTranscriptionLabelExtent = 16;
-  static const double _audioTranscriptionBodyGap = 6;
-  static const double _audioTranscriptionMinWidth = 224;
-  static const double _audioTranscriptionMaxWidth = 320;
   static const double _senderBottomPadding = 4;
   static const double _senderMeRightPadding = 12;
   static const double _readReceiptExtent = 24;
@@ -232,48 +225,6 @@ class _HistoryExtentEstimator {
         );
   }
 
-  double audioTranscriptionExtent({
-    required String roomId,
-    required ChatMessage message,
-    required double bodyMaxWidth,
-  }) {
-    if (message.content case AudioContent(:final audio)) {
-      return _audioTranscriptionExtent(roomId, audio, bodyMaxWidth);
-    }
-    return 0;
-  }
-
-  double _audioTranscriptionExtent(
-    String roomId,
-    ChatAudio audio,
-    double bodyMaxWidth,
-  ) {
-    final key = MessageAudioRepository.instance.buildKey(roomId, audio.source);
-    final snapshot = MessageAudioTranscriptionRepository.instance.snapshotFor(
-      key,
-    );
-    if (snapshot.status == AudioTranscriptionStatus.idle) {
-      return 0;
-    }
-
-    const chromeExtent =
-        _audioTranscriptionTopPadding +
-        _audioTranscriptionDividerExtent +
-        _audioTranscriptionLabelGap +
-        _audioTranscriptionLabelExtent +
-        _audioTranscriptionBodyGap;
-    final transcriptMaxWidth = bodyMaxWidth
-        .clamp(_audioTranscriptionMinWidth, _audioTranscriptionMaxWidth)
-        .toDouble();
-    final text = snapshot.text ?? snapshot.message(_l10n) ?? '';
-    final textHeight = _estimateTextHeight(
-      text,
-      _bodyStyle.copyWith(height: 1.35),
-      maxWidth: transcriptMaxWidth,
-    );
-    return chromeExtent + textHeight;
-  }
-
   double deletedRunHeaderExtent(DeletedRunHeader header) {
     final textHeight = _estimateTextHeight(
       header.label(_l10n),
@@ -346,13 +297,7 @@ class _HistoryExtentEstimator {
       FileContent() => (0.0, _fileContentExtent),
       _ => (0.0, 0.0),
     };
-    final transcriptionHeight = audioTranscriptionExtent(
-      roomId: roomId,
-      message: message,
-      bodyMaxWidth: bodyMaxWidth,
-    );
-    final mediaHeight =
-        imageHeight + audioHeight + fileHeight + transcriptionHeight;
+    final mediaHeight = imageHeight + audioHeight + fileHeight;
     final formattedBody = message.formattedBody;
     final tableHeight = formattedBody == null
         ? 0.0

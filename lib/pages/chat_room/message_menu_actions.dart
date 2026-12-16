@@ -14,7 +14,6 @@ enum MessageMenuAction {
   viewEditHistory,
   forward,
   addToMyStickers,
-  transcribeAudio,
   delete,
   selectText,
   select,
@@ -32,8 +31,8 @@ class MessageMenuActions {
 
   const MessageMenuActions({required this.primary, required this.more});
 
-  /// Sticker and audio actions stay at the top level because they are the
-  /// main thing to do with those messages, which have nothing to copy. Saving
+  /// Sticker actions stay at the top level because they are the main thing
+  /// to do with those messages, which have nothing to copy. Saving
   /// and copying a picture is too, for images; a sticker is mostly a
   /// reaction, so those go behind "more" there. Turning a picture into a
   /// sticker is the rare thing to do with one, so it is behind "more" too.
@@ -44,7 +43,6 @@ class MessageMenuActions {
   factory MessageMenuActions.forMessage(
     ChatMessage message, {
     required bool canReplyInThread,
-    required bool canTranscribe,
     required bool canReplyPrivately,
     required bool canCopyImages,
     bool canViewSource = false,
@@ -66,8 +64,6 @@ class MessageMenuActions {
         if (!message.isSticker) ...imageActions,
         if (message.canForward) MessageMenuAction.forward,
         if (message.isSticker) MessageMenuAction.addToMyStickers,
-        if (message.content is AudioContent && canTranscribe)
-          MessageMenuAction.transcribeAudio,
         if (MessageSelectionController.isSelectable(message))
           MessageMenuAction.select,
         if (message.canDelete && hasEvent) MessageMenuAction.delete,

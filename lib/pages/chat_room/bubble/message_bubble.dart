@@ -200,11 +200,9 @@ class _SwipeToReplyState extends State<SwipeToReply>
       _hasReachedThreshold = true;
       _reach.duration = Motion.of(context).medium2;
       unawaited(_reach.forward(from: 0));
-      unawaited(
-        _isTrackpadDrag
-            ? Trackpad.playAlignmentHaptic()
-            : HapticFeedback.mediumImpact(),
-      );
+      if (!_isTrackpadDrag) {
+        unawaited(HapticFeedback.mediumImpact());
+      }
     } else if (_dragDistance < _replyThreshold * _reachResetRatio) {
       _hasReachedThreshold = false;
     }
@@ -1098,7 +1096,6 @@ class MessageBubble extends StatelessWidget {
     final menuActions = MessageMenuActions.forMessage(
       message,
       canReplyInThread: actions.canOpenThreads,
-      canTranscribe: MessageAudioTranscriptionRepository.isSupported,
       canReplyPrivately: actions.canReplyPrivately,
       canCopyImages: ImageClipboard.instance.isSupported,
       canViewSource:
@@ -1143,10 +1140,6 @@ class MessageBubble extends StatelessWidget {
         MessageMenuAction.addToMyStickers => (
           Icons.bookmark_add_outlined,
           l10n.messageActionAddToStickers,
-        ),
-        MessageMenuAction.transcribeAudio => (
-          Icons.record_voice_over_outlined,
-          l10n.messageActionTranscribe,
         ),
         MessageMenuAction.delete => (
           Icons.delete_outline,
@@ -1257,14 +1250,12 @@ class MessageBubble extends StatelessWidget {
             (reaction) => reaction.isMe && reaction.key == emoji,
           ));
 
-  /// Answers whether the toggle was asked for.
-  bool _toggleReaction(String key, {String? shortcode}) {
+  void _toggleReaction(String key, {String? shortcode}) {
     final eventId = message.eventId;
     if (eventId == null || message.isSystem || _isReactionPending(key)) {
-      return false;
+      return;
     }
     actions.toggleReaction(eventId, key.trim(), shortcode: shortcode);
-    return true;
   }
 
   bool _isReactionPending(String emoji) {

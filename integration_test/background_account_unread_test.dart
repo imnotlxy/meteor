@@ -86,6 +86,6 @@ void main() {
 
 /// Phones keep only the account in front online (`SyncPolicy`) and hear of
 /// the others' news through push, which the scenarios have no server for.
-final String? _onlyForegroundOnline = Platform.isAndroid || Platform.isIOS
+final String? _onlyForegroundOnline = Platform.isAndroid
     ? 'a phone hears of news for an account in the background only by push'
     : null;

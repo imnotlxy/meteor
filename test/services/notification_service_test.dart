@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_icon_badge.dart';
-import 'package:meteor/services/call/call_notifications.dart';
 import 'package:meteor/services/linux_desktop_notifications.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
@@ -19,7 +17,6 @@ import 'package:meteor/services/notification_coordinator.dart';
 import 'package:meteor/services/notification_service.dart';
 import 'package:meteor/services/notification_tap_router.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/windows_call_notifications.dart';
 
 import '../support/fake_native.dart';
 import '../support/room_notifications.dart';
@@ -197,16 +194,9 @@ void main() {
     await service.init();
   });
 
-  test('a click opens the room and raises the window', () async {
-    var raised = 0;
-    final clickable = NotificationService.forTesting(
-      plugin: plugin,
-      avatars: avatars,
-      raiseWindow: () async => raised++,
-    );
-    await clickable.init();
+  test('a click opens the room', () async {
     final opened = <String>[];
-    final subscription = clickable.onNotificationTapped.listen(
+    final subscription = service.onNotificationTapped.listen(
       (target) => opened.add(target.roomId),
     );
     addTearDown(subscription.cancel);
@@ -220,51 +210,6 @@ void main() {
     await pumpEventQueue();
 
     expect(opened, ['!a:localhost']);
-    expect(raised, 1);
-  });
-
-  test("a call toast's click goes to the call, not to a room", () async {
-    var raised = 0;
-    late WindowsCallNotifications calls;
-    final windows = NotificationService.forTesting(
-      plugin: plugin,
-      avatars: avatars,
-      raiseWindow: () async => raised++,
-      windowsCalls: (toasts) => calls = WindowsCallNotifications(
-        toasts: toasts,
-        accountInFront: () => null,
-      ),
-    );
-    await windows.init();
-    final answered = <String>[];
-    calls.callHandlers = CallNotificationHandlers(
-      onOpened: (_, _) {},
-      onAnswered: (call, _) => answered.add(call.callId),
-      onDeclined: (_) {},
-    );
-    final opened = <String>[];
-    final subscription = windows.onNotificationTapped.listen(
-      (target) => opened.add(target.roomId),
-    );
-    addTearDown(subscription.cancel);
-
-    plugin.onResponse!(
-      NotificationResponse(
-        notificationResponseType:
-            NotificationResponseType.selectedNotificationAction,
-        payload: jsonEncode({
-          'callAction': 'answer',
-          'roomId': '!room:x',
-          'callId': r'$ring',
-        }),
-      ),
-    );
-    await pumpEventQueue();
-
-    expect(answered, [r'$ring']);
-    expect(opened, isEmpty);
-    expect(raised, 0, reason: 'the call raises the window when it answers');
-    expect(identical(windows.windowsCallNotifications, calls), isTrue);
   });
 
   Future<void> show(String roomId, String body) {
@@ -715,7 +660,6 @@ void main() {
       android = NotificationService.forTesting(
         plugin: plugin,
         avatars: gatedAvatars,
-        isAndroid: true,
         activeStyle: activeStyle,
         runningAccountId: () => 'account',
         runAction: (target, reply) async {
@@ -774,7 +718,6 @@ void main() {
       final slow = NotificationService.forTesting(
         plugin: plugin,
         avatars: avatars,
-        isAndroid: true,
         activeStyle: activeStyle,
       );
       await slow.init();
@@ -807,7 +750,6 @@ void main() {
       final earlier = NotificationService.forTesting(
         plugin: plugin,
         avatars: _KnownAvatars(),
-        isAndroid: true,
         activeStyle: activeStyle,
         runningAccountId: () => 'account',
       );
@@ -867,7 +809,6 @@ void main() {
       final background = NotificationService.forTesting(
         plugin: plugin,
         avatars: _KnownAvatars(),
-        isAndroid: true,
         activeStyle: style ?? activeStyle,
         runAction: (_, _) => sending.future,
       );
@@ -1100,7 +1041,6 @@ void main() {
       final launched = NotificationService.forTesting(
         plugin: plugin,
         avatars: _KnownAvatars(),
-        isAndroid: true,
         activeStyle: activeStyle,
         runningAccountId: () => 'account',
       );
@@ -1219,7 +1159,6 @@ void main() {
         final restarted = NotificationService.forTesting(
           plugin: plugin,
           avatars: gatedAvatars,
-          isAndroid: true,
           activeStyle: activeStyle,
           runningAccountId: () => 'account',
         );
@@ -1427,7 +1366,6 @@ void main() {
         final restarted = NotificationService.forTesting(
           plugin: plugin,
           avatars: _KnownAvatars(),
-          isAndroid: true,
           activeStyle: activeStyle,
           runningAccountId: () => 'account',
         );
@@ -1456,7 +1394,6 @@ void main() {
       final marking = NotificationService.forTesting(
         plugin: plugin,
         avatars: _KnownAvatars(),
-        isAndroid: true,
         activeStyle: activeStyle,
         runAction: (_, _) async {
           visibleWhileRunning = plugin.visibleIds.isNotEmpty;
@@ -1539,7 +1476,6 @@ void main() {
         final showing = NotificationService.forTesting(
           plugin: plugin,
           avatars: avatars,
-          isAndroid: true,
           activeStyle: activeStyle,
           runningAccountId: () => 'account',
         );
@@ -1575,7 +1511,6 @@ void main() {
       final late = NotificationService.forTesting(
         plugin: plugin,
         avatars: _KnownAvatars(),
-        isAndroid: true,
         activeStyle: activeStyle,
         runningAccountId: () => accountId,
       );
@@ -1587,30 +1522,6 @@ void main() {
 
       expect(plugin.visibleIds, isEmpty);
     });
-  });
-
-  test('other platforms keep showing the latest message alone', () async {
-    final windows = NotificationService.forTesting(
-      plugin: plugin,
-      avatars: _KnownAvatars(downloadedUrl: 'mxc://localhost/other'),
-      isAndroid: false,
-      runningAccountId: () => null,
-    );
-    await windows.init();
-
-    await windows.showMessage(
-      roomNotification(roomId: '!a:localhost', body: 'one', eventId: r'$one'),
-    );
-    await windows.showMessage(
-      roomNotification(roomId: '!a:localhost', body: 'two', eventId: r'$two'),
-    );
-
-    expect(plugin.shownBodies, ['one', 'two']);
-    expect(plugin.shownDetails.last!.android, isNull);
-    expect(
-      NotificationTarget.decode(plugin.shownPayloads.last)!.eventId,
-      r'$two',
-    );
   });
 
   /// Rust tells of a message, the app asks how it stands and starts to
@@ -1681,7 +1592,6 @@ void main() {
       final service = NotificationService.forTesting(
         plugin: plugin,
         avatars: avatars,
-        isAndroid: false,
         runningAccountId: () => null,
       );
       coordinator = NotificationCoordinator(
@@ -1719,7 +1629,7 @@ void main() {
       avatars.releaseAll();
       await pumpEventQueue();
 
-      expect(plugin.shownBodies, ['Ann: hello']);
+      expect(plugin.shownBodies, ['hello']);
     });
 
     test('never shows once its room was read meanwhile', () async {
@@ -1752,251 +1662,4 @@ void main() {
       expect(plugin.shownBodies, isEmpty);
     });
   });
-
-  group('without conversations, once a line is decrypted', () {
-    const room = '!a:localhost';
-    final moment = DateTime.fromMillisecondsSinceEpoch(1);
-    late NotificationService windows;
-    late _KnownAvatars gatedAvatars;
-
-    RoomNotification saying(String body) => roomNotification(
-      roomId: room,
-      body: body,
-      eventId: r'$first',
-      at: moment,
-    );
-    final newer = roomNotification(
-      roomId: room,
-      body: 'Newer',
-      eventId: r'$newer',
-      at: DateTime.fromMillisecondsSinceEpoch(2),
-    );
-
-    String? leadsTo() =>
-        NotificationTarget.decode(plugin.shownPayloads.last)?.eventId;
-
-    Future<void> whileReplacing(Future<void> Function() meanwhile) async {
-      final download = gatedAvatars.downloadGate = Completer<void>();
-      final replacing = windows.replaceMessage(saying('Readable by now'));
-      await pumpEventQueue();
-      gatedAvatars.downloadGate = null;
-      await meanwhile();
-      download.complete();
-      await replacing;
-    }
-
-    setUp(() async {
-      gatedAvatars = _KnownAvatars(downloadedUrl: 'mxc://localhost/other');
-      windows = NotificationService.forTesting(
-        plugin: plugin,
-        avatars: gatedAvatars,
-        isAndroid: false,
-        runningAccountId: () => null,
-      );
-      await windows.init();
-    });
-
-    test('shows it again without alerting', () async {
-      await windows.showMessage(saying('Encrypted message'));
-      await windows.replaceMessage(saying('Readable by now'));
-
-      expect(plugin.shownBodies, ['Encrypted message', 'Readable by now']);
-      final first = plugin.shownDetails.first!;
-      final last = plugin.shownDetails.last!;
-      expect(first.windows!.audio, isNull);
-      expect(last.windows!.audio!.isSilent, isTrue);
-      expect(first.macOS!.presentSound, isTrue);
-      expect(last.macOS!.presentSound, isFalse);
-      expect(last.macOS!.presentBanner, isFalse);
-      expect(last.macOS!.presentList, isTrue);
-    });
-
-    test('waits for the notification it overtook', () async {
-      final gate = plugin.showGate = Completer<void>();
-      final showing = windows.showMessage(saying('Encrypted message'));
-      final replacing = windows.replaceMessage(saying('Readable by now'));
-      await pumpEventQueue();
-      gate.complete();
-      plugin.showGate = null;
-      await Future.wait([showing, replacing]);
-
-      expect(plugin.shownBodies.last, 'Readable by now');
-    });
-
-    test('leaves a newer message shown while its avatar loaded', () async {
-      await windows.showMessage(saying('Encrypted message'));
-
-      await whileReplacing(() => windows.showMessage(newer));
-
-      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
-      expect(leadsTo(), r'$newer');
-    });
-
-    test('leaves a newer message shown after a cancel', () async {
-      await windows.showMessage(saying('Encrypted message'));
-
-      await whileReplacing(() async {
-        await windows.cancelRoom(room);
-        await windows.showMessage(newer);
-      });
-
-      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
-      expect(leadsTo(), r'$newer');
-    });
-
-    test('leaves a newer message already shown', () async {
-      await windows.showMessage(saying('Encrypted message'));
-      await windows.showMessage(newer);
-
-      await windows.replaceMessage(saying('Readable by now'));
-
-      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
-    });
-
-    test('leaves a notification away that was taken away', () async {
-      await windows.showMessage(saying('Encrypted message'));
-      await windows.cancelRoom(room);
-
-      await windows.replaceMessage(saying('Readable by now'));
-
-      expect(plugin.shownBodies, ['Encrypted message']);
-      expect(plugin.visibleIds, isEmpty);
-    });
-
-    test('a line taken back takes its notification away', () async {
-      await windows.showMessage(saying('Encrypted message'));
-
-      await windows.withdrawMessage(saying('Incoming call'));
-
-      expect(plugin.visibleIds, isEmpty);
-    });
-
-    test('a line taken back leaves a newer message shown', () async {
-      await windows.showMessage(saying('Encrypted message'));
-      await windows.showMessage(newer);
-
-      await windows.withdrawMessage(saying('Incoming call'));
-
-      expect(plugin.visibleIds, hasLength(1));
-      expect(plugin.shownBodies, ['Encrypted message', 'Newer']);
-    });
-
-    group('a redacted message', () {
-      NotificationService started() => NotificationService.forTesting(
-        plugin: plugin,
-        avatars: gatedAvatars,
-        isAndroid: false,
-        runningAccountId: () => null,
-      );
-
-      test('takes away the notification the app showed of it before it was '
-          'restarted', () async {
-        await windows.showMessage(saying('oops'));
-        final restarted = started();
-        await restarted.init();
-
-        await restarted.withdrawRedacted(saying(''));
-
-        expect(plugin.visibleIds, isEmpty);
-      });
-
-      test('leaves the notification of a newer message, which is all the '
-          'system shows of the room', () async {
-        await windows.showMessage(saying('oops'));
-        await windows.showMessage(newer);
-        final restarted = started();
-        await restarted.init();
-
-        await restarted.withdrawRedacted(saying(''));
-
-        expect(plugin.visibleIds, hasLength(1));
-        expect(leadsTo(), r'$newer');
-      });
-    });
-
-    test(
-      'a line taken back leaves a newer message on its way to come',
-      () async {
-        await windows.showMessage(saying('Encrypted message'));
-        final elsewhere = plugin.showGate = Completer<void>();
-        final showingElsewhere = windows.showMessage(
-          roomNotification(roomId: '!b:localhost', body: 'Elsewhere'),
-        );
-        await pumpEventQueue();
-        plugin.showGate = null;
-        final withdrawing = windows.withdrawMessage(saying('Incoming call'));
-        await pumpEventQueue();
-        final download = gatedAvatars.downloadGate = Completer<void>();
-        final showing = windows.showMessage(newer);
-        await pumpEventQueue();
-        gatedAvatars.downloadGate = null;
-        elsewhere.complete();
-        await Future.wait([showingElsewhere, withdrawing]);
-        download.complete();
-        await showing;
-
-        expect(plugin.shownBodies, ['Encrypted message', 'Elsewhere', 'Newer']);
-        expect(leadsTo(), r'$newer');
-        expect(plugin.visibleIds, hasLength(2));
-      },
-    );
-  });
-
-  test('the avatar file stays held until the plugin has shown it', () async {
-    final files = _AvatarFiles();
-    final showing = NotificationService.forTesting(
-      plugin: plugin,
-      avatars: files,
-    );
-    await showing.init();
-    plugin.showGate = Completer<void>();
-
-    final shown = showing.showMessage(
-      roomNotification(
-        roomId: '!a:localhost',
-        roomName: 'Room',
-        body: 'hello',
-        isMention: false,
-        avatarUrl: 'mxc://localhost/avatar',
-      ),
-    );
-    await pumpEventQueue();
-    expect(files.held, ['/avatars/mxc://localhost/avatar']);
-    expect(files.released, isEmpty);
-
-    plugin.showGate!.complete();
-    await shown;
-
-    expect(plugin.shownBodies, ['hello']);
-    expect(files.released, files.held);
-  });
-}
-
-/// Writes nothing, and tells which avatar files were held and released.
-class _AvatarFiles implements NotificationAvatarLoader {
-  final List<String> held = [];
-  final List<String> released = [];
-
-  @override
-  Future<PreparedNotificationAvatar?> prepare({
-    required String roomId,
-    required String? avatarUrl,
-    String? path,
-  }) async => _KnownAvatars.downloaded;
-
-  @override
-  Future<String?> holdTempPng({
-    required String avatarUrl,
-    required PreparedNotificationAvatar avatar,
-  }) async {
-    final path = '/avatars/$avatarUrl';
-    held.add(path);
-    return path;
-  }
-
-  @override
-  void releaseTempPng(String path) => released.add(path);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

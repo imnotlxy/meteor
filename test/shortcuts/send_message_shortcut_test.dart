@@ -169,18 +169,6 @@ void main() {
       expect(harness.sends, 0);
     });
 
-    testWidgets('⌘+Enter sends on macOS', (tester) async {
-      final harness = _Harness();
-      await harness.pump(
-        tester,
-        TargetPlatform.macOS,
-        SendMessageShortcut.enter,
-      );
-
-      expect(await _pressEnter(tester, _command), isTrue);
-      expect(await _pressEnter(tester, _shift), isFalse);
-      expect(harness.sends, 1);
-    });
     testWidgets('Enter with Alt or AltGr held does not send', (tester) async {
       final harness = _Harness();
       await harness.pump(
@@ -277,35 +265,18 @@ void main() {
       expect(harness.sends, 1);
     });
 
-    testWidgets('on macOS ⌘+Option+Enter and ⌘+Ctrl+Enter do not send', (
-      tester,
-    ) async {
+    testWidgets('Meta+Enter does not send', (tester) async {
       final harness = _Harness();
       await harness.pump(
         tester,
-        TargetPlatform.macOS,
+        TargetPlatform.linux,
         SendMessageShortcut.primaryModifierEnter,
       );
 
-      expect(await _pressEnterHolding(tester, [_command, _alt]), isFalse);
-      expect(await _pressEnterHolding(tester, [_command, _control]), isFalse);
-      expect(harness.sends, 0);
-    });
-
-    testWidgets('on macOS ⌘+Enter sends and Ctrl+Enter does not', (
-      tester,
-    ) async {
-      final harness = _Harness();
-      await harness.pump(
-        tester,
-        TargetPlatform.macOS,
-        SendMessageShortcut.primaryModifierEnter,
-      );
-
-      expect(await _pressEnter(tester, _control), isFalse);
+      expect(await _pressEnter(tester, _command), isFalse);
       expect(await _pressEnter(tester), isFalse);
       expect(harness.sends, 0);
-      expect(await _pressEnter(tester, _command), isTrue);
+      expect(await _pressEnter(tester, _control), isTrue);
       expect(harness.sends, 1);
     });
 
@@ -403,13 +374,6 @@ void main() {
         'Ctrl+Enter',
         'Enter',
       ),
-      (TargetPlatform.macOS, SendMessageShortcut.enter, 'Enter', '⇧Enter'),
-      (
-        TargetPlatform.macOS,
-        SendMessageShortcut.primaryModifierEnter,
-        '⌘Enter',
-        'Enter',
-      ),
     ]) {
       testWidgets('lists $send to send and $newLine for a new line '
           '(${platform.name}, ${shortcut.name})', (tester) async {
@@ -422,7 +386,6 @@ void main() {
 
     for (final (platform, room, unreadRoom, replyKeys) in [
       (TargetPlatform.linux, 'Alt+↑ ↓', 'Alt+Shift+↑ ↓', 'Ctrl+↑ ↓'),
-      (TargetPlatform.macOS, '⌥⌘↑ ↓', '⌥⇧⌘↑ ↓', '⌘↑ ↓'),
     ]) {
       testWidgets('lists the room and message navigation keys '
           '(${platform.name})', (tester) async {

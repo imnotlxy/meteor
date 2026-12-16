@@ -41,8 +41,7 @@ pub(super) async fn notification_avatar(
 }
 
 /// Taking in to-device events goes deeper than the threads callers come on
-/// allow: a Dart worker on Android overflowed its stack in a debug build, and
-/// an app extension's secondary threads have less still.
+/// allow: a Dart worker on Android overflowed its stack in a debug build.
 const STACK_OF_A_PUSH: usize = 8 * 1024 * 1024;
 
 /// Runs `task` where it can be, blocking this thread, which must not be one

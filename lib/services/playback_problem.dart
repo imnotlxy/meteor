@@ -7,8 +7,8 @@ typedef PlaybackProblemResolver = PlaybackProblem Function(String path);
 
 /// Why a local media file could not be played, as far as the platform's
 /// player tells it apart. Only on Linux are missing codecs named, as only
-/// there can the user install them: Windows plays with the GStreamer the app
-/// carries. Elsewhere every failure is [MediaNotPlayable].
+/// there can the user install them. On Android every failure is
+/// [MediaNotPlayable].
 sealed class PlaybackProblem {
   const PlaybackProblem();
 

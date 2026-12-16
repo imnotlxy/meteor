@@ -63,10 +63,7 @@ final class QrCameraStarted extends QrCameraEvent {
 final class QrCameraFailed extends QrCameraEvent {
   final QrCameraProblem problem;
 
-  /// Opens the system's settings, when only they give access back.
-  final VoidCallback? openAccessSettings;
-
-  const QrCameraFailed(this.problem, {this.openAccessSettings});
+  const QrCameraFailed(this.problem);
 }
 
 /// One open camera, previewing in a texture and decoding what it sees.
@@ -120,7 +117,7 @@ abstract interface class QrCameraBackend {
   static QrCameraBackend forOperatingSystem(String operatingSystem) =>
       switch (operatingSystem) {
         'linux' => LinuxQrCameraBackend(),
-        'android' || 'ios' || 'macos' || 'windows' => MediaQrCameraBackend(),
+        'android' => MediaQrCameraBackend(),
         _ => const _NoQrCameraBackend(),
       };
 }

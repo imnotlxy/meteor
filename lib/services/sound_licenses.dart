@@ -27,14 +27,13 @@ const _soundLicenses = [
   ),
   SoundLicenseEntry(
     ['KDE Ocean sound theme: phone-incoming-call'],
-    'The ring of incoming calls (assets/sounds/phone_incoming_call.ogg and '
-    '.m4a) is "phone-incoming-call" from the KDE Ocean sound theme, '
+    'The ring of incoming calls (assets/sounds/phone_incoming_call.ogg) is '
+    '"phone-incoming-call" from the KDE Ocean sound theme, '
     'https://invent.kde.org/plasma/ocean-sound-theme.\n\n'
     'Copyright 2023 Guilherme Marçal Silva.\n\n'
     'Licensed under the Creative Commons Attribution-ShareAlike 4.0 '
     'International license, '
     'https://creativecommons.org/licenses/by-sa/4.0/legalcode. '
-    'The Ogg file is unchanged; the M4A file is the same sound converted to '
-    'AAC for Apple platforms.',
+    'The file is unchanged.',
   ),
 ];

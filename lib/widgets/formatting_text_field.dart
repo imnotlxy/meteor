@@ -6,7 +6,6 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -276,11 +275,9 @@ enum FormatAction {
     };
   }
 
-  String shortcutLabel(TargetPlatform platform) {
-    final isApple =
-        platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
-    final primary = isApple ? '⌘' : 'Ctrl+';
-    final shift = isApple ? '⇧' : 'Shift+';
+  String get shortcutLabel {
+    const primary = 'Ctrl+';
+    const shift = 'Shift+';
     return switch (this) {
       bold => '${primary}B',
       italic => '${primary}I',
@@ -299,13 +296,7 @@ enum FormatAction {
 FormatAction? formatActionForKeyEvent(KeyEvent event) {
   if (event is! KeyDownEvent) return null;
   final keyboard = HardwareKeyboard.instance;
-  final isApple =
-      defaultTargetPlatform == TargetPlatform.macOS ||
-      defaultTargetPlatform == TargetPlatform.iOS;
-  final primaryPressed = isApple
-      ? keyboard.isMetaPressed
-      : keyboard.isControlPressed;
-  if (!primaryPressed || keyboard.isAltPressed) return null;
+  if (!keyboard.isControlPressed || keyboard.isAltPressed) return null;
   final shift = keyboard.isShiftPressed;
   final key = event.logicalKey;
   if (!shift) {
@@ -566,7 +557,6 @@ class FormattingToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final platform = Theme.of(context).platform;
     final l10n = context.l10n;
 
     // Taps on the toolbar must neither unfocus the composer nor move focus to
@@ -600,7 +590,7 @@ class FormattingToolbar extends StatelessWidget {
                       icon: Icon(action.icon),
                       tooltip: l10n.formattingActionTooltip(
                         action.label(l10n),
-                        action.shortcutLabel(platform),
+                        action.shortcutLabel,
                       ),
                       isSelected: action == FormatAction.link
                           ? controller.selectedLink != null

@@ -21,7 +21,6 @@ pub use account::{Account, AccountOpenError};
 pub use events::{AccountEvent, AppEvent, EventSink, TimelineChanged, TimelineHistoryGap};
 #[cfg(test)]
 pub(crate) use manager::BEHIND_CAUGHT_UP;
-pub(crate) use manager::account_summary;
 pub use manager::{AccountManager, AccountRuntime, Issued, SyncPolicy};
 pub use meteor_net::AccountTasks;
 pub use qr_login::{

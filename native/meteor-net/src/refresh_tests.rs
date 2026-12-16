@@ -9,7 +9,7 @@
 
 use super::{
     Acquiring, ActiveSession, HeldRefreshLock, RefreshLease, RefreshLock, SessionEvent,
-    land_refreshes_before_quitting, observe_refreshes_in_air,
+    land_refreshes_before_quitting,
 };
 use crate::{
     error::{NetError, RefreshError, RefreshRejection},
@@ -328,7 +328,6 @@ fn live_tokens(server: &Mutex<AuthServer>) -> SessionTokens {
     live
 }
 
-#[cfg(unix)]
 fn refused_access_tokens(server: &Mutex<AuthServer>) -> Vec<String> {
     locked(server).refused_access.clone()
 }
@@ -413,7 +412,6 @@ async fn expired_session(name: &str) -> (Arc<Mutex<AuthServer>>, ScratchDir) {
 
 /// The flight went on record, and it is the answer's write that fails. The
 /// directory stays read-only.
-#[cfg(unix)]
 async fn answer_cannot_be_stored(
     server: &Mutex<AuthServer>,
     dir: &Path,
@@ -752,7 +750,6 @@ async fn the_answer_of_a_flight_no_longer_on_record_is_not_stored() {
 /// A FIFO in place of the session file stops the save in the middle of its
 /// read until the test feeds it, which shows the lock is already held there
 /// without having to guess when the save gets that far.
-#[cfg(unix)]
 #[tokio::test]
 async fn a_save_reads_the_tokens_it_replaces_under_the_session_file_lock() {
     use std::{fs, fs::TryLockError, io::Write, process::Command};
@@ -925,7 +922,6 @@ async fn a_revoked_session_says_so_once() {
     assert_eq!(revocations, 1);
 }
 
-#[cfg(unix)]
 fn set_read_only(dir: &Path, read_only: bool) {
     use std::os::unix::fs::PermissionsExt;
 
@@ -936,7 +932,6 @@ fn set_read_only(dir: &Path, read_only: bool) {
 
 /// Everything a refresh opens in the directory has to exist for a read-only
 /// one to fail where a test wants it to.
-#[cfg(unix)]
 async fn create_lock_files(dir: &Path) {
     let lock = FileRefreshLock::at(dir).acquire().await;
     assert!(lock.is_ok(), "{:?}", lock.err());
@@ -944,7 +939,6 @@ async fn create_lock_files(dir: &Path) {
     assert!(session_lock.is_ok(), "{session_lock:?}");
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_failed_fallback_write_leaves_the_session_on_disk() {
     let server = Arc::new(Mutex::new(AuthServer::with_valid_tokens("A3", "R3")));
@@ -975,7 +969,6 @@ async fn a_failed_fallback_write_leaves_the_session_on_disk() {
 
 /// Using tokens that are not on disk would make the server drop the ones
 /// that are, and a process dying then would leave nothing that works.
-#[cfg(unix)]
 #[tokio::test]
 async fn tokens_that_could_not_be_stored_are_not_used() {
     let (server, dir) = expired_session("unused-unstored-tokens").await;
@@ -996,7 +989,6 @@ async fn tokens_that_could_not_be_stored_are_not_used() {
     assert_eq!(locked(&server).used_access, HashSet::new());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_process_dying_with_unstored_tokens_leaves_a_session_that_works() {
     let (server, dir) = expired_session("died-with-unstored-tokens").await;
@@ -1016,7 +1008,6 @@ async fn a_process_dying_with_unstored_tokens_leaves_a_session_that_works() {
     assert_eq!(rejected_tokens(&server), Vec::<String>::new());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn tokens_that_could_not_be_stored_are_stored_before_anything_goes_out() {
     let (server, dir) = expired_session("stored-later").await;
@@ -1038,7 +1029,6 @@ async fn tokens_that_could_not_be_stored_are_stored_before_anything_goes_out() {
     assert_eq!(next_events(&mut events), [SessionEvent::TokensChanged]);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn asking_for_a_refresh_stores_what_the_last_one_could_not() {
     let (server, dir) = expired_session("refresh-stores-unstored").await;
@@ -1055,7 +1045,6 @@ async fn asking_for_a_refresh_stores_what_the_last_one_could_not() {
     assert_eq!(stored_tokens(&dir).0, Some(issued(1)));
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn unstored_tokens_do_not_bring_a_signed_out_session_back() {
     let (server, dir) = expired_session("unstored-signed-out").await;
@@ -1193,7 +1182,6 @@ async fn the_end_of_the_account_does_not_wait_to_learn_where_the_token_goes() {
 
 /// Once the account ended, nobody comes to store the answer later, and the
 /// flight lock would keep the account from being opened again.
-#[cfg(unix)]
 #[tokio::test]
 async fn an_answer_that_cannot_be_stored_after_the_end_lets_the_flight_go() {
     let (server, dir) = expired_session("ended-unstored").await;
@@ -1282,34 +1270,6 @@ async fn a_token_of_unknown_life_is_kept() {
 
     assert!(kept.is_ok(), "{kept:?}");
     assert_eq!(refreshes_issued(&server), 0);
-}
-
-#[tokio::test]
-async fn whoever_watches_hears_of_a_token_in_the_air_until_its_answer_is_stored() {
-    let (server, dir) = expired_session("observed-refresh").await;
-    let heard = Arc::new(Mutex::new(Vec::new()));
-    observe_refreshes_in_air({
-        let heard = heard.clone();
-        move |in_air| heard.lock().unwrap_or_else(|p| p.into_inner()).push(in_air)
-    });
-    let net = main_app(&dir);
-    let held = hold_refresh(&server, "R1");
-    let request = {
-        let net = net.clone();
-        tokio::spawn(async move { whoami(&net).await })
-    };
-    held.until_arrived().await;
-    let while_waiting = heard.lock().unwrap_or_else(|p| p.into_inner()).clone();
-
-    held.release();
-    let answered = request.await;
-
-    assert!(matches!(answered, Ok(Ok(()))), "{answered:?}");
-    assert_eq!(while_waiting, [true]);
-    assert_eq!(
-        *heard.lock().unwrap_or_else(|p| p.into_inner()),
-        [true, false]
-    );
 }
 
 #[tokio::test]

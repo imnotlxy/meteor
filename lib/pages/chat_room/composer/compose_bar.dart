@@ -88,7 +88,6 @@ class ComposeBar extends StatelessWidget {
   ValueChanged<FormatAction> get onFormatAction => composer.applyFormat;
   VoidCallback get onSend => composer.submit;
   Future<void> Function() get onPickMedia => attachments.pickMedia;
-  Future<void> Function() get onCaptureMedia => attachments.captureMedia;
   Future<void> Function() get onTakePhoto => attachments.takePhoto;
   Future<void> Function() get onRecordVideo => attachments.recordVideo;
   Future<void> Function() get onPickFile => attachments.pickAndSendFile;
@@ -231,7 +230,6 @@ class ComposeBar extends StatelessWidget {
                     isEditing: editingMessage != null,
                     hasVoiceRecordingState: voice.isBusy,
                     onPickMedia: onPickMedia,
-                    onCaptureMedia: onCaptureMedia,
                     onTakePhoto: onTakePhoto,
                     onRecordVideo: onRecordVideo,
                     onPickFile: onPickFile,
@@ -654,7 +652,6 @@ class _AttachmentButton extends StatelessWidget {
   final bool isEditing;
   final bool hasVoiceRecordingState;
   final Future<void> Function() onPickMedia;
-  final Future<void> Function() onCaptureMedia;
   final Future<void> Function() onTakePhoto;
   final Future<void> Function() onRecordVideo;
   final Future<void> Function() onPickFile;
@@ -665,7 +662,6 @@ class _AttachmentButton extends StatelessWidget {
     required this.isEditing,
     required this.hasVoiceRecordingState,
     required this.onPickMedia,
-    required this.onCaptureMedia,
     required this.onTakePhoto,
     required this.onRecordVideo,
     required this.onPickFile,
@@ -712,12 +708,6 @@ class _AttachmentButton extends StatelessWidget {
             icon: Icons.photo_library_outlined,
             label: l10n.composeAttachMedia,
           ),
-          if (camera == MediaCamera.photoOrVideo)
-            PopDialogMenuItem(
-              value: _AttachmentAction.camera,
-              icon: Icons.photo_camera_outlined,
-              label: l10n.composeAttachCamera,
-            ),
           if (camera == MediaCamera.photoAndVideoApart) ...[
             PopDialogMenuItem(
               value: _AttachmentAction.takePhoto,
@@ -748,8 +738,6 @@ class _AttachmentButton extends StatelessWidget {
     switch (action) {
       case _AttachmentAction.media:
         await onPickMedia();
-      case _AttachmentAction.camera:
-        await onCaptureMedia();
       case _AttachmentAction.takePhoto:
         await onTakePhoto();
       case _AttachmentAction.recordVideo:
@@ -1368,7 +1356,7 @@ class _SendMessageButton extends StatelessWidget {
   }
 }
 
-enum _AttachmentAction { media, camera, takePhoto, recordVideo, file, poll }
+enum _AttachmentAction { media, takePhoto, recordVideo, file, poll }
 
 /// Where the suggestions for what is typed at the cursor appear: they rise
 /// into place as they fade in, and the room they take follows them in the

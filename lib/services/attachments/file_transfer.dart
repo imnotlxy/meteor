@@ -4,7 +4,7 @@
 /// are document portal paths resolved from an XDG FileTransfer portal key,
 /// and usually also a `text/uri-list` of the source's own paths. Inside a
 /// Flatpak sandbox only the portal paths are guaranteed to be readable, so
-/// they win. On macOS and Windows the system names the paths directly.
+/// they win.
 /// Every path is checked before it reaches the preview.
 library;
 

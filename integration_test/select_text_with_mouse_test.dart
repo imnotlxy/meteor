@@ -9,7 +9,7 @@ const _text = 'The quick brown fox jumps over the lazy dog';
 
 /// Phones select a message's text in its menu, not in its bubble
 /// (`_supportsInlineMessageSelection` in message_text.dart).
-final String? _noSelectionInBubbles = Platform.isAndroid || Platform.isIOS
+final String? _noSelectionInBubbles = Platform.isAndroid
     ? 'phones select message text in the message menu, not in the bubble'
     : null;
 

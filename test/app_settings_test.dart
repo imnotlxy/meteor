@@ -368,7 +368,6 @@ void main() {
     const dynamicColorChannel = MethodChannel(
       'io.material.plugins/dynamic_color',
     );
-    const systemColor = Color(0xFF00897B);
     late List<String> pluginCalls;
 
     setUp(() {
@@ -377,9 +376,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(dynamicColorChannel, (call) async {
             pluginCalls.add(call.method);
-            return call.method == 'getAccentColor'
-                ? systemColor.toARGB32()
-                : null;
+            return null;
           });
     });
 
@@ -389,30 +386,20 @@ void main() {
           .setMockMethodCallHandler(dynamicColorChannel, null);
     });
 
-    for (final platform in [
-      TargetPlatform.macOS,
-      TargetPlatform.windows,
-      TargetPlatform.linux,
-      TargetPlatform.iOS,
-    ]) {
-      test(
-        'is off by default and the choice persists (${platform.name})',
-        () async {
-          debugDefaultTargetPlatformOverride = platform;
-          final settings = AppSettingsController(dataDir: dataDir.path);
-          await settings.load();
-          expect(settings.followSystemAccentColor, isFalse);
+    test('is off by default on Linux and the choice persists', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      final settings = AppSettingsController(dataDir: dataDir.path);
+      await settings.load();
+      expect(settings.followSystemAccentColor, isFalse);
 
-          await settings.setFollowSystemAccentColor(true);
-          final saved = jsonDecode(await settingsFile().readAsString());
-          expect(saved['followSystemAccentColor'], isTrue);
+      await settings.setFollowSystemAccentColor(true);
+      final saved = jsonDecode(await settingsFile().readAsString());
+      expect(saved['followSystemAccentColor'], isTrue);
 
-          final restored = AppSettingsController(dataDir: dataDir.path);
-          await restored.load();
-          expect(restored.followSystemAccentColor, isTrue);
-        },
-      );
-    }
+      final restored = AppSettingsController(dataDir: dataDir.path);
+      await restored.load();
+      expect(restored.followSystemAccentColor, isTrue);
+    });
 
     test(
       'is on by default on Android, also for older settings files',
@@ -456,24 +443,6 @@ void main() {
       await restored.load();
       expect(restored.followSystemAccentColor, isFalse);
     });
-
-    for (final platform in [TargetPlatform.macOS, TargetPlatform.windows]) {
-      test('seeds the theme only while it is on (${platform.name})', () async {
-        debugDefaultTargetPlatformOverride = platform;
-        final settings = AppSettingsController(dataDir: dataDir.path);
-        await settings.load();
-        await settings.setAccentColor(AppAccentColor.red);
-        await settings.refreshSystemAccentColor();
-        expect(pluginCalls, ['getAccentColor']);
-        expect(settings.themeSeedColor, AppAccentColor.red.seedColor);
-
-        await settings.setFollowSystemAccentColor(true);
-        expect(settings.themeSeedColor, systemColor);
-
-        await settings.setFollowSystemAccentColor(false);
-        expect(settings.themeSeedColor, AppAccentColor.red.seedColor);
-      });
-    }
 
     test('never queries the plugin on Linux', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.linux;

@@ -9,16 +9,13 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:meteor/app_settings.dart';
 import 'package:meteor/l10n/l10n.dart';
 import 'package:meteor/services/app_data_directory.dart';
-import 'package:meteor/services/darwin_call_notifications.dart';
 import 'package:meteor/services/linux_desktop_notifications.dart';
-import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/native/meteor_native.dart';
 import 'package:meteor/services/notification_actions.dart';
 import 'package:meteor/services/notification_avatar.dart';
 import 'package:meteor/services/notification_conversation.dart';
 import 'package:meteor/services/notification_marks.dart';
 import 'package:meteor/services/notification_target.dart';
-import 'package:meteor/services/windows_call_notifications.dart';
 
 /// Whether nothing told of the event of the notification for the account
 /// yet, which from then on is the caller.
@@ -27,47 +24,36 @@ typedef _FirstToTell = FutureOr<bool> Function(
   String? accountId,
 );
 
-/// Thin wrapper around [FlutterLocalNotificationsPlugin], or on Linux
-/// [LinuxDesktopNotifications], for Meteor.
+/// Thin wrapper around [FlutterLocalNotificationsPlugin] on Android, and
+/// around [LinuxDesktopNotifications] on Linux, for Meteor.
 ///
 /// Handles platform initialization, permission prompts, and room-scoped
 /// notification show/cancel. Higher-level filtering belongs in
 /// [NotificationCoordinator].
 ///
-/// On Android and Linux a room's notification is a conversation: new messages
-/// join the ones it shows, and it offers to reply and to mark the room as
-/// read. What an Android notification shows is read back from the system,
-/// which also covers notifications of an earlier process or of the background
-/// isolate, and ones the user swiped away, which start over. On Linux Rust
-/// keeps the conversation and shows it. Elsewhere the latest message replaces
-/// the one before.
+/// A room's notification is a conversation: new messages join the ones it
+/// shows, and it offers to reply and to mark the room as read. What an
+/// Android notification shows is read back from the system, which also
+/// covers notifications of an earlier process or of the background isolate,
+/// and ones the user swiped away, which start over. On Linux Rust keeps the
+/// conversation and shows it.
 class NotificationService {
   NotificationService._({
     FlutterLocalNotificationsPlugin? plugin,
     NotificationAvatarLoader? avatars,
     this._linux,
-    Future<void> Function()? raiseWindow,
-    bool? isAndroid,
     Future<MessagingStyleInformation?> Function(int id)? activeStyle,
     String? Function()? runningAccountId,
     _ActionRunner? runAction,
-    bool? isMacOS,
-    WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
     _FirstToTell? isFirstToTell,
     Future<String> Function()? dataDir,
   }) : _plugin = plugin ?? FlutterLocalNotificationsPlugin(),
        _dataDir = dataDir ?? AppDataDirectory.resolve,
        _isFirstToTell = isFirstToTell ?? _markToldInHub,
        _avatars = avatars ?? NotificationAvatarLoader.instance,
-       _raiseWindow = raiseWindow ?? _raiseWindowsWindow,
-       _isAndroid = isAndroid ?? (!kIsWeb && Platform.isAndroid),
        _runningAccountId = runningAccountId ?? _accountRunningNow,
        _runAction = runAction ?? _runActionInHub {
     _activeStyle = activeStyle ?? _activeAndroidStyle;
-    darwinCallNotifications = isMacOS ?? (!kIsWeb && Platform.isMacOS)
-        ? DarwinCallNotifications(plugin: _plugin, ready: init)
-        : null;
-    _windowsCalls = windowsCalls?.call(_PluginToasts(this));
   }
 
   @visibleForTesting
@@ -75,8 +61,6 @@ class NotificationService {
     required FlutterLocalNotificationsPlugin plugin,
     required NotificationAvatarLoader avatars,
     LinuxDesktopNotifications? linux,
-    Future<void> Function()? raiseWindow,
-    bool? isAndroid,
     Future<MessagingStyleInformation?> Function(int id)? activeStyle,
     String? Function()? runningAccountId,
     Future<NotificationActionOutcome> Function(
@@ -84,8 +68,6 @@ class NotificationService {
       String? reply,
     )?
     runAction,
-    bool? isMacOS,
-    WindowsCallNotifications Function(WindowsToasts toasts)? windowsCalls,
     FutureOr<bool> Function(RoomNotification notification, String? accountId)?
     isFirstToTell,
     Future<String> Function()? dataDir,
@@ -93,44 +75,23 @@ class NotificationService {
          plugin: plugin,
          avatars: avatars,
          linux: linux,
-         raiseWindow: raiseWindow,
-         isAndroid: isAndroid,
          activeStyle: activeStyle,
          runningAccountId: runningAccountId,
          runAction: runAction,
-         isMacOS: isMacOS,
-         windowsCalls: windowsCalls,
          isFirstToTell: isFirstToTell ?? (_, _) => true,
          dataDir: dataDir,
        );
 
   static final NotificationService instance = NotificationService._(
     linux: !kIsWeb && Platform.isLinux ? LinuxDesktopNotifications() : null,
-    windowsCalls: !kIsWeb && Platform.isWindows
-        ? (toasts) => WindowsCallNotifications(
-            toasts: toasts,
-            // As `CallCenter.forAccount(Hub.current)` takes it.
-            accountInFront: () => Hub.accountId,
-          )
-        : null,
   );
 
-  static const _windowChannel = MethodChannel('cc.lxy.meteor/window');
   static const _androidChannelId = 'messages';
   static const _replyActionId = 'reply';
   static const _markReadActionId = 'mark_read';
   static const _ownPersonKey = 'me';
 
   static const _replyReportsPortName = 'meteor_notification_replies';
-  static const _windowsAppUserModelId = 'cc.lxy.meteor';
-  // Stable GUID used by Windows toast activation callbacks.
-  static const _windowsGuid = 'a7f3c2e1-9b4d-4e8a-b2c6-1d5f8a9e0b3c';
-
-  /// Toasts of an unpackaged app show no app icon unless its registration
-  /// names an image file; the Windows build installs one next to the data.
-  static String? get _windowsIconPath => Platform.isWindows
-      ? '${File(Platform.resolvedExecutable).parent.path}\\data\\app_icon.ico'
-      : null;
 
   final FlutterLocalNotificationsPlugin _plugin;
   final NotificationAvatarLoader _avatars;
@@ -146,16 +107,8 @@ class NotificationService {
   /// that the app only tells it what the app alone knows.
   bool get presentsInRust => _linux != null;
 
-  /// The notifications of ringing calls on macOS, which go through the
-  /// plugin as the messages' do.
-  late final DarwinCallNotifications? darwinCallNotifications;
-
-  /// Set on Windows, where the toasts of ringing calls share the plugin and
-  /// its activator with those of messages.
-  late final WindowsCallNotifications? _windowsCalls;
-  WindowsCallNotifications? get windowsCallNotifications => _windowsCalls;
-  final Future<void> Function() _raiseWindow;
-  final bool _isAndroid;
+  /// Where [_plugin] shows the notifications, as it does on Android.
+  bool get _isAndroid => _linux == null;
 
   late final Future<MessagingStyleInformation?> Function(int id) _activeStyle;
   final String? Function() _runningAccountId;
@@ -182,9 +135,6 @@ class NotificationService {
   final Map<int, _Conversation> _conversations = {};
   int _cancelAllGeneration = 0;
 
-  /// What the notification of each ID is of, where it shows a single message.
-  final Map<int, String?> _shownEvents = {};
-
   /// Plugin shows and cancels run one at a time, so a cancel cannot overtake
   /// the show before it. On Linux Rust orders them, without making cancels
   /// wait for a server that may never answer.
@@ -198,8 +148,6 @@ class NotificationService {
   AppLocalizations _l10n = appLocalizationsFor(AppLanguage.system);
 
   Stream<NotificationTarget> get onNotificationTapped => _tappedTargets.stream;
-
-  bool get _keepsConversations => _isAndroid;
 
   /// What is known about replies is kept in the [IsolateNameServer], the one
   /// thing the isolates of a process share: the button of an Android
@@ -335,31 +283,12 @@ class NotificationService {
     const androidSettings = AndroidInitializationSettings(
       '@drawable/ic_notification',
     );
-    const darwinSettings = DarwinInitializationSettings(
-      requestAlertPermission: false,
-      requestBadgePermission: false,
-      requestSoundPermission: false,
-    );
-    final windowsSettings = WindowsInitializationSettings(
-      appName: 'Meteor',
-      appUserModelId: _windowsAppUserModelId,
-      guid: _windowsGuid,
-      iconPath: _windowsIconPath,
-    );
-
-    final settings = InitializationSettings(
-      android: androidSettings,
-      iOS: darwinSettings,
-      macOS: darwinSettings,
-      windows: windowsSettings,
-    );
 
     await _plugin.initialize(
-      settings: settings,
+      settings: const InitializationSettings(android: androidSettings),
       onDidReceiveNotificationResponse: _handleNotificationResponse,
-      onDidReceiveBackgroundNotificationResponse: _isAndroid
-          ? handleNotificationActionInBackground
-          : null,
+      onDidReceiveBackgroundNotificationResponse:
+          handleNotificationActionInBackground,
     );
 
     await _createAndroidChannel();
@@ -405,15 +334,7 @@ class NotificationService {
     );
   }
 
-  /// Answers the request for permission in place of the system, as
-  /// scenarios do where the permission cannot be granted beforehand.
-  @visibleForTesting
-  static Future<bool> Function()? debugPermissionRequest;
-
   Future<bool> requestPermission() async {
-    if (debugPermissionRequest case final request?) {
-      return request();
-    }
     await init();
 
     if (kIsWeb) {
@@ -429,33 +350,7 @@ class NotificationService {
       return granted ?? false;
     }
 
-    if (Platform.isIOS) {
-      final iosPlugin = _plugin
-          .resolvePlatformSpecificImplementation<
-            IOSFlutterLocalNotificationsPlugin
-          >();
-      final granted = await iosPlugin?.requestPermissions(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-      return granted ?? false;
-    }
-
-    if (Platform.isMacOS) {
-      final macPlugin = _plugin
-          .resolvePlatformSpecificImplementation<
-            MacOSFlutterLocalNotificationsPlugin
-          >();
-      final granted = await macPlugin?.requestPermissions(
-        alert: true,
-        badge: true,
-        sound: true,
-      );
-      return granted ?? false;
-    }
-
-    // Linux and Windows do not use a runtime permission prompt here.
+    // Linux does not use a runtime permission prompt here.
     return true;
   }
 
@@ -546,15 +441,9 @@ class NotificationService {
     Future<bool> toldNow() async =>
         await _isFirst(notification, target.accountId) || inPlaceOfWithdrawn;
 
-    // Right away: the next message may overtake this one, and then shows it.
-    final conversation = _keepsConversations
-        ? (_conversations[id] ??= _Conversation()).add(notification, target)
-        : null;
-
-    await init();
-
     final linux = _linux;
     if (linux != null) {
+      await init();
       // Rust fetches the picture, marks the message as told of and shows it
       // only if nothing took the room's notification away meanwhile.
       await linux.show(
@@ -565,115 +454,44 @@ class NotificationService {
       return;
     }
 
+    // Right away: the next message may overtake this one, and then shows it.
+    final conversation = (_conversations[id] ??= _Conversation()).add(
+      notification,
+      target,
+    );
+
+    await init();
+
     final avatar = await _avatars.prepare(
       roomId: roomId,
       avatarUrl: notification.avatarUrl,
       path: notification.avatarPath,
     );
 
-    if (conversation != null) {
-      final senderAvatar =
-          await _avatars.prepareLoaded(
-            roomId: roomId,
-            avatarUrl: notification.senderAvatarUrl,
-            path: notification.senderAvatarPath,
-          ) ??
-          (notification.isDirect ? avatar : null);
-      if (senderAvatar != null) {
-        conversation.senderIcons[notification.line.senderId!] =
-            senderAvatar.pngBytes;
-      }
-      // Before it may turn out superseded: the show that superseded it shows
-      // its line too.
-      if (!await toldNow()) {
-        conversation.removeLine(notification.line);
-        await _showAgain(notification, before);
-        return;
-      }
-      await _serializePluginCall(() async {
-        if (superseded()) {
-          return;
-        }
-        await _postConversation(id, conversation, largeIcon: avatar?.pngBytes);
-      });
+    final senderAvatar =
+        await _avatars.prepareLoaded(
+          roomId: roomId,
+          avatarUrl: notification.senderAvatarUrl,
+          path: notification.senderAvatarPath,
+        ) ??
+        (notification.isDirect ? avatar : null);
+    if (senderAvatar != null) {
+      conversation.senderIcons[notification.line.senderId!] =
+          senderAvatar.pngBytes;
+    }
+    // Before it may turn out superseded: the show that superseded it shows
+    // its line too.
+    if (!await toldNow()) {
+      conversation.removeLine(notification.line);
+      await _showAgain(notification, before);
       return;
     }
-
-    final (details, avatarFile) = await _plainDetails(notification, avatar);
-    try {
-      if (!await toldNow()) {
-        await _showAgain(notification, before);
+    await _serializePluginCall(() async {
+      if (superseded()) {
         return;
       }
-      await _serializePluginCall(() async {
-        if (superseded()) {
-          return;
-        }
-        _shownEvents[id] = notification.eventId;
-        await _plugin.show(
-          id: id,
-          title: notification.roomName,
-          body: notification.line.body,
-          notificationDetails: details,
-          payload: target.encode(),
-        );
-      });
-    } finally {
-      _releaseAvatarFile(avatarFile);
-    }
-  }
-
-  void _releaseAvatarFile(String? path) {
-    if (path != null) {
-      _avatars.releaseTempPng(path);
-    }
-  }
-
-  /// What a platform without conversations shows [notification] with, and
-  /// the avatar file it shows, which stays until [_releaseAvatarFile] once
-  /// the show is through. [silently] for a change to what the user was
-  /// already alerted to.
-  Future<(NotificationDetails, String?)> _plainDetails(
-    RoomNotification notification,
-    PreparedNotificationAvatar? avatar, {
-    bool silently = false,
-  }) async {
-    final avatarPath = avatar == null
-        ? null
-        : await _avatars.holdTempPng(
-            avatarUrl: notification.avatarUrl ?? notification.avatarPath!,
-            avatar: avatar,
-          );
-    final interruptionLevel = notification.isMention
-        ? InterruptionLevel.timeSensitive
-        : InterruptionLevel.active;
-    DarwinNotificationDetails darwin() => DarwinNotificationDetails(
-      presentAlert: !silently,
-      presentBadge: !silently,
-      presentSound: !silently,
-      presentBanner: silently ? false : null,
-      presentList: silently ? true : null,
-      interruptionLevel: interruptionLevel,
-      attachments: _darwinAttachments(avatarPath),
-    );
-    final details = NotificationDetails(
-      iOS: darwin(),
-      macOS: darwin(),
-      windows: WindowsNotificationDetails(
-        audio: silently ? WindowsNotificationAudio.silent() : null,
-        images: avatarPath == null
-            ? const <WindowsImage>[]
-            : <WindowsImage>[
-                WindowsImage(
-                  Uri.file(avatarPath),
-                  altText: notification.roomName,
-                  placement: WindowsImagePlacement.appLogoOverride,
-                  crop: WindowsImageCrop.circle,
-                ),
-              ],
-      ),
-    );
-    return (details, avatarPath);
+      await _postConversation(id, conversation, largeIcon: avatar?.pngBytes);
+    });
   }
 
   /// Has the line of [notification], shown before as encrypted and of the same
@@ -713,74 +531,45 @@ class NotificationService {
       avatarUrl: notification.avatarUrl,
       path: notification.avatarPath,
     );
-    if (_isAndroid) {
-      await _serializePluginCall(() async {
-        final shown = await _activeStyle(id);
-        final lines = [
-          for (final message in shown?.messages ?? const <Message>[])
-            _lineOf(message),
-        ];
-        var same = lines.where(notification.line.isSameMessageAs).firstOrNull;
-        NotificationLine? without;
-        // A push that could not read its message told of it without its
-        // sender or moment, but the notification still leads to its event.
-        if (same == null &&
-            lines.isNotEmpty &&
-            notification.eventId != null &&
-            (await _shownTarget(
-                  id,
-                  ifUnknown: NotificationTarget(roomId: notification.roomId),
-                ))?.eventId ==
-                notification.eventId) {
-          same = without = lines.last;
-        }
-        if (same == null ||
-            (without == null && same.text == notification.line.text)) {
-          return;
-        }
-        // A push may have shown it without this process knowing, in which
-        // case what the system leads to stays.
-        final conversation = _conversations[id] ??= _Conversation()
-          ..add(
-            notification,
-            await _shownTarget(id, ifUnknown: target) ?? target,
-          );
-        await _postConversation(
-          id,
-          conversation..addLine(notification.line),
-          largeIcon: avatar?.pngBytes,
-          silently: true,
-          without: without,
+    await _serializePluginCall(() async {
+      final shown = await _activeStyle(id);
+      final lines = [
+        for (final message in shown?.messages ?? const <Message>[])
+          _lineOf(message),
+      ];
+      var same = lines.where(notification.line.isSameMessageAs).firstOrNull;
+      NotificationLine? without;
+      // A push that could not read its message told of it without its
+      // sender or moment, but the notification still leads to its event.
+      if (same == null &&
+          lines.isNotEmpty &&
+          notification.eventId != null &&
+          (await _shownTarget(
+                id,
+                ifUnknown: NotificationTarget(roomId: notification.roomId),
+              ))?.eventId ==
+              notification.eventId) {
+        same = without = lines.last;
+      }
+      if (same == null ||
+          (without == null && same.text == notification.line.text)) {
+        return;
+      }
+      // A push may have shown it without this process knowing, in which
+      // case what the system leads to stays.
+      final conversation = _conversations[id] ??= _Conversation()
+        ..add(
+          notification,
+          await _shownTarget(id, ifUnknown: target) ?? target,
         );
-      });
-      return;
-    }
-
-    final (details, avatarFile) = await _plainDetails(
-      notification,
-      avatar,
-      silently: true,
-    );
-    try {
-      await _serializePluginCall(() async {
-        if (_shownEvents[id] != notification.eventId) {
-          return;
-        }
-        final shown = await _plugin.getActiveNotifications();
-        if (shown.every((active) => active.id != id)) {
-          return;
-        }
-        await _plugin.show(
-          id: id,
-          title: notification.roomName,
-          body: notification.line.body,
-          notificationDetails: details,
-          payload: target.encode(),
-        );
-      });
-    } finally {
-      _releaseAvatarFile(avatarFile);
-    }
+      await _postConversation(
+        id,
+        conversation..addLine(notification.line),
+        largeIcon: avatar?.pngBytes,
+        silently: true,
+        without: without,
+      );
+    });
   }
 
   /// Takes the line of [notification] out of its room's notification, for a
@@ -809,74 +598,48 @@ class NotificationService {
       return;
     }
 
-    if (_isAndroid) {
-      await _serializePluginCall(() async {
-        final shown = await _activeStyle(id);
-        final lines = [
-          for (final message in shown?.messages ?? const <Message>[])
-            _lineOf(message),
-        ];
-        final kept = lines.where((shown) => !line.isSameMessageAs(shown));
-        if (kept.length == lines.length) {
-          return;
-        }
-        final pending = _conversations[id];
-        if (kept.isEmpty) {
-          pending?.removeLine(line);
-          if (!(pending?.hasUnshownLines ?? false)) {
-            _dropShown(id);
-          }
-          await _plugin.cancel(id: id);
-          return;
-        }
-        final conversation = _conversations[id] ??= _Conversation();
-        // A message on its way has set where the notification leads.
-        if (!conversation.hasUnshownLines) {
-          final target = NotificationTarget(
-            accountId: notification.accountId ?? _runningAccountId(),
-            roomId: roomId,
-            eventId: notification.eventId,
-            timestamp: line.timestamp,
-          );
-          conversation
-            ..target = await _shownTarget(id, ifUnknown: target) ?? target
-            ..roomName = shown?.conversationTitle ?? notification.roomName
-            ..isDirect = !(shown?.groupConversation ?? !notification.isDirect);
-        }
-        conversation.removeLine(line);
-        await _postConversation(
-          id,
-          conversation,
-          silently: true,
-          without: line,
-          leavesUnshown: true,
-        );
-      });
-      return;
-    }
-
     await _serializePluginCall(() async {
-      if (!await _showsEvent(id, notification.eventId)) {
+      final shown = await _activeStyle(id);
+      final lines = [
+        for (final message in shown?.messages ?? const <Message>[])
+          _lineOf(message),
+      ];
+      final kept = lines.where((shown) => !line.isSameMessageAs(shown));
+      if (kept.length == lines.length) {
         return;
       }
-      _dropShown(id);
-      await _plugin.cancel(id: id);
+      final pending = _conversations[id];
+      if (kept.isEmpty) {
+        pending?.removeLine(line);
+        if (!(pending?.hasUnshownLines ?? false)) {
+          _dropShown(id);
+        }
+        await _plugin.cancel(id: id);
+        return;
+      }
+      final conversation = _conversations[id] ??= _Conversation();
+      // A message on its way has set where the notification leads.
+      if (!conversation.hasUnshownLines) {
+        final target = NotificationTarget(
+          accountId: notification.accountId ?? _runningAccountId(),
+          roomId: roomId,
+          eventId: notification.eventId,
+          timestamp: line.timestamp,
+        );
+        conversation
+          ..target = await _shownTarget(id, ifUnknown: target) ?? target
+          ..roomName = shown?.conversationTitle ?? notification.roomName
+          ..isDirect = !(shown?.groupConversation ?? !notification.isDirect);
+      }
+      conversation.removeLine(line);
+      await _postConversation(
+        id,
+        conversation,
+        silently: true,
+        without: line,
+        leavesUnshown: true,
+      );
     });
-  }
-
-  /// Whether the notification [id], which shows a single message, is of
-  /// [eventId]: as this process showed it, or else as the system has it,
-  /// for one that a push handler or the app as it ran before put up.
-  Future<bool> _showsEvent(int id, String? eventId) async {
-    if (_shownEvents.containsKey(id)) {
-      return _shownEvents[id] == eventId;
-    }
-    if (eventId == null) {
-      return false;
-    }
-    const unknown = NotificationTarget(roomId: '');
-    final shown = await _shownTarget(id, ifUnknown: unknown);
-    return shown?.eventId == eventId;
   }
 
   /// [withdrawMessage] for a message that was redacted, whose words nothing
@@ -1147,7 +910,6 @@ class NotificationService {
   /// it, which brings what it needs itself.
   void _dropShown(int id) {
     _conversations.remove(id);
-    _shownEvents.remove(id);
     IsolateNameServer.removePortNameMapping(_repliedMark(id));
   }
 
@@ -1195,7 +957,6 @@ class NotificationService {
     _cancelAllGeneration++;
     _roomGenerations.clear();
     _conversations.clear();
-    _shownEvents.clear();
     if (!_initialized) {
       return;
     }
@@ -1255,46 +1016,12 @@ class NotificationService {
     reply: reply,
   );
 
-  static bool get _supportsLaunchDetails {
-    if (kIsWeb) {
-      return false;
-    }
-    return Platform.isAndroid ||
-        Platform.isIOS ||
-        Platform.isMacOS ||
-        Platform.isWindows;
-  }
-
-  static List<DarwinNotificationAttachment>? _darwinAttachments(
-    String? avatarPath,
-  ) {
-    if (avatarPath == null) {
-      return null;
-    }
-    return <DarwinNotificationAttachment>[
-      DarwinNotificationAttachment(avatarPath),
-    ];
-  }
+  static bool get _supportsLaunchDetails => !kIsWeb && Platform.isAndroid;
 
   void _handleNotificationResponse(NotificationResponse response) {
-    if (darwinCallNotifications?.handleResponse(response) ?? false) {
-      return;
-    }
-    if (_windowsCalls?.handleActivation(response.payload) ?? false) {
-      return;
-    }
     final target = NotificationTarget.decode(response.payload);
     if (target != null) {
       _open(target);
-      unawaited(_raiseWindow());
-    }
-  }
-
-  /// Windows only hands a toast click to the app, which stays minimized or
-  /// behind other windows unless it comes forward itself.
-  static Future<void> _raiseWindowsWindow() async {
-    if (!kIsWeb && Platform.isWindows) {
-      await _windowChannel.invokeMethod<void>('raise');
     }
   }
 
@@ -1393,67 +1120,4 @@ Future<void> handleNotificationActionInBackground(
         ? response.input ?? ''
         : null,
   );
-}
-
-/// The plugin's toasts, for [WindowsCallNotifications].
-class _PluginToasts implements WindowsToasts {
-  _PluginToasts(this._service);
-
-  final NotificationService _service;
-
-  FlutterLocalNotificationsWindows? get _windows => _service._plugin
-      .resolvePlatformSpecificImplementation<
-        FlutterLocalNotificationsWindows
-      >();
-
-  @override
-  Future<bool> show(int id, String xml) => _run(() async {
-    final windows = _windows;
-    if (windows == null) return false;
-    await windows.showRawXml(id: id, xml: xml);
-    return true;
-  });
-
-  @override
-  Future<void> cancel(int id) => _run(() async {
-    await _windows?.cancel(id: id);
-    return true;
-  });
-
-  /// From the runner, as the plugin tells only the IDs of delivered toasts.
-  static const _history = MethodChannel('cc.lxy.meteor/toast_history');
-
-  @override
-  Future<List<DeliveredToast>> delivered() async {
-    final List<Object?>? toasts;
-    try {
-      toasts = await _history.invokeListMethod<Object?>('delivered');
-    } on PlatformException {
-      return const [];
-    } on MissingPluginException {
-      return const [];
-    }
-    return [
-      for (final toast in toasts ?? const <Object?>[])
-        if (toast case {'tag': final String tag, 'launch': final String? launch}
-            when int.tryParse(tag) != null)
-          (id: int.parse(tag), launch: launch),
-    ];
-  }
-
-  /// Like other desktop integration, a toast that cannot be shown or taken
-  /// back is not an error: the app's own incoming call view tells of it.
-  Future<bool> _run(Future<bool> Function() call) async {
-    try {
-      await _service.init();
-      return await _service._serializePluginCall(call);
-    } on Exception {
-      // As thrown when Windows refuses the toast.
-    } on ArgumentError {
-      // As thrown for XML Windows cannot read.
-    } on StateError {
-      // As thrown when the plugin could not start.
-    }
-    return false;
-  }
 }

@@ -11,7 +11,7 @@
 //! It is held for one transaction or step on a blocking thread and never over
 //! an `.await`, so it says nothing about who may write: that is the lease,
 //! which outlives transactions and lapses for a suspended process, as a file
-//! lock must not be held into a suspension on iOS. A process can only be
+//! lock must not be held into a suspension. A process can only be
 //! suspended holding it while it is in a transaction, where it holds SQLite's
 //! lock as well. In the order they are taken, each one with the ones before it
 //! held or not, and none waited for with a later one held:

@@ -127,8 +127,8 @@ class SignOutController {
 
 /// Clears what the app as a whole holds of the session that ended, next to
 /// the `AccountScope` the app disposes then: the caches and the player that
-/// also serve what is shown outside of any session, such as notifications,
-/// the call layer and the share extension.
+/// also serve what is shown outside of any session, such as notifications
+/// and the call layer.
 void clearSessionCaches() {
   MediaByteCache.instance.clear();
   clearChatRoomCaches();

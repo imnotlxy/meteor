@@ -80,11 +80,11 @@ abstract interface class ChatSoundOutput {
 
   void dispose();
 
-  /// The system's sound effects on Android, iOS and macOS, which keep its
-  /// silent and do not disturb modes and its notification volume; the app's
-  /// player elsewhere.
+  /// The system's sound effects on Android, which keep its silent and do
+  /// not disturb modes and its notification volume; the app's player on
+  /// Linux.
   static ChatSoundOutput forPlatform() {
-    if (!kIsWeb && (Platform.isLinux || Platform.isWindows)) {
+    if (!kIsWeb && Platform.isLinux) {
       return PlayerChatSoundOutput();
     }
     return const SystemChatSoundOutput();

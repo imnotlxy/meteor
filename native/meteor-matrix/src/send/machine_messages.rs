@@ -55,7 +55,6 @@ pub struct MachineMessages {
     store: Arc<Store>,
     gates: Arc<RoomGates>,
     sending: Mutex<()>,
-    asks_for_devices: bool,
 }
 
 impl RoomEvents for MachineMessages {
@@ -98,16 +97,7 @@ impl MachineMessages {
             store,
             gates,
             sending: Mutex::default(),
-            asks_for_devices: false,
         }
-    }
-
-    /// For a process that doesn't sync, and so hears of no device that came
-    /// or went: it asks the server for the devices of everyone in the room
-    /// before each message.
-    pub(crate) fn asking_for_devices(mut self) -> Self {
-        self.asks_for_devices = true;
-        self
     }
 
     /// Sends `content` through the request `request` makes of the type and
@@ -140,12 +130,6 @@ impl MachineMessages {
             })
             .await?;
         Ok(sent)
-    }
-
-    /// Whether a message to the room goes out encrypted, as the server has
-    /// it now.
-    pub(crate) async fn encrypts(&self, room_id: &RoomId) -> Result<bool, CryptoError> {
-        Ok(self.encryption_of(room_id).await?.is_some())
     }
 
     /// Sends `request`, which carries nothing to encrypt, like a state event,
@@ -188,11 +172,6 @@ impl MachineMessages {
         let (joined, invited) = self.members(room_id).await?;
         let members = KeyMembers { joined, invited };
         let Recipients { users, settings } = members.recipients(encryption, visibility);
-        if self.asks_for_devices {
-            outgoing
-                .query_users(users.iter().map(AsRef::as_ref))
-                .await?;
-        }
         let encrypted = self
             .gates
             .past_limits(LimitScope::ToDevice, crypto_net_error, || {

@@ -176,33 +176,28 @@ void main() {
       multiLine: true,
     ).firstMatch(release)![1]!.trim();
     final assets = '${setting('download_url')}/${setting('binary_version')}';
-    // The plugin's CMake takes the archive named after the system and the
-    // arch it builds for, and downloads it when it is not there.
-    for (final MapEntry(key: pins, value: system) in {
-      'libwebrtc.json': 'linux',
-      'libwebrtc-windows.json': 'win',
-    }.entries) {
-      final sources = _sources(pins);
+    // The plugin's CMake takes the archive named after the arch it builds
+    // for, and downloads it when it is not there.
+    final sources = _sources('libwebrtc.json');
+    expect(
+      {
+        for (final source in sources)
+          for (final arch in (source['only-arches'] as List).cast<String>())
+            arch: source['url'],
+      },
+      {
+        'x86_64': '$assets/libwebrtc-linux-x64-release.zip',
+        'aarch64': '$assets/libwebrtc-linux-arm64-release.zip',
+      },
+      reason: _regenerate,
+    );
+    for (final source in sources) {
       expect(
-        {
-          for (final source in sources)
-            for (final arch in (source['only-arches'] as List).cast<String>())
-              arch: source['url'],
-        },
-        {
-          'x86_64': '$assets/libwebrtc-$system-x64-release.zip',
-          'aarch64': '$assets/libwebrtc-$system-arm64-release.zip',
-        },
+        source['dest'],
+        '.pub-cache/hosted/pub.dev/${package.pathSegments.last}/third_party/downloads',
         reason: _regenerate,
       );
-      for (final source in sources) {
-        expect(
-          source['dest'],
-          '.pub-cache/hosted/pub.dev/${package.pathSegments.last}/third_party/downloads',
-          reason: _regenerate,
-        );
-        expect(source['sha256'], matches(RegExp(r'^[0-9a-f]{64}$')));
-      }
+      expect(source['sha256'], matches(RegExp(r'^[0-9a-f]{64}$')));
     }
   });
 

@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 /// Listeners registered per key, for repositories whose entries (an image,
-/// an audio file, a transcription) change independently of each other, so a
+/// an audio file) change independently of each other, so a
 /// change rebuilds only what shows that entry.
 class KeyedListeners {
   /// Called once a key loses its last listener, e.g. so a cache may evict

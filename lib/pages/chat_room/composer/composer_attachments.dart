@@ -93,11 +93,6 @@ class ComposerAttachments extends ChangeNotifier {
     });
   }
 
-  Future<void> captureMedia() => _addAttachments(() async {
-    final media = await _mediaPicker.captureMedia();
-    return [if (media != null) await _inspectMedia(media)];
-  });
-
   Future<void> takePhoto() => _addAttachments(() async {
     final photo = await _mediaPicker.takePhoto();
     return [if (photo != null) await _inspectMedia(photo)];
@@ -142,8 +137,6 @@ class ComposerAttachments extends ChangeNotifier {
     switch (clipboard) {
       case ClipboardText():
         return false;
-      case ClipboardDeclined():
-        return true;
       case ClipboardFiles(:final files) when !offersAttachments(files):
         unawaited(files.discardCopies());
         return false;

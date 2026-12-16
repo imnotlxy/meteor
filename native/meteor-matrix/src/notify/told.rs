@@ -3,8 +3,8 @@
 //!
 //! A message can reach the notifications by several ways at once: the sync of
 //! the running app, a push handled in a background isolate of the same process
-//! or in an app extension, which is a process of its own, and the same push
-//! again, as providers and homeservers deliver more than once. Whichever of
+//! or in the UnifiedPush helper, which is a process of its own, and the same
+//! push again, as providers and homeservers deliver more than once. Whichever of
 //! them takes an event's mark first tells of it; the others see it taken. A
 //! mark is a file made with an exclusive create, which the file system grants
 //! to one of any number of processes at the same moment, without the stores

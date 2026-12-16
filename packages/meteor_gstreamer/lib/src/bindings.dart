@@ -67,74 +67,41 @@ final class GstBindings {
           .lookupFunction<Void Function(Int64), void Function(int)>(
             'meteor_gst_cancel_probe',
           ),
-      hasCameras = library.providesSymbol('meteor_gst_list_cameras'),
-      listCameras = _cameraFunction(
-        library,
-        (library) =>
-            library.lookupFunction<Void Function(Int64), void Function(int)>(
-              'meteor_gst_list_cameras',
+      listCameras = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_list_cameras',
+          ),
+      cameraPresent = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_camera_present',
+          ),
+      releaseCameras = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_cameras_release',
+          ),
+      _openCamera = library
+          .lookupFunction<
+            Int64 Function(
+              Int64,
+              Pointer<Utf8>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Int64>,
             ),
-        (_) => _noCameras(),
-      ),
-      cameraPresent = _cameraFunction(
-        library,
-        (library) =>
-            library.lookupFunction<Void Function(Int64), void Function(int)>(
-              'meteor_gst_camera_present',
-            ),
-        (_) => _noCameras(),
-      ),
-      releaseCameras = _cameraFunction(
-        library,
-        (library) =>
-            library.lookupFunction<Void Function(Int64), void Function(int)>(
-              'meteor_gst_cameras_release',
-            ),
-        (_) => _noCameras(),
-      ),
-      _openCamera = _cameraFunction(
-        library,
-        (library) =>
-            library.lookupFunction<
-              Int64 Function(
-                Int64,
-                Pointer<Utf8>,
-                Pointer<Void>,
-                Pointer<Void>,
-                Pointer<Void>,
-                Pointer<Int64>,
-              ),
-              int Function(
-                int,
-                Pointer<Utf8>,
-                Pointer<Void>,
-                Pointer<Void>,
-                Pointer<Void>,
-                Pointer<Int64>,
-              )
-            >('meteor_gst_camera_open'),
-        (_, _, _, _, _, _) => _noCameras(),
-      ),
-      closeCamera = _cameraFunction(
-        library,
-        (library) =>
-            library.lookupFunction<Void Function(Int64), void Function(int)>(
-              'meteor_gst_camera_close',
-            ),
-        (_) => _noCameras(),
-      );
-
-  /// The library's function for cameras, which only the Linux library has.
-  static T _cameraFunction<T extends Function>(
-    DynamicLibrary library,
-    T Function(DynamicLibrary) lookup,
-    T missing,
-  ) => library.providesSymbol('meteor_gst_list_cameras')
-      ? lookup(library)
-      : missing;
-
-  static Never _noCameras() =>
-      throw UnsupportedError('This platform has no GStreamer cameras');
+            int Function(
+              int,
+              Pointer<Utf8>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Void>,
+              Pointer<Int64>,
+            )
+          >('meteor_gst_camera_open'),
+      closeCamera = library
+          .lookupFunction<Void Function(Int64), void Function(int)>(
+            'meteor_gst_camera_close',
+          );
 
   /// Stands in for the library in tests, with no GStreamer behind it.
   @visibleForTesting
@@ -158,7 +125,6 @@ final class GstBindings {
     required this.releaseCameras,
     required this._openCamera,
     required this.closeCamera,
-    this.hasCameras = true,
   });
 
   /// Installs the isolate's port and starts loading GStreamer.
@@ -181,10 +147,6 @@ final class GstBindings {
 
   /// Ends a probe, which then answers as failed.
   final void Function(int request) cancelProbe;
-
-  /// Whether the library can list and open cameras; without, the camera
-  /// functions must not be called.
-  final bool hasCameras;
 
   /// Answers with a `cameras` event for [request].
   final void Function(int request) listCameras;

@@ -43,7 +43,7 @@ impl SyncPolicy {
     /// nor their background limits leave room for more connections.
     pub fn for_os(os: &str) -> Self {
         match os {
-            "android" | "ios" => Self::ForegroundOnly,
+            "android" => Self::ForegroundOnly,
             _ => Self::AllOnline,
         }
     }

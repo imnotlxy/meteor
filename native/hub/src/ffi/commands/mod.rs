@@ -20,7 +20,6 @@ mod push;
 mod rooms;
 mod search;
 mod session;
-mod share;
 mod support;
 mod table;
 mod timeline;
@@ -154,9 +153,9 @@ fn session_of(account: &Account) -> HubResult<Arc<Session>> {
 ///
 /// - `#[releases]`, `#[ends_with_its_page]`, `#[writes_push_rules]`,
 ///   `#[in_desktop_order]` and `#[payload]` set the fields of its [`Spec`].
-/// - Its doc comment and `#[dart(...)]`, `#[app]`, `#[share]` and
-///   `#[headless]` are for what Dart calls it through, which
-///   `native/meteor-dart-gen` writes from this list.
+/// - Its doc comment and `#[dart(...)]`, `#[app]` and `#[headless]` are for
+///   what Dart calls it through, which `native/meteor-dart-gen` writes from
+///   this list.
 macro_rules! commands {
     ($(
         $domain:ident {

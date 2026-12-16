@@ -15,20 +15,11 @@ use std::{
 };
 
 /// Whether a process ended the way a crash point of `meteor_faults` ends it:
-/// killed by SIGKILL on Unix, and by `abort` elsewhere, whose exit code on
-/// Windows is `STATUS_STACK_BUFFER_OVERRUN` from `__fastfail`.
+/// killed by SIGKILL.
 pub(crate) fn died_at_crash_point(status: ExitStatus) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        const SIGKILL: i32 = 9;
-        status.signal() == Some(SIGKILL)
-    }
-    #[cfg(windows)]
-    {
-        const STATUS_STACK_BUFFER_OVERRUN: u32 = 0xC000_0409;
-        status.code().map(|code| code as u32) == Some(STATUS_STACK_BUFFER_OVERRUN)
-    }
+    use std::os::unix::process::ExitStatusExt;
+    const SIGKILL: i32 = 9;
+    status.signal() == Some(SIGKILL)
 }
 
 /// Which of a crash test's kills one test does: every `of`th, from the

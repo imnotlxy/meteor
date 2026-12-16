@@ -247,9 +247,6 @@ class LinuxDesktopNotifications implements CallNotifications {
   Future<void> closeAll() => _quietly(_desktop.desktopCloseAll);
 
   @override
-  bool get ringsForCalls => false;
-
-  @override
   Future<bool> showCall({
     required NotifiedCall call,
     required String title,

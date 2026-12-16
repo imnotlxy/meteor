@@ -1,6 +1,6 @@
 //! The room's picture for the platform's notification, kept as a file.
 
-use crate::media::{AvatarReach, small_avatar};
+use crate::media::small_avatar;
 use meteor_dto::{PushNotificationData, PushNotificationStatus};
 use meteor_net::Net;
 use ruma::OwnedMxcUri;
@@ -21,14 +21,12 @@ const ASIDE_SUFFIX: &str = ".tmp";
 
 /// Fills in `room_avatar_path`. Pictures go by their address in the app's
 /// directory, so a room costs one download until its avatar changes. It is
-/// decoration: with `cancel` the notification goes out without it, as it
-/// does when `reach` does not get to it.
+/// decoration: with `cancel` the notification goes out without it.
 pub(super) async fn attach_room_avatar(
     net: &Net,
     app_dir: &Path,
     data: &mut PushNotificationData,
     cancel: &CancellationToken,
-    reach: AvatarReach,
 ) {
     if data.status != PushNotificationStatus::Event {
         return;
@@ -40,7 +38,7 @@ pub(super) async fn attach_room_avatar(
     else {
         return;
     };
-    let caching = cached_avatar(net, app_dir, avatar_url, reach);
+    let caching = cached_avatar(net, app_dir, avatar_url);
     if let Some(Some(path)) = cancel.run_until_cancelled(caching).await {
         data.room_avatar_path = Some(path.to_string_lossy().into_owned());
     }
@@ -48,18 +46,13 @@ pub(super) async fn attach_room_avatar(
 
 /// A small picture of `avatar_url` as a file in the app's directory, fetched
 /// unless it is there. `None` if it can't be had.
-pub(crate) async fn cached_avatar(
-    net: &Net,
-    app_dir: &Path,
-    avatar_url: &str,
-    reach: AvatarReach,
-) -> Option<PathBuf> {
+pub(crate) async fn cached_avatar(net: &Net, app_dir: &Path, avatar_url: &str) -> Option<PathBuf> {
     let cache = AvatarCache::of_app(app_dir);
     if let Some(path) = cache.found(avatar_url) {
         return Some(path);
     }
     let uri = OwnedMxcUri::from(avatar_url.to_owned());
-    let bytes = small_avatar(net, &uri, AVATAR_SIDE, reach).await?;
+    let bytes = small_avatar(net, &uri, AVATAR_SIDE).await?;
     let png = tokio::task::spawn_blocking(move || as_png(bytes))
         .await
         .ok()??;
@@ -104,7 +97,7 @@ fn as_png(bytes: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 /// The pictures of the device, not of an account: every account and every
-/// process of the app (the notification and share extensions too) finds a
+/// process of the app (the notification processes too) finds a
 /// picture by the digest of its whole address, so a room's avatar is
 /// downloaded once however many accounts are in it.
 ///
@@ -331,12 +324,8 @@ mod tests {
         ASIDE_SUFFIX, AVATAR_CACHE_DIR, AvatarCache, MAX_KEPT_AVATARS, ORDER_FILE, Stop,
         cached_avatar, digest_name, is_digest_name,
     };
-    use crate::media::{
-        AvatarReach,
-        test_server::{Content, Rig, camera_photo},
-    };
+    use crate::media::test_server::{Content, Rig};
     use crate::testing::scratch_dir;
-    use serde_json::json;
     use std::{
         fs::File,
         path::{Path, PathBuf},
@@ -624,38 +613,6 @@ mod tests {
         assert_eq!(names_in(&cache).len(), 1);
     }
 
-    /// The extension leaves the avatar out, and the app, which has the
-    /// memory, puts the file where the extension finds it the next time.
-    #[tokio::test(crate = "crate::testing::scoped")]
-    async fn only_a_process_with_room_for_it_fetches_a_whole_photo_to_keep_it_small() {
-        let rig = Rig::start("notification-avatar").await;
-        rig.server.serve("face", Content::bytes(camera_photo()));
-        let no_thumbnail = || {
-            let none = json!({ "errcode": "M_NOT_FOUND", "error": "no thumbnail" });
-            rig.server.fail_next("/thumbnail/", "404 Not Found", none);
-        };
-        let app_dir = rig.path("app");
-        let url = "mxc://localhost/face";
-
-        no_thumbnail();
-        let extension = AvatarReach::SmallThumbnail;
-        let in_extension = cached_avatar(rig.net(), &app_dir, url, extension).await;
-        let downloads_of_extension = rig.server.count("/download/");
-        no_thumbnail();
-        let in_app = cached_avatar(rig.net(), &app_dir, url, AvatarReach::Picture).await;
-        let found = cached_avatar(rig.net(), &app_dir, url, extension).await;
-
-        assert_eq!(in_extension, None);
-        assert_eq!(downloads_of_extension, 0);
-        let kept = in_app.as_deref().map(std::fs::metadata);
-        let Some(Ok(kept)) = kept else {
-            panic!("{kept:?}");
-        };
-        assert!(kept.len() < 64 << 10, "{}", kept.len());
-        assert_eq!(found, in_app);
-        assert_eq!(rig.server.count("/thumbnail/"), 2);
-        assert_eq!(rig.server.count("/download/"), 1);
-    }
     fn picture(format: image::ImageFormat, side: u32) -> Vec<u8> {
         let mut bytes = Vec::new();
         let written = image::DynamicImage::new_rgb8(side, side)
@@ -693,7 +650,7 @@ mod tests {
         assert!(kept.is_ok(), "{kept:?}");
 
         assert_eq!(super::kept_avatar(&app_dir, url), None);
-        let found = cached_avatar(rig.net(), &app_dir, url, AvatarReach::Picture).await;
+        let found = cached_avatar(rig.net(), &app_dir, url).await;
 
         let Some(found) = found else {
             panic!("no picture");

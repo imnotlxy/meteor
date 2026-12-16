@@ -1,5 +1,4 @@
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
@@ -9,21 +8,18 @@ import 'package:ffi/ffi.dart';
 /// sleeps, and `DateTime.now` goes wherever the user sets it.
 ///
 /// Null where the system does not answer, which whoever asks has to take for
-/// "cannot tell". This file stays free of Flutter, so `dart run
-/// tool/boot_clock_check.dart` can try it on a system `flutter test` does not
-/// run on.
+/// "cannot tell".
 Duration? readBootClock() {
   try {
-    return Platform.isWindows ? _tickCount() : _clockGettime();
+    return _clockGettime();
   } on ArgumentError {
     // The library or the symbol is not there.
     return null;
   }
 }
 
-/// CLOCK_BOOTTIME where Linux has it under that name, and CLOCK_MONOTONIC on
-/// Apple's systems, where that is the clock that goes on during sleep.
-int get _sleepCountingClockId => Platform.isIOS || Platform.isMacOS ? 6 : 7;
+/// CLOCK_BOOTTIME, the clock of Linux that goes on during sleep.
+const _sleepCountingClockId = 7;
 
 final class _Timespec extends Struct {
   @Long()
@@ -50,10 +46,4 @@ Duration? _clockGettime() {
   } finally {
     calloc.free(time);
   }
-}
-
-Duration? _tickCount() {
-  final getTickCount64 = DynamicLibrary.open('kernel32.dll')
-      .lookupFunction<Uint64 Function(), int Function()>('GetTickCount64');
-  return Duration(milliseconds: getTickCount64());
 }

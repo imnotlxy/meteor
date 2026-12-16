@@ -162,7 +162,7 @@ void main() {
         },
       );
       expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
-      expect(fonts, AppFonts.platformDefault(TargetPlatform.linux));
+      expect(fonts, AppFonts.platformDefault());
       final exitCodes = await Future.wait(
         processes.map((process) => process.exitCode),
       ).timeout(const Duration(seconds: 5));
@@ -186,21 +186,9 @@ void main() {
     });
   });
 
-  test('platform defaults name a real monospace family', () {
-    expect(AppFonts.platformDefault(TargetPlatform.macOS).monospace, 'Menlo');
-    expect(AppFonts.platformDefault(TargetPlatform.iOS).monospace, 'Menlo');
-    expect(
-      AppFonts.platformDefault(TargetPlatform.windows).monospace,
-      'Consolas',
-    );
-    expect(
-      AppFonts.platformDefault(TargetPlatform.android).monospace,
-      'monospace',
-    );
-    expect(
-      AppFonts.platformDefault(TargetPlatform.linux).monospaceFallback,
-      isEmpty,
-    );
+  test('platform defaults name the generic monospace family', () {
+    expect(AppFonts.platformDefault().monospace, 'monospace');
+    expect(AppFonts.platformDefault().monospaceFallback, isEmpty);
   });
 
   group('monospaceStyle', () {
@@ -234,22 +222,7 @@ void main() {
   });
 
   test('platform defaults name the color emoji font', () {
-    expect(
-      AppFonts.platformDefault(TargetPlatform.macOS).emoji,
-      'Apple Color Emoji',
-    );
-    expect(
-      AppFonts.platformDefault(TargetPlatform.iOS).emoji,
-      'Apple Color Emoji',
-    );
-    expect(
-      AppFonts.platformDefault(TargetPlatform.windows).emoji,
-      'Segoe UI Emoji',
-    );
-    expect(
-      AppFonts.platformDefault(TargetPlatform.android).emoji,
-      'Noto Color Emoji',
-    );
+    expect(AppFonts.platformDefault().emoji, 'Noto Color Emoji');
   });
 }
 

@@ -4,7 +4,6 @@ import 'dart:io';
 
 import 'actor.dart';
 import 'e2e_environment.dart';
-import 'processes.dart';
 
 /// Another device of an [Actor]'s account with real encryption keys, which
 /// the actor's plain HTTP cannot play: a `meteor-headless` process, spoken to
@@ -34,7 +33,10 @@ class HeadlessDevice {
     Actor actor, {
     bool acceptsOtherUsers = false,
   }) async {
-    final process = await startProcess(E2eEnvironment.headlessBinary, const []);
+    final process = await Process.start(
+      E2eEnvironment.headlessBinary,
+      const [],
+    );
     final log = File('${E2eEnvironment.outputDir.path}/headless-device.log')
         .openWrite();
     process.stderr.listen(log.add);

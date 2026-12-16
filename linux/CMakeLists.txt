@@ -111,7 +111,7 @@ endif()
 if(PATCHED_LIBWEBRTC_USABLE)
   include("${CMAKE_CURRENT_SOURCE_DIR}/../tool/libwebrtc/bundle.cmake")
   string(REPLACE "linux-" "" PATCHED_LIBWEBRTC_CPU "${FLUTTER_TARGET_PLATFORM}")
-  bundle_patched_libwebrtc(PATCHED_LIBWEBRTC linux "${PATCHED_LIBWEBRTC_CPU}"
+  bundle_patched_libwebrtc(PATCHED_LIBWEBRTC "${PATCHED_LIBWEBRTC_CPU}"
     "${PATCHED_LIBWEBRTC_ARCHIVE}" "${PATCHED_LIBWEBRTC_RELEASE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/flutter_webrtc/third_party")
   add_dependencies(${BINARY_NAME} patched_libwebrtc)

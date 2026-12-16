@@ -17,7 +17,6 @@ import 'call_media_key_feed.dart';
 import 'call_media_room.dart';
 import 'call_session_link.dart';
 import 'livekit_call_media_room.dart';
-import 'screen_cast_portal.dart' show ScreenShareDenied;
 import 'screen_share_platform.dart';
 
 enum CallMediaPhase {
@@ -124,10 +123,6 @@ class CallMediaLocal {
   final bool cameraFailed;
   final bool screenShareFailed;
 
-  /// The last attempt to share the screen failed because the system does
-  /// not let the app record it, which the user changes in its settings.
-  final bool screenShareDenied;
-
   const CallMediaLocal({
     this.microphoneWanted = false,
     this.cameraWanted = false,
@@ -138,7 +133,6 @@ class CallMediaLocal {
     this.microphoneFailed = false,
     this.cameraFailed = false,
     this.screenShareFailed = false,
-    this.screenShareDenied = false,
   });
 }
 
@@ -285,7 +279,6 @@ class CallMediaController {
   var _microphoneFailed = false;
   var _cameraFailed = false;
   var _screenShareFailed = false;
-  var _screenShareDenied = false;
 
   /// Changes with each share asked for or ended, so that a start that fails
   /// after it is no longer wanted tells nothing.
@@ -503,7 +496,6 @@ class CallMediaController {
     if (_disposed) return;
     final attempt = ++_screenShareAttempt;
     _screenShareFailed = false;
-    _screenShareDenied = false;
     _publish();
     final room = enabled
         ? (_phase == CallMediaPhase.connected ? _room : null)
@@ -511,15 +503,10 @@ class CallMediaController {
     if (room == null || !screenSharing.supported) return;
     _screenShareRoom = enabled ? room : null;
     try {
-      await room.setScreenShareEnabled(
-        enabled,
-        source: source,
-        audio: screenSharing.systemAudio,
-      );
-    } on CallCaptureException catch (error) {
+      await room.setScreenShareEnabled(enabled, source: source);
+    } on CallCaptureException {
       if (enabled && attempt == _screenShareAttempt && identical(room, _room)) {
         _screenShareFailed = true;
-        _screenShareDenied = error.cause is ScreenShareDenied;
       }
     }
     _publish();
@@ -527,10 +514,9 @@ class CallMediaController {
 
   /// The system ended the share started on [room] for something that went
   /// wrong, which the user is told like a share that did not start.
-  void _loseScreenShare(CallMediaRoom room, {required bool denied}) {
+  void _loseScreenShare(CallMediaRoom room) {
     if (!identical(room, _screenShareRoom)) return;
     _screenShareFailed = true;
-    _screenShareDenied = denied;
     _publish();
   }
 
@@ -541,7 +527,6 @@ class CallMediaController {
     _screenShareRoom = null;
     _screenShareAttempt++;
     _screenShareFailed = false;
-    _screenShareDenied = false;
     unawaited(() async {
       try {
         await room.setScreenShareEnabled(false);
@@ -838,8 +823,8 @@ class CallMediaController {
         if (_phase == CallMediaPhase.connected) {
           _setPhase(CallMediaPhase.reconnecting);
         }
-      case CallMediaRoomScreenShareLost(:final denied):
-        _loseScreenShare(room, denied: denied);
+      case CallMediaRoomScreenShareLost():
+        _loseScreenShare(room);
       case CallMediaRoomReconnected():
         if (_phase == CallMediaPhase.reconnecting) {
           _setPhase(CallMediaPhase.connected);
@@ -880,7 +865,6 @@ class CallMediaController {
     _token = null;
     _mayReconnect = false;
     _screenShareFailed = false;
-    _screenShareDenied = false;
     _screenShareRoom = null;
     _screenShareAttempt++;
     await _keyFeed?.stop();
@@ -1032,7 +1016,6 @@ class CallMediaController {
         microphoneFailed: _microphoneFailed,
         cameraFailed: _cameraFailed,
         screenShareFailed: _screenShareFailed,
-        screenShareDenied: _screenShareDenied,
       ),
       participants: participantsOf(
         session?.participants ?? const [],

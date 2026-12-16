@@ -80,26 +80,6 @@ class AppLockSystem {
   }
 }
 
-/// For the share extension, whose lock only knows the PIN.
-class PinOnlyAppLockSystem extends AppLockSystem {
-  const PinOnlyAppLockSystem();
-
-  @override
-  Future<BiometricKind?> biometricKind() async => null;
-
-  @override
-  Future<BiometricOutcome> authenticate({
-    required String reason,
-    required String cancelLabel,
-  }) async => BiometricOutcome.unavailable;
-
-  @override
-  Future<void> hideFromAppSwitcher(bool hidden) async {}
-
-  @override
-  Future<void> showContent() async {}
-}
-
 /// How entering a PIN on the lock screen ended.
 enum PinUnlockResult {
   unlocked,
@@ -124,11 +104,10 @@ enum AppLockSignOut { none, running, failed }
 /// and when the app returns after [gracePeriod] in the background; sync and
 /// notifications go on behind it. The numbers are Element X's.
 ///
-/// What is in memory is only a copy of the record on disk, which the share
-/// extension changes too. Every change reads the record anew inside a
-/// transaction of the store, and a wrong PIN is counted there before the PIN
-/// is looked at, so that neither a second process nor a disk that takes no
-/// writes hands out attempts.
+/// What is in memory is only a copy of the record on disk. Every change
+/// reads the record anew inside a transaction of the store, and a wrong PIN
+/// is counted there before the PIN is looked at, so that neither a second
+/// process nor a disk that takes no writes hands out attempts.
 class AppLockController extends ChangeNotifier {
   AppLockController({
     required this._store,
@@ -194,8 +173,8 @@ class AppLockController extends ChangeNotifier {
   bool get canUnlockWithBiometrics =>
       _isLocked && biometricsEnabled && _biometricKind != null && !signOutOwed;
 
-  /// Whether this process can sign the accounts out. The share extension
-  /// cannot, and leaves that to the app.
+  /// Whether the lock was given the way to sign the accounts out, which the
+  /// app attaches when it starts.
   bool get canSignOut => _signOutEverywhere != null;
 
   static bool _isOwed(AppLockRecord? record) =>
@@ -487,16 +466,15 @@ class AppLockController extends ChangeNotifier {
   }
 
   /// Goes on with a sign-out that is owed and does not run: one that did not
-  /// finish in the process before, or that the share extension's last wrong
-  /// PIN left to the app.
+  /// finish in the process before.
   Future<void> resumeSignOut() async {
     if (signOutOwed && _signOut == AppLockSignOut.none) {
       await signOutEverywhere();
     }
   }
 
-  /// The share extension asks for the PIN in a process of its own, and what
-  /// it counted or the app changed meanwhile holds here too.
+  /// What was counted or changed on disk while the app was away holds here
+  /// too.
   Future<void> _adoptFromDisk() async {
     final AppLockRecord? onDisk;
     try {

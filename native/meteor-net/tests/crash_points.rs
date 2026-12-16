@@ -9,8 +9,6 @@
 //! is what makes a process dying between the answer and the write survivable,
 //! and why nothing may use new tokens before they are on disk.
 
-#![cfg(unix)]
-
 use meteor_faults::POINTS;
 use meteor_net::{
     FileRefreshLock, Net, SessionMeta, SessionStore, SessionTokens, StoredAuthSession,

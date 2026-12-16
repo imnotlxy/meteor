@@ -12,7 +12,7 @@ enum SendMessageShortcut {
   /// Enter sends, Shift+Enter starts a new line; Ctrl+Enter sends as well.
   enter('enter'),
 
-  /// Ctrl+Enter (⌘+Enter on Apple platforms) sends, Enter starts a new line;
+  /// Ctrl+Enter sends, Enter starts a new line;
   /// Shift+Enter starts a new line as well.
   primaryModifierEnter('primaryModifierEnter');
 
@@ -29,12 +29,9 @@ enum SendMessageShortcut {
   /// like the other shortcuts on [platform].
   ({String send, String newLine}) keyLabels(TargetPlatform platform) =>
       switch (on(platform)) {
-        enter => (
-          send: 'Enter',
-          newLine: shiftShortcutLabel('Enter', platform),
-        ),
+        enter => (send: 'Enter', newLine: shiftShortcutLabel('Enter')),
         primaryModifierEnter => (
-          send: primaryShortcutLabel('Enter', platform),
+          send: primaryShortcutLabel('Enter'),
           newLine: 'Enter',
         ),
       };
@@ -57,7 +54,7 @@ MessageEnterAction? messageEnterAction(
     return null;
   }
   final modifiers = _pressedModifiers();
-  final primary = usesCommandKey(platform) ? _Modifier.meta : _Modifier.control;
+  const primary = _Modifier.control;
   // Only the exact combinations send, so Alt, AltGr or a second modifier held
   // by accident never sends a half-written message.
   final sends = switch (shortcut.on(platform)) {

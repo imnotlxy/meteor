@@ -108,27 +108,4 @@ void main() {
 
     expect(pageBacks, 1);
   });
-
-  testWidgets('on iOS an open menu leaves the swipe back to the page', (
-    tester,
-  ) async {
-    final navigator = GlobalKey<NavigatorState>();
-    await pumpApp(tester, page('Rooms'), navigatorKey: navigator);
-    unawaited(
-      navigator.currentState!.push(
-        MaterialPageRoute<void>(builder: (_) => page('Lobby')),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await openMenu(tester);
-
-    final route = ModalRoute.of(tester.element(find.text('Lobby')))!;
-    expect(route.popDisposition, RoutePopDisposition.pop);
-
-    await tester.dragFrom(const Offset(5, 300), const Offset(500, 0));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Lobby'), findsNothing);
-    expect(find.text('Rooms'), findsOneWidget);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

@@ -320,17 +320,6 @@ void main() {
       expect(biometricSwitch, findsNothing);
     });
 
-    testWidgets('are named after what the device has', (tester) async {
-      system.kind = BiometricKind.faceId;
-      await controller.setPin('2580');
-      await pumpPage(tester);
-
-      expect(
-        find.widgetWithText(SwitchListTile, 'Unlock with Face ID'),
-        findsOneWidget,
-      );
-    });
-
     testWidgets('turn on once the system recognized the user', (tester) async {
       system.kind = BiometricKind.biometrics;
       await controller.setPin('2580');

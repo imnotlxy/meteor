@@ -15,20 +15,6 @@ class ScreenShareCancelled implements Exception {
   String toString() => 'ScreenShareCancelled';
 }
 
-/// Watches a source the app named, where its capture tells nobody when the
-/// source goes away.
-abstract interface class ScreenShareSourceWatcher {
-  ScreenShareSourceWatch watch(String source);
-}
-
-abstract interface class ScreenShareSourceWatch {
-  /// Completes when the source went away, also when it had before it was
-  /// watched, and when the watch is closed.
-  Future<void> get gone;
-
-  void close();
-}
-
 /// What is captured of a portal share, and the share it lasts as long as.
 class ScreenCastCapture<T> {
   const ScreenCastCapture(this.tracks, this.share);
@@ -52,9 +38,8 @@ class ScreenCastCapturer {
   /// share still starting is given up for this one.
   ///
   /// Throws [ScreenShareCancelled] when the user picks nothing or [giveUp]
-  /// came before they picked, [ScreenShareDenied] when the system does not
-  /// let the app record, and [ScreenCastFailed] when the portal fails or
-  /// there is none. A share that is not captured is closed, and what is
+  /// came before they picked, and [ScreenCastFailed] when the portal fails
+  /// or there is none. A share that is not captured is closed, and what is
   /// captured of a share [giveUp] closed meanwhile is the caller's to
   /// release.
   Future<ScreenCastCapture<T>> capture<T>(
@@ -68,8 +53,6 @@ class ScreenCastCapturer {
       switch (await share.picked) {
         case ScreenCastPick.cancelled:
           throw const ScreenShareCancelled();
-        case ScreenCastPick.denied:
-          throw const ScreenShareDenied();
         case ScreenCastPick.failed:
           throw const ScreenCastFailed();
         case ScreenCastPick.ready:
@@ -100,7 +83,6 @@ class RoomScreenShare<T extends Object> {
     required Future<void> Function(T tracks) publish,
     required Future<void> Function(T tracks) unpublish,
     required Future<void> Function(T tracks) release,
-    this.sources,
     this.onLost,
   }) : _portal = ScreenCastCapturer(portal) {
     _slot = ScreenShareSlot(
@@ -122,10 +104,6 @@ class RoomScreenShare<T extends Object> {
 
   final ScreenCastCapturer _portal;
 
-  /// Ends the share of a source the app named once the source goes away,
-  /// where nothing else would.
-  final ScreenShareSourceWatcher? sources;
-
   /// Told when the system ended what was shared for something that went
   /// wrong, once it is not sent any more.
   final void Function(ScreenCastEnd end)? onLost;
@@ -140,12 +118,11 @@ class RoomScreenShare<T extends Object> {
   /// Shares what [capture] makes of [source], or with `null` of the source
   /// of what the user picks at the portal, in place of what is shared now.
   /// A share the system ends, as when its screen goes away or the user
-  /// stops it from the desktop, and one of a named source that [sources]
-  /// sees go away, is taken back like one [stop] ended, and
+  /// stops it from the desktop, is taken back like one [stop] ended, and
   /// one it ends for something that went wrong is told as lost.
   ///
   /// Sharing nothing because the user picked nothing, or because [stop] or
-  /// another start came first, is no error. Throws [ScreenShareDenied],
+  /// another start came first, is no error. Throws
   /// [ScreenCastFailed], and what [capture] and publishing throw.
   Future<void> start(
     Future<T> Function(String source) capture, {
@@ -157,19 +134,7 @@ class RoomScreenShare<T extends Object> {
     try {
       await _slot.start(() async {
         if (source != null) {
-          // Watched from before the capture, so that a source that goes
-          // away meanwhile is not missed.
-          final watch = sources?.watch(source);
-          try {
-            return shared = _SharedScreen(
-              await capture(source),
-              ended: watch?.gone.then((_) => ScreenCastEnd.ended),
-              close: watch?.close,
-            );
-          } on Object {
-            watch?.close();
-            rethrow;
-          }
+          return shared = _SharedScreen(await capture(source));
         }
         final picked = await _portal.capture(capture);
         return shared = _SharedScreen(
@@ -216,6 +181,6 @@ class _SharedScreen<T> {
   final Future<ScreenCastEnd>? ended;
   final void Function()? _close;
 
-  /// Closes the portal share or the watch of the source.
+  /// Closes the portal share.
   void close() => _close?.call();
 }

@@ -4,8 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:meteor_plugin_support/meteor_plugin_support.dart';
 
-import 'native_clipboard.dart';
-
 /// Why an image could not be put on the clipboard.
 enum ImageClipboardError {
   /// The bytes are not an image Flutter can decode.
@@ -13,21 +11,16 @@ enum ImageClipboardError {
 
   /// The platform refused to take the clipboard over.
   unavailable,
-
-  /// Another app held the clipboard, which only Windows lets one do. Nothing
-  /// was copied, and nothing needs saying: the user can just try again.
-  busy,
 }
 
 typedef ImageClipboardException = PlatformCallException<ImageClipboardError>;
 
 /// Puts images on the system clipboard, as PNG, which every app that takes
 /// pasted images reads, and also in their own format, so that e.g. a GIF
-/// stays animated where it can. Linux, macOS, Windows, Android and iOS have
-/// an implementation; elsewhere [isSupported] is false and nothing should
-/// offer to copy an image. On the desktop and on iOS the image only ever
-/// exists in memory and on the clipboard. Android's clipboard only holds a
-/// URI, so the image lies in the cache until the clipboard no longer offers
+/// stays animated where it can. Linux and Android have an implementation;
+/// elsewhere [isSupported] is false and nothing should offer to copy an
+/// image. On Linux the image only ever exists in memory and on the
+/// clipboard. Android's clipboard only holds a URI, so the image lies in the cache until the clipboard no longer offers
 /// it, which the plugin checks whenever the clipboard changes or the app
 /// gains focus.
 class ImageClipboard {
@@ -54,23 +47,6 @@ class ImageClipboard {
   Future<void> write(Uint8List bytes, {String? mimeType}) async {
     final originalType = imageMimeTypeOf(bytes) ?? mimeType;
     final png = originalType == 'image/png' ? bytes : await _encodePng(bytes);
-    if (NativeClipboard.active case final native?) {
-      final copied = await native.copy(
-        png,
-        original: bytes,
-        originalMimeType: originalType,
-      );
-      final error = switch (copied) {
-        NativeCopy.done => null,
-        NativeCopy.busy => ImageClipboardError.busy,
-        NativeCopy.undecodable => ImageClipboardError.undecodable,
-        NativeCopy.failed => ImageClipboardError.unavailable,
-      };
-      if (error != null) {
-        throw ImageClipboardException(error);
-      }
-      return;
-    }
     try {
       await withPlatformErrors(
         () => _channel.invokeMethod<void>('write', {
@@ -115,12 +91,8 @@ class ImageClipboard {
 /// Whether [platform] has an image clipboard here.
 @visibleForTesting
 bool hasImageClipboard(TargetPlatform platform) => switch (platform) {
-  TargetPlatform.linux ||
-  TargetPlatform.macOS ||
-  TargetPlatform.windows ||
-  TargetPlatform.android ||
-  TargetPlatform.iOS => true,
-  TargetPlatform.fuchsia => false,
+  TargetPlatform.linux || TargetPlatform.android => true,
+  _ => false,
 };
 
 /// The image format [bytes] start with, for the formats chat images come in.

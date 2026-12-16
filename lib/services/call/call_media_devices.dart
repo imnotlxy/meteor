@@ -68,13 +68,13 @@ class CallDeviceChoice {
     this.systemAudioFirst = false,
   });
 
-  /// livekit_client picks microphones on desktops only, and outputs
-  /// everywhere but on iOS, where the system routes audio. WebRTC lists
-  /// the system's device first, as "default", on Linux and macOS only.
+  /// livekit_client picks microphones on Linux only, and outputs
+  /// everywhere. WebRTC lists the system's device first, as "default", on
+  /// Linux only.
   static CallDeviceChoice get platform => CallDeviceChoice(
-    audioInput: Platform.isLinux || Platform.isMacOS || Platform.isWindows,
-    audioOutput: !Platform.isIOS,
-    systemAudioFirst: Platform.isLinux || Platform.isMacOS,
+    audioInput: Platform.isLinux,
+    audioOutput: true,
+    systemAudioFirst: Platform.isLinux,
   );
 }
 
@@ -91,10 +91,8 @@ class CallDeviceOptions {
   const CallDeviceOptions({this.system, this.devices = const []});
 
   /// [listed] in WebRTC's order. Where [systemFirst], the first one is the
-  /// system's: on macOS `default` before the device's own entry, on Linux
-  /// `default: <name>` before `<name>`. With no device of the kind at all,
-  /// macOS still lists that entry, without an id, and none of it is
-  /// offered.
+  /// system's: on Linux `default: <name>` before `<name>`. An entry without
+  /// an id is no device, and is not offered.
   factory CallDeviceOptions.of(
     List<MediaDevice> listed, {
     required bool systemFirst,

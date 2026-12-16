@@ -33,7 +33,13 @@ void main() {
         'statusMsg': null,
       });
 
-      expect(presence, const UserPresence(userId: '@dave:localhost', state: PresenceState.unknown));
+      expect(
+        presence,
+        const UserPresence(
+          userId: '@dave:localhost',
+          state: PresenceState.unknown,
+        ),
+      );
       expect(presence.isKnown, isFalse);
     });
   });
@@ -71,7 +77,10 @@ void main() {
     });
 
     test('show nothing for unknown presence', () {
-      const unknown = UserPresence(userId: '@eve:localhost', state: PresenceState.unknown);
+      const unknown = UserPresence(
+        userId: '@eve:localhost',
+        state: PresenceState.unknown,
+      );
 
       expect(unknown.stateLabel(l10n, now), isNull);
       expect(unknown.summary(l10n, now), isNull);

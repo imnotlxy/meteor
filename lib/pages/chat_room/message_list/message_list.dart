@@ -21,7 +21,6 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/pages/chat_room/history_slots.dart';
 import 'package:meteor/pages/chat_room/message_menu_actions.dart';
 import 'package:meteor/pages/chat_room/message_selection_controller.dart';
-import 'package:meteor/services/keyed_listeners.dart';
 import 'package:meteor/pages/chat_room/chat_text_style.dart';
 import 'package:meteor/pages/chat_room/deleted_runs.dart';
 import 'package:meteor/pages/chat_room/message_list/history_viewport.dart';
@@ -156,7 +155,6 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
 
   final HistoryGeometry _geometry = HistoryGeometry();
   final GlobalKey _viewportKey = GlobalKey();
-  late final KeyedSubscription _transcriptionChanges;
   final _HistoryExtentEstimator _extentEstimator = _HistoryExtentEstimator();
   // Scroll-driven materialization changes only rebuild the viewport subtree
   // (via this notifier), never the LayoutBuilder/Scrollable above it.
@@ -639,8 +637,6 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
   void initState() {
     super.initState();
     _geometry.addListener(_handleGeometryChanged);
-    _transcriptionChanges = MessageAudioTranscriptionRepository.instance
-        .watchEveryKey(_handleTranscriptionLayoutChanged);
   }
 
   @override
@@ -668,45 +664,11 @@ class MessageListState extends State<MessageList> implements _SelectableRows {
   void dispose() {
     _viewportOffset?.removeListener(_handleViewportOffsetChanged);
     _geometry.removeListener(_handleGeometryChanged);
-    _transcriptionChanges.cancel();
     _geometry.dispose();
     _materializedRevision.dispose();
     _isTypingRowOnScreen.dispose();
     _jumpHighlight.dispose();
     super.dispose();
-  }
-
-  void _handleTranscriptionLayoutChanged(String transcriptionKey) {
-    if (!mounted) {
-      return;
-    }
-
-    for (final message in widget.messages) {
-      final audioSource = message.audio?.source;
-      if (audioSource == null) {
-        continue;
-      }
-
-      final key = MessageAudioRepository.instance.buildKey(
-        _rowInputs.roomId,
-        audioSource,
-      );
-      if (key != transcriptionKey) {
-        continue;
-      }
-
-      final messageIndex = widget.messages.indexOf(message);
-      if (messageIndex < 0) {
-        return;
-      }
-
-      _geometry.invalidateMeasuredExtent(_slots.slotOfMessage(messageIndex));
-      _geometry.requestWindowRefresh();
-      _scheduleViewportMaintenance();
-      _itemCache.remove(ValueKey('history-message-${message.id}'));
-      _materializedRevision.value++;
-      return;
-    }
   }
 
   @override

@@ -81,15 +81,9 @@ void main() {
     await app.settings.setThemeMode(ThemeMode.light);
 
     exchange.release();
-    // A desktop's browser shows the page of the port it came back to, while
-    // the session of iOS closes once it hands the app its scheme.
-    final redirect = Uri.parse(
-      browser.opened.single.queryParameters['redirectUrl']!,
-    );
+    // The browser shows the page of the port it came back to.
     final page = await result;
-    if (redirect.isScheme('http')) {
-      expect(page.body, contains('Signed in'));
-    }
+    expect(page.body, contains('Signed in'));
     await app.waitFor(find.text('Rocket lab'));
 
     final logins = requests.fromApp(method: 'POST', pathEnding: '/login');

@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:image_picker_android/image_picker_android.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
-import 'package:meteor_media/meteor_media.dart';
 
 /// A photo or video the system handed over, checked like any other
 /// attachment before it reaches the preview.
@@ -25,12 +24,6 @@ abstract interface class MediaPicker {
   /// [filterLabel] names the photos and videos filter of a file dialog.
   Future<List<PickedMedia>> pickMedia({required String filterLabel});
 
-  /// A photo or a video, whichever the user switches the system camera to.
-  /// Only for [MediaCamera.photoOrVideo].
-  ///
-  /// Throws [NoCameraAppException] when there is no camera.
-  Future<PickedMedia?> captureMedia();
-
   /// Throws [NoCameraAppException] when there is no camera app.
   Future<PickedMedia?> takePhoto();
 
@@ -43,29 +36,21 @@ enum MediaCamera {
   /// Desktops only offer picking.
   none,
 
-  /// One camera the user switches between photo and video in, as iOS's
-  /// does: [MediaPicker.captureMedia].
-  photoOrVideo,
-
   /// Android's capture intents each take one kind, so photo and video are
   /// offered apart: [MediaPicker.takePhoto] and [MediaPicker.recordVideo].
   photoAndVideoApart,
 }
 
 MediaCamera mediaCameraOf(TargetPlatform platform) => switch (platform) {
-  TargetPlatform.iOS => MediaCamera.photoOrVideo,
   TargetPlatform.android => MediaCamera.photoAndVideoApart,
   _ => MediaCamera.none,
 };
 
-/// The platform's own interfaces: Android's Photo Picker and iOS's PHPicker
-/// for photos and videos together, the camera app through its capture
-/// intent on Android and the system camera on iOS, and the file dialog (the
-/// portal on Linux) elsewhere.
+/// The platform's own interfaces: on Android the Photo Picker for photos and
+/// videos together and the camera app through its capture intent, on Linux
+/// the file dialog of the portal.
 class SystemMediaPicker implements MediaPicker {
-  const SystemMediaPicker({this.openCamera = SystemCamera.captureMedia});
-
-  final Future<CapturedMedia?> Function() openCamera;
+  const SystemMediaPicker();
 
   static const _desktopMimeTypes = ['image/*', 'video/*'];
   static const _desktopExtensions = [
@@ -86,7 +71,6 @@ class SystemMediaPicker implements MediaPicker {
     'avi',
     '3gp',
   ];
-  static const _desktopUniformTypes = ['public.image', 'public.movie'];
 
   static ImagePicker _imagePicker() {
     // Without this Android hands the choice to the generic document browser
@@ -112,7 +96,6 @@ class SystemMediaPicker implements MediaPicker {
           label: filterLabel,
           mimeTypes: _desktopMimeTypes,
           extensions: _desktopExtensions,
-          uniformTypeIdentifiers: _desktopUniformTypes,
         ),
       ],
     );
@@ -126,20 +109,6 @@ class SystemMediaPicker implements MediaPicker {
   @override
   Future<PickedMedia?> recordVideo() =>
       _capture(() => _imagePicker().pickVideo(source: ImageSource.camera));
-
-  // image_picker opens the iOS camera for either a photo or a video, never
-  // both, so the camera that offers both is opened by the app itself.
-  @override
-  Future<PickedMedia?> captureMedia() async {
-    try {
-      return await openCamera();
-    } on CameraCaptureException catch (error) {
-      if (error.error == CameraCaptureError.noCamera) {
-        throw const NoCameraAppException();
-      }
-      rethrow;
-    }
-  }
 
   static Future<PickedMedia?> _capture(Future<XFile?> Function() open) async {
     final XFile? file;

@@ -6,9 +6,8 @@
 #
 # <command> with a shell command line appended runs that line in a shell
 # there, such as `ssh <destination>`, and <copy> is the path of the copy
-# there. Bash there may be as old as macOS's 3.2, with the tools of macOS or
-# of Git for Windows. What is copied are the files Git does not ignore, and
-# the extra ones.
+# there. Bash there may be as old as macOS's 3.2, with the tools of macOS.
+# What is copied are the files Git does not ignore, and the extra ones.
 #
 # Only the files whose content differs are sent, with new modification times,
 # so that the builds there see what changed, and only that. The files sent
@@ -31,12 +30,10 @@ shift
 there=("$@")
 
 state=build/e2e/sync
-# Where copies on Windows kept that record before copies on Macs had one.
-legacy_state=build/e2e/windows/sync
 
 # Runs on the other side: makes sha1 the command that writes SHA-1 sums as
-# sha1sum does, which is sha1sum where there is one, as on Git for Windows,
-# else the shasum of macOS.
+# sha1sum does, which is sha1sum where there is one, else the shasum of
+# macOS.
 find_sha1() {
   if command -v sha1sum >/dev/null; then
     sha1=(sha1sum)
@@ -57,21 +54,15 @@ present() {
   done <"$1"
 }
 
-# Runs on the other side, in the copy. Takes in the record of what was sent
-# from where copies on Windows kept it before, so that what was sent then
-# still goes once it is gone here. Removes the files recorded as sent whose
-# path is not in next/files any more, only while they still hold what was
-# sent, then records both what was and what will be sent there for the
+# Runs on the other side, in the copy. Removes the files recorded as sent
+# whose path is not in next/files any more, only while they still hold what
+# was sent, then records both what was and what will be sent there for the
 # files still sent, as the copy that follows may end halfway. It runs in an
 # && list there, where errors do not end the shell, so it returns on each.
 prune() {
-  local state=$1 legacy_state=$2 root line path current dir
+  local state=$1 root line path current dir
   root=$(pwd -P) || return
   [ -f "$state/synced" ] || : >"$state/synced" || return
-  if [ -f "$legacy_state/synced" ]; then
-    LC_ALL=C sort -u -o "$state/synced" "$state/synced" "$legacy_state/synced" || return
-    rm -rf -- "$legacy_state" || return
-  fi
   tr '\0' '\n' <"$state/next/files" >"$state/next/paths" || return
   awk 'NR == FNR { kept[$0]; next } !(substr($0, 43) in kept)' \
     "$state/next/paths" "$state/synced" >"$state/next/gone" || return
@@ -128,17 +119,14 @@ mkdir "$work/next"
 done >"$work/next/files"
 xargs -0 sha1sum -- <"$work/next/files" | LC_ALL=C sort >"$work/next/sums"
 
-# What is sent there is a tar archive, which ends by itself, as Windows' ssh
-# server passes no end of input on.
 tar --create --directory "$work" next |
   "${there[@]}" "mkdir -p $copy/$state && cd $copy && rm -rf $state/next && tar -x -C $state"
 # The functions run in bash there, whatever shell the command starts, read
-# from the input rather than quoted into the command line, which the ssh
-# server of Windows mangles. It ends with an exit, as no end of input comes,
-# with the status of the first command that failed.
+# from the input rather than quoted into the command line. It ends with the
+# status of the first command that failed.
 {
   declare -f find_sha1 present prune
-  echo "find_sha1 && cd $copy && prune $state $legacy_state &&"
+  echo "find_sha1 && cd $copy && prune $state &&"
   echo "  present $state/next/files | xargs -0 -r \"\${sha1[@]}\" --"
   echo "exit \$?"
 } | "${there[@]}" "bash -s" | sed 's/^\\//; s/ \*/  /' | LC_ALL=C sort >"$work/there"

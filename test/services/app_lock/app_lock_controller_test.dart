@@ -148,11 +148,11 @@ void main() {
 
     test('two processes count their wrong ones together', () async {
       final app = await lockedWithPin();
-      final extension = await restart();
+      final other = await restart();
 
       await Future.wait([
         app.unlockWithPin(_wrongPin),
-        extension.unlockWithPin(_wrongPin),
+        other.unlockWithPin(_wrongPin),
       ]);
 
       expect((await restart()).failedAttempts, 2);
@@ -161,17 +161,17 @@ void main() {
         PinUnlockResult.attemptsExhausted,
       );
       expect(
-        await extension.unlockWithPin(_pin),
+        await other.unlockWithPin(_pin),
         PinUnlockResult.attemptsExhausted,
       );
-      expect(extension.isLocked, isTrue);
+      expect(other.isLocked, isTrue);
     });
 
     test('is counted against what the other process left', () async {
       final app = await lockedWithPin();
-      final extension = await restart();
-      await extension.unlockWithPin(_wrongPin);
-      await extension.unlockWithPin(_wrongPin);
+      final other = await restart();
+      await other.unlockWithPin(_wrongPin);
+      await other.unlockWithPin(_wrongPin);
 
       expect(
         await app.unlockWithPin(_wrongPin),
@@ -645,18 +645,18 @@ void main() {
       expect(controller.signOutOwed, isTrue);
     });
 
-    test('begun in the app shuts the share extension too', () async {
+    test('begun in one process shuts another too', () async {
       final app = await lockedWithPin();
-      final extension = await restart();
+      final other = await restart();
       app.attachSignOut(() async => throw const SocketException('off'));
       await app.signOutEverywhere();
 
       expect(
-        await extension.unlockWithPin(_pin),
+        await other.unlockWithPin(_pin),
         PinUnlockResult.attemptsExhausted,
       );
-      expect(extension.isLocked, isTrue);
-      expect(extension.signOutOwed, isTrue);
+      expect(other.isLocked, isTrue);
+      expect(other.signOutOwed, isTrue);
     });
   });
 
@@ -765,11 +765,11 @@ void main() {
       expect(controller.isLocked, isFalse);
     });
 
-    test('picks up the wrong PINs entered in the share extension', () async {
+    test('picks up the wrong PINs entered in another process', () async {
       final controller = await unlocked();
-      final extension = await restart();
-      await extension.unlockWithPin(_wrongPin);
-      await extension.unlockWithPin(_wrongPin);
+      final other = await restart();
+      await other.unlockWithPin(_wrongPin);
+      await other.unlockWithPin(_wrongPin);
       final adopted = Completer<void>();
       controller.addListener(() {
         if (controller.failedAttempts == 2) adopted.complete();
@@ -781,37 +781,34 @@ void main() {
       expect(controller.isLocked, isFalse);
     });
 
-    test(
-      'signs out when the share extension took the last wrong PIN',
-      () async {
-        final controller = await unlocked();
-        bool? lockedWhileSigningOut;
-        controller.attachSignOut(
-          () async => lockedWhileSigningOut = controller.isLocked,
-        );
-        final extension = await restart();
-        for (
-          var attempt = 0;
-          attempt < AppLockController.maxAttempts;
-          attempt++
-        ) {
-          await extension.unlockWithPin(_wrongPin);
+    test('signs out when another process took the last wrong PIN', () async {
+      final controller = await unlocked();
+      bool? lockedWhileSigningOut;
+      controller.attachSignOut(
+        () async => lockedWhileSigningOut = controller.isLocked,
+      );
+      final other = await restart();
+      for (
+        var attempt = 0;
+        attempt < AppLockController.maxAttempts;
+        attempt++
+      ) {
+        await other.unlockWithPin(_wrongPin);
+      }
+      final lockRemoved = Completer<void>();
+      controller.addListener(() {
+        if (!controller.isEnabled && !lockRemoved.isCompleted) {
+          lockRemoved.complete();
         }
-        final lockRemoved = Completer<void>();
-        controller.addListener(() {
-          if (!controller.isEnabled && !lockRemoved.isCompleted) {
-            lockRemoved.complete();
-          }
-        });
+      });
 
-        leaveFor(controller, Duration.zero);
-        await lockRemoved.future;
+      leaveFor(controller, Duration.zero);
+      await lockRemoved.future;
 
-        expect(lockedWhileSigningOut, isTrue);
-        expect(controller.signOut, AppLockSignOut.none);
-        expect((await restart()).isEnabled, isFalse);
-      },
-    );
+      expect(lockedWhileSigningOut, isTrue);
+      expect(controller.signOut, AppLockSignOut.none);
+      expect((await restart()).isEnabled, isFalse);
+    });
   });
 
   group('what the system covered while the app was away', () {

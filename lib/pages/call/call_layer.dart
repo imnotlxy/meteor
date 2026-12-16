@@ -3,8 +3,7 @@
 // this device is in on pages that keep no place for it. Sits above the
 // navigator, so that it shows whichever page is open. It also keeps the
 // alerts of ringing calls outside the app going, whose buttons answer and
-// decline as the app's do, and on macOS the panel of a ringing call of any
-// account.
+// decline as the app's do.
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -18,7 +17,6 @@ import 'package:meteor/services/accounts.dart' as accounts;
 import 'package:meteor/services/call/call_alerts.dart';
 import 'package:meteor/services/call/call_center.dart';
 import 'package:meteor/services/call/call_notifications.dart';
-import 'package:meteor/services/call/call_panel_alerts.dart';
 import 'package:meteor/services/native/hub.dart';
 import 'package:meteor/services/notification_target.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -40,7 +38,6 @@ class CallLayer extends StatefulWidget {
     this.openInAccount,
     this.declineInAccount = _declineInAccount,
     this.switchToAccount = accounts.switchToAccount,
-    this.accountsRinging = _hubAccountsRinging,
     required this.child,
   });
 
@@ -68,17 +65,10 @@ class CallLayer extends StatefulWidget {
   /// answering a call of that account there.
   final Future<void> Function(String accountId) switchToAccount;
 
-  /// Follows the calls ringing for every signed-in account, which the panel
-  /// of [alertOutlets] tells of.
-  final AccountsRinging Function() accountsRinging;
-
   final Widget child;
 
   static Future<void> _declineInAccount(NotifiedCall call) =>
       AccountHub(call.accountId).declineCall(call.roomId, call.callId);
-
-  static AccountsRinging _hubAccountsRinging() =>
-      HubAccountsRinging(accounts.AccountsStore.instance);
 
   @override
   State<CallLayer> createState() => _CallLayerState();
@@ -88,8 +78,6 @@ class _CallLayerState extends State<CallLayer> {
   final _placement = CallScreenPlacement();
   StreamSubscription<void>? _screenRequests;
   CallAlerts? _alerts;
-  CallPanelAlerts? _panelAlerts;
-  AccountsRinging? _accountsRinging;
 
   /// The call of another account answered from its notification, which the
   /// next account in front answers if it is that one.
@@ -115,12 +103,6 @@ class _CallLayerState extends State<CallLayer> {
       _settings = settings?..addListener(_reconsiderAlerts);
     }
     _alerts ??= _makeAlerts();
-    // Also when the theme or the language changes, which the panel follows.
-    if (_panelAlerts == null) {
-      _panelAlerts = _makePanelAlerts();
-    } else {
-      _panelAlerts?.reconsider();
-    }
   }
 
   @override
@@ -132,20 +114,12 @@ class _CallLayerState extends State<CallLayer> {
       _alerts?.dispose();
       _alerts = _makeAlerts();
     }
-    if (!identical(oldWidget.alertOutlets, widget.alertOutlets)) {
-      _disposePanelAlerts();
-      _panelAlerts = _makePanelAlerts();
-    } else {
-      // Its calls ring on in the background, where the panel follows them.
-      _panelAlerts?.center = widget.center;
-    }
   }
 
   @override
   void dispose() {
     unawaited(_screenRequests?.cancel());
     _alerts?.dispose();
-    _disposePanelAlerts();
     _settings?.removeListener(_reconsiderAlerts);
     _lifecycle.dispose();
     super.dispose();
@@ -198,50 +172,6 @@ class _CallLayerState extends State<CallLayer> {
     onDeclined: (call) => unawaited(_declineElsewhere(call)),
   );
 
-  /// The panel's buttons do what a notification's do, also while no
-  /// account is in front to take a call of its own, as during a switch.
-  late final _panelHandlers = CallNotificationHandlers(
-    onOpened: (call, token) =>
-        (_alerts?.handlers ?? _elsewhere).onOpened(call, token),
-    onAnswered: (call, token) =>
-        (_alerts?.handlers ?? _elsewhere).onAnswered(call, token),
-    onDeclined: (call) => (_alerts?.handlers ?? _elsewhere).onDeclined(call),
-  );
-
-  CallPanelAlerts? _makePanelAlerts() {
-    final panel = widget.alertOutlets?.panel;
-    if (panel == null) return null;
-    final ringing = _accountsRinging = widget.accountsRinging();
-    return CallPanelAlerts(
-      panel: panel,
-      accounts: ringing,
-      localizations: () => context.l10n,
-      colors: () => Theme.of(context).colorScheme,
-      shownInApp: _callShownInApp,
-      handlers: _panelHandlers,
-    )..center = widget.center;
-  }
-
-  void _disposePanelAlerts() {
-    _panelAlerts?.dispose();
-    _panelAlerts = null;
-    _accountsRinging?.dispose();
-    _accountsRinging = null;
-  }
-
-  /// The layer shows the first call ringing for the account in front over
-  /// whatever page is open, so whenever the window is in front.
-  NotifiedCall? _callShownInApp() {
-    final center = widget.center;
-    final call = center?.ringing.firstOrNull;
-    if (center == null || call == null || !_inFront()) return null;
-    return (
-      accountId: center.accountId,
-      roomId: call.roomId,
-      callId: call.eventId,
-    );
-  }
-
   void _openElsewhere(NotifiedCall call, String? activationToken) {
     unawaited(widget.alertOutlets?.attention.present(activationToken));
     widget.openInAccount?.call(
@@ -274,10 +204,7 @@ class _CallLayerState extends State<CallLayer> {
     }
   }
 
-  void _reconsiderAlerts() {
-    _alerts?.reconsider();
-    _panelAlerts?.reconsider();
-  }
+  void _reconsiderAlerts() => _alerts?.reconsider();
 
   /// As for messages: the user's switch for notifications, and whether they
   /// want them while the app is in front.
@@ -288,8 +215,6 @@ class _CallLayerState extends State<CallLayer> {
         (!_inFront() || settings.notifyWhenAppInForeground);
   }
 
-  /// On macOS, the app is resumed while it is active with its window on
-  /// screen, which makes its only window the key one.
   static bool _inFront() =>
       WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
 
@@ -323,7 +248,6 @@ class _CallLayerState extends State<CallLayer> {
       builder: (context, child) {
         final ringing = center.ringing.firstOrNull;
         final active = center.active;
-        final platform = Theme.of(context).platform;
         final pageDepth = widget.pageDepth?.value;
         final showsBar =
             active != null &&
@@ -338,17 +262,9 @@ class _CallLayerState extends State<CallLayer> {
           child: CallbackShortcuts(
             bindings: {
               if (ringing != null) ...{
-                primaryShortcut(
-                  LogicalKeyboardKey.keyA,
-                  platform,
-                  shift: true,
-                ): () =>
+                primaryShortcut(LogicalKeyboardKey.keyA, shift: true): () =>
                     unawaited(_answer(ringing)),
-                primaryShortcut(
-                  LogicalKeyboardKey.keyD,
-                  platform,
-                  shift: true,
-                ): () =>
+                primaryShortcut(LogicalKeyboardKey.keyD, shift: true): () =>
                     unawaited(_declineQuietly(center, ringing)),
               },
             },

@@ -35,14 +35,12 @@ ChatMessage _message({
 MessageMenuActions _actionsFor(
   ChatMessage message, {
   bool canReplyInThread = true,
-  bool canTranscribe = false,
   bool canReplyPrivately = false,
   bool canCopyImages = false,
   bool canViewSource = false,
 }) => MessageMenuActions.forMessage(
   message,
   canReplyInThread: canReplyInThread,
-  canTranscribe: canTranscribe,
   canReplyPrivately: canReplyPrivately,
   canCopyImages: canCopyImages,
   canViewSource: canViewSource,
@@ -121,9 +119,7 @@ void main() {
           ChatAudio(source: '{"url":"mxc://localhost/a"}', fileName: 'a.ogg'),
         ),
       ),
-      canTranscribe: true,
     );
-    expect(voice.primary, contains(MessageMenuAction.transcribeAudio));
     expect(voice.primary, isNot(contains(MessageMenuAction.copy)));
   });
 

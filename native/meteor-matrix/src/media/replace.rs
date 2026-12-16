@@ -3,20 +3,17 @@
 //!
 //! The new file is written next to the destination and renamed onto it,
 //! which the XDG document portal allows in the folder of a file it handed
-//! out. The macOS sandbox grants the chosen file alone, so there it is
-//! written in the folder macOS hands out for replacing items on the
-//! destination's volume. Where neither is possible it is renamed from a
-//! private folder of the app, and where that crosses file systems or is
-//! refused too, the destination is written in place from the finished copy,
-//! in one go that a cancel no longer stops: only an error writing it then
-//! loses what was there.
+//! out. Where that is not possible it is renamed from a private folder of
+//! the app, and where that crosses file systems or is refused too, the
+//! destination is written in place from the finished copy, in one go that a
+//! cancel no longer stops: only an error writing it then loses what was
+//! there.
 //!
 //! A rename puts a new file in the old one's place rather than new contents
 //! into the old file. The new file takes over the old one's permission bits,
-//! but not its owner, ACLs or extended attributes (macOS tags, SELinux
-//! labels), nor on Windows its alternate data streams, and other hard links
-//! to the old file keep the old contents. That is the price of never leaving
-//! the user half a file.
+//! but not its owner, ACLs or extended attributes (SELinux labels), and
+//! other hard links to the old file keep the old contents. That is the price
+//! of never leaving the user half a file.
 
 use super::{
     disk_cache::{create_private_file, create_private_folder},
@@ -46,49 +43,6 @@ impl SaveChunkPause {
         crate::testing::scope::part::<Self>()
             .0
             .load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-/// Stands in for the folder macOS hands out for replacing a file, so tests
-/// elsewhere go the way the sandbox makes saves go.
-#[cfg(test)]
-#[derive(Default)]
-pub(super) struct ReplacementFolderStandIn(std::sync::Mutex<StandInFolders>);
-
-#[cfg(test)]
-#[derive(Default)]
-struct StandInFolders {
-    base: Option<PathBuf>,
-    handed_out: Vec<PathBuf>,
-}
-
-#[cfg(test)]
-impl ReplacementFolderStandIn {
-    fn with<R>(use_folders: impl FnOnce(&mut StandInFolders) -> R) -> R {
-        let part = crate::testing::scope::part::<Self>();
-        let mut folders = part
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        use_folders(&mut folders)
-    }
-
-    /// Hands out new folders under `base` from now on.
-    pub(super) fn set(base: PathBuf) {
-        Self::with(|folders| folders.base = Some(base));
-    }
-
-    pub(super) fn handed_out() -> Vec<PathBuf> {
-        Self::with(|folders| folders.handed_out.clone())
-    }
-
-    fn folder() -> Option<PathBuf> {
-        Self::with(|folders| {
-            let folder = folders.base.as_ref()?.join(random_hex().ok()?);
-            std::fs::create_dir_all(&folder).ok()?;
-            folders.handed_out.push(folder.clone());
-            Some(folder)
-        })
     }
 }
 
@@ -238,8 +192,6 @@ struct StagedFile {
     file: Option<File>,
     /// Names `path` for [`remove_staged_leftovers`] until the file is gone.
     journal_entry: Option<PathBuf>,
-    /// The folder macOS made for it, which goes with it.
-    own_folder: Option<PathBuf>,
     /// In the destination's folder, where nothing but a rename is needed.
     is_beside: bool,
 }
@@ -275,15 +227,11 @@ impl StagedFile {
                 Ok(staged)
             }
             Err(Unstaged::Folder(error)) if error.kind() == ErrorKind::PermissionDenied => {
-                match Self::in_replacement_folder(target, &name, places.journal) {
-                    Some(staged) => staged,
-                    None => Self::private(places.private_folder),
-                }
+                Self::private(places.private_folder)
             }
             Err(error) => Err(error),
         }?;
         // Replacing a file keeps who may read it.
-        #[cfg(unix)]
         if let (Ok(metadata), Some(file)) = (std::fs::metadata(target), &staged.file) {
             let _ = file.set_permissions(metadata.permissions());
         }
@@ -295,13 +243,12 @@ impl StagedFile {
         loop {
             let path = folder.join(staged_name(name).map_err(Unstaged::Journal)?);
             let journal_entry = record_staged(journal, &path).map_err(Unstaged::Journal)?;
-            match create_hidden(&path) {
+            match File::options().write(true).create_new(true).open(&path) {
                 Ok(file) => {
                     return Ok(Self {
                         path,
                         file: Some(file),
                         journal_entry: Some(journal_entry),
-                        own_folder: None,
                         is_beside: false,
                     });
                 }
@@ -315,35 +262,12 @@ impl StagedFile {
         }
     }
 
-    /// `None` when there is no such folder or it takes no file either.
-    fn in_replacement_folder(
-        target: &Path,
-        name: &str,
-        journal: &Path,
-    ) -> Option<Result<Self, Unstaged>> {
-        let folder = replacement_folder(target)?;
-        match Self::in_folder(&folder, name, journal) {
-            Ok(mut staged) => {
-                staged.own_folder = Some(folder);
-                Some(Ok(staged))
-            }
-            Err(error) => {
-                let _ = std::fs::remove_dir(&folder);
-                match error {
-                    Unstaged::Journal(_) => Some(Err(error)),
-                    Unstaged::Folder(_) => None,
-                }
-            }
-        }
-    }
-
     fn private(folder: &Path) -> Result<Self, Unstaged> {
         let path = folder.join("staged");
         Ok(Self {
             file: Some(File::create(&path).map_err(Unstaged::Journal)?),
             path,
             journal_entry: None,
-            own_folder: None,
             is_beside: false,
         })
     }
@@ -366,10 +290,7 @@ impl StagedFile {
     }
 
     fn replace(mut self, target: &Path) -> Result<(), Box<Unreplaced>> {
-        // Windows renames no file that is still open.
         self.file = None;
-        #[cfg(windows)]
-        unhide(&self.path, target);
         let renamed = if pause::fails(RENAMING_ACROSS_VOLUMES) {
             Err(ErrorKind::CrossesDevices.into())
         } else {
@@ -405,94 +326,15 @@ impl Drop for StagedFile {
         if let Some(entry) = self.journal_entry.take() {
             let _ = std::fs::remove_file(entry);
         }
-        if let Some(folder) = self.own_folder.take() {
-            let _ = std::fs::remove_dir(folder);
-        }
     }
 }
 
-/// Explorer shows files whose names start with a dot; this one stays out of
-/// sight while it is written.
-#[cfg(windows)]
-fn create_hidden(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    File::options()
-        .write(true)
-        .create_new(true)
-        .attributes(windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN)
-        .open(path)
-}
-
-#[cfg(not(windows))]
-fn create_hidden(path: &Path) -> io::Result<File> {
-    File::options().write(true).create_new(true).open(path)
-}
-
-/// Gives the staged file the attributes of the file it replaces, or of a new
-/// one, so that it does not stay hidden.
-#[cfg(windows)]
-fn unhide(staged: &Path, target: &Path) {
-    use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW,
-    };
-    let attributes = match std::fs::metadata(target) {
-        Ok(metadata) => metadata.file_attributes(),
-        Err(_) => FILE_ATTRIBUTE_ARCHIVE,
-    };
-    let wide: Vec<u16> = staged.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: `wide` is a NUL-terminated path that outlives the call.
-    unsafe { SetFileAttributesW(wide.as_ptr(), attributes & !FILE_ATTRIBUTE_HIDDEN) };
-}
-
-#[cfg(unix)]
 fn sync_folder_of(target: &Path) -> io::Result<()> {
     let folder = match target.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
     };
     File::open(folder)?.sync_all()
-}
-
-/// NTFS journals the rename itself.
-#[cfg(not(unix))]
-fn sync_folder_of(_target: &Path) -> io::Result<()> {
-    Ok(())
-}
-
-/// The folder macOS hands out for replacing `target`, on its volume and one
-/// the sandbox lets the app write, as documents being saved use.
-fn replacement_folder(target: &Path) -> Option<PathBuf> {
-    #[cfg(test)]
-    if let Some(folder) = ReplacementFolderStandIn::folder() {
-        return Some(folder);
-    }
-    platform_replacement_folder(target)
-}
-
-#[cfg(target_os = "macos")]
-fn platform_replacement_folder(target: &Path) -> Option<PathBuf> {
-    use objc2_foundation::{NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSURL};
-    // Only the volume of the URL counts, and a new file has none yet.
-    let on_volume = if target.exists() {
-        target
-    } else {
-        target.parent()?
-    };
-    let url = NSURL::from_file_path(on_volume)?;
-    let manager = NSFileManager::defaultManager();
-    let folder = manager.URLForDirectory_inDomain_appropriateForURL_create_error(
-        NSSearchPathDirectory::ItemReplacementDirectory,
-        NSSearchPathDomainMask::UserDomainMask,
-        Some(&url),
-        true,
-    );
-    folder.ok()?.to_file_path()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn platform_replacement_folder(_target: &Path) -> Option<PathBuf> {
-    None
 }
 
 fn random_hex() -> io::Result<String> {
@@ -554,32 +396,12 @@ fn is_staged_file(path: &Path) -> bool {
             .is_ok_and(|metadata| metadata.is_file())
 }
 
-#[cfg(unix)]
 fn path_bytes(path: &Path) -> Vec<u8> {
     std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec()
 }
 
-#[cfg(unix)]
 fn path_of_bytes(bytes: Vec<u8>) -> PathBuf {
     PathBuf::from(<std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes))
-}
-
-#[cfg(windows)]
-fn path_bytes(path: &Path) -> Vec<u8> {
-    std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str())
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
-#[cfg(windows)]
-fn path_of_bytes(bytes: Vec<u8>) -> PathBuf {
-    let wide: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|pair| u16::from_le_bytes(*pair))
-        .collect();
-    PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(&wide))
 }
 
 #[cfg(test)]

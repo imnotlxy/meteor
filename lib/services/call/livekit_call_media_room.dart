@@ -17,8 +17,6 @@ import 'matrix_rtc_key_provider.dart';
 import 'media_projection_shares.dart';
 import 'screen_cast_capture.dart';
 import 'screen_cast_portal.dart';
-import 'screen_source_watcher.dart';
-import 'system_screen_picker.dart';
 
 const _connectOptions = ConnectOptions(autoSubscribe: true);
 
@@ -161,16 +159,8 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   bool _connectFailed = false;
   Future<void>? _disconnecting;
 
-  /// Where the system has a picker of its own, what the user picks there
-  /// is captured by the picker's side, not by WebRTC.
-  final _systemPicker = SystemScreenPicker.native;
-
   late final _screenShare = RoomScreenShare<List<LocalTrack>>(
-    portal:
-        _systemPicker ??
-        MediaProjectionShares.native ??
-        NativeScreenCastPortal.native,
-    sources: NativeScreenSourceWatcher.native,
+    portal: MediaProjectionShares.native ?? NativeScreenCastPortal.native,
     publish: (tracks) async {
       final participant = _room.localParticipant;
       if (_disposed || participant == null) {
@@ -198,9 +188,7 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
     },
     onLost: (end) {
       if (_disposed) return;
-      _events.add(
-        CallMediaRoomScreenShareLost(denied: end == ScreenCastEnd.denied),
-      );
+      _events.add(const CallMediaRoomScreenShareLost());
     },
     release: (tracks) async {
       for (final track in tracks) {
@@ -372,47 +360,16 @@ class LiveKitCallMediaRoom implements CallMediaRoom {
   }
 
   @override
-  Future<void> setScreenShareEnabled(
-    bool enabled, {
-    String? source,
-    bool audio = false,
-  }) async {
+  Future<void> setScreenShareEnabled(bool enabled, {String? source}) async {
     if (!enabled) return _screenShare.stop();
     await _capture(
-      () => _screenShare.start((source) async {
-        final systemPicker = _systemPicker;
-        if (systemPicker != null) {
-          return [await _captureSystemPick(systemPicker, source)];
-        }
-        final options = ScreenShareCaptureOptions(
-          sourceId: source,
-          captureScreenAudio: audio,
-        );
-        return audio
-            ? await LocalVideoTrack.createScreenShareTracksWithAudio(options)
-            : [await LocalVideoTrack.createScreenShareTrack(options)];
-      }, source: source),
-    );
-  }
-
-  /// The track of what the user picked at the system's picker, sent like
-  /// any other shared screen, at the size it is captured at.
-  static Future<LocalTrack> _captureSystemPick(
-    SystemScreenPicker picker,
-    String source,
-  ) async {
-    final captured = await picker.capture(source);
-    // livekit_client makes a track only of what it captures itself.
-    // ignore: invalid_use_of_internal_member
-    return LocalVideoTrack(
-      TrackSource.screenShareVideo,
-      captured.stream,
-      captured.stream.getVideoTracks().first,
-      ScreenShareCaptureOptions(
-        params: VideoParameters(
-          dimensions: VideoDimensions(captured.width, captured.height),
-          encoding: VideoParametersPresets.screenShareH1080FPS15.encoding,
-        ),
+      () => _screenShare.start(
+        (source) async => [
+          await LocalVideoTrack.createScreenShareTrack(
+            ScreenShareCaptureOptions(sourceId: source),
+          ),
+        ],
+        source: source,
       ),
     );
   }

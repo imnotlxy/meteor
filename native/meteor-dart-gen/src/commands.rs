@@ -28,15 +28,11 @@ pub enum Home {
     Domain(String),
     /// With those of the app as a whole, which run on no account.
     App,
-    /// With those of the share extension.
-    Share,
 }
 
 impl Home {
     pub fn of(command: &Command) -> Self {
-        if command.is("share") {
-            Home::Share
-        } else if command.is("app") {
+        if command.is("app") {
             Home::App
         } else {
             Home::Domain(command.domain.clone())
@@ -47,7 +43,6 @@ impl Home {
         match self {
             Home::Domain(domain) => format!("{}CommandsOfRust", pascal(domain)),
             Home::App => "AppCommandsOfRust".to_owned(),
-            Home::Share => "ShareCommandsOfRust".to_owned(),
         }
     }
 
@@ -55,7 +50,6 @@ impl Home {
         match self {
             Home::Domain(domain) => format!("{domain}.g.dart"),
             Home::App => "app.g.dart".to_owned(),
-            Home::Share => "share.g.dart".to_owned(),
         }
     }
 
@@ -63,7 +57,6 @@ impl Home {
         match self {
             Home::Domain(domain) => format!("The {domain} commands of an account."),
             Home::App => "The commands of the app as a whole, which run on no account.".to_owned(),
-            Home::Share => "The commands of the share extension.".to_owned(),
         }
     }
 }
@@ -228,7 +221,7 @@ impl Surface {
             let _ = write!(signature, "{{{named}}}");
         }
         let runner = match home {
-            Home::Domain(_) | Home::Share => "",
+            Home::Domain(_) => "",
             Home::App => "_noAccount.",
         };
         let mut arguments = format!("'{}'", command.name);

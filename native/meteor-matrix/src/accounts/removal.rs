@@ -527,7 +527,6 @@ mod tests {
             .and_then(|()| std::fs::write(app.join("unknown"), b"of the app"))
             .and_then(|()| layout::take_layout(&app).map(drop));
         assert!(written.is_ok(), "{written:?}");
-        #[cfg(unix)]
         {
             let linked = std::os::unix::fs::symlink(kept.path(), gone.path().join("to-kept"))
                 .and_then(|()| {

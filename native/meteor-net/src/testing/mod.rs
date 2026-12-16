@@ -14,7 +14,6 @@ mod server;
 mod server_tests;
 mod spawn;
 mod tls;
-#[cfg(unix)]
 mod umask;
 
 pub use device_grant::{FakeDeviceGrant, USER_CODE};
@@ -29,5 +28,4 @@ pub use spawn::{Stream, Streams, spawn};
 pub use tls::https_front;
 #[cfg(test)]
 pub(crate) use tls::test_root;
-#[cfg(unix)]
 pub use umask::let_others_read_new_files;

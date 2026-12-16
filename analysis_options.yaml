@@ -4,9 +4,6 @@ analyzer:
     - flatpak-build/**
     - .flatpak-builder/**
     - android/**
-    - ios/**
     - web/**
-    - windows/**
-    - macos/**
     - linux/**
 include: package:flutter_lints/flutter.yaml

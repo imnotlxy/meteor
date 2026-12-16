@@ -36,21 +36,14 @@ void main() {
     await app.tap(find.text(_rocketId));
     await app.waitUntil('the browser to open', () => browser.opened.isNotEmpty);
     final left = redirectOf(browser.opened.single);
-    // iOS has its session come back to the app's scheme, where nothing
-    // listens, and gives it to nobody but the session that is gone.
-    final listens = left.isScheme('http');
-    if (listens) {
-      expect(await browser.isListening(left), isTrue);
-    }
+    expect(await browser.isListening(left), isTrue);
     browser.leave();
     await app.tap(find.byType(BackButton));
     await app.waitFor(find.text('Server Name or URL'));
-    if (listens) {
-      await app.waitUntil(
-        'the abandoned login to stop listening',
-        () async => !await browser.isListening(left),
-      );
-    }
+    await app.waitUntil(
+      'the abandoned login to stop listening',
+      () async => !await browser.isListening(left),
+    );
 
     await app.goToServer(scenario.homeserver.url);
     await app.tap(find.text(_rocketId));
@@ -70,12 +63,10 @@ void main() {
     );
     await app.tap(find.widgetWithText(FilledButton, 'Sign In'));
     await app.waitFor(find.text('Rocket lab'));
-    if (listens) {
-      await app.waitUntil(
-        'the overtaken login to stop listening',
-        () async => !await browser.isListening(overtaken),
-      );
-    }
+    await app.waitUntil(
+      'the overtaken login to stop listening',
+      () async => !await browser.isListening(overtaken),
+    );
 
     final logins = scenario.homeserver.requests.fromApp(
       method: 'POST',

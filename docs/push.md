@@ -1,6 +1,6 @@
 # Push notifications
 
-Meteor receives pushes while it is not running only through [UnifiedPush](https://unifiedpush.org), on Android and, in the Flatpak, on Linux; it has no FCM or APNs transport, and the iOS and macOS builds have no notification service extension. Push is off until the user picks UnifiedPush in the settings. The app only knows the `PushProvider` interface (`lib/services/push/push_provider.dart`); `PushManager` registers the endpoint of the provider chosen in the settings as an HTTP pusher (`format: event_id_only`) for the account in front, and removes it on logout, on a switch of provider and when the provider loses the endpoint. Without push, and on iOS, macOS and Windows, notifications appear only while the app is running. A registration or a setting left by a provider the app no longer has, such as FCM, reads as no push, and its pusher is removed on the next start.
+Meteor receives pushes while it is not running only through [UnifiedPush](https://unifiedpush.org), on Android and, in the Flatpak, on Linux; it has no FCM transport. Push is off until the user picks UnifiedPush in the settings. The app only knows the `PushProvider` interface (`lib/services/push/push_provider.dart`); `PushManager` registers the endpoint of the provider chosen in the settings as an HTTP pusher (`format: event_id_only`) for the account in front, and removes it on logout, on a switch of provider and when the provider loses the endpoint. Without push, notifications appear only while the app is running. A registration or a setting left by a provider the app no longer has, such as FCM, reads as no push, and its pusher is removed on the next start.
 
 Pushes that arrive while the app is not in front all end in `handleUnifiedPush` (`lib/services/push/push_background.dart`), which have Rust resolve the event and show what it says with the same notification code as sync.
 
@@ -27,7 +27,6 @@ Sync tells of events too (`notify/live.rs`, for the account in front only, as th
 | --- | --- |
 | Android | Its line goes out of the room's conversation, also from a notification a push or an earlier run of the app put up; the notification goes once no line is left. |
 | Linux | Its line goes out of the room's notification that this run of the app shows. Notifications of an earlier run are closed when the app starts, and one the UnifiedPush helper showed has no lines to take out: it stays until its room is read. |
-| iOS, macOS, Windows | A room's notification shows one message. It is taken away if it shows the redacted one, as the app showed it in this run or, where the system lists what it still shows, in an earlier one. A notification of a newer message stays. Not tried on a device. |
 
 ### What the switches do to a push
 

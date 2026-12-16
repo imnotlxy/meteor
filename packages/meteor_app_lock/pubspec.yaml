@@ -23,11 +23,3 @@ flutter:
       android:
         package: cc.lxy.meteor.applock
         pluginClass: MeteorAppLockPlugin
-      ios:
-        pluginClass: MeteorAppLockPlugin
-        sharedDarwinSource: true
-      macos:
-        pluginClass: MeteorAppLockPlugin
-        sharedDarwinSource: true
-      windows:
-        pluginClass: MeteorAppLockPluginCApi

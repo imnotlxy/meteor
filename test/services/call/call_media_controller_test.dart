@@ -11,8 +11,6 @@ import 'package:meteor/services/call/call_media_room.dart';
 import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/pulse_audio_probe.dart';
-import 'package:meteor/services/call/screen_cast_portal.dart'
-    show ScreenShareDenied;
 import 'package:meteor/services/call/screen_share_platform.dart';
 import 'package:meteor/services/native/hub.dart';
 
@@ -177,7 +175,7 @@ class FakeRoom implements CallMediaRoom {
   void end(CallMediaRoomEnd end) => events_.add(CallMediaRoomEnded(end));
 
   /// As when the system ends what is shared for something that went wrong.
-  void loseScreenShare({required bool denied}) {
+  void loseScreenShare() {
     final local = local_!;
     local_ = CallMediaRoomParticipant(
       identity: local.identity,
@@ -188,7 +186,7 @@ class FakeRoom implements CallMediaRoom {
     );
     events_
       ..add(const CallMediaRoomChanged())
-      ..add(CallMediaRoomScreenShareLost(denied: denied));
+      ..add(const CallMediaRoomScreenShareLost());
   }
 
   @override
@@ -263,14 +261,10 @@ class FakeRoom implements CallMediaRoom {
   var shareAttempt = 0;
 
   @override
-  Future<void> setScreenShareEnabled(
-    bool enabled, {
-    String? source,
-    bool audio = false,
-  }) async {
+  Future<void> setScreenShareEnabled(bool enabled, {String? source}) async {
     if (disposed) throw const CallCaptureException('disconnected');
     final attempt = ++shareAttempt;
-    log.add('screen $enabled ${source ?? 'system'} audio=$audio');
+    log.add('screen $enabled ${source ?? 'system'}');
     if (enabled) await screenShareGate?.future;
     if (enabled && screenShareFails) {
       throw CallCaptureException(screenShareFailure);
@@ -2044,24 +2038,9 @@ void main() {
       await h.controller.setScreenShareEnabled(false);
       expect(h.state.local.screenShareOn, isFalse);
       expect(h.log.where((line) => line.startsWith('screen')), [
-        'screen true screen:0 audio=false',
-        'screen false system audio=false',
+        'screen true screen:0',
+        'screen false system',
       ]);
-    });
-
-    test('passes on system audio where the platform has it', () async {
-      final h = Harness(
-        initial: session(),
-        screenSharing: const ScreenSharePlatform(
-          picker: ScreenSharePicker.system,
-          systemAudio: true,
-        ),
-      );
-      await h.controller.start();
-      await h.connected();
-
-      await h.controller.setScreenShareEnabled(true);
-      expect(h.log.last, 'screen true system audio=true');
     });
 
     test('nothing is shared before the call is connected, nor where the '
@@ -2127,58 +2106,24 @@ void main() {
       expect(h.state.local.screenShareOn, isTrue);
     });
 
-    test('a share the system does not let the app record says that, until '
-        'it fails otherwise or starts', () async {
+    test('a share the system ends for a failure says so until asked '
+        'again', () async {
       final h = Harness(initial: session());
       await h.controller.start();
       await h.connected();
-      h.room_
-        ..screenShareFails = true
-        ..screenShareFailure = const ScreenShareDenied();
-
       await h.controller.setScreenShareEnabled(true, source: 'screen:0');
-      expect(h.state.local.screenShareDenied, isTrue);
+      expect(h.state.local.screenShareOn, isTrue);
+
+      h.room_.loseScreenShare();
+
+      expect(h.state.local.screenShareOn, isFalse);
       expect(h.state.local.screenShareFailed, isTrue);
       expect(h.state.phase, CallMediaPhase.connected);
 
-      h.room_.screenShareFailure = 'refused';
       await h.controller.setScreenShareEnabled(true, source: 'screen:0');
-      expect(h.state.local.screenShareDenied, isFalse);
-      expect(h.state.local.screenShareFailed, isTrue);
-
-      h.room_.screenShareFailure = const ScreenShareDenied();
-      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
-      expect(h.state.local.screenShareDenied, isTrue);
-
-      h.room_.screenShareFails = false;
-      await h.controller.setScreenShareEnabled(true, source: 'screen:0');
-      expect(h.state.local.screenShareDenied, isFalse);
       expect(h.state.local.screenShareFailed, isFalse);
       expect(h.state.local.screenShareOn, isTrue);
     });
-
-    for (final denied in [true, false]) {
-      test('a share the system ends for ${denied ? 'a denial' : 'a failure'} '
-          'says so until asked again', () async {
-        final h = Harness(initial: session());
-        await h.controller.start();
-        await h.connected();
-        await h.controller.setScreenShareEnabled(true, source: 'screen:0');
-        expect(h.state.local.screenShareOn, isTrue);
-
-        h.room_.loseScreenShare(denied: denied);
-
-        expect(h.state.local.screenShareOn, isFalse);
-        expect(h.state.local.screenShareFailed, isTrue);
-        expect(h.state.local.screenShareDenied, denied);
-        expect(h.state.phase, CallMediaPhase.connected);
-
-        await h.controller.setScreenShareEnabled(true, source: 'screen:0');
-        expect(h.state.local.screenShareFailed, isFalse);
-        expect(h.state.local.screenShareDenied, isFalse);
-        expect(h.state.local.screenShareOn, isTrue);
-      });
-    }
 
     test('a share the user stopped is not said to have failed, whatever the '
         'room tells of it later', () async {
@@ -2188,10 +2133,9 @@ void main() {
       await h.controller.setScreenShareEnabled(true, source: 'screen:0');
       await h.controller.setScreenShareEnabled(false);
 
-      h.room_.loseScreenShare(denied: true);
+      h.room_.loseScreenShare();
 
       expect(h.state.local.screenShareFailed, isFalse);
-      expect(h.state.local.screenShareDenied, isFalse);
     });
 
     test('a new connection does not share again by itself', () async {
@@ -2207,7 +2151,7 @@ void main() {
 
       expect(h.state.local.screenShareOn, isFalse);
       expect(h.log.where((line) => line.startsWith('screen')), [
-        'screen true screen:0 audio=false',
+        'screen true screen:0',
       ]);
     });
     test('losing the connection ends the share, which does not come back '
@@ -2226,8 +2170,8 @@ void main() {
       expect(h.state.local.screenShareOn, isFalse);
       expect(h.state.local.screenShareFailed, isFalse);
       expect(h.log.where((line) => line.startsWith('screen')), [
-        'screen true screen:0 audio=false',
-        'screen false system audio=false',
+        'screen true screen:0',
+        'screen false system',
       ]);
       expect(h.rooms, hasLength(1));
     });
@@ -2249,8 +2193,8 @@ void main() {
       await pumpEventQueue();
 
       expect(h.log.where((line) => line.startsWith('screen')), [
-        'screen true system audio=false',
-        'screen false system audio=false',
+        'screen true system',
+        'screen false system',
         'screen released',
       ]);
       expect(h.state.local.screenShareOn, isFalse);

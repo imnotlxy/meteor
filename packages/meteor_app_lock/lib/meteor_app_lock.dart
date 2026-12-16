@@ -1,7 +1,7 @@
 /// What the app lock needs from the system: its fingerprint or face prompt,
 /// and keeping the app's content out of the app switcher and off the screen
-/// until the app has drawn anew. Android, iOS, macOS and Windows have the
-/// prompt; GNU/Linux has none of this, and no channel.
+/// until the app has drawn anew. Android has all of it; GNU/Linux has none of
+/// this, and no channel.
 library;
 
 import 'package:flutter/foundation.dart';
@@ -11,10 +11,6 @@ import 'package:flutter/services.dart';
 enum BiometricKind {
   /// Android does not tell fingerprint from face.
   biometrics,
-  touchId,
-  faceId,
-  opticId,
-  windowsHello,
 }
 
 /// How a request to prove who is holding the device ended.
@@ -37,14 +33,7 @@ class MeteorAppLock {
   static const MethodChannel _channel = MethodChannel('cc.lxy.meteor/app_lock');
 
   static bool get isSupported =>
-      !kIsWeb &&
-      switch (defaultTargetPlatform) {
-        TargetPlatform.android ||
-        TargetPlatform.iOS ||
-        TargetPlatform.macOS ||
-        TargetPlatform.windows => true,
-        TargetPlatform.linux || TargetPlatform.fuchsia => false,
-      };
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   /// What can unlock the app right now, or null when nothing is enrolled or
   /// the device has no such hardware.
@@ -76,16 +65,12 @@ class MeteorAppLock {
   /// Whether the system puts the app's last picture back on screen when the
   /// app returns, before the app has drawn again. There the plugin covers
   /// the app when it leaves, and only [showContent] takes the cover off.
-  static bool get coversContent =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+  static bool get coversContent => isSupported;
 
   /// Keeps what the app shows out of the app switcher, and covers the app
   /// from when it leaves the screen until [showContent]: Android leaves the
-  /// thumbnail blank and covers the activity when it stops, iOS covers its
-  /// windows whenever the app is not active. Desktop systems show live
-  /// windows, where this does nothing.
+  /// thumbnail blank and covers the activity when it stops. GNU/Linux shows
+  /// live windows, where this does nothing.
   static Future<void> hideFromAppSwitcher(bool hidden) async {
     if (!isSupported) {
       return;
