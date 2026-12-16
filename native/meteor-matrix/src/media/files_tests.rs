@@ -648,17 +648,9 @@ fn a_full_disk_is_told_apart_by_the_kind_of_its_error() {
 }
 
 /// The codes the system gives a write that found no room.
-#[cfg(any(target_os = "linux", target_os = "android", windows))]
 #[test]
 fn the_codes_of_a_full_disk_on_this_system_are_a_full_disk() {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
     let codes = [(28, "ENOSPC"), (122, "EDQUOT")];
-    #[cfg(windows)]
-    let codes = [
-        (39, "ERROR_HANDLE_DISK_FULL"),
-        (112, "ERROR_DISK_FULL"),
-        (1295, "ERROR_DISK_QUOTA_EXCEEDED"),
-    ];
     for (code, name) in codes {
         let error = std::io::Error::from_raw_os_error(code);
         assert_eq!(

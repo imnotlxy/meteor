@@ -321,9 +321,6 @@ fn platform_name(os: &str) -> &str {
     match os {
         "linux" => "Linux",
         "android" => "Android",
-        "ios" => "iOS",
-        "macos" => "macOS",
-        "windows" => "Windows",
         other => other,
     }
 }

@@ -267,8 +267,7 @@ class SharePreviewCard extends StatelessWidget {
         ? Icons.image_outlined
         : Icons.insert_drive_file_outlined;
     final iconWidget = Icon(icon, color: colorScheme.onSecondaryContainer);
-    // Only the small copy the platform made is drawn, never the file: a
-    // share extension has no memory to decode a photo with.
+    // Only the small copy the platform made is drawn, never the file.
     final preview = files.firstOrNull?.previewPath;
     final details = [
       if (files.isNotEmpty) files.map((file) => file.name).join(', '),

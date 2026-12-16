@@ -40,7 +40,7 @@ pub struct DirectPartnerData {
 /// name, avatar, last message, unread counts, and the direct chat partner.
 #[derive(Serialize, Dart)]
 #[serde(rename_all = "camelCase")]
-#[dart(copy_with)]
+#[dart(root, copy_with)]
 pub struct RoomSummaryData {
     pub id: String,
     pub name: String,

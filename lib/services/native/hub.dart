@@ -5,7 +5,6 @@ import 'package:meteor/models/account_summary.dart';
 import 'package:meteor/models/generated/error.g.dart';
 import 'package:meteor/models/json.dart';
 import 'package:meteor/models/media_file.dart';
-import 'package:meteor/models/shared_content.dart';
 import 'package:meteor/models/timeline_lifecycle.dart';
 import 'package:meteor/services/native/generated/event_names.g.dart';
 import 'package:meteor/services/native/generated/models.g.dart';
@@ -30,7 +29,6 @@ part 'generated/push.g.dart';
 part 'generated/rooms.g.dart';
 part 'generated/search.g.dart';
 part 'generated/session.g.dart';
-part 'generated/share.g.dart';
 part 'generated/timeline.g.dart';
 
 /// Ends a command once its answer no longer matters. A search that the server
@@ -348,81 +346,6 @@ final class SessionHub extends AccountHub {
 }
 
 const _noAccount = AccountHub(null);
-
-/// What the share extension asks, in its own process beside the app with no
-/// account running: each command names the app's data directory, and the
-/// account it is about.
-final class ShareHub extends AccountCommands with ShareCommandsOfRust {
-  const ShareHub(this.dataDir);
-
-  final String dataDir;
-
-  @override
-  String? get accountId => null;
-
-  /// The signed-in accounts, the one the app shows first.
-  Future<List<AccountSummary>> accounts() async =>
-      (await shareAccounts(dataDir: dataDir)).accounts;
-
-  /// The rooms of [account] as they were last stored, without asking the
-  /// server.
-  Future<ShareRooms> rooms(String account) =>
-      shareRooms(dataDir: dataDir, account: account);
-
-  /// The rooms of [account] as the server has them now. Fails without the
-  /// server, which leaves what [rooms] gives as it was.
-  Future<ShareRooms> refreshRooms(String account) =>
-      shareRefreshRooms(dataDir: dataDir, account: account);
-
-  /// The file of an avatar's thumbnail, `null` if it can't be had.
-  Future<String?> avatar(String account, String url) =>
-      shareAvatar(dataDir: dataDir, account: account, url: url);
-
-  /// Sends [text] and [files] to [roomId] and completes once all of it is
-  /// through; [HubEvents.shareProgress] tells how far it is. After a failure
-  /// the same [shareId] sends only what is still missing. [cancel] ends it
-  /// with [HubErrorCode.cancelled].
-  Future<void> send({
-    required String shareId,
-    required String account,
-    required String roomId,
-    String? text,
-    List<SharedFile> files = const [],
-  }) => shareSend(
-    dataDir: dataDir,
-    shareId: shareId,
-    account: account,
-    roomId: roomId,
-    text: text,
-    files: [
-      for (final file in files)
-        ShareFileArgs(
-          path: file.path,
-          fileName: file.name,
-          mimeType: file.mimeType ?? 'application/octet-stream',
-          width: file.width,
-          height: file.height,
-          durationMillis: file.durationMillis,
-          isAnimated: file.isAnimated,
-          thumbnail: switch (file.thumbnail) {
-            final thumbnail? => ShareThumbnailArgs(
-              path: thumbnail.path,
-              mimeType: thumbnail.mimeType,
-              width: thumbnail.width,
-              height: thumbnail.height,
-            ),
-            null => null,
-          },
-        ),
-    ],
-  );
-
-  Future<void> cancel(String shareId) => shareCancel(shareId: shareId);
-
-  /// Lets go of every account once no share is under way, so that the
-  /// process can end.
-  Future<void> close() => shareClose();
-}
 
 /// The commands of whichever account is in front when they are called, and
 /// those of the app as a whole, which belong to no account.

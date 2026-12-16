@@ -1,10 +1,8 @@
-/// GStreamer playback, as the `video_player` backend on Linux and Windows
-/// and the `just_audio` backend on Linux, plus what else the app needs from
-/// GStreamer: why a file could not be played, and on Linux a video's still
-/// frame and live camera frames.
+/// GStreamer playback, as the `video_player` and `just_audio` backend on
+/// Linux, plus what else the app needs from GStreamer: why a file could not
+/// be played, a video's still frame and live camera frames.
 library;
 
-import 'package:flutter/foundation.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -33,10 +31,7 @@ class MeteorGstreamer {
   /// restarts included.
   static void registerWith() {
     VideoPlayerPlatform.instance = GstVideoPlayer();
-    // Audio on Windows stays with `just_audio_windows`.
-    if (defaultTargetPlatform == TargetPlatform.linux) {
-      JustAudioPlatform.instance = GstJustAudio();
-    }
+    JustAudioPlatform.instance = GstJustAudio();
     GstBackend.instance;
   }
 

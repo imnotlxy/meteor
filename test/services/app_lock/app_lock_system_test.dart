@@ -42,7 +42,7 @@ void main() {
   testWidgets('the cover stays until a second frame after the return', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
     var finished = false;
     await const AppLockSystem().hideFromAppSwitcher(true);
     await covered(1);
@@ -101,7 +101,7 @@ void main() {
   testWidgets('a platform without a cover is not asked and not waited for', (
     tester,
   ) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
 
     await const AppLockSystem().showContent();
 

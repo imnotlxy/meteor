@@ -8,7 +8,7 @@
       The N slowest frames (by build time) and the framework phases inside each, plus the custom timeline spans
       whose names start with PREFIX (see "Custom spans" in tool/perf/README.md).
   analyze.py mem RUN_DIR [--phase PHASE] [--rows N] [--markdown]
-      The samples of a memory scenario (tool/perf/run.sh linux mem), at most N rows spread evenly over the run,
+      The samples of a memory scenario (tool/perf/run.sh mem), at most N rows spread evenly over the run,
       and the growth per iteration over the second half of the run in KB (threads: count), from a least-squares
       fit. See "Memory" in tool/perf/README.md.
 

@@ -11,8 +11,6 @@
 //!
 //! `METEOR_HEADLESS_BIN` picks the build, by default the one of this workspace.
 
-#![cfg(unix)]
-
 use meteor_net::testing::{ScratchDir, scratch_dir};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -1269,14 +1267,14 @@ mod integration {
         let mut bob = sign_in("push-b", 1, "PUSHRECEIVER");
         let room = create_room(&mut alice.client, true);
         join(&mut alice.client, &mut bob, &room);
-        let event_id = send_text(&mut alice.client, &room, "seen from the extension");
+        let event_id = send_text(&mut alice.client, &room, "seen from the push process");
         bob.client.message(&room, &event_id, |item| {
             item["content"]["kind"] != "unableToDecrypt"
         });
 
         let working_dir = scratch_dir("push-process");
-        let mut extension = Client::start_in(&working_dir);
-        let notification = extension.ok(
+        let mut push_process = Client::start_in(&working_dir);
+        let notification = push_process.ok(
             "fetch_notification",
             json!({
                 "dataDir": bob.dir.to_string_lossy(),
@@ -1287,7 +1285,7 @@ mod integration {
         );
         assert_eq!(notification["eventId"], json!(event_id), "{notification}");
         assert_eq!(
-            notification["preview"]["body"], "seen from the extension",
+            notification["preview"]["body"], "seen from the push process",
             "{notification}",
         );
     }

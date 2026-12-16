@@ -1,4 +1,5 @@
-//! The token refresh lock for platforms where a file lock can't work.
+//! The token refresh lock of processes the system may suspend, where a file
+//! lock can't work.
 
 use super::{
     driver::{CryptoDriver, Holder, LeaseGate, LeaseStore, REFRESH_LOCK_KEY, wait_for_lease},
@@ -57,9 +58,8 @@ impl HeldRefreshLock for RefreshHold {
     }
 }
 
-/// A [`RefreshLock`] that a suspended process loses by not renewing it, which
-/// is what iOS needs: there a process can stop for good with a file lock in
-/// its hands. It is a lease of its own in the crypto store, under the key
+/// A [`RefreshLock`] that a suspended process loses by not renewing it, as
+/// such a process can stop for good with a file lock in its hands. It is a lease of its own in the crypto store, under the key
 /// `matrix-sdk` used for the same thing, and apart from the lease on the store
 /// because a sync round holds that one while it runs into an expired token.
 #[derive(Debug)]

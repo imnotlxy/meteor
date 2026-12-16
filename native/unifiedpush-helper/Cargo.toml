@@ -11,7 +11,7 @@ name = "meteor-unifiedpush"
 path = "src/main.rs"
 
 # The helper is for Linux, the one system with a session bus it serves on;
-# elsewhere it is an entry point with nothing behind it.
+# on Android it is an entry point with nothing behind it.
 [target.'cfg(target_os = "linux")'.dependencies]
 meteor-dbus = { path = "../meteor-dbus" }
 meteor-dto = { path = "../meteor-dto" }

@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:meteor_gstreamer/meteor_gstreamer.dart';
@@ -22,27 +21,13 @@ void main() {
     late JustAudioPlatform audioBefore;
 
     setUp(() => audioBefore = JustAudioPlatform.instance);
-    tearDown(() {
-      debugDefaultTargetPlatformOverride = null;
-      JustAudioPlatform.instance = audioBefore;
-    });
+    tearDown(() => JustAudioPlatform.instance = audioBefore);
 
-    test('plays video and audio on Linux', () {
-      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-
+    test('plays video and audio', () {
       MeteorGstreamer.registerWith();
 
       expect(VideoPlayerPlatform.instance, isA<GstVideoPlayer>());
       expect(JustAudioPlatform.instance, isA<GstJustAudio>());
-    });
-
-    test('plays only video on Windows, which has an audio player', () {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-
-      MeteorGstreamer.registerWith();
-
-      expect(VideoPlayerPlatform.instance, isA<GstVideoPlayer>());
-      expect(JustAudioPlatform.instance, same(audioBefore));
     });
   });
 

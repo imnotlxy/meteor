@@ -28,8 +28,6 @@ import 'package:meteor/services/call/call_session_link.dart';
 import 'package:meteor/services/call/call_system.dart';
 import 'package:meteor/services/call/camera_portal.dart';
 import 'package:meteor/services/call/camera_question_exit.dart';
-import 'package:meteor/services/call/screen_source_watcher.dart';
-import 'package:meteor/services/call/system_screen_picker.dart';
 import 'package:meteor/services/chat_sounds.dart';
 import 'package:meteor/services/linux_window_frame.dart';
 import 'package:meteor/services/media_byte_cache.dart';
@@ -54,18 +52,12 @@ import 'package:meteor/widgets/linux_header_bar_sync.dart';
 import 'package:meteor/widgets/page_depth_observer.dart';
 import 'package:meteor/widgets/menu_row.dart';
 import 'package:meteor/theme/app_fonts.dart';
-import 'package:meteor/share_extension/main.dart' as share_extension;
 import 'package:meteor_files/meteor_files.dart' show BrowserSignIn;
 import 'package:meteor/theme/app_theme.dart';
 import 'package:meteor/widgets/loading_transition.dart';
 import 'package:meteor/widgets/root_page_switcher.dart';
 import 'package:meteor/widgets/snapshot_boundary.dart';
 import 'package:meteor/widgets/verification_flows_dialog.dart';
-
-/// What the share extensions of iOS and macOS start instead of [main]. It is
-/// here because the macOS engine only finds entrypoints of the root library.
-@pragma('vm:entry-point')
-void shareExtensionMain() => share_extension.runShareExtension();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -78,9 +70,7 @@ Future<void> main() async {
   await LinuxWindowFrame.initialize();
   unawaited(SystemLinks(MatrixLinkRouter.instance).listen());
   unawaited(IncomingShares.instance.listen());
-  SystemScreenPicker.attach();
-  NativeScreenSourceWatcher.attach();
-  final dataDir = await AppDataDirectory.prepare();
+  final dataDir = await AppDataDirectory.resolve();
   MeteorNative.initialize();
   await NotificationService.instance.init();
   // Loaded before the first frame so it already uses the saved theme and

@@ -39,36 +39,27 @@ class _ShortcutsHelpDialog extends StatelessWidget {
         null,
         [
           _ShortcutEntry(
-            primaryShortcutLabel('K', platform),
+            primaryShortcutLabel('K'),
             l10n.shortcutsOpenRoomSwitcher,
           ),
+          _ShortcutEntry(primaryShortcutLabel('N'), l10n.roomListNewChat),
+          _ShortcutEntry(primaryShortcutLabel('F'), l10n.shortcutsSearchRoom),
           _ShortcutEntry(
-            primaryShortcutLabel('N', platform),
-            l10n.roomListNewChat,
-          ),
-          _ShortcutEntry(
-            primaryShortcutLabel('F', platform),
-            l10n.shortcutsSearchRoom,
-          ),
-          _ShortcutEntry(
-            primaryShortcutLabel('F', platform, shift: true),
+            primaryShortcutLabel('F', shift: true),
             l10n.globalSearchTitle,
           ),
+          _ShortcutEntry(primaryShortcutLabel('G'), l10n.shortcutsJumpToDate),
           _ShortcutEntry(
-            primaryShortcutLabel('G', platform),
-            l10n.shortcutsJumpToDate,
-          ),
-          _ShortcutEntry(
-            roomSwitchShortcutLabel('↑ ↓', platform),
+            roomSwitchShortcutLabel('↑ ↓'),
             l10n.shortcutsPreviousNextRoom,
           ),
           _ShortcutEntry(
-            roomSwitchShortcutLabel('↑ ↓', platform, shift: true),
+            roomSwitchShortcutLabel('↑ ↓', shift: true),
             l10n.shortcutsPreviousNextUnreadRoom,
           ),
           _ShortcutEntry('Esc', l10n.shortcutsFocusComposer),
           _ShortcutEntry(
-            '${primaryShortcutLabel('/', platform)} · ?',
+            '${primaryShortcutLabel('/')} · ?',
             l10n.shortcutsShowHelp,
           ),
         ],
@@ -91,7 +82,7 @@ class _ShortcutsHelpDialog extends StatelessWidget {
           _ShortcutEntry('Esc', l10n.shortcutsCancelReplyOrEdit),
           _ShortcutEntry('↑', l10n.shortcutsEditLastMessage),
           _ShortcutEntry(
-            primaryShortcutLabel('↑ ↓', platform),
+            primaryShortcutLabel('↑ ↓'),
             l10n.shortcutsReplyToAdjacentMessage,
           ),
         ],
@@ -101,11 +92,11 @@ class _ShortcutsHelpDialog extends StatelessWidget {
         null,
         [
           _ShortcutEntry(
-            shiftShortcutLabel(l10n.shortcutsClick, platform),
+            shiftShortcutLabel(l10n.shortcutsClick),
             l10n.shortcutsSelectUpToClicked,
           ),
           _ShortcutEntry(
-            shiftShortcutLabel('↑ ↓', platform),
+            shiftShortcutLabel('↑ ↓'),
             l10n.shortcutsExtendSelection,
           ),
         ],
@@ -115,7 +106,7 @@ class _ShortcutsHelpDialog extends StatelessWidget {
         l10n.shortcutsFormattingNote,
         [
           for (final action in FormatAction.values)
-            _ShortcutEntry(action.shortcutLabel(platform), action.label(l10n)),
+            _ShortcutEntry(action.shortcutLabel, action.label(l10n)),
         ],
       ),
       if (CallScope.maybeOf(context)?.offersCalls ?? false)
@@ -124,19 +115,16 @@ class _ShortcutsHelpDialog extends StatelessWidget {
           null,
           [
             _ShortcutEntry(
-              primaryShortcutLabel('A', platform, shift: true),
+              primaryShortcutLabel('A', shift: true),
               l10n.shortcutsAnswerCall,
             ),
             _ShortcutEntry(
-              primaryShortcutLabel('D', platform, shift: true),
+              primaryShortcutLabel('D', shift: true),
               l10n.shortcutsDeclineCall,
             ),
+            _ShortcutEntry(primaryShortcutLabel('D'), l10n.shortcutsToggleMute),
             _ShortcutEntry(
-              primaryShortcutLabel('D', platform),
-              l10n.shortcutsToggleMute,
-            ),
-            _ShortcutEntry(
-              primaryShortcutLabel('E', platform),
+              primaryShortcutLabel('E'),
               l10n.shortcutsToggleCamera,
             ),
           ],

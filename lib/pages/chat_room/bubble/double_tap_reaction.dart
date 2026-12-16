@@ -14,9 +14,8 @@ class _DoubleTapReaction extends StatefulWidget {
   /// Whether tapping twice could toggle this emoji on the message.
   final bool Function(String emoji) canReactWith;
 
-  /// Called with the emoji and where on the screen the second tap landed,
-  /// and answers whether the reaction was toggled.
-  final bool Function(String emoji, Offset globalPosition) onReact;
+  /// Called with the emoji and where on the screen the second tap landed.
+  final void Function(String emoji, Offset globalPosition) onReact;
   final Widget child;
 
   const _DoubleTapReaction({
@@ -80,11 +79,7 @@ class _DoubleTapReactionState extends State<_DoubleTapReaction> {
       _secondTapDeadline = Timer(kDoubleTapTimeout, _forgetFirstTap);
       return;
     }
-    final hasToggled = widget.onReact(emoji, up.position);
-    // The mouse is the only kind a trackpad's click arrives as.
-    if (hasToggled && up.kind == PointerDeviceKind.mouse) {
-      unawaited(Trackpad.playAlignmentHaptic());
-    }
+    widget.onReact(emoji, up.position);
   }
 
   @override

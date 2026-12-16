@@ -241,11 +241,11 @@ async fn a_server_unreachable_in_an_answer_that_comes_in_late_is_still_asked() {
     assert!(asks_about_carol);
 }
 
-/// A share extension asks for the devices of those it sends to on its own,
-/// and takes the answer in under the lease, maybe after the main app took
-/// in a newer one and saw Bob up to date. An answer from before a device
-/// signed in then leaves the device known, and Bob asked about again, as
-/// the extension can't tell which of the two answers is the newer one.
+/// A process beside the app asks for the devices of those it sends to on its
+/// own, and takes the answer in under the lease, maybe after the main app
+/// took in a newer one and saw Bob up to date. An answer from before a
+/// device signed in then leaves the device known, and Bob asked about again,
+/// as that process can't tell which of the two answers is the newer one.
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn an_answer_another_process_takes_in_late_leaves_newer_devices_known() {
     let server = TestServer::start().await;
@@ -258,11 +258,11 @@ async fn an_answer_another_process_takes_in_late_leaves_newer_devices_known() {
     let tracked = guard.update_tracked_users([bob]).await;
     assert!(tracked.is_ok(), "{tracked:?}");
     drop(guard);
-    let share = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Share).await;
+    let beside = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Push).await;
     let before_the_login = HeldAnswers::default();
     let answer = answer_about_bob(&server).held_by(&before_the_login);
     server.state().failures.push(("/keys/query", answer));
-    let outgoing = share.outgoing.clone();
+    let outgoing = beside.outgoing.clone();
     let late = tokio::spawn(async move {
         let users = [bob.to_owned()].into_iter().collect();
         outgoing.query_unknown_devices(&users).await
@@ -278,8 +278,8 @@ async fn an_answer_another_process_takes_in_late_leaves_newer_devices_known() {
     let queried = late.await;
 
     assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
-    assert!(knows_device(&share, "BOB2").await);
-    assert!(is_dirty(&share, bob).await);
+    assert!(knows_device(&beside, "BOB2").await);
+    assert!(is_dirty(&beside, bob).await);
     let queries = server.requests.count("/keys/query");
     let sent = main.outgoing.send_pending().await;
     assert!(sent.is_ok(), "{sent:?}");
@@ -305,7 +305,7 @@ async fn an_answer_the_machine_failed_to_take_in_still_outdates_earlier_ones() {
     drop(guard);
     let sent = main.outgoing.send_pending().await;
     assert!(sent.is_ok(), "{sent:?}");
-    let share = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Share).await;
+    let beside = TestDevice::at(&dir, &server.url, ALICE, "ALICE", Holder::Push).await;
     let before_the_login = HeldAnswers::default();
     let answer = answer_about_bob(&server).held_by(&before_the_login);
     server.state().failures.push(("/keys/query", answer));
@@ -313,9 +313,9 @@ async fn an_answer_the_machine_failed_to_take_in_still_outdates_earlier_ones() {
     before_the_login.until_arrived().await;
 
     let _new_login = signed_in_bob(&server, "BOB2").await;
-    let queried = share.outgoing.query_users([bob].into_iter()).await;
+    let queried = beside.outgoing.query_users([bob].into_iter()).await;
     assert!(queried.is_ok(), "{queried:?}");
-    assert!(knows_device(&share, "BOB2").await);
+    assert!(knows_device(&beside, "BOB2").await);
     let saving = pause::arm("crypto.save.changes");
     let failing = query_in_background(&main, BOB);
     saving.until_arrived().await;
@@ -328,11 +328,11 @@ async fn an_answer_the_machine_failed_to_take_in_still_outdates_earlier_ones() {
     let queried = late.await;
 
     assert!(matches!(queried, Ok(Ok(()))), "{queried:?}");
-    let guard = share.driver.guard().await;
+    let guard = beside.driver.guard().await;
     let guard = guard.unwrap_or_else(|error| panic!("no lease: {error}"));
     drop(guard);
-    assert!(knows_device(&share, "BOB2").await);
-    assert!(is_dirty(&share, bob).await);
+    assert!(knows_device(&beside, "BOB2").await);
+    assert!(is_dirty(&beside, bob).await);
 }
 
 async fn is_dirty(alice: &TestDevice, user: &UserId) -> bool {

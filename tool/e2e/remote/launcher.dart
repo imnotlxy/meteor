@@ -1,19 +1,18 @@
-// Starts throwaway homeservers for scenarios whose app runs on another
-// machine, see `tool/e2e/remote.sh`, and makes them reachable there through
-// the ssh connection that script holds to it. Everything here listens on
-// 127.0.0.1 only and is forwarded to the other machine's 127.0.0.1 by
-// `ssh -R`: Linux takes a packet for any of its addresses in by any interface,
-// so anything listening on the address of a bridge to a VM would be reachable
-// from the LAN as well. The launcher ends with every server it started once
-// its standard input closes, which is when the run that started it ends,
-// however it ends.
+// Starts throwaway homeservers for scenarios whose app runs on the Android
+// emulator of another machine, see `tool/e2e/remote.sh`, and makes them
+// reachable there through the ssh connection that script holds to it.
+// Everything here listens on 127.0.0.1 only and is forwarded to the other
+// machine's 127.0.0.1 by `ssh -R`. The launcher ends with every server it
+// started once its standard input closes, which is when the run that started
+// it ends, however it ends.
 //
 //   dart tool/e2e/remote/launcher.dart <ssh control socket> <secret>
-//       <continuwuity> <work directory> <output directory> [<adb serial>]
+//       <continuwuity> <work directory> <output directory> <adb serial>
+//       <reverse record>
 //
-// With an adb serial, the app runs on that Android device of the other
-// machine, and each port forwarded there is forwarded on to a port of the
-// device's 127.0.0.1 by `adb reverse`, which is the one the app is given:
+// The app runs on the Android device of the other machine that the adb
+// serial names, and each port forwarded there is forwarded on to a port of
+// the device's 127.0.0.1 by `adb reverse`, which is the one the app is given:
 // one free there may be taken on the device. Each forward it made is written
 // to the record file there that tool/e2e/android/emulator.sh made, so that
 // one it could not remove itself is removed when the run ends, and only one
@@ -25,7 +24,7 @@
 //   PUT    /<secret>/homeservers/<id>/pages/...  a page to preview
 //   GET    /<secret>/homeservers/<id>/asked      the paths previews asked for
 //   DELETE /<secret>/homeservers/<id>
-// The port each homeserver answers is one there as well, or the device's.
+// The port each homeserver answers is one of the device's as well.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -34,18 +33,15 @@ import '../../../integration_test/support/continuwuity.dart';
 import '../../../integration_test/support/web_pages.dart';
 
 Future<void> main(List<String> arguments) async {
-  if (arguments.length != 5 && arguments.length != 7) {
+  if (arguments.length != 7) {
     stderr.writeln(
       'usage: launcher.dart <ssh control socket> <secret> <continuwuity> '
-      '<work directory> <output directory> [<adb serial> <reverse record>]',
+      '<work directory> <output directory> <adb serial> <reverse record>',
     );
     exit(64);
   }
-  final [control, secret, binary, work, output, ...android] = arguments;
-  final tunnel = _Tunnel(
-    control,
-    android.isEmpty ? null : (serial: android[0], record: android[1]),
-  );
+  final [control, secret, binary, work, output, serial, record] = arguments;
+  final tunnel = _Tunnel(control, (serial: serial, record: record));
   final launcher = _Launcher(
     secret,
     binary,
@@ -66,12 +62,12 @@ Future<void> main(List<String> arguments) async {
 }
 
 /// The ssh connection to the other machine, a master that forwards are added
-/// to as homeservers start, and on to [_device] there, if any.
+/// to as homeservers start, and on to [_device] there.
 class _Tunnel {
   _Tunnel(this._control, this._device);
 
   final String _control;
-  final ({String serial, String record})? _device;
+  final ({String serial, String record}) _device;
   final _ports = <String, ({int there, int? device})>{};
 
   /// Ports on the device are taken from above the range its system hands
@@ -88,9 +84,6 @@ class _Tunnel {
     final there = int.parse((result.stdout as String).trim());
     _ports[target] = (there: there, device: null);
     final device = _device;
-    if (device == null) {
-      return there;
-    }
     final taken = await _listeningOn(device.serial);
     while (taken.contains(_nextDevicePort)) {
       _nextDevicePort++;
@@ -143,11 +136,8 @@ class _Tunnel {
 
   Future<void> cancel(String target) async {
     final ports = _ports.remove(target);
-    if ((_device, ports) case (
-      final device?,
-      (:final there, device: final onDevice?),
-    )) {
-      await _removeReverse(device, 'tcp:$onDevice', 'tcp:$there');
+    if (ports case (:final there, device: final onDevice?)) {
+      await _removeReverse(_device, 'tcp:$onDevice', 'tcp:$there');
     }
     await _ssh(['-O', 'cancel', '-R', '0:$target', 'e2e']);
   }
@@ -314,7 +304,7 @@ class _Homeserver {
   final LocalWebPages pages;
   final IOSink _log;
 
-  /// Where the server answers on the other machine.
+  /// Where the server answers on the device.
   final int port;
 
   static Future<_Homeserver> start({

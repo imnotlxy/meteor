@@ -4,22 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:livekit_client/livekit_client.dart' show MediaDevice;
 import 'package:meteor/services/call/call_media_devices.dart';
 
-// As flutter_webrtc 1.6.3 listed them: macOS 27.2 on a Mac mini without a
-// microphone once WebRTC's audio device module started, and Linux with
-// PulseAudio, two sinks and a sine source.
-const _macDefaultSpeaker = MediaDevice(
-  'default',
-  'Mac mini扬声器',
-  'audiooutput',
-  null,
-);
-const _macSpeaker = MediaDevice(
-  'BuiltInSpeakerDevice',
-  'Mac mini扬声器',
-  'audiooutput',
-  null,
-);
-const _macNoMicrophone = MediaDevice('', '', 'audioinput', null);
+// As flutter_webrtc 1.6.3 listed them on Linux with PulseAudio, two sinks
+// and a sine source.
+const _noMicrophone = MediaDevice('', '', 'audioinput', null);
 const _linuxDefaultSpeaker = MediaDevice(
   'default: Speaker',
   'default: Speaker',
@@ -63,16 +50,6 @@ void main() {
   });
 
   group('the device menu offers', () {
-    test('on macOS each speaker once, after the system\'s', () {
-      final options = CallDeviceOptions.of(const [
-        _macDefaultSpeaker,
-        _macSpeaker,
-      ], systemFirst: true);
-      expect(options.system, _macDefaultSpeaker);
-      expect(options.devices, [_macSpeaker]);
-      expect(options.isEmpty, isFalse);
-    });
-
     test('on Linux each sink once, after the system\'s', () {
       final options = CallDeviceOptions.of(const [
         _linuxDefaultSpeaker,
@@ -83,9 +60,9 @@ void main() {
       expect(options.devices, [_linuxSpeaker, _linuxHeadphones]);
     });
 
-    test('nothing for the entry macOS lists without any microphone', () {
+    test('nothing for an entry without an id', () {
       final options = CallDeviceOptions.of(const [
-        _macNoMicrophone,
+        _noMicrophone,
       ], systemFirst: true);
       expect(options.system, isNull);
       expect(options.devices, isEmpty);
@@ -94,9 +71,9 @@ void main() {
 
     test('the system\'s alone before WebRTC lists the devices it has', () {
       final options = CallDeviceOptions.of(const [
-        _macDefaultSpeaker,
+        _linuxDefaultSpeaker,
       ], systemFirst: true);
-      expect(options.system, _macDefaultSpeaker);
+      expect(options.system, _linuxDefaultSpeaker);
       expect(options.devices, isEmpty);
       expect(options.isEmpty, isFalse);
     });

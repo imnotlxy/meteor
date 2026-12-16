@@ -117,14 +117,12 @@ just prefetch flatpak    # one or more of the groups below
 | Group | Fetches, pinned in | Into |
 | --- | --- | --- |
 | `app` (the default) | the packages of `pubspec.lock` | the pub cache |
-| | flutter_webrtc's prebuilt libwebrtc on Linux and Windows, `flatpak/generated-sources/libwebrtc.json` and `libwebrtc-windows.json` | the package in the pub cache |
-| | the GStreamer installer on Windows, `packages/meteor_gstreamer/hook/src/windows_gstreamer.dart` | `%LOCALAPPDATA%\meteor-build\gstreamer` |
+| | flutter_webrtc's prebuilt libwebrtc on Linux, `flatpak/generated-sources/libwebrtc.json` | the package in the pub cache |
 | `flutter` | the packages the Flutter SDK on `PATH` builds its tool from on its first run, its `pubspec.lock` | the pub cache |
 | `flatpak` | the archives of `flatpak/generated-sources` for this machine: crates, packages, Flutter artifacts, libwebrtc | `.flatpak-builder/downloads` |
-| `libwebrtc-windows` | clang's runtime library for Windows on this machine's architecture, `tool/libwebrtc/sources.json` | `~/.cache/meteor-libwebrtc/downloads` |
 | `e2e` | continuwuity, `tool/e2e/homeservers/continuwuity.sh` | `~/.cache/meteor-e2e` |
 
-Afterwards build as always: `flutter pub get` (also with `--enforce-lockfile`), `flutter build`, `just flatpak`, `just libwebrtc-windows` and `just e2e` find these files and do not download them. Run it again after a lock file or a pin changes; what is in place is not fetched again. It needs Python 3.12 or newer; on Windows, run `python tool\prefetch.py`.
+Afterwards build as always: `flutter pub get` (also with `--enforce-lockfile`), `flutter build`, `just flatpak` and `just e2e` find these files and do not download them. Run it again after a lock file or a pin changes; what is in place is not fetched again. It needs Python 3.12 or newer.
 
 pub still asks pub.dev which versions exist, to tell of newer ones, and goes on without an answer. Where that takes long to fail, `flutter pub get --offline` and `flutter build --no-pub` do not ask.
 
@@ -134,7 +132,7 @@ Git sources are not prefetched, as git `insteadOf` covers them: with it, `just f
 
 ### `mirrors.toml`
 
-Without rules, everything comes from where it is pinned. Rules go into `~/.config/meteor-build/mirrors.toml` (`%APPDATA%\meteor-build\mirrors.toml` on Windows), or the file given with `--mirrors`:
+Without rules, everything comes from where it is pinned. Rules go into `~/.config/meteor-build/mirrors.toml`, or the file given with `--mirrors`:
 
 ```toml
 [rewrite]
@@ -153,6 +151,5 @@ A rule replaces the start of a URL, like git's `insteadOf`, and the first rule t
 - **Flutter artifacts outside Flatpak** (Dart SDK, engine): Flutter pins none of them. `FLUTTER_STORAGE_BASE_URL` works, on trust.
 - **Android SDK, NDK and CMake**: no mirror setting; install them beforehand.
 - **The Gradle distribution and Gradle dependencies**: the init script above moves the dependencies, on trust. The wrapper downloads the distribution from the URL in `android/gradle/wrapper/gradle-wrapper.properties`, unless it is already in `~/.gradle/wrapper/dists`.
-- **Swift packages on iOS and macOS** (flutter_webrtc's `WebRTC.xcframework`): their URLs are in the packages; they are checked against the checksums and revisions of the packages.
 - **Container images**: see the table; pulled by tag.
 - **`just flatpak-sources`**: it makes the pins, so it has to download from the origins.

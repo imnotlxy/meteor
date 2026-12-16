@@ -10,7 +10,7 @@ use super::runtime::room_for_events;
 use futures_util::future::BoxFuture;
 use meteor_dto::{
     AccountId, CommandTroubleData, DesktopCallPressData, DesktopNotificationEventData, HubError,
-    ShareProgressData, UnifiedPushEventData,
+    UnifiedPushEventData,
 };
 use meteor_matrix::accounts::{AccountEvent, AppEvent, EventSink};
 
@@ -42,8 +42,6 @@ meteor_matrix::events! {
         /// A command failed and is trying again; see `CommandCancellation`.
         #[dart(manual)]
         CommandTrouble(CommandTroubleData) = "command_trouble",
-        /// How far the share the extension is sending has got.
-        ShareProgress(ShareProgressData) = "share_progress",
         /// What the user did with a room's notification on the Linux
         /// desktop, with what it leads to by then.
         #[dart(name = "desktopNotifications")]
@@ -69,11 +67,6 @@ pub(super) fn emit_command_trouble(request_id: u64, error: HubError) {
         error_code: error.code.wire_name().to_owned(),
         message: error.message,
     }));
-}
-
-/// How far the share the extension is sending has got.
-pub(super) fn emit_share_progress(progress: ShareProgressData) {
-    emit_of_the_shell(ShellEvent::ShareProgress(progress));
 }
 
 /// What the user did with a room's notification on the Linux desktop.

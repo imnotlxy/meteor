@@ -404,8 +404,7 @@ fn only_full_user_ids_are_checked_before_logging_in() {
 #[test]
 fn device_names_spell_platforms_like_their_vendors() {
     assert_eq!(platform_name("linux"), "Linux");
-    assert_eq!(platform_name("ios"), "iOS");
-    assert_eq!(platform_name("macos"), "macOS");
+    assert_eq!(platform_name("android"), "Android");
     assert_eq!(platform_name("freebsd"), "freebsd");
 }
 

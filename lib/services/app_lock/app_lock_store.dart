@@ -57,9 +57,9 @@ abstract interface class AppLockTransaction {
 /// on exactly while the file exists. It is not part of `settings.json`,
 /// because it belongs to the device and must not travel with the settings.
 ///
-/// The app and its share extension are two processes with one record, and
-/// each counts wrong PINs. Whatever reads the record to change it does so in
-/// a [transaction], so that neither writes over what the other just wrote.
+/// Whatever reads the record to change it does so in a [transaction], so that
+/// no change writes over another, whether it is made in this process or in
+/// another one started on the same data directory.
 class AppLockStore {
   AppLockStore(String dataDir)
     : _file = File('$dataDir${Platform.pathSeparator}$fileName'),

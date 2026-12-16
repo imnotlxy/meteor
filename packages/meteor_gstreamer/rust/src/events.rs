@@ -1,6 +1,5 @@
 //! Events posted to Dart, one JSON object per message.
 
-#[cfg(target_os = "linux")]
 use crate::camera::{CameraFailure, CameraInfo};
 use crate::dart_port::DartPort;
 use crate::failure::Failure;
@@ -54,26 +53,22 @@ pub enum Event {
         probe: Option<VideoProbe>,
         failure: Option<Failure>,
     },
-    #[cfg(target_os = "linux")]
     Cameras {
         request: i64,
         cameras: Vec<CameraInfo>,
         failure: Option<CameraFailure>,
     },
     /// Whether there is a camera; false too when that could not be told.
-    #[cfg(target_os = "linux")]
     CameraPresence {
         request: i64,
         present: bool,
     },
     /// The first frame is on its way to the preview.
-    #[cfg(target_os = "linux")]
     CameraStarted {
         camera: i64,
         width: u32,
         height: u32,
     },
-    #[cfg(target_os = "linux")]
     CameraFailed {
         camera: i64,
         failure: CameraFailure,

@@ -3,7 +3,6 @@
 use super::support::{parse_room, session_of, while_running};
 use crate::accounts::Account;
 use crate::error::OpError;
-use crate::media::AvatarReach;
 use crate::notify;
 use meteor_dto::PushNotificationData;
 use ruma::EventId;
@@ -31,7 +30,7 @@ pub async fn notification_avatar(
     let Some(app_dir) = account.dir().app_dir() else {
         return Ok(None);
     };
-    let fetching = notify::cached_avatar(&session.net, app_dir, avatar_url, AvatarReach::Picture);
+    let fetching = notify::cached_avatar(&session.net, app_dir, avatar_url);
     let path = while_running(account, fetching).await?;
     Ok(path.map(|path| path.to_string_lossy().into_owned()))
 }

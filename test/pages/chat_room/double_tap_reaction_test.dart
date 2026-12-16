@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -74,13 +72,10 @@ class _Browser extends UrlLauncherPlatform {
 }
 
 final _desktop = TargetPlatformVariant.only(TargetPlatform.linux);
-final _mac = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 /// What is left of a second tap that came to nothing must not meet a later
 /// pointer that happens to carry the same number.
 const _reusedPointer = 7;
-
-const _trackpadChannel = MethodChannel('cc.lxy.meteor/trackpad');
 
 final _tapCounters = find.byWidgetPredicate(
   (widget) =>
@@ -93,16 +88,9 @@ void main() {
   late FakeNative native;
   late AppSettingsController settings;
   late List<Object?> haptics;
-  late List<String> trackpadHaptics;
 
   setUp(() {
     haptics = [];
-    trackpadHaptics = [];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(_trackpadChannel, (call) async {
-          trackpadHaptics.add(call.method);
-          return null;
-        });
     AccountScope.forTesting.emoji.recentEmoji.value = const [];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -116,8 +104,6 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(SystemChannels.platform, null);
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(_trackpadChannel, null);
     MeteorNative.instanceForTesting = null;
     AccountScope.endForTesting();
   });
@@ -500,51 +486,6 @@ void main() {
         expect(_tapCounters, expected);
       });
     }
-  });
-
-  group('the trackpad', () {
-    Future<void> doubleClickBesideText(WidgetTester tester) async {
-      final text = tester.getRect(find.textContaining('hello world'));
-      await doubleTapAt(
-        tester,
-        text.topLeft - const Offset(7, 5),
-        kind: PointerDeviceKind.mouse,
-      );
-    }
-
-    testWidgets('is felt when a double click reacts', (tester) async {
-      await openRoom(tester, _message(body: 'hello world'));
-
-      await doubleClickBesideText(tester);
-
-      expect(toggledKeys(), ['👍']);
-      expect(trackpadHaptics, ['playAlignmentHaptic']);
-    }, variant: _mac);
-
-    testWidgets('is not felt where the user may not react', (tester) async {
-      await openRoom(tester, _message(body: 'hello world', canReact: false));
-
-      await doubleClickBesideText(tester);
-
-      expect(toggledKeys(), isEmpty);
-      expect(trackpadHaptics, isEmpty);
-    }, variant: _mac);
-
-    testWidgets('is not felt while the reaction is still on its way', (
-      tester,
-    ) async {
-      await openRoom(tester, _message(body: 'hello world'));
-      final sent = native.gates['toggle_reaction'] = Completer<void>();
-      await doubleClickBesideText(tester);
-      expect(trackpadHaptics, hasLength(1));
-
-      await doubleClickBesideText(tester);
-
-      expect(toggledKeys(), ['👍']);
-      expect(trackpadHaptics, hasLength(1));
-      sent.complete();
-      await tester.pumpAndSettle();
-    }, variant: _mac);
   });
 
   testWidgets('double-clicking the text of a message selects the word and '

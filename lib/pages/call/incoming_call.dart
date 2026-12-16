@@ -425,16 +425,8 @@ class _IncomingCallDialog extends StatelessWidget {
                             const SizedBox(height: 12),
                             Text(
                               l10n.callIncomingShortcuts(
-                                primaryShortcutLabel(
-                                  'A',
-                                  platform,
-                                  shift: true,
-                                ),
-                                primaryShortcutLabel(
-                                  'D',
-                                  platform,
-                                  shift: true,
-                                ),
+                                primaryShortcutLabel('A', shift: true),
+                                primaryShortcutLabel('D', shift: true),
                               ),
                               textAlign: TextAlign.center,
                               style: theme.textTheme.labelSmall?.copyWith(

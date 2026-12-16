@@ -14,8 +14,8 @@ abstract interface class MessageKeysEffects {
 }
 
 /// Keyboard access to the timeline from the composer: ↑ in an empty composer
-/// edits the user's last message, and Ctrl+↑/↓ (⌘ on Apple platforms) reply
-/// to the previous or next message, as in Telegram Desktop.
+/// edits the user's last message, and Ctrl+↑/↓ reply to the previous or next
+/// message, as in Telegram Desktop.
 ///
 /// The reply is an ordinary one, so Enter sends it and Esc cancels it. Each
 /// move scrolls the new reply target into view and flashes its row with the

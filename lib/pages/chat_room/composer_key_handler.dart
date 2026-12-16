@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:meteor/shortcuts/app_shortcuts.dart';
@@ -106,14 +105,9 @@ class ComposerKeyHandler {
 
   /// The undo shortcut of the text field, see [DefaultTextEditingShortcuts].
   static bool _isUndo(KeyEvent event) {
-    final isApple = switch (defaultTargetPlatform) {
-      TargetPlatform.iOS || TargetPlatform.macOS => true,
-      _ => false,
-    };
-    return SingleActivator(
+    return const SingleActivator(
       LogicalKeyboardKey.keyZ,
-      control: !isApple,
-      meta: isApple,
+      control: true,
     ).accepts(event, HardwareKeyboard.instance);
   }
 }

@@ -229,12 +229,8 @@ async fn unread_message(two: &TwoAccounts, account: &Account, server: &TestServe
 
 #[test]
 fn phones_keep_only_the_account_in_front_online_and_desktops_all() {
-    for os in ["android", "ios"] {
-        assert_eq!(SyncPolicy::for_os(os), SyncPolicy::ForegroundOnly, "{os}");
-    }
-    for os in ["linux", "macos", "windows"] {
-        assert_eq!(SyncPolicy::for_os(os), SyncPolicy::AllOnline, "{os}");
-    }
+    assert_eq!(SyncPolicy::for_os("android"), SyncPolicy::ForegroundOnly);
+    assert_eq!(SyncPolicy::for_os("linux"), SyncPolicy::AllOnline);
 }
 
 #[tokio::test(crate = "crate::testing::scoped")]

@@ -37,13 +37,10 @@ class AppFonts extends ThemeExtension<AppFonts> {
   final List<String> monospaceFallback;
 
   /// The families before or without a fontconfig lookup.
-  static AppFonts platformDefault([TargetPlatform? platform]) {
-    final target = platform ?? defaultTargetPlatform;
-    return AppFonts(
-      emoji: _defaultEmojiFamily(target),
-      monospace: _defaultMonospaceFamily(target),
-    );
-  }
+  static AppFonts platformDefault() => const AppFonts(
+    emoji: _defaultEmojiFamily,
+    monospace: _defaultMonospaceFamily,
+  );
 
   static AppFonts of(BuildContext context) =>
       Theme.of(context).extension<AppFonts>() ?? platformDefault();
@@ -96,19 +93,8 @@ class AppFonts extends ThemeExtension<AppFonts> {
       Object.hash(text, emoji, monospace, Object.hashAll(monospaceFallback));
 }
 
-String _defaultEmojiFamily(TargetPlatform platform) => switch (platform) {
-  TargetPlatform.iOS || TargetPlatform.macOS => 'Apple Color Emoji',
-  TargetPlatform.windows => 'Segoe UI Emoji',
-  _ => 'Noto Color Emoji',
-};
-
-/// CoreText and DirectWrite know no generic `monospace` family and would
-/// fall back to the proportional system font, so they get a real one.
-String _defaultMonospaceFamily(TargetPlatform platform) => switch (platform) {
-  TargetPlatform.iOS || TargetPlatform.macOS => 'Menlo',
-  TargetPlatform.windows => 'Consolas',
-  _ => 'monospace',
-};
+const _defaultEmojiFamily = 'Noto Color Emoji';
+const _defaultMonospaceFamily = 'monospace';
 
 /// The fontconfig language for [locale], e.g. `zh-cn`.
 ///
@@ -198,7 +184,7 @@ Future<AppFonts> resolveLinuxFonts(
     }
   }
 
-  final defaults = AppFonts.platformDefault(TargetPlatform.linux);
+  final defaults = AppFonts.platformDefault();
   // fontconfig ranks covering the language above the weak `monospace`
   // alias, so for a CJK language it answers with whichever font covers it
   // best, even a proportional one. The Latin code font is therefore looked up

@@ -6,10 +6,9 @@ use crate::{
     config::{
         ALL_ROOMS_LIST, E2EE_CONNECTION, LIST_TIMELINE_LIMIT, NETWORK_TIMEOUT, POLL_TIMEOUT,
         PUSH_KEY_NEWS_CONNECTION, PUSH_KEYS_CONNECTION, PUSH_ROOM_CONNECTION,
-        PUSH_ROOM_TIMELINE_LIMIT, RING_WATCH_CONNECTION, ROOMS_CONNECTION, SHARE_ROOMS_CONNECTION,
+        PUSH_ROOM_TIMELINE_LIMIT, RING_WATCH_CONNECTION, ROOMS_CONNECTION,
         SUBSCRIPTION_TIMELINE_LIMIT, WINDOW_LIFESPAN, e2ee_extensions, list_required_state,
-        push_keys_extensions, push_room_extensions, room_choice_extensions, rooms_extensions,
-        subscription_required_state,
+        push_keys_extensions, push_room_extensions, rooms_extensions, subscription_required_state,
     },
     subscriptions::Subscriptions,
     window::ListWindow,
@@ -148,8 +147,6 @@ struct RoomsState {
     /// The look goes on: after the first answer the server holds each
     /// request until the room has news.
     keeps_looking: bool,
-    /// Asks for what the server has by now and never waits for more.
-    catches_up: bool,
     list_state: StateSelectors,
     subscription_state: StateSelectors,
     window: ListWindow,
@@ -200,11 +197,8 @@ impl RoomsState {
             .map(|room_id| (room_id, subscription.clone()))
             .collect();
 
-        request.extensions = match self.catches_up {
-            true => room_choice_extensions(),
-            false => rooms_extensions(),
-        };
-        request.timeout = Some(if self.window.covers_all() && !self.catches_up {
+        request.extensions = rooms_extensions();
+        request.timeout = Some(if self.window.covers_all() {
             POLL_TIMEOUT
         } else {
             Duration::ZERO
@@ -250,7 +244,6 @@ impl Connection {
             Some(RoomsState {
                 single_look: false,
                 keeps_looking: false,
-                catches_up: false,
                 list_state: StateSelectors::new(list_required_state(user_id)),
                 subscription_state: StateSelectors::new(subscription_required_state(user_id)),
                 window: ListWindow::Priming,
@@ -277,7 +270,6 @@ impl Connection {
             Some(RoomsState {
                 single_look: true,
                 keeps_looking: false,
-                catches_up: false,
                 list_state: StateSelectors::new(Vec::new()),
                 subscription_state: StateSelectors::new(subscription_required_state(user_id)),
                 window: ListWindow::Priming,
@@ -287,20 +279,6 @@ impl Connection {
             }),
         );
         connection.open_room(room_id);
-        connection
-    }
-
-    /// The room list for a process beside the app that offers the rooms to
-    /// choose from. It has its own name, so the server keeps it apart from
-    /// [`Self::rooms`] and neither moves the other's position. It brings no
-    /// receipts, typing or encryption news, and never holds a request open:
-    /// the caller asks until [`Self::has_whole_list`] and stops.
-    pub fn share_rooms(user_id: &UserId, pos: Option<String>, generation: Generation) -> Self {
-        let mut connection = Self::rooms(user_id, pos, generation);
-        connection.conn_id = SHARE_ROOMS_CONNECTION;
-        if let Some(rooms) = connection.rooms.as_mut() {
-            rooms.catches_up = true;
-        }
         connection
     }
 

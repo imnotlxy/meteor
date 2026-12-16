@@ -1,6 +1,7 @@
-// tool/e2e/macos/hold.sh takes over a ~/gui.lock that the Mac's desktop users
-// share, so when it takes over a lock and when it leaves one alone is
-// checked here, with the same script and a home directory of its own.
+// tool/e2e/android/hold.sh takes over a ~/gui.lock that the users of the
+// desktop of the Mac hosting the Android emulator share, so when it takes
+// over a lock and when it leaves one alone is checked here, with the same
+// script and a home directory of its own.
 
 @TestOn('linux')
 library;
@@ -12,9 +13,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 late Directory _home;
-late Directory _bin;
 
-final _script = File('tool/e2e/macos/hold.sh').readAsStringSync();
+final _script = File('tool/e2e/android/hold.sh').readAsStringSync();
 
 Directory get _lock => Directory('${_home.path}/gui.lock');
 File get _holder => File('${_lock.path}/meteor-e2e-holder');
@@ -32,22 +32,21 @@ class _Hold {
   final _stderr = StringBuffer();
   late final Stream<String> _lines;
 
-  /// With [command], the script runs that under the lock.
-  static Future<_Hold> start([List<String> command = const []]) async =>
+  /// The script runs [command] under the lock, by default one that says it
+  /// is ready and then waits for its input to end.
+  static Future<_Hold> start([List<String> command = _untilInputEnds]) async =>
       _Hold._(
         await Process.start(
           'bash',
-          [
-            '-c',
-            _script,
-            if (command.isNotEmpty) ...['hold.sh', ...command],
-          ],
+          ['-c', _script, 'hold.sh', ...command],
           environment: {
             'HOME': _home.path,
-            'PATH': '${_bin.path}:${Platform.environment['PATH']}',
+            'PATH': Platform.environment['PATH']!,
           },
         ),
       );
+
+  static const _untilInputEnds = ['bash', '-c', 'echo ready; cat >/dev/null'];
 
   /// Whether it took the lock.
   Future<bool> get ready async =>
@@ -85,23 +84,18 @@ void _writeHolder({
 }) {
   _lock.createSync();
   _holder.writeAsStringSync(
-    'tool/e2e/macos/hold.sh\n${boot.trim()}\n$pid\n$start',
+    'tool/e2e/android/hold.sh\n${boot.trim()}\n$pid\n$start',
   );
 }
 
 void main() {
-  setUp(() async {
+  setUp(() {
     _home = Directory.systemTemp.createTempSync('meteor-gui-lock-test-');
-    _bin = Directory('${_home.path}/bin')..createSync();
-    // caffeinate -d -u -w <pid> waits for that process to end.
-    final caffeinate = File('${_bin.path}/caffeinate')
-      ..writeAsStringSync('#!/bin/sh\nexec tail -f /dev/null --pid="\$4"\n');
-    expect((await Process.run('chmod', ['+x', caffeinate.path])).exitCode, 0);
   });
 
   tearDown(() => _home.deleteSync(recursive: true));
 
-  test('holds the lock until its input ends, and keeps others out', () async {
+  test('holds the lock until its command ends, and keeps others out', () async {
     final first = await _Hold.start();
     expect(await first.ready, isTrue, reason: first.stderr);
     expect(_holder.readAsStringSync(), contains('\n${first.process.pid}\n'));
@@ -150,6 +144,7 @@ void main() {
     expect(await killed.ready, isTrue, reason: killed.stderr);
     killed.process.kill(ProcessSignal.sigkill);
     await killed.process.exitCode;
+    await killed.process.stdin.close();
     expect(_holder.existsSync(), isTrue);
 
     final next = await _Hold.start();

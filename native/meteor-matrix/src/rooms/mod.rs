@@ -75,6 +75,7 @@ pub use left_elsewhere::{
     CheckOutcome, INVITE_CHECK_LIST, InvitePage, InvitesUnknown, JoinedRoomsUnknown,
     LeftElsewhereChecks, RoomCountWatch, ServerRooms, invite_check_body, mark_rooms_left_elsewhere,
 };
+#[cfg(test)]
 pub(crate) use list::summary as room_summary;
 pub use marks::{MarkRequests, MarkWrite, UnreadMarkWrites, mark_requests};
 pub use members::RoomRoster;

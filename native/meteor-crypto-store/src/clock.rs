@@ -35,11 +35,7 @@ impl Clock for SystemClock {
     }
 }
 
-#[cfg(unix)]
 fn uptime() -> u64 {
-    #[cfg(target_vendor = "apple")]
-    const SHARED_BY_PROCESSES: libc::clockid_t = libc::CLOCK_UPTIME_RAW;
-    #[cfg(not(target_vendor = "apple"))]
     const SHARED_BY_PROCESSES: libc::clockid_t = libc::CLOCK_MONOTONIC;
 
     let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
@@ -54,23 +50,6 @@ fn uptime() -> u64 {
     seconds
         .saturating_mul(1000)
         .saturating_add(nanoseconds / 1_000_000)
-}
-
-#[cfg(windows)]
-fn uptime() -> u64 {
-    use windows_sys::Win32::System::Performance::{
-        QueryPerformanceCounter, QueryPerformanceFrequency,
-    };
-
-    let (mut ticks, mut ticks_per_second) = (0_i64, 0_i64);
-    // SAFETY: each call writes one `i64` to the place it is given. Neither
-    // fails on a system Rust runs on.
-    unsafe {
-        QueryPerformanceCounter(&mut ticks);
-        QueryPerformanceFrequency(&mut ticks_per_second);
-    }
-    let milliseconds = i128::from(ticks) * 1000 / i128::from(ticks_per_second.max(1));
-    u64::try_from(milliseconds).unwrap_or_default()
 }
 
 #[cfg(test)]

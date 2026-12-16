@@ -51,21 +51,16 @@
 //! Opening takes it under [`hold_layout`] and removing under [`take_layout`],
 //! so an account's directory can't go, or come back, between an opener looking
 //! at it and locking it. The card's lock is only held for the file access of
-//! one update, and nothing is waited for under it. On Windows readers of the
-//! card, the session and `active_account` wait for the lock their writers
-//! hold, see [`while_not_replaced`].
+//! one update, and nothing is waited for under it.
 //!
-//! On Unix only their owner may enter the app data directory and the account
+//! Only their owner may enter the app data directory and the account
 //! directories, see [`keep_private`].
 
 use meteor_dto::AccountUnreadData;
 pub use meteor_net::{
     REFRESH_FLIGHT_LOCK_FILE, REFRESH_LOCK_FILE, SESSION_FILE, SESSION_LOCK_FILE,
 };
-use meteor_net::{
-    SessionStore, create_private_folder, make_private, while_not_replaced,
-    while_not_replaced_making_lock,
-};
+use meteor_net::{SessionStore, create_private_folder, make_private};
 use std::{
     fs::{File, TryLockError},
     io,
@@ -213,7 +208,7 @@ impl AccountDir {
     /// picture for the new: the old copies go once the card names the new.
     pub fn keep_avatar(&self, avatar_url: &str, bytes: &[u8]) -> io::Result<()> {
         let _writer = self.lock_card()?;
-        let mut card = self.card_held();
+        let mut card = self.card();
         if card.avatar_url.as_deref() != Some(avatar_url) {
             return Ok(());
         }
@@ -266,12 +261,6 @@ impl AccountDir {
 
     /// What was last recorded of the account, empty when nothing was.
     pub fn card(&self) -> AccountCard {
-        while_not_replaced(&self.0.join(ACCOUNT_CARD_LOCK_FILE), || self.card_held())
-    }
-
-    /// [`Self::card`] for the holder of the card's lock, who would wait for
-    /// itself.
-    fn card_held(&self) -> AccountCard {
         std::fs::read_to_string(self.card_file())
             .ok()
             .and_then(|contents| serde_json::from_str(&contents).ok())
@@ -280,14 +269,13 @@ impl AccountDir {
 
     /// The one way to change the card: `update` sees what is recorded now, and
     /// no other update, in any process, comes between that and the write.
-    /// Blocks, and holds off the others, for as long as `update` takes, which
-    /// on Windows includes readers.
+    /// Blocks, and holds off the others, for as long as `update` takes.
     pub fn update_card(
         &self,
         update: impl FnOnce(&mut AccountCard) -> io::Result<()>,
     ) -> io::Result<()> {
         let _writer = self.lock_card()?;
-        let mut card = self.card_held();
+        let mut card = self.card();
         let before = card.clone();
         update(&mut card)?;
         if card == before {
@@ -321,8 +309,7 @@ impl AccountDir {
         self.discard_marker().exists()
     }
 
-    /// Never replaces a marker already there, which readers on Windows
-    /// would find missing while it is replaced.
+    /// Never replaces a marker already there.
     pub fn mark_for_discard(&self) -> io::Result<()> {
         create_private_folder(&self.0)?;
         File::options()
@@ -489,10 +476,7 @@ fn lock_exclusively(file: &File) -> io::Result<()> {
 }
 
 /// Readers see the old contents or the new, whoever else writes `path` at the
-/// same time: each writer has a temporary file of its own. On Windows only
-/// readers that wait in [`while_not_replaced`] for the writer's lock do, and
-/// a write can fail with [`io::ErrorKind::PermissionDenied`] while another
-/// replaces `path`, so the writers of a file others use hold its lock.
+/// same time: each writer has a temporary file of its own.
 pub fn write_atomically(path: &Path, contents: &[u8]) -> io::Result<()> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let write = WRITES.fetch_add(1, Ordering::Relaxed);
@@ -566,10 +550,7 @@ pub fn account_dirs(app_dir: &Path) -> Vec<AccountDir> {
 /// new one. An account that has to sign in again only counts without another.
 pub fn main_account_dir(app_dir: &Path) -> AccountDir {
     let signed_in = signed_in_account_dirs(app_dir);
-    // Installs from before the lock have the marker without it.
-    let active = while_not_replaced_making_lock(&app_dir.join(ACTIVE_ACCOUNT_LOCK_FILE), || {
-        std::fs::read_to_string(app_dir.join(ACTIVE_ACCOUNT_FILE)).ok()
-    });
+    let active = std::fs::read_to_string(app_dir.join(ACTIVE_ACCOUNT_FILE)).ok();
     let mut can_start = signed_in.iter().filter(|(_, card)| !card.needs_sign_in);
     if let Some(active) = active.as_deref().map(str::trim)
         && let Some((dir, _)) = can_start.clone().find(|(dir, _)| dir.id() == Some(active))
@@ -819,15 +800,13 @@ fn remove_file_if_present(file: &Path) {
 #[cfg(test)]
 mod tests {
     use super::{
-        ACCOUNT_CARD_LOCK_FILE, ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError,
-        SESSION_FILE, SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account,
-        keep_private, main_account_dir, remove_if_empty, set_active_account,
-        signed_in_account_dirs, write_atomically,
+        ACCOUNT_LOCK_FILE, AccountCard, AccountDir, AccountLockError, SESSION_FILE,
+        SESSION_LOCK_FILE, account_dirs, account_for_push, added_at_for_new_account, keep_private,
+        main_account_dir, remove_if_empty, set_active_account, signed_in_account_dirs,
+        write_atomically,
     };
     use crate::testing::scratch_dir;
-    use meteor_net::while_not_replaced;
     use std::{
-        io,
         path::{Path, PathBuf},
         sync::atomic::{AtomicBool, Ordering},
     };
@@ -840,7 +819,6 @@ mod tests {
         account
     }
 
-    #[cfg(unix)]
     fn mode_of(path: &Path) -> u32 {
         use std::os::unix::fs::PermissionsExt;
         match std::fs::metadata(path) {
@@ -849,7 +827,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_new_login_makes_only_private_directories() {
         meteor_net::testing::let_others_read_new_files();
@@ -863,7 +840,6 @@ mod tests {
         assert_eq!(mode_of(dir.path()), 0o700);
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_start_makes_directories_of_earlier_builds_private() {
         use std::os::unix::fs::PermissionsExt;
@@ -1312,10 +1288,7 @@ mod tests {
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| {
                 while !writers_done.load(Ordering::SeqCst) {
-                    let contents =
-                        while_not_replaced(&account.path().join(ACCOUNT_CARD_LOCK_FILE), || {
-                            std::fs::read_to_string(account.card_file())
-                        });
+                    let contents = std::fs::read_to_string(account.card_file());
                     let card = contents.map(|card| serde_json::from_str::<AccountCard>(&card));
                     assert!(matches!(card, Ok(Ok(_))), "{card:?}");
                 }
@@ -1402,9 +1375,7 @@ mod tests {
                 scope.spawn(move || {
                     for _ in 0..100 {
                         let written = write_atomically(path, &[writer; 4096]);
-                        let refused_on_windows = cfg!(windows)
-                            && matches!(&written, Err(error) if error.kind() == io::ErrorKind::PermissionDenied);
-                        assert!(written.is_ok() || refused_on_windows, "{written:?}");
+                        assert!(written.is_ok(), "{written:?}");
                     }
                 });
             }

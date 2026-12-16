@@ -103,8 +103,8 @@ impl Drop for Fixture {
 }
 
 /// Runs `elements` into a file at `path`. The location is set on the sink
-/// rather than written into the description, whose syntax takes the
-/// backslashes of a Windows path for escapes.
+/// rather than written into the description, whose syntax would take
+/// parts of a path for its own.
 fn encode(elements: &str, path: &Path) {
     let pipeline = match gst::parse::launch(&format!("{elements} ! filesink name=sink")) {
         Ok(pipeline) => pipeline,
@@ -295,15 +295,12 @@ fn a_probe_reads_the_size_length_and_a_still_frame() {
 
 /// A file whose first bytes arrive and nothing after, while it stays open,
 /// as a reader that never gets to the end. The pipeline waits on it for as
-/// long as it is held. A named pipe, which Windows has none of where a file
-/// URI could point.
-#[cfg(unix)]
+/// long as it is held. A named pipe.
 struct StalledFile {
     path: PathBuf,
     release: mpsc::Sender<()>,
 }
 
-#[cfg(unix)]
 impl StalledFile {
     fn new(fixture: &Fixture, name: &str, start: &[u8]) -> Self {
         let path = fixture.dir.join(name);
@@ -325,14 +322,12 @@ impl StalledFile {
     }
 }
 
-#[cfg(unix)]
 impl Drop for StalledFile {
     fn drop(&mut self) {
         let _ = self.release.send(());
     }
 }
 
-#[cfg(unix)]
 #[test]
 fn cancelling_ends_a_probe_the_pipeline_never_answers() {
     let fixture = Fixture::new("probe-cancel");
@@ -491,7 +486,6 @@ fn starting_an_isolate_releases_the_players_of_the_one_before() {
 }
 
 /// The failure the probe answered `request` with.
-#[cfg(unix)]
 fn probe_failure(fixture: &Fixture, request: i64) -> Value {
     let deadline = Instant::now() + WAIT;
     loop {
@@ -506,7 +500,6 @@ fn probe_failure(fixture: &Fixture, request: i64) -> Value {
     }
 }
 
-#[cfg(unix)]
 fn start_probe(request: i64, path: &Path, thumbnail: &Path) {
     let (Ok(uri), Ok(thumbnail)) = (
         CString::new(uri(path)),
@@ -517,7 +510,6 @@ fn start_probe(request: i64, path: &Path, thumbnail: &Path) {
     unsafe { meteor_gst_probe_video(request, uri.as_ptr(), thumbnail.as_ptr()) };
 }
 
-#[cfg(unix)]
 #[test]
 fn a_stuck_probe_ends_when_dart_cancels_it_or_its_isolate_goes() {
     let fixture = Fixture::new("probe-cancel-ffi");

@@ -11,7 +11,6 @@ import 'package:meteor/models/chat_message.dart';
 import 'package:meteor/models/message_preview.dart';
 import 'package:meteor/models/pinned_messages.dart';
 import 'package:meteor/models/message_edit_history.dart';
-import 'package:meteor/pages/chat_room/audio/message_audio.dart';
 import 'package:meteor/pages/chat_room/bubble/message_bubble.dart';
 import 'package:meteor/pages/chat_room/chat_room_effects.dart';
 import 'package:meteor/pages/chat_room/composer/attachment_send_sheet.dart';
@@ -299,14 +298,6 @@ class ChatRoomPageEffects implements ChatRoomEffects {
     onCopyAll: onCopyAll,
     onReply: onReply,
   );
-
-  @override
-  Future<void> transcribeAudio(ChatMessage message) =>
-      MessageAudioTranscriptionRepository.instance.transcribe(
-        roomId: roomId,
-        message: message,
-        settings: AppSettingsScope.maybeRead(context),
-      );
 
   @override
   MessageEnterAction? enterActionFor(KeyEvent event) =>

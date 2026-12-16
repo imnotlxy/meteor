@@ -352,8 +352,7 @@ void main() {
   }
 
   for (final (platform, step, stepsShort) in const [
-    (TargetPlatform.macOS, Offset(-50, 0), 5),
-    (TargetPlatform.windows, Offset(-50, 0), 5),
+    (TargetPlatform.android, Offset(-50, 0), 5),
     (TargetPlatform.linux, _linuxPanStep, 6),
   ]) {
     testWidgets('a trackpad swipe travels as far as in Telegram Desktop', (

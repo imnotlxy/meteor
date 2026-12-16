@@ -135,7 +135,6 @@ void main() {
         MessageMenuActions.forMessage(
           message,
           canReplyInThread: false,
-          canTranscribe: false,
           canReplyPrivately: false,
           canCopyImages: false,
         );
@@ -173,7 +172,6 @@ void main() {
     final actions = MessageMenuActions.forMessage(
       poll,
       canReplyInThread: false,
-      canTranscribe: false,
       canReplyPrivately: false,
       canCopyImages: false,
     );

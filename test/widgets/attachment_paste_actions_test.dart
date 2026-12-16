@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,9 +51,7 @@ void main() {
   }
 
   Future<void> pressPaste(WidgetTester tester) async {
-    final control = defaultTargetPlatform == TargetPlatform.macOS
-        ? LogicalKeyboardKey.metaLeft
-        : LogicalKeyboardKey.controlLeft;
+    const control = LogicalKeyboardKey.controlLeft;
     await tester.sendKeyDownEvent(control);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(control);

@@ -4,8 +4,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'native_clipboard.dart';
-
 /// Why the FileTransfer portal handed over no files.
 enum PortalFailure {
   /// No document portal on the session bus.
@@ -21,17 +19,15 @@ enum PortalFailure {
 /// On Linux files arrive as an XDG FileTransfer portal key, resolved here
 /// into document portal paths (`/run/user/<uid>/doc/…`), and usually also as
 /// a `text/uri-list` of the source's own paths. Inside a Flatpak sandbox only
-/// the portal paths are guaranteed to be readable. On macOS and Windows the
-/// system names the files directly, in [paths]. On Android the clipboard
-/// holds content URIs, and iOS hands pasted files over only for a moment,
-/// so they are copied into [temporaryDirectory] and named in [paths] too;
-/// whoever takes them calls [discardCopies] when done.
+/// the portal paths are guaranteed to be readable. On Android the clipboard
+/// holds content URIs, so the files are copied into [temporaryDirectory] and
+/// named in [paths]; whoever takes them calls [discardCopies] when done.
 @immutable
 class TransferredFiles {
   /// Document portal paths, when a portal key was offered and resolved.
   final List<String> portalPaths;
 
-  /// Local paths the system handed over as they are.
+  /// Local paths of the files handed over.
   final List<String> paths;
 
   /// Set when a portal key was offered but could not be resolved.
@@ -159,12 +155,6 @@ final class ClipboardImageFailure extends ClipboardAttachment {
   const ClipboardImageFailure(this.error);
 }
 
-/// The user did not let Meteor read what another app copied, which iOS asks
-/// them about. Nothing is pasted, not even text, which would ask again.
-final class ClipboardDeclined extends ClipboardAttachment {
-  const ClipboardDeclined();
-}
-
 /// Nothing to attach; a paste inserts text.
 final class ClipboardText extends ClipboardAttachment {
   const ClipboardText();
@@ -189,26 +179,9 @@ ClipboardAttachment _clipboardAttachment(Object? payload) {
       );
     case 'files':
       return ClipboardFiles(TransferredFiles._fromChannel(payload));
-    case 'declined':
-      return const ClipboardDeclined();
   }
   return const ClipboardText();
 }
-
-/// What the Rust clipboard of macOS and Windows answered a paste with,
-/// read like the GTK channel's answer.
-@visibleForTesting
-ClipboardAttachment clipboardAttachmentOf(List<Object?> reply) =>
-    _clipboardAttachment(switch (reply) {
-      ['files', final List<Object?> paths] => {'kind': 'files', 'paths': paths},
-      ['image', final mimeType, final bytes] => {
-        'kind': 'image',
-        'mimeType': mimeType,
-        'bytes': bytes,
-      },
-      ['imageError', final error] => {'kind': 'imageError', 'error': error},
-      _ => null,
-    });
 
 sealed class AttachmentDragEvent {
   /// In logical pixels from the window's top left corner.
@@ -235,17 +208,12 @@ final class AttachmentDrop extends AttachmentDragEvent {
 /// Whether the system named [operatingSystem], as [Platform.operatingSystem]
 /// names it, reads attachments off the clipboard here.
 @visibleForTesting
-bool hasAttachmentClipboard(String operatingSystem) => const {
-  'linux',
-  'macos',
-  'windows',
-  'android',
-  'ios',
-}.contains(operatingSystem);
+bool hasAttachmentClipboard(String operatingSystem) =>
+    const {'linux', 'android'}.contains(operatingSystem);
 
 /// Files dragged from other apps onto the window, which only Linux takes,
-/// and attachments on the clipboard, which Linux, macOS, Windows, Android
-/// and iOS read. Elsewhere nothing is dropped and pastes stay plain text.
+/// and attachments on the clipboard, which Linux and Android read. Elsewhere
+/// nothing is dropped and pastes stay plain text.
 class AttachmentTransfer {
   AttachmentTransfer._();
 
@@ -269,11 +237,10 @@ class AttachmentTransfer {
       !kIsWeb && hasAttachmentClipboard(Platform.operatingSystem);
 
   /// Whether a paste may find an attachment, told without reading the
-  /// clipboard, which Android announces to the user and iOS asks them about.
-  /// Only Android and iOS answer; elsewhere text fields offer to paste as
-  /// they always do.
+  /// clipboard, which Android announces to the user. Only Android answers;
+  /// elsewhere text fields offer to paste as they always do.
   Future<bool> clipboardMayHoldAttachment() async {
-    if (!supportsClipboard || NativeClipboard.active != null) {
+    if (!supportsClipboard) {
       return false;
     }
     try {
@@ -312,14 +279,10 @@ class AttachmentTransfer {
   }
 
   /// What the clipboard holds. Fails over to text whenever it cannot be
-  /// read as an attachment, which on Windows includes while another app
-  /// holds the clipboard.
+  /// read as an attachment.
   Future<ClipboardAttachment> readClipboard() async {
     if (!supportsClipboard) {
       return const ClipboardText();
-    }
-    if (NativeClipboard.active case final native?) {
-      return clipboardAttachmentOf(await native.paste());
     }
     try {
       return _clipboardAttachment(await _channel.invokeMethod<Object>('read'));

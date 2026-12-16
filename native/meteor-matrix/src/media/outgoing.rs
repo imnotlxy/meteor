@@ -173,9 +173,6 @@ pub enum KeepMetadata {
     /// A video whose metadata cannot be removed is refused, so that the user
     /// can decide.
     Never,
-    /// For a sender nobody can ask: a video whose metadata cannot be removed
-    /// goes as it is.
-    WhenNotRemovable,
     Always,
 }
 
@@ -187,16 +184,6 @@ pub struct VideoAttachment {
     pub duration_millis: Option<u64>,
     pub thumbnail: Option<VideoThumbnailFile>,
     pub keep_metadata: KeepMetadata,
-}
-
-/// A picture the platform made ready to send: scaled down, with its size
-/// read and a smaller copy made, so that nothing here decodes it.
-pub struct PictureAttachment {
-    pub file: FileAttachment,
-    pub width: u32,
-    pub height: u32,
-    pub is_animated: bool,
-    pub thumbnail: VideoThumbnailFile,
 }
 
 /// What the app says about a voice message it sends.
@@ -651,7 +638,6 @@ impl Media {
         rewound.map_err(|error| access_failure(&attachment.file_name, &error))?;
         match found {
             Some(blanks) => Ok(blanks),
-            None if keep_metadata == KeepMetadata::WhenNotRemovable => Ok(Vec::new()),
             None => Err(video_metadata_not_removable()),
         }
     }
@@ -712,51 +698,6 @@ impl Media {
             file: staged,
             blanks: Vec::new(),
             thumbnail: None,
-            shape,
-            frame,
-        })
-        .await
-    }
-
-    /// Stages a picture as the platform made it. Its file is copied or read
-    /// in place like any other, and only the small copy is ever decoded, for
-    /// its blurhash.
-    pub async fn stage_picture(
-        &self,
-        destination: Destination,
-        picture: PictureAttachment,
-        frame: Value,
-    ) -> Result<Recipe, OpError> {
-        let (thumbnail, blurhash) = platform_thumbnail(picture.thumbnail).await;
-        let file = picture.file;
-        let staged = self.staged_file(&file).await?;
-        let mime_type = mime_or_fallback(&file.mime_type);
-        let mut info = Map::new();
-        info.insert("mimetype".into(), mime_type.clone().into());
-        info.insert("size".into(), file.size.into());
-        insert_some(&mut info, "w", positive(picture.width));
-        insert_some(&mut info, "h", positive(picture.height));
-        insert_some(&mut info, "xyz.amorgan.blurhash", blurhash);
-        info.insert(
-            "org.matrix.msc4230.is_animated".into(),
-            picture.is_animated.into(),
-        );
-        let shape = MessageShape {
-            msgtype: "m.image",
-            file_name: &file.file_name,
-            caption: file.caption.as_deref(),
-            always_named: false,
-            info,
-            extra: Map::new(),
-        };
-        self.stage(Prepared {
-            destination,
-            file_name: file.file_name.clone(),
-            mime_type,
-            size: file.size,
-            file: staged,
-            blanks: Vec::new(),
-            thumbnail,
             shape,
             frame,
         })

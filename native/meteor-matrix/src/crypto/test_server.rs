@@ -18,7 +18,7 @@ use meteor_net::{
 use meteor_store::Store;
 use meteor_sync::{
     ALL_ROOMS_LIST, Generation, PUSH_KEY_NEWS_CONNECTION, PUSH_ROOM_CONNECTION,
-    RING_WATCH_CONNECTION, ROOMS_CONNECTION, SHARE_ROOMS_CONNECTION,
+    RING_WATCH_CONNECTION, ROOMS_CONNECTION,
 };
 use ruma::{
     OwnedDeviceId, OwnedUserId, RoomId, UserId,
@@ -86,56 +86,6 @@ pub(crate) struct SyncSeen {
     pub(crate) since: Option<String>,
 }
 
-/// The rooms of the account as the server lists them to the connection a
-/// share has of its own: a window at a time, and to each position only what
-/// it has not had.
-#[derive(Clone, Default)]
-pub(crate) struct ShareList {
-    /// Latest first: the id, a number that goes up with every change, and
-    /// what a response carries of the room.
-    pub(crate) rooms: Vec<(String, u64, Value)>,
-    /// What each position has had, by room.
-    had: HashMap<String, BTreeMap<String, u64>>,
-    /// Every room as it went out, with the number it had then.
-    pub(crate) deliveries: Vec<(String, u64)>,
-    /// The index each request asked up to.
-    pub(crate) range_ends: Vec<u64>,
-}
-
-impl ShareList {
-    pub(crate) fn of(rooms: impl IntoIterator<Item = (String, Value)>) -> Self {
-        Self {
-            rooms: rooms.into_iter().map(|(id, room)| (id, 1, room)).collect(),
-            ..Self::default()
-        }
-    }
-
-    fn answer(&mut self, asked_from: Option<&str>, pos: String, body: &Value) -> Route {
-        let end = body["lists"][ALL_ROOMS_LIST]["ranges"][0][1]
-            .as_u64()
-            .unwrap_or_default();
-        self.range_ends.push(end);
-        let mut had = asked_from
-            .and_then(|asked_from| self.had.get(asked_from).cloned())
-            .unwrap_or_default();
-        let mut rooms = Map::new();
-        let in_range = usize::try_from(end).map_or(usize::MAX, |end| end.saturating_add(1));
-        for (id, revision, room) in self.rooms.iter().take(in_range) {
-            if had.get(id) != Some(revision) {
-                had.insert(id.clone(), *revision);
-                self.deliveries.push((id.clone(), *revision));
-                rooms.insert(id.clone(), room.clone());
-            }
-        }
-        self.had.insert(pos.clone(), had);
-        Route::ok(json!({
-            "pos": pos,
-            "lists": { ALL_ROOMS_LIST: { "count": self.rooms.len() } },
-            "rooms": rooms,
-        }))
-    }
-}
-
 pub(crate) type RoomsApi = Box<dyn FnMut(&str, &Value) -> Option<Route> + Send>;
 
 #[derive(Default)]
@@ -199,9 +149,6 @@ pub(crate) struct ServerState {
     /// What the ring watch of a push process gets, in turn.
     pub(crate) ring_watch_responses: VecDeque<Value>,
     pub(crate) listed_rooms: u32,
-    /// Answers the connection of a share's room list, and tells which rooms
-    /// are joined, once a test sets it.
-    pub(crate) share_list: Option<ShareList>,
     /// The end of the range of each answered request for the room list.
     pub(crate) listed_up_to: Vec<u64>,
     /// What the connection of the room packs gets next, and what it asked.
@@ -276,7 +223,6 @@ impl ServerState {
             push_room_responses: self.push_room_responses.clone(),
             ring_watch_responses: self.ring_watch_responses.clone(),
             listed_rooms: self.listed_rooms,
-            share_list: self.share_list.clone(),
             listed_up_to: self.listed_up_to.clone(),
             pack_responses: self.pack_responses.clone(),
             pack_requests: self.pack_requests.clone(),
@@ -550,11 +496,6 @@ impl ServerState {
         } else if line.contains("/logout") {
             self.logouts.push(identity.1);
             Route::ok(json!({}))
-        } else if line.contains("/joined_rooms")
-            && let Some(list) = &self.share_list
-        {
-            let joined: Vec<_> = list.rooms.iter().map(|(id, ..)| id).collect();
-            Route::ok(json!({ "joined_rooms": joined }))
         } else if line.contains("/members") {
             self.members_of(line)
         } else if line.contains("/createRoom") {
@@ -1032,11 +973,6 @@ impl ServerState {
             let range_end = body["lists"][ALL_ROOMS_LIST]["ranges"][0][1].as_u64();
             self.listed_up_to.extend(range_end);
             return self.room_response(pos.as_deref(), new_pos, line);
-        }
-        if connection == SHARE_ROOMS_CONNECTION
-            && let Some(list) = &mut self.share_list
-        {
-            return list.answer(pos.as_deref(), new_pos, body);
         }
         if connection.starts_with(RING_WATCH_CONNECTION) {
             let mut response = self

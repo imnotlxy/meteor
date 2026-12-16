@@ -81,7 +81,6 @@ pub enum WayBack {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum System {
     Android,
-    Ios,
     Desktop,
 }
 
@@ -89,8 +88,6 @@ impl System {
     const fn this() -> Self {
         if cfg!(target_os = "android") {
             Self::Android
-        } else if cfg!(target_os = "ios") {
-            Self::Ios
         } else {
             Self::Desktop
         }
@@ -113,17 +110,12 @@ impl WaysBack {
     /// only to the one that opened the browser (RFC 8252 §8.1). An OAuth code
     /// is worthless without the verifier that never left this process, but
     /// the token of `m.login.sso` is all it takes to log in, so there it
-    /// comes back to a port only this attempt listens on. On iOS a session
-    /// gives the redirect to nobody but the app that started it.
+    /// comes back to a port only this attempt listens on.
     pub const fn of(system: System) -> Self {
         match system {
             System::Android => Self {
                 oauth: WayBack::AppScheme,
                 legacy_sso: WayBack::Loopback,
-            },
-            System::Ios => Self {
-                oauth: WayBack::AppScheme,
-                legacy_sso: WayBack::AppScheme,
             },
             System::Desktop => Self {
                 oauth: WayBack::Loopback,

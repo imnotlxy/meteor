@@ -1,7 +1,7 @@
 //! What happens when the server rejects a session's access token.
 //!
-//! Several processes share one session: the main app, the notification
-//! service extension and Android's background isolate. Refresh tokens are
+//! Several processes share one session: the main app, the UnifiedPush helper
+//! and Android's background isolate. Refresh tokens are
 //! single-use, so two processes spending the same one sign the session out.
 //! Hence every refresh runs under the [`RefreshLock`] and starts by reading
 //! `meteor_session.json`, the source of truth: tokens another process stored
@@ -40,9 +40,8 @@
 //! [`crate::TokenExpiry::is_past_half_life`], and leaves them tokens that
 //! still work.
 //!
-//! A token that went out is also why a process that the system may suspend
-//! or end hears of it, see [`observe_refreshes_in_air`], and why quitting
-//! waits for its answer, see [`land_refreshes_before_quitting`].
+//! A token that went out is also why quitting waits for its answer, see
+//! [`land_refreshes_before_quitting`].
 //!
 //! The session only ends with the server turning down every token there is,
 //! as [`SessionEvent::Revoked`]. Everything else leaves it as it is.
@@ -592,43 +591,19 @@ impl ActiveSession {
 struct Flights {
     in_air: usize,
     quitting: bool,
-    observer: Option<Box<dyn Fn(bool) + Send + Sync>>,
     /// The flights quitting kept from taking off.
     #[cfg(test)]
     grounded: usize,
-}
-
-impl Flights {
-    fn tell(&self, in_air: bool) {
-        if let Some(observer) = &self.observer {
-            observer(in_air);
-        }
-    }
 }
 
 static FLIGHTS: LazyLock<watch::Sender<Flights>> = LazyLock::new(|| {
     watch::Sender::new(Flights {
         in_air: 0,
         quitting: false,
-        observer: None,
         #[cfg(test)]
         grounded: 0,
     })
 });
-
-/// Tells `observer` `true` when this process starts waiting for the answer
-/// to a refresh token, and `false` once it waits for none any more. For a
-/// platform that would suspend the process meanwhile, which loses the answer
-/// and, with servers that take a refresh token only once, the session. It is
-/// called in order with the count locked, so it only passes the news on.
-pub fn observe_refreshes_in_air(observer: impl Fn(bool) + Send + Sync + 'static) {
-    FLIGHTS.send_modify(|flights| {
-        if flights.in_air > 0 {
-            observer(true);
-        }
-        flights.observer = Some(Box::new(observer));
-    });
-}
 
 /// Returns once the answers to the refresh tokens that went out are stored,
 /// and keeps any other token from going out, for a process about to quit.
@@ -657,9 +632,6 @@ impl InAir {
             }
             took_off = true;
             flights.in_air += 1;
-            if flights.in_air == 1 {
-                flights.tell(true);
-            }
         });
         if !took_off {
             std::future::pending::<()>().await;
@@ -678,12 +650,7 @@ async fn until_grounded(flights: usize) {
 
 impl Drop for InAir {
     fn drop(&mut self) {
-        FLIGHTS.send_modify(|flights| {
-            flights.in_air -= 1;
-            if flights.in_air == 0 {
-                flights.tell(false);
-            }
-        });
+        FLIGHTS.send_modify(|flights| flights.in_air -= 1);
     }
 }
 

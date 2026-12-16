@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:meteor_files/meteor_files.dart';
-import 'package:meteor_files/src/native_clipboard.dart';
 
 const _channel = MethodChannel('cc.lxy.meteor/attachment_transfer');
 const _codec = StandardMethodCodec();
@@ -150,10 +149,6 @@ void main() {
       );
     });
 
-    test('a paste the user declined is neither attachment nor text', () async {
-      expect(await read({'kind': 'declined'}), isA<ClipboardDeclined>());
-    });
-
     test('files without copies have nothing to discard', () async {
       final content = await read({
         'kind': 'files',
@@ -164,7 +159,7 @@ void main() {
       expect(files.failures, isEmpty);
       await files.discardCopies();
     });
-  }, skip: !Platform.isLinux);
+  });
 
   test('discarding copies deletes their folder, once', () async {
     final directory = Directory.systemTemp.createTempSync('meteor_pasted');
@@ -187,7 +182,6 @@ void main() {
     setUp(() {
       calls = [];
       answer = null;
-      NativeClipboard.overrideForTesting(null);
       messenger.setMockMethodCallHandler(_channel, (call) async {
         calls.add(call);
         if (answer case final PlatformException error) throw error;
@@ -197,7 +191,6 @@ void main() {
 
     tearDown(() {
       messenger.setMockMethodCallHandler(_channel, null);
-      NativeClipboard.resetForTesting();
     });
 
     test('asks the platform', () async {
@@ -216,17 +209,10 @@ void main() {
       answer = PlatformException(code: 'whatever');
       expect(await transfer.clipboardMayHoldAttachment(), isFalse);
     });
-
-    test('is false with the macOS and Windows clipboard, which has no '
-        'channel', () async {
-      NativeClipboard.overrideForTesting(_FakeClipboard());
-      expect(await transfer.clipboardMayHoldAttachment(), isFalse);
-      expect(calls, isEmpty);
-    });
-  }, skip: !Platform.isLinux);
+  });
 
   test('the systems with a clipboard for attachments', () {
-    for (final system in ['linux', 'macos', 'windows', 'android', 'ios']) {
+    for (final system in ['linux', 'android']) {
       expect(hasAttachmentClipboard(system), isTrue, reason: system);
     }
     for (final system in ['fuchsia', 'web', '']) {
@@ -234,83 +220,8 @@ void main() {
     }
   });
 
-  group('the macOS and Windows answer', () {
-    test('names files, an image or why the image failed', () {
-      final files = clipboardAttachmentOf([
-        'files',
-        [r'C:\a\图片 #1.png', ''],
-      ]);
-      expect((files as ClipboardFiles).files.paths, [r'C:\a\图片 #1.png']);
-
-      final image = clipboardAttachmentOf([
-        'image',
-        'image/gif',
-        Uint8List.fromList([71, 73, 70]),
-      ]);
-      expect((image as ClipboardImage).mimeType, 'image/gif');
-      expect(image.bytes, [71, 73, 70]);
-
-      final failure = clipboardAttachmentOf(['imageError', 'undecodable']);
-      expect(
-        (failure as ClipboardImageFailure).error,
-        ClipboardImageError.undecodable,
-      );
-    });
-
-    test('an image without bytes is a failure, not text', () {
-      final content = clipboardAttachmentOf([
-        'image',
-        'image/png',
-        Uint8List(0),
-      ]);
-      expect(
-        (content as ClipboardImageFailure).error,
-        ClipboardImageError.unreadable,
-      );
-    });
-
-    test('nothing or anything malformed pastes text', () {
-      expect(clipboardAttachmentOf(['nothing']), isA<ClipboardText>());
-      expect(clipboardAttachmentOf([]), isA<ClipboardText>());
-      expect(clipboardAttachmentOf(['files', 'x']), isA<ClipboardText>());
-    });
-  });
-
   test('without the plugin a paste stays text', () async {
     expect(await transfer.readClipboard(), isA<ClipboardText>());
-  }, skip: !Platform.isLinux);
-
-  group('the macOS and Windows clipboard', () {
-    late _FakeClipboard native;
-
-    setUp(() {
-      native = _FakeClipboard();
-      NativeClipboard.overrideForTesting(native);
-    });
-
-    tearDown(NativeClipboard.resetForTesting);
-
-    test('is what a paste reads', () async {
-      native.pasted = [
-        'image',
-        'image/png',
-        Uint8List.fromList([137, 80, 78, 71]),
-      ];
-      final image = await transfer.readClipboard();
-      expect((image as ClipboardImage).mimeType, 'image/png');
-      expect(image.bytes, [137, 80, 78, 71]);
-
-      native.pasted = [
-        'files',
-        [r'\\host\share\x.txt'],
-      ];
-      final files = await transfer.readClipboard();
-      expect((files as ClipboardFiles).files.paths, [r'\\host\share\x.txt']);
-
-      native.pasted = ['nothing'];
-      expect(await transfer.readClipboard(), isA<ClipboardText>());
-      expect(native.pastes, 3);
-    });
   });
 
   group('drags', () {
@@ -380,22 +291,4 @@ class _FakeTransfer implements AttachmentTransfer {
 
   @override
   Future<bool> clipboardMayHoldAttachment() async => false;
-}
-
-class _FakeClipboard implements NativeClipboard {
-  List<Object?> pasted = ['nothing'];
-  int pastes = 0;
-
-  @override
-  Future<List<Object?>> paste() async {
-    pastes++;
-    return pasted;
-  }
-
-  @override
-  Future<NativeCopy> copy(
-    Uint8List png, {
-    required Uint8List original,
-    required String? originalMimeType,
-  }) => throw UnimplementedError();
 }

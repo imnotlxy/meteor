@@ -137,21 +137,18 @@ def main():
         refuses('does_not_choose_among_versions_of_clang', version_of('23', '24'),
                 'one version was expected')
 
-        def target(target_os, cpu):
-            return lambda: build.require_host(argparse.ArgumentParser(), target_os, cpu)
+        def target(cpu):
+            return lambda: build.require_host(argparse.ArgumentParser(), cpu)
 
-        for target_os, cpus in {'linux': (HOST, OTHER),
-                                'windows': (build.GN_CPUS[HOST], build.GN_CPUS[OTHER])}.items():
-            found, refusal = outcome(target(target_os, cpus[0]))
-            name = f'builds_for_{target_os}_on_this_architecture'
-            if refusal is None:
-                print(f'ok     {name}')
-            else:
-                print(f'FAILED {name}: refused with {refusal}')
-                failures.append(name)
-            refuses(f'does_not_build_for_{target_os}_on_another_architecture',
-                    target(target_os, cpus[1]),
-                    f'compiles for {cpus[0]} only', f'build for {cpus[1]} on a machine')
+        found, refusal = outcome(target(HOST))
+        name = 'builds_for_this_architecture'
+        if refusal is None:
+            print(f'ok     {name}')
+        else:
+            print(f'FAILED {name}: refused with {refusal}')
+            failures.append(name)
+        refuses('does_not_build_for_another_architecture', target(OTHER),
+                f'compiles for {HOST} only', f'build for {OTHER} on a machine')
 
     if failures:
         sys.exit(f'{len(failures)} failed: {", ".join(failures)}')

@@ -10,7 +10,8 @@
 //! users, each as soon as it needs to, so answers are put in order here
 //! rather than the questions: none waits for another to be answered.
 //!
-//! Other processes of the account, such as a share extension, ask too, and
+//! Other processes of the account, such as the one that shows a push, ask
+//! too, and
 //! take their answers in under the lease. When they ask is not known here,
 //! only what they took in, which the store keeps: an answer is taken to be
 //! older than whatever another process took in about a user after it was

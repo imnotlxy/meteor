@@ -528,10 +528,8 @@ impl Knows for OfAccount<'_> {
         room_id: &'a str,
         event_id: &'a str,
     ) -> BoxFuture<'a, Result<PushNotificationData, HubError>> {
-        async move {
-            Ok(ops::standing_notification(self.account, room_id, event_id).await?)
-        }
-        .boxed()
+        async move { Ok(ops::standing_notification(self.account, room_id, event_id).await?) }
+            .boxed()
     }
 
     fn may_show(&self, room_id: &str, is_mention: bool) -> bool {

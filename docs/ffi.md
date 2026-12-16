@@ -32,7 +32,7 @@ What a command says before its line in the table:
 | `#[writes_push_rules]` | It takes its turn among the account's writes of its push rules when it is issued. |
 | `#[in_desktop_order]` | It changes what the Linux desktop shows and takes its turn among everything that does when it is issued (`native/hub/src/ffi/desktop`). |
 | `#[payload]` | It reads the byte payload, which every other command refuses. `#[dart(payload = "bytes")]` names the parameter, `"bytes?"` for an optional one. |
-| `#[app]`, `#[share]` | It belongs to no account and goes to `Hub` alone, or to `ShareHub`. |
+| `#[app]` | It belongs to no account and goes to `Hub` alone. |
 | `#[headless]` | Only `meteor-headless` issues it; Dart gets no method. |
 | `#[dart(name = "..")]` | The method's name, otherwise the command's in camelCase. |
 | `#[dart(positional(a, b))]` | These fields are positional parameters, in this order; the others are named. |

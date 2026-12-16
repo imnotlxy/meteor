@@ -1,8 +1,8 @@
 # Privacy Policy
 
-Last updated: December 14, 2026
+Last updated: December 16, 2026
 
-Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android, iOS, macOS, Windows and Linux. Meteor is developed by LIU Xinyu and DING Yicui ("we", "us").
+Meteor is an open-source client for [Matrix](https://matrix.org), an open network for chat and calls. This policy explains what information Meteor handles, where it goes, and what you can do about it. It applies to the Meteor app on Android and Linux. Meteor is developed by LIU Xinyu and DING Yicui ("we", "us").
 
 ## Summary
 
@@ -34,7 +34,7 @@ Before sending a photo, Meteor removes its metadata, such as the location where 
 
 ## Push notifications
 
-To notify you when the app is not running, Meteor on Android and Linux can use [UnifiedPush](https://unifiedpush.org). It is off until you turn it on in Settings and choose a distributor, an app such as ntfy that you install yourself and that keeps a connection to its push server. Meteor uses no push service of Google or Apple. Without UnifiedPush, and on iOS, macOS and Windows, Meteor shows notifications only while it is running.
+To notify you when the app is not running, Meteor on Android and Linux can use [UnifiedPush](https://unifiedpush.org). It is off until you turn it on in Settings and choose a distributor, an app such as ntfy that you install yourself and that keeps a connection to its push server. Meteor uses no push service of Google. Without UnifiedPush, Meteor shows notifications only while it is running.
 
 With UnifiedPush on:
 
@@ -72,7 +72,7 @@ Meteor keeps these files out of system backups, cloud backups and device transfe
 
 Meteor writes no log files and has no feature that sends logs or diagnostics anywhere.
 
-Some things are done entirely on your device: scanning QR codes, and transcribing voice messages on iOS and macOS, which Meteor does only with the system's on-device speech recognition so that the audio never leaves the device.
+Scanning QR codes is done entirely on your device.
 
 ## Permissions
 
@@ -82,8 +82,7 @@ Meteor asks for permissions only when you use the feature that needs them:
 - **Camera:** taking photos and videos, scanning QR codes to sign in or verify a session, and video calls.
 - **Photos:** choosing photos and videos to send, and saving them.
 - **Notifications:** showing new messages and incoming calls.
-- **Speech recognition** (iOS and macOS): transcribing voice messages on your device.
-- **Face ID, Touch ID or fingerprint:** unlocking the app lock.
+- **Fingerprint or face unlock** (Android): unlocking the app lock.
 - **Calls** (Android): showing Meteor calls in the system's call controls and keeping them running.
 - **Screen recording:** sharing your screen in a call.
 
@@ -91,7 +90,7 @@ Meteor does not access your location, your contacts or your phone's call history
 
 ## Sharing to Meteor
 
-When you share something from another app to Meteor, Meteor copies it into temporary storage, sends it to the chat you pick, and then deletes the copy. On iOS and macOS, the share extension uses your stored session to list your chats and send.
+When you share something from another app to Meteor, Meteor copies it into temporary storage, sends it to the chat you pick, and then deletes the copy.
 
 ## Links and other websites
 
@@ -101,7 +100,7 @@ Links in messages and in this policy open in your browser, and signing in with s
 
 - **Signing out** ends the session on your homeserver and deletes that account's data from your device, including its messages, keys, search index and cached media. The pictures kept for notifications are deleted for every account when you sign out of one, and fetched again for the others when they next show a notification. If you had not set up key backup or another session, you lose access to the history of your encrypted messages. Files you saved elsewhere on your device are kept, and so are the app's settings and app lock, which belong to the device.
 - If your homeserver ends a session of an account you are not using at the moment, Meteor keeps its data until you sign in again or remove the account.
-- **Uninstalling** Meteor deletes everything it stored on Android, iOS and Windows. On macOS and Linux its data folder can remain after the app is removed, so sign out of every account first. With Flatpak, uninstall with `flatpak uninstall --delete-data cc.lxy.meteor`.
+- **Uninstalling** Meteor deletes everything it stored on Android. On Linux its data folder can remain after the app is removed, so sign out of every account first. With Flatpak, uninstall with `flatpak uninstall --delete-data cc.lxy.meteor`.
 - **Deactivating your account** under Settings → Account permanently disables your account on your homeserver. What happens to your messages there is up to your homeserver and the other servers in your rooms. Accounts that sign in through an account provider are deactivated on the provider's website.
 - To have data removed from your homeserver, contact its operator.
 

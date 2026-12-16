@@ -80,9 +80,6 @@ Future<List<String>> _thereWithout({required bool withShasum}) async {
   return ['env', 'PATH=${bin.path}', 'bash', '-c'];
 }
 
-File get _record => File(_in(_copy, 'build/e2e/sync/synced'));
-File get _windowsRecord => File(_in(_copy, 'build/e2e/windows/sync/synced'));
-
 void main() {
   setUp(() async {
     _root = Directory.systemTemp.createTempSync('meteor-remote-sync-test-');
@@ -125,7 +122,7 @@ void main() {
     _write(_checkout, 'src/changed.rs');
     await _sync();
     _write(_copy, 'src/changed.rs', 'changed there');
-    _write(_copy, 'build/windows/meteor.exe');
+    _write(_copy, 'build/linux/meteor');
     _write(_copy, 'notes.txt');
     _write(_copy, 'src/theirs.rs');
     _write(_checkout, 'build/ignored.rs');
@@ -140,11 +137,7 @@ void main() {
       'changed there',
     );
     expect(result.stderr, contains('keeping "src/changed.rs"'));
-    for (final kept in [
-      'build/windows/meteor.exe',
-      'notes.txt',
-      'src/theirs.rs',
-    ]) {
+    for (final kept in ['build/linux/meteor', 'notes.txt', 'src/theirs.rs']) {
       expect(_exists(_copy, kept), isTrue, reason: kept);
     }
     expect(_exists(_copy, 'build/ignored.rs'), isFalse);
@@ -174,39 +167,6 @@ void main() {
     expect(File(_in(_outside, 'victim')).existsSync(), isTrue);
     expect(_exists(_copy, 'escape'), isTrue);
     expect(result.stderr, contains('not removing "escape/victim"'));
-  });
-
-  test('still removes what copies on Windows recorded where they used to, '
-      'and then forgets that place', () async {
-    _write(_checkout, 'src/changed.rs');
-    _write(_checkout, 'tool/e2e/windows/sync.sh');
-    await _sync();
-    final recorded = _record.readAsLinesSync();
-    bool onWindowsOnly(String line) =>
-        line.endsWith('/sync.sh') || line.endsWith('/changed.rs');
-    _windowsRecord
-      ..createSync(recursive: true)
-      ..writeAsStringSync(recorded.where(onWindowsOnly).join('\n'));
-    _record.writeAsStringSync(
-      recorded.where((line) => !onWindowsOnly(line)).join('\n'),
-    );
-    _write(_copy, 'build/e2e/windows/work/profile');
-    _write(_copy, 'src/changed.rs', 'changed there');
-
-    File(_in(_checkout, 'src/changed.rs')).deleteSync();
-    File(_in(_checkout, 'src/foo.rs')).deleteSync();
-    File(_in(_checkout, 'tool/e2e/windows/sync.sh')).deleteSync();
-    final result = await _sync();
-
-    expect(_exists(_copy, 'tool'), isFalse);
-    expect(_exists(_copy, 'src/foo.rs'), isFalse);
-    expect(
-      File(_in(_copy, 'src/changed.rs')).readAsStringSync(),
-      'changed there',
-    );
-    expect(result.stderr, contains('keeping "src/changed.rs"'));
-    expect(_exists(_copy, 'build/e2e/windows/sync'), isFalse);
-    expect(_exists(_copy, 'build/e2e/windows/work/profile'), isTrue);
   });
 
   test('sums with shasum where there is no sha1sum', () async {

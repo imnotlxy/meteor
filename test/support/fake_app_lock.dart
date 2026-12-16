@@ -99,7 +99,7 @@ String get _dart => [
   'cache',
   'dart-sdk',
   'bin',
-  Platform.isWindows ? 'dart.exe' : 'dart',
+  'dart',
 ].join(Platform.pathSeparator);
 
 List<String> _lockScript(String name, String dataDir) => [
@@ -122,7 +122,7 @@ Future<bool> canAnotherProcessLock(String dataDir) async {
 }
 
 /// Another process that holds the lock of [AppLockStore.transaction] on a
-/// data directory, as the share extension does while it counts a PIN.
+/// data directory while it counts a PIN.
 class OtherProcessLock {
   OtherProcessLock._(this._process, this._lines);
 

@@ -30,8 +30,7 @@ typedef VideoMetadataRead = Future<VideoMetadata?> Function(
 });
 
 /// Reads [VideoMetadata] with each platform's own media framework:
-/// GStreamer on Linux, MediaMetadataRetriever on Android,
-/// AVAssetImageGenerator on Apple platforms and Media Foundation on Windows.
+/// GStreamer on Linux and MediaMetadataRetriever on Android.
 abstract final class VideoMetadataReader {
   /// Null when the video cannot be read, which still lets it be sent, only
   /// without a size or still frame, and once [cancelled] completes, which

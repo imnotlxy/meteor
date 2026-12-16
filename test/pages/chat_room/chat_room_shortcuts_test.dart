@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -112,9 +111,7 @@ void main() {
   }
 
   Future<void> pressPrimary(WidgetTester tester, LogicalKeyboardKey key) async {
-    final modifier = defaultTargetPlatform == TargetPlatform.macOS
-        ? LogicalKeyboardKey.metaLeft
-        : LogicalKeyboardKey.controlLeft;
+    const modifier = LogicalKeyboardKey.controlLeft;
     await tester.sendKeyDownEvent(modifier);
     await tester.sendKeyEvent(key);
     await tester.sendKeyUpEvent(modifier);
@@ -135,7 +132,7 @@ void main() {
 
     expect(find.byType(Dialog), findsOneWidget);
     expect(roomListIntents, isEmpty);
-  }, variant: TargetPlatformVariant.desktop());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('primary+K opens the room switcher without a selection', (
     tester,
@@ -151,7 +148,7 @@ void main() {
 
     expect(find.byType(Dialog), findsNothing);
     expect(roomListIntents, [OpenRoomSwitcherIntent]);
-  }, variant: TargetPlatformVariant.desktop());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('the composer has focus again after closing message search', (
     tester,
@@ -169,7 +166,7 @@ void main() {
 
     expect(find.byType(RoomMessageSearchPage), findsNothing);
     expect(FocusManager.instance.primaryFocus, composer);
-  }, variant: TargetPlatformVariant.desktop());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   group('a search result still loading into a focused timeline', () {
     ChatMessage oldMessage(String eventId) => chatMessage(

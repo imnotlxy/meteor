@@ -214,7 +214,6 @@ void main() {
   NotificationService isolate() => NotificationService.forTesting(
     plugin: system,
     avatars: _NoAvatars(),
-    isAndroid: true,
     activeStyle: system.activeStyle,
     runningAccountId: () => _account,
     isFirstToTell: marks.mark,

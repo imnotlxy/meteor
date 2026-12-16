@@ -1144,7 +1144,7 @@ async fn a_key_the_session_gets_while_the_push_waits_decrypts_it() {
     assert_eq!(body_of(&data), Some("just in time"));
 }
 
-/// The extension's time running out calls the look off, and the process
+/// The push handler's time running out calls the look off, and the process
 /// may end right after: an answer that is still to come is lost, and servers
 /// that take a refresh token only once, like continuwuity, turn down the one
 /// that went out when the next process tries it.

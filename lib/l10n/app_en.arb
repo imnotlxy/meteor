@@ -652,10 +652,6 @@
   "@composeAttachMedia": {
     "description": "Attachment menu item that opens the system picker for photos and videos, and the name of the file dialog filter it uses on desktop."
   },
-  "composeAttachCamera": "Camera",
-  "@composeAttachCamera": {
-    "description": "Attachment menu item on iPhone and iPad that opens the system camera, where the user can take a photo or switch to recording a video."
-  },
   "composeAttachTakePhoto": "Take photo",
   "@composeAttachTakePhoto": {
     "description": "Attachment menu item on Android that opens the camera app to take a photo."
@@ -790,7 +786,6 @@
   "@chatRoomSpoilerDescription": {
     "description": "Subtitle of the spoiler switch when sending an image."
   },
-  "chatRoomSend": "Send",
   "chatRoomPngImageFileType": "PNG image",
   "@chatRoomPngImageFileType": {
     "description": "File type filter name in the save dialog."
@@ -2476,7 +2471,6 @@
   "messageActionPin": "Pin",
   "messageActionUnpin": "Unpin",
   "messageActionAddToStickers": "Add to my stickers",
-  "messageActionTranscribe": "Transcribe audio",
   "messageActionMore": "More",
   "@messageActionMore": {
     "description": "Message context menu row that reveals the less frequent actions."
@@ -2644,8 +2638,6 @@
     "description": "Shown in a reply preview when the replied-to message cannot be fetched, e.g. it was deleted or is not visible to the user."
   },
   "messageJumpToReplied": "Jump to replied message",
-  "transcriptionUnavailable": "Transcription unavailable",
-  "transcriptionTitle": "Transcript",
   "audioUnableToLoad": "Unable to load",
   "audioLoading": "Loading audio…",
   "messageOpenProfileOf": "Open {name} profile",
@@ -2781,17 +2773,6 @@
       }
     }
   },
-  "transcriptionPreparing": "Preparing audio…",
-  "transcriptionInProgress": "Transcribing with Apple Speech…",
-  "transcriptionNoSpeech": "No speech was detected.",
-  "transcriptionFailed": "Could not transcribe this audio.",
-  "transcriptionAudioUnavailable": "Audio could not be loaded.",
-  "transcriptionAudioTimeout": "Audio took too long to load.",
-  "transcriptionPermissionDenied": "Speech recognition permission was denied.",
-  "transcriptionSpeechUnavailable": "Speech recognition is not available right now.",
-  "transcriptionOnDeviceUnsupported": "This device doesn't support on-device transcription for this language.",
-  "transcriptionDictationDisabled": "Transcribing on this device needs Dictation, which is off in system settings. You can turn it on there.",
-  "transcriptionLanguageUnsupported": "Speech recognition doesn't support this language.",
   "galleryImageStillLoading": "Image is still loading",
   "galleryBack": "Back",
   "galleryShare": "Share",
@@ -5062,51 +5043,9 @@
       }
     }
   },
-  "sharePreparing": "Getting ready…",
   "shareNothingToSend": "Nothing of this can be sent",
   "shareSignInNotice": "Sign in to send what you shared with Meteor. It waits here until then.",
   "shareDiscard": "Discard",
-  "shareMessageHint": "Message",
-  "shareSendFailed": "Could not send",
-  "shareNeedsSignInTitle": "Not signed in",
-  "shareNeedsSignIn": "Sign in to Meteor first, then share again.",
-  "shareLoadingChats": "Loading chats…",
-  "shareChatsUnavailable": "Couldn't load chats",
-  "shareSendingTo": "Sending to {name}",
-  "@shareSendingTo": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "shareSendingCount": "{current} of {total}",
-  "@shareSendingCount": {
-    "placeholders": {
-      "current": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
-  "shareCancelling": "Cancelling",
-  "shareCancelledTitle": "Sending cancelled",
-  "shareItemSent": "Sent",
-  "shareItemNotSent": "Not sent",
-  "shareSentSoFar": "{sent} of {total} sent. What was sent stays in the chat.",
-  "@shareSentSoFar": {
-    "description": "Shown when sending several messages stopped part of the way.",
-    "placeholders": {
-      "sent": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
   "callShareScreen": "Share screen",
   "@callShareScreen": {
     "description": "Call control that starts sharing the screen."
@@ -5122,14 +5061,6 @@
   "callScreenShareFailed": "Your screen could not be shared.",
   "@callScreenShareFailed": {
     "description": "Notice in a call when starting to share the screen failed."
-  },
-  "callScreenShareDenied": "Meteor may not record the screen, so it cannot be shared.",
-  "@callScreenShareDenied": {
-    "description": "Notice in a call when sharing the screen failed because the system does not allow the app to record the screen."
-  },
-  "callOpenScreenRecordingSettings": "Open System Settings",
-  "@callOpenScreenRecordingSettings": {
-    "description": "Action of the notice that the app may not record the screen, opening the system settings where the user allows it."
   },
   "callScreenShareOf": "{name}'s screen",
   "@callScreenShareOf": {
@@ -5245,7 +5176,7 @@
   "appLockSetPin": "Set PIN",
   "appLockUnlockWith": "Unlock with {method}",
   "@appLockUnlockWith": {
-    "description": "Switch and button label; method is Touch ID, Face ID, Windows Hello and the like.",
+    "description": "Switch and button label; method is the generic words for a fingerprint or face.",
     "placeholders": {
       "method": {
         "type": "String"
@@ -5270,7 +5201,7 @@
   "appLockSaveFailed": "The app lock could not be saved.",
   "appLockBiometricsFailed": "Could not confirm it is you with {method}.",
   "@appLockBiometricsFailed": {
-    "description": "Turning on unlocking with a fingerprint or face failed; method is Touch ID and the like, or the generic words for it.",
+    "description": "Turning on unlocking with a fingerprint or face failed; method is the generic words for it.",
     "placeholders": {
       "method": {
         "type": "String"
@@ -5327,8 +5258,6 @@
   "appLockSigningOut": "Signing out of every account…",
   "appLockSignOutFailed": "Signing out did not finish.",
   "appLockSignOutRetry": "Try again",
-  "appLockOpenApp": "Too many wrong PINs. Open Meteor to go on.",
-  "appLockOpenAppToSignOut": "Signing out did not finish. Open Meteor to go on.",
   "appLockStorageNotWritable": "Can't write to device storage, so the PIN was not checked. Free up space and try again.",
   "appLockUnlockReason": "Unlock Meteor",
   "deletedMessagesRun": "{count} deleted messages",

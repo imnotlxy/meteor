@@ -644,7 +644,7 @@ class _RoomListPageState extends State<RoomListPage>
       key: _newChatButtonKey,
       icon: Icons.edit_outlined,
       tooltip: isDesktopPlatform(platform)
-          ? l10n.roomListNewChatTooltip(primaryShortcutLabel('N', platform))
+          ? l10n.roomListNewChatTooltip(primaryShortcutLabel('N'))
           : l10n.roomListNewChat,
       dimension: RoomSearchBar.height,
       entries: [
@@ -1093,7 +1093,6 @@ class _RoomListPageState extends State<RoomListPage>
     int? indexOf(String roomId) => indexWhileDragging == null
         ? _model.shownIndexOf(roomId)
         : indexWhileDragging[roomId];
-    final platform = Theme.of(context).platform;
     final ground = _roomListGround(isTwoPane: isTwoPane);
     _rowMotion.follow(
       sortedRooms,
@@ -1130,7 +1129,6 @@ class _RoomListPageState extends State<RoomListPage>
       }
       return _FavouriteMoveShortcuts(
         key: ValueKey(room.id),
-        platform: platform,
         onMove: (offset) => _moveFavouriteBy(room.id, offset),
         child: tile,
       );
@@ -2172,17 +2170,15 @@ class _SelectableRoomTile extends StatelessWidget {
   }
 }
 
-/// Moves a favourite one place up or down with Ctrl+Shift+arrow (⌘⇧ on
-/// Apple platforms) while its row has focus. Screen readers get the same
-/// from the reorderable list's own actions.
+/// Moves a favourite one place up or down with Ctrl+Shift+arrow while its
+/// row has focus. Screen readers get the same from the reorderable list's
+/// own actions.
 class _FavouriteMoveShortcuts extends StatelessWidget {
-  final TargetPlatform platform;
   final ValueChanged<int> onMove;
   final Widget child;
 
   const _FavouriteMoveShortcuts({
     super.key,
-    required this.platform,
     required this.onMove,
     required this.child,
   });
@@ -2191,17 +2187,9 @@ class _FavouriteMoveShortcuts extends StatelessWidget {
   Widget build(BuildContext context) {
     return CallbackShortcuts(
       bindings: {
-        primaryShortcut(
-          LogicalKeyboardKey.arrowUp,
-          platform,
-          shift: true,
-        ): () =>
+        primaryShortcut(LogicalKeyboardKey.arrowUp, shift: true): () =>
             onMove(-1),
-        primaryShortcut(
-          LogicalKeyboardKey.arrowDown,
-          platform,
-          shift: true,
-        ): () =>
+        primaryShortcut(LogicalKeyboardKey.arrowDown, shift: true): () =>
             onMove(1),
       },
       child: child,

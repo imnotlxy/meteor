@@ -37,9 +37,6 @@ class _FakeMediaPicker implements MediaPicker {
   }
 
   @override
-  Future<PickedMedia?> captureMedia() async => null;
-
-  @override
   Future<PickedMedia?> recordVideo() async => null;
 }
 

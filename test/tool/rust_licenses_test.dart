@@ -122,15 +122,15 @@ hub v0.1.0 (/src/native/hub)
 tokio v1.54.1
 bytes v1.11.0
 tokio v1.54.1 (*)
-windows-sys v0.59.0
-windows-sys v0.61.2
+hashbrown v0.15.5
+hashbrown v0.16.1
 ''';
     expect(parseCargoTree(output), {
       _crate('hub', '0.1.0'),
       _crate('tokio', '1.54.1'),
       _crate('bytes', '1.11.0'),
-      _crate('windows-sys', '0.59.0'),
-      _crate('windows-sys', '0.61.2'),
+      _crate('hashbrown', '0.15.5'),
+      _crate('hashbrown', '0.16.1'),
     });
   });
 
@@ -187,12 +187,11 @@ windows-sys v0.61.2
   test('each crate lists the systems it is linked on', () {
     final rendered = _render(
       cratesByOs: {
-        'windows': {_crate('windows-sys'), _crate('tokio')},
-        'linux': {_crate('tokio')},
+        'linux': {_crate('zbus'), _crate('tokio')},
         'android': {_crate('tokio'), _crate('jni')},
       },
       ownTexts: {
-        _crate('windows-sys'): [_mit],
+        _crate('zbus'): [_mit],
         _crate('tokio'): [_mit],
         _crate('jni'): [_mit],
       },
@@ -205,8 +204,8 @@ windows-sys v0.61.2
       },
       {
         'jni': ['android'],
-        'tokio': ['android', 'linux', 'windows'],
-        'windows-sys': ['windows'],
+        'tokio': ['android', 'linux'],
+        'zbus': ['linux'],
       },
     );
   });

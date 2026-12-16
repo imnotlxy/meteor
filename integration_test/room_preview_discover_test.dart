@@ -28,7 +28,7 @@ void main() {
     await app.tap(
       find.byTooltip(
         isDesktopPlatform(defaultTargetPlatform)
-            ? 'New Chat (${primaryShortcutLabel('N', defaultTargetPlatform)})'
+            ? 'New Chat (${primaryShortcutLabel('N')})'
             : 'New Chat',
       ),
     );

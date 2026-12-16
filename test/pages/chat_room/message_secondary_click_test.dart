@@ -109,16 +109,21 @@ void main() {
     expect(find.text('More'), findsOneWidget);
   }, variant: _desktop);
 
-  testWidgets('long-pressing message text still opens the message menu', (
-    tester,
-  ) async {
-    await openRoom(tester, _message(body: 'Hold me'));
+  testWidgets(
+    'long-pressing message text still opens the message menu',
+    (tester) async {
+      await openRoom(tester, _message(body: 'Hold me'));
 
-    await tester.longPress(find.textContaining('Hold me'));
-    await tester.pump(const Duration(seconds: 1));
+      await tester.longPress(find.textContaining('Hold me'));
+      await tester.pump(const Duration(seconds: 1));
 
-    expect(find.text('More'), findsOneWidget);
-  }, variant: TargetPlatformVariant.all());
+      expect(find.text('More'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets('a stylus long press on selectable text opens the message menu', (
     tester,

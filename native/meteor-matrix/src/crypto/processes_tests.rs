@@ -141,7 +141,6 @@ impl StoreProcess {
         must(self.child.wait());
     }
 
-    #[cfg(unix)]
     fn signal(&self, signal: &str) {
         let pid = self.child.id().to_string();
         let mut kill = Command::new("kill");
@@ -215,7 +214,6 @@ fn net_with_lock_of(driver: &CryptoDriver, dir: &Path) -> Net {
 
 /// A server that hands out new tokens for each refresh, and holds back the
 /// answer to the first.
-#[cfg(unix)]
 async fn refreshing_server(
     dir: &Path,
 ) -> (
@@ -266,7 +264,6 @@ async fn refreshing_server(
     (held, requests)
 }
 
-#[cfg(unix)]
 fn stored_access_token(dir: &Path) -> Option<String> {
     let stored = SessionStore::at(dir.to_owned()).read()?;
     Some(stored.session.tokens().access_token.clone())
@@ -611,9 +608,8 @@ fn the_store_passes_on_when_its_holder_is_killed() {
 
 /// The lease goes by name, which is why each kind of process has its own and
 /// why a restarted app needn't wait for what its dead self held.
-/// How iOS treats an app that goes to the background with a lease: the guard
-/// it holds looks as good as ever when it wakes.
-#[cfg(unix)]
+/// An app can be suspended in the background with a lease: the guard it
+/// holds looks as good as ever when it wakes.
 #[test]
 fn a_process_suspended_with_the_store_finds_out_it_lost_its_turn() {
     let dir = scratch_dir("two-processes-suspended");
@@ -631,7 +627,6 @@ fn a_process_suspended_with_the_store_finds_out_it_lost_its_turn() {
 
 /// The first look at the store comes before the suspension, as nothing can
 /// come after the last one: the commit itself has to refuse.
-#[cfg(unix)]
 #[test]
 fn what_a_suspended_holder_saves_after_waking_up_is_refused() {
     let dir = scratch_dir("two-processes-fence");
@@ -653,7 +648,6 @@ fn what_a_suspended_holder_saves_after_waking_up_is_refused() {
 /// Olm changes and the to-device token go together, so neither may get through
 /// alone: the token would skip messages, the changes rewind what the other
 /// process did. The machine that made them is replaced before it goes on.
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_late_sync_answer_leaves_olm_state_and_token_of_the_new_holder() {
     let server = TestServer::start().await;
@@ -688,7 +682,6 @@ async fn a_late_sync_answer_leaves_olm_state_and_token_of_the_new_holder() {
 
 /// A key share keeps its guard across the requests of the key, the longest
 /// any guard is held over the network.
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_key_share_outrun_while_sending_is_refused_and_says_so() {
     let dir = scratch_dir("two-processes-share-outrun");
@@ -713,7 +706,6 @@ async fn a_key_share_outrun_while_sending_is_refused_and_says_so() {
 
 /// The machine only logs a dirty mark it could not write, so a caller told
 /// nothing would go on to store the members as dealt with.
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_device_refresh_outrun_says_so_and_goes_through_on_the_next_turn() {
     let dir = scratch_dir("two-processes-refresh-outrun");
@@ -754,7 +746,6 @@ async fn a_device_refresh_outrun_says_so_and_goes_through_on_the_next_turn() {
 
 /// The request of the suspended holder is out and its lease gone. What the
 /// other process must not do is spend the same token on that.
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_token_is_not_spent_again_while_its_suspended_process_may_go_on() {
     let dir = scratch_dir("two-processes-suspended-refresh");
@@ -779,7 +770,6 @@ async fn a_token_is_not_spent_again_while_its_suspended_process_may_go_on() {
 
 /// With its process gone the flight can't go on, and the session must not end
 /// with it: what the server issued for the token was never used.
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "multi_thread")]
 async fn a_token_goes_out_again_once_its_process_is_known_to_be_dead() {
     let dir = scratch_dir("two-processes-killed-refresh");

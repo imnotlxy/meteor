@@ -4,8 +4,6 @@
 //! What to kill is enumerated from a dry run, so a new crash point is covered
 //! the moment the workload reaches it, and one it doesn't reach fails the test.
 
-#![cfg(unix)]
-
 use meteor_faults::POINTS;
 use meteor_store::{
     ChunkEventPosition, ChunkRow, DurableTx, MemberRow, PreviewStatus, ReadStore, ReadTx,

@@ -1,14 +1,11 @@
 # The digest that build.py's listing_digest computes: of `sha256  name` lines
-# of the named files, which are relative to BASE, each read with LF line ends
-# as Windows checkouts and flutter_webrtc's Windows release have CRLF.
+# of the named files, which are relative to BASE.
 function(listing_digest result base)
   set(names ${ARGN})
   list(SORT names COMPARE STRING)
   set(listing "")
   foreach(name IN LISTS names)
-    file(READ "${base}/${name}" text)
-    string(REPLACE "\r\n" "\n" text "${text}")
-    string(SHA256 digest "${text}")
+    file(SHA256 "${base}/${name}" digest)
     string(APPEND listing "${digest}  ${name}\n")
   endforeach()
   string(SHA256 digest "${listing}")

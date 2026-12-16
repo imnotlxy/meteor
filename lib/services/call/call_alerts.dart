@@ -1,7 +1,6 @@
 // What tells the user of a call ringing beyond the app's own window: the ring
 // itself, the window asking for attention, and a desktop notification with
-// buttons to answer and decline; on macOS also a panel over every window,
-// which `CallPanelAlerts` keeps. All of it follows the call center's list of
+// buttons to answer and decline. All of it follows the call center's list of
 // ringing calls, which Rust's ringing events keep, so each stops once the
 // call is answered, declined, taken back or answered on another device.
 import 'dart:async';
@@ -18,7 +17,6 @@ import 'package:meteor/services/notification_service.dart';
 
 import 'call_center.dart';
 import 'call_notifications.dart';
-import 'call_panel.dart';
 
 /// Plays the ring of a call, over and over until stopped.
 abstract interface class Ringtone {
@@ -28,14 +26,7 @@ abstract interface class Ringtone {
 
 /// The ring Meteor ships, played through the app's audio player.
 class AssetRingtone implements Ringtone {
-  /// [asset] in a format the platform's player decodes: AVFoundation, which
-  /// plays it on Apple platforms, knows no Ogg.
-  AssetRingtone({this.asset = oggAsset});
-
-  static const oggAsset = 'assets/sounds/phone_incoming_call.ogg';
-  static const aacAsset = 'assets/sounds/phone_incoming_call.m4a';
-
-  final String asset;
+  static const asset = 'assets/sounds/phone_incoming_call.ogg';
 
   AudioPlayer? _player;
 
@@ -81,8 +72,7 @@ abstract interface class WindowAttention {
   Future<void> present(String? activationToken);
 }
 
-/// The window as the runner keeps it, the GTK one on Linux, the Cocoa one
-/// on macOS and the Win32 one on Windows.
+/// The window as the runner keeps it, the GTK one on Linux.
 class RunnerWindowAttention implements WindowAttention {
   const RunnerWindowAttention();
 
@@ -109,11 +99,11 @@ class RunnerWindowAttention implements WindowAttention {
 
 /// Whether the alerts of a call ringing with [kind] tell the user of it on
 /// this platform, in place of a notification of its message: Android rings
-/// in the system for a ring alone, the desktops notify of every call.
+/// in the system for a ring alone, Linux notifies of every call.
 bool callAlertsTellOf(IncomingCallKind kind) {
   if (kIsWeb) return false;
   if (Platform.isAndroid) return kind == IncomingCallKind.ring;
-  return Platform.isLinux || Platform.isMacOS || Platform.isWindows;
+  return Platform.isLinux;
 }
 
 /// Where the alerts of ringing calls go on this platform.
@@ -122,7 +112,6 @@ class CallAlertOutlets {
     required this.notifications,
     required this.ringtone,
     required this.attention,
-    this.panel,
   });
 
   /// `null` where calls are not notified of.
@@ -130,34 +119,10 @@ class CallAlertOutlets {
   final Ringtone ringtone;
   final WindowAttention attention;
 
-  /// macOS only: its notifications leave the screen after a few seconds.
-  final CallPanel? panel;
-
-  /// Linux, macOS and Windows. In a Flatpak sandbox, notifications go
-  /// through the portal; elsewhere through the notification server, center
-  /// or toasts the messages use.
+  /// Linux only. In a Flatpak sandbox, notifications go through the portal;
+  /// elsewhere through the notification server the messages use.
   static CallAlertOutlets? forPlatform() {
-    if (kIsWeb) return null;
-    if (Platform.isMacOS || Platform.isWindows) {
-      const attention = RunnerWindowAttention();
-      // The runner outlives a hot restart, and with it the Dock icon's
-      // bouncing or the taskbar button's flashing for a call of the run
-      // before.
-      unawaited(attention.clear());
-      final panel = Platform.isMacOS ? RunnerCallPanel() : null;
-      // As does the panel of such a call.
-      unawaited(panel?.close());
-      final service = NotificationService.instance;
-      return CallAlertOutlets(
-        notifications: Platform.isMacOS
-            ? (service.darwinCallNotifications?..start().ignore())
-            : (service.windowsCallNotifications?..start().ignore()),
-        ringtone: AssetRingtone(asset: AssetRingtone.aacAsset),
-        attention: attention,
-        panel: panel,
-      );
-    }
-    if (!Platform.isLinux) return null;
+    if (kIsWeb || !Platform.isLinux) return null;
     // Rust has them go through the portal in a Flatpak sandbox.
     return CallAlertOutlets(
       notifications: NotificationService.instance.linuxNotifications,
@@ -197,10 +162,8 @@ class CallAlerts {
   final void Function(IncomingCall call) _onDecline;
   final CallNotificationHandlers _elsewhere;
 
-  /// What the buttons of a notification or the panel do with a call of
-  /// this account, or hand to `elsewhere` for one of another.
-  CallNotificationHandlers get handlers => _handlers;
-
+  /// What the buttons of a notification do with a call of this account, or
+  /// hand to `elsewhere` for one of another.
   late final _handlers = CallNotificationHandlers(
     onOpened: (call, token) => _isElsewhere(call)
         ? _elsewhere.onOpened(call, token)
@@ -270,9 +233,6 @@ class CallAlerts {
   /// out once it is over is no longer the call's.
   final Map<String, Object> _notified = {};
 
-  /// The calls whose notification is up and rings with the system's sound,
-  /// where the desktop [CallNotifications.ringsForCalls].
-  final Set<String> _ringingOnDesktop = {};
   var _ringtonePlaying = false;
   var _disposed = false;
 
@@ -313,14 +273,9 @@ class CallAlerts {
     }
   }
 
-  /// Rings for the calls that ring here and that no notification rings for
-  /// already.
+  /// Rings for the calls that ring here.
   void _refreshRingtone() => _setRingtone(
-    _ringing.values.any(
-      (call) =>
-          call.kind == IncomingCallKind.ring &&
-          !_ringingOnDesktop.contains(call.eventId),
-    ),
+    _ringing.values.any((call) => call.kind == IncomingCallKind.ring),
   );
 
   void _setRingtone(bool playing) {
@@ -344,7 +299,7 @@ class CallAlerts {
       return;
     }
     final l10n = _localizations();
-    final shown = await notifications.showCall(
+    await notifications.showCall(
       call: (
         accountId: _center.accountId,
         roomId: call.roomId,
@@ -359,25 +314,12 @@ class CallAlerts {
       ),
       ringsHere: call.kind == IncomingCallKind.ring,
     );
-    // A notification the desktop could not show leaves the ringing to the
-    // app, which rang until the notification was up, so the call is never
-    // silent in between.
-    if (_disposed ||
-        !shown ||
-        !notifications.ringsForCalls ||
-        call.kind != IncomingCallKind.ring ||
-        !isCurrent()) {
-      return;
-    }
-    _ringingOnDesktop.add(call.eventId);
-    _refreshRingtone();
   }
 
   /// Also for a call never notified of here, whose push the system may
   /// have shown all the same.
   void _withdraw(String callId) {
     _notified.remove(callId);
-    _ringingOnDesktop.remove(callId);
     unawaited(_outlets.notifications?.closeCall(callId));
   }
 
@@ -395,12 +337,8 @@ class CallAlerts {
   }
 }
 
-/// Who calls, the room of the call and the picture to show for the caller.
-typedef CallerDescription = ({
-  String name,
-  CallRoomInfo? room,
-  String? avatarUrl,
-});
+/// Who calls and the room of the call.
+typedef CallerDescription = ({String name, CallRoomInfo? room});
 
 /// Who calls on [call], as the app tells it.
 Future<CallerDescription> describeCaller(
@@ -419,11 +357,7 @@ Future<CallerDescription> describeCaller(
   } on HubException {
     // Without the room's name, the call is told of by its caller only.
   }
-  return (
-    name: member?.displayName ?? call.caller,
-    room: room,
-    avatarUrl: member?.avatarUrl ?? room?.avatarUrl,
-  );
+  return (name: member?.displayName ?? call.caller, room: room);
 }
 
 /// What kind of call it is, and where, as the app tells it.

@@ -35,10 +35,10 @@ class BrowserSignInNotice {
 }
 
 /// Opens a sign-in page outside the app, as RFC 8252 asks of native apps: in
-/// an `ASWebAuthenticationSession` on iOS and in a Custom Tab of the default
-/// browser on Android, or that browser itself if it has no Custom Tabs. Both
-/// share the browser's cookies, passwords and passkeys, and show the address
-/// of the page. Other platforms have no implementation.
+/// a Custom Tab of the default browser on Android, or that browser itself if
+/// it has no Custom Tabs. The page shares the browser's cookies, passwords
+/// and passkeys, and shows its address. Other platforms have no
+/// implementation.
 class BrowserSignIn {
   BrowserSignIn._();
 
@@ -56,8 +56,8 @@ class BrowserSignIn {
   /// that state.
   ///
   /// Without a [callback] the page comes back to an address the app listens
-  /// on. Only Android opens such a page, and keeps the app running for it
-  /// under [notice], which it then needs.
+  /// on. Android keeps the app running for it under [notice], which it then
+  /// needs.
   static Future<String?> open({
     required String url,
     BrowserSignInCallback? callback,

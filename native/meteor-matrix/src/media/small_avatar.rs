@@ -32,16 +32,6 @@ const SIDES: [u32; 4] = [64, 128, 256, 512];
 /// long as its shape makes it.
 const LONGEST_FOR_ITS_SIDE: u32 = 4;
 
-/// What the share extension of iOS takes of a thumbnail. iOS ends an
-/// extension's process once it holds a few tens of megabytes, of which the
-/// rest of its work already takes a good part, so the picture and its pixels
-/// have to fit in a few megabytes: these make 1 MiB of bytes and 4 MiB of
-/// pixels.
-const EXTENSION_THUMBNAIL: CopyLimit = CopyLimit {
-    bytes: 1 << 20,
-    pixels: 1024 * 1024,
-};
-
 /// A picture is held twice at most: finding out whether it is an animation
 /// may copy it once without what else it carries, and the decoder of a JPEG
 /// reads all of it into a copy of its own.
@@ -63,8 +53,7 @@ pub(super) fn side_for(width: u32, height: u32) -> u32 {
 pub(super) enum Encoding {
     /// For the app's own widgets: PNG or lossless WebP, whichever is smaller.
     Smallest,
-    /// For the platforms' notifications and share sheets, not all of which
-    /// read WebP.
+    /// For the platforms' notifications, not all of which read WebP.
     Png,
 }
 
@@ -189,52 +178,10 @@ fn webp(image: &DynamicImage, icc_profile: Option<&[u8]>) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// How far to go for an avatar that shows outside the app's own widgets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AvatarReach {
-    /// The server's thumbnail, and the whole picture from a server that has
-    /// none, each within what the app's widgets take of them.
-    Picture,
-    /// Only a thumbnail of a few megabytes at most, see
-    /// [`EXTENSION_THUMBNAIL`]. A server without thumbnails leaves the
-    /// avatar out: the whole picture may be a photo whose pixels alone take
-    /// more than iOS lets the process have.
-    SmallThumbnail,
-}
-
-impl AvatarReach {
-    /// For the processes beside the app: the share extension of iOS lives
-    /// within tens of megabytes, while Android's notification process, the
-    /// UnifiedPush helper and the share extension of macOS have the room the
-    /// app has.
-    pub(crate) fn beside_the_app() -> Self {
-        if cfg!(target_os = "ios") {
-            Self::SmallThumbnail
-        } else {
-            Self::Picture
-        }
-    }
-
-    fn limits(self) -> (CopyLimit, Option<CopyLimit>) {
-        match self {
-            Self::Picture => {
-                let limits = ImageLimits::default();
-                (limits.thumbnail, Some(limits.original))
-            }
-            Self::SmallThumbnail => (EXTENSION_THUMBNAIL, None),
-        }
-    }
-}
-
 /// A PNG of the avatar at `uri`, `side` pixels on its shorter side, for
 /// what shows outside the app, where a failure only means going without it.
-pub(crate) async fn small_avatar(
-    net: &Net,
-    uri: &MxcUri,
-    side: u32,
-    reach: AvatarReach,
-) -> Option<Vec<u8>> {
-    fetched_small(net, uri, side, reach, Attempts::WaitingOutRateLimits)
+pub(crate) async fn small_avatar(net: &Net, uri: &MxcUri, side: u32) -> Option<Vec<u8>> {
+    fetched_small(net, uri, side, Attempts::WaitingOutRateLimits)
         .await
         .ok()
 }
@@ -248,7 +195,7 @@ pub(crate) async fn small_avatar_once(
     uri: &MxcUri,
     side: u32,
 ) -> Result<Vec<u8>, String> {
-    fetched_small(net, uri, side, AvatarReach::Picture, Attempts::One)
+    fetched_small(net, uri, side, Attempts::One)
         .await
         .map_err(|error| error.message)
 }
@@ -257,10 +204,9 @@ async fn fetched_small(
     net: &Net,
     uri: &MxcUri,
     side: u32,
-    reach: AvatarReach,
     attempts: Attempts,
 ) -> Result<Vec<u8>, TransferError> {
-    let (thumbnail_limit, file_limit) = reach.limits();
+    let limits = ImageLimits::default();
     let thumbnail = Copy::Thumbnail {
         width: side,
         height: side,
@@ -282,10 +228,9 @@ async fn fetched_small(
         }
         Ok((bytes, reservation))
     };
-    let (picture, reservation) = match (within(thumbnail, thumbnail_limit).await, file_limit) {
-        (Ok(fetched), _) => fetched,
-        (Err(_), Some(limit)) => within(Copy::File, limit).await?,
-        (Err(error), None) => return Err(error),
+    let (picture, reservation) = match within(thumbnail, limits.thumbnail).await {
+        Ok(fetched) => fetched,
+        Err(_) => within(Copy::File, limits.original).await?,
     };
     crate::crypto::pause::at(HOLDING_A_FETCHED_AVATAR).await;
     let (picture, smaller) = blocking(move || {

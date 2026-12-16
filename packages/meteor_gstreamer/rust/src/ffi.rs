@@ -3,10 +3,8 @@
 //! Every call returns without waiting on GStreamer: commands are queued to
 //! the player's control thread and their outcome arrives as an event.
 
-#[cfg(target_os = "linux")]
 use crate::camera::{self, Camera, CameraFailure, FrameSink, OfferFrame, ReleaseDecoder};
 use crate::dart_port::{DartPort, PostCObject};
-#[cfg(target_os = "linux")]
 use crate::events::emit;
 use crate::events::{self, Event, emit_to};
 use crate::failure::Failure;
@@ -14,7 +12,6 @@ use crate::player::{self, Kind, Player};
 use crate::probe;
 use crate::texture::{self, Frame, FrameSlot, TextureApi};
 use gstreamer as gst;
-#[cfg(target_os = "linux")]
 use std::ffi::c_void;
 use std::ffi::{CStr, c_char};
 use std::path::PathBuf;
@@ -42,16 +39,7 @@ fn probes() -> std::sync::MutexGuard<'static, Vec<Running>> {
 }
 
 fn gst_ready() -> bool {
-    *GST_READY.get_or_init(|| {
-        #[cfg(target_os = "windows")]
-        let bundled = crate::bundled::prepare();
-        let ready = gst::init().is_ok();
-        #[cfg(target_os = "windows")]
-        if ready && let Some(directory) = bundled {
-            crate::bundled::load_plugins(&directory);
-        }
-        ready
-    })
+    *GST_READY.get_or_init(|| gst::init().is_ok())
 }
 
 /// Registers the Dart port for events and releases the players a previous
@@ -64,7 +52,6 @@ fn gst_ready() -> bool {
 pub unsafe extern "C" fn meteor_gst_init(post_cobject: PostCObject, port: i64) {
     events::set_port(DartPort::new(post_cobject, port));
     player::dispose_all();
-    #[cfg(target_os = "linux")]
     camera::close_all();
     ISOLATE.fetch_add(1, Ordering::SeqCst);
     // Nobody waits for the probes of the isolate before any more.
@@ -331,7 +318,6 @@ pub unsafe extern "C" fn meteor_gst_frame_slot_release(slot: *const FrameSlot) {
 /// [`meteor_gst_cameras_release`]. Inside Flatpak this asks the camera
 /// portal for access first, which may wait on the user; releasing the
 /// request before it is answered takes the question back.
-#[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub extern "C" fn meteor_gst_list_cameras(request: i64) {
     let port = events::current_port();
@@ -372,7 +358,6 @@ pub extern "C" fn meteor_gst_list_cameras(request: i64) {
 
 /// Looks on a background thread whether there is a camera, without asking
 /// the user for access, and posts a `cameraPresence` event for `request`.
-#[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub extern "C" fn meteor_gst_camera_present(request: i64) {
     let port = events::current_port();
@@ -391,7 +376,6 @@ pub extern "C" fn meteor_gst_camera_present(request: i64) {
 
 /// Lets go of the listing `request`, or stops it looking. Cameras opened
 /// from it keep running.
-#[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub extern "C" fn meteor_gst_cameras_release(request: i64) {
     camera::release(request);
@@ -406,7 +390,6 @@ pub extern "C" fn meteor_gst_cameras_release(request: i64) {
 /// # Safety
 /// `device` must be a NUL-terminated string, `texture_id` valid for
 /// writing, and `decoder` null or a handle `offer` and `release` take.
-#[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn meteor_gst_camera_open(
     listing: i64,
@@ -452,7 +435,6 @@ pub unsafe extern "C" fn meteor_gst_camera_open(
 }
 
 /// Stops a camera and releases it and its decoder handle.
-#[cfg(target_os = "linux")]
 #[unsafe(no_mangle)]
 pub extern "C" fn meteor_gst_camera_close(id: i64) {
     camera::close(id);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What tool/e2e/remote.sh runs on the Mac under the lock of
-# tool/e2e/macos/hold.sh for a run on the Android emulator there, as
+# tool/e2e/android/hold.sh for a run on the Android emulator there, as
 #
 #   bash -c <this script> emulator.sh <AVD>
 #

@@ -201,7 +201,7 @@ void main() {
       await Process.run('chmod', ['600', file.path]);
       expect(attachment.problem, AttachmentProblem.permissionDenied);
       expect(attachment.isSendable, isFalse);
-    }, skip: Platform.isWindows || _isRoot ? 'root reads any file' : false);
+    }, skip: _isRoot ? 'root reads any file' : false);
 
     test('inspects every file of a transfer', () async {
       final file = File('${directory.path}/a.txt')..writeAsStringSync('x');
@@ -267,5 +267,4 @@ void main() {
 }
 
 final bool _isRoot =
-    !Platform.isWindows &&
     (Process.runSync('id', ['-u']).stdout as String).trim() == '0';

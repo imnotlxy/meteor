@@ -5,9 +5,8 @@ import 'package:meteor/services/native/qr_decoder.dart';
 import 'package:meteor/widgets/qr_scanner/qr_camera_backend.dart';
 import 'package:meteor_media/meteor_media.dart';
 
-/// Cameras of the `meteor_media` plugin: CameraX on Android, AVFoundation
-/// on iOS and macOS, Media Foundation on Windows. The camera's own thread
-/// hands its luma frames straight to the hub's decoder.
+/// Cameras of the `meteor_media` plugin, CameraX on Android. The camera's
+/// own thread hands its luma frames straight to the hub's decoder.
 class MediaQrCameraBackend implements QrCameraBackend {
   @override
   QrCameraLookup listCameras() => _MediaLookup(ScanCameras.list());
@@ -85,10 +84,7 @@ class _MediaSession implements QrCameraSession {
     (event) => switch (event) {
       ScanCameraStarted(:final size, :final quarterTurns, :final mirrored) =>
         QrCameraStarted(size, quarterTurns: quarterTurns, mirrored: mirrored),
-      ScanCameraFailed(:final failure, :final askInSettings) => QrCameraFailed(
-        _problem(failure),
-        openAccessSettings: _settingsIf(askInSettings),
-      ),
+      ScanCameraFailed(:final failure) => QrCameraFailed(_problem(failure)),
     },
   );
 

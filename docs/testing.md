@@ -69,9 +69,7 @@ The Kotlin of `packages/meteor_media` has JVM unit tests, run from `android/`:
 ./gradlew :meteor_media:testDebugUnitTest
 ```
 
-Its Swift that needs no Flutter has checks in `packages/meteor_media/darwin/checks/main.swift`, run on a Mac for macOS and on an iOS simulator; the file's header says how. Likewise the iOS clipboard of `packages/meteor_files` in `packages/meteor_files/ios/checks/main.swift`, run on an iOS simulator.
-
-The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`. On a Mac without a camera, use the [test camera](test-camera.md).
+The QR scanner's camera can be tried on the Android emulator: start it with `-camera-back virtualscene -virtualscene-poster wall=code.png`, and walk the camera to the poster with `adb emu automation play Walk_to_image_room`.
 
 On Linux the `vivid` module plays a picture as a camera: connect its HDMI capture to its HDMI output, then write the picture to the output in the format the capture reads:
 
@@ -85,8 +83,6 @@ gst-launch-1.0 filesrc location=code.pgm ! pnmdec ! imagefreeze ! videoconvert \
 Signing in with a QR code needs a homeserver that keeps rendezvous sessions and signs in through OAuth with a device authorization grant, which the homeserver of the end-to-end scenarios does not: Synapse with `experimental_features: {msc4108_enabled: true}` (or `msc4388_mode: open`) next to a Matrix Authentication Service. The whole exchange is tested in `native/meteor-matrix/src/accounts/qr_login` against the fake servers of `meteor_net::testing`.
 
 End-to-end scenarios see no camera, whatever the host has, unless they set `QrCameraBackend.debugOverride` themselves.
-
-The C++ of the Windows QR scanner in `packages/meteor_media` that needs no camera or Flutter has checks in `packages/meteor_media/windows/checks/main.cpp`, run on Windows; the file's header says how. They drive a capture through fake cameras and textures step by step, and read frames out of Media Foundation buffers they make themselves. On Windows the scanner sees only Media Foundation cameras, so a virtual camera to try it with has to be one made with `MFCreateVirtualCamera`; DirectShow ones such as Softcam are not listed.
 
 ## Tests against a real homeserver
 
@@ -130,68 +126,24 @@ The app is built once per run, with every scenario in it (`build/e2e/scenarios.d
 - A checkout runs one `just e2e` at a time, since runs share `.dart_tool` and the build directory; a second one fails at once. Runs in different checkouts are independent, apart from waiting on Flutter's SDK lock.
 - Output goes to a new `build/e2e/<time>.<random>/` (or `E2E_OUT`): `build.log`, each sandbox's logs in `session-<n>/`, and per scenario `app.log`, `homeserver.log`, `requests.jsonl`, the screenshots, and on failure `failure.png` and `failure-widgets.txt`.
 
-### On Windows
-
-`just e2e-windows [filter]` runs the scenarios with the app on a Windows VM and the homeservers on this host, one scenario after another (`tool/e2e/remote.sh`):
-
-```sh
-E2E_WINDOWS=user@vm E2E_WINDOWS_CHECKOUT=/c/src/meteor just e2e-windows
-```
-
-- The VM: Git Bash as the shell of its ssh server, with `flutter` and `cargo` on the `PATH` and what a Windows build of Meteor needs ([building](building.md)), and its user logged in at the console, as only an interactive session can draw the app. Each scenario starts the app there by the scheduled task `MeteorE2E`, which the run creates.
-- `E2E_WINDOWS_CHECKOUT` is the VM's copy of the checkout, in Git Bash form. The run copies the files whose content differs into it and builds there; the app replaces the debug build in `build\windows`. Files it copied there and that are gone here since are removed there, unless they changed there; nothing else is.
-- The homeservers, and the launcher that starts them for the scenarios (`tool/e2e/remote/launcher.dart`), listen on 127.0.0.1 here, and its ssh connection forwards them to 127.0.0.1 on the VM. Nothing listens on the address of the bridge to the VM, as Linux would take connections to it in from the LAN as well.
-- That ssh connection also holds a lock of the VM user's from before the copy until the run cleaned up, so a second run with the same user, from any checkout, stops at once. Windows lets go of it when the holding process ends, however the run ends.
-- Each scenario gets a Windows user profile of its own under `build\e2e\windows\work` on the VM, by `USERPROFILE`, so the app never sees the data of the user it runs as; the scenario fails at the start if the app would store anywhere else. The run removes that directory and the scenario's output there afterwards, and copies the output to `build/e2e/<time>.<random>/` here first, laid out as on Linux.
-- The app lays out at 1280×720, the size of the Linux scenarios' screen, whatever the size of the VM's. Once its window shows, a scenario clicks its title bar, as a process started by a task does not get the foreground otherwise, and the console must be unlocked for that. Nothing else should use the console during a run.
-- Scenarios that check something only Linux has, such as D-Bus or sway, skip themselves elsewhere and say why.
-
-### On macOS
-
-`just e2e-macos [filter]` does the same with the app on a Mac:
-
-```sh
-E2E_MACOS=user@mac E2E_MACOS_CHECKOUT=/path/to/meteor-e2e just e2e-macos
-```
-
-- The Mac: Flutter, Xcode and Rust as for a macOS build of Meteor ([building](building.md)), on the `PATH` of a non-interactive ssh login (for zsh, `~/.zshenv`), and the ssh user logged in at the console, as the app draws on that desktop. No signing setup is needed. Give the run a checkout of its own, as it copies files into it and builds there.
-- The copy, the build and the forwarding of the homeservers work as for Windows, only on 127.0.0.1 of both machines. The copy sums files with `sha1sum` where there is one and with `shasum` otherwise.
-- The run holds `~/gui.lock` on the Mac (a directory, made by `mkdir`) from before the copy until it cleaned up, and fails at once if it exists, as something else then drives that desktop. It writes its process and the Mac's boot session into the lock, so that the next run takes over a lock left by a run that was killed or by a restart; a lock without that is never touched. It keeps the display awake with `caffeinate` while it runs, since the app does not become active on a sleeping display.
-- The app is a debug build signed for the Mac only, without the sandbox and without the app group (`tool/e2e/macos/E2E.entitlements`), with the signing identifier `cc.lxy.meteor.e2e` so that macOS keeps its saved window state apart from the Mac's own Meteor, and started from the ssh session. Each scenario gives it a home directory of its own under `build/e2e/macos/work` (`HOME` and `CFFIXED_USER_HOME`), so it neither sees the data of the Mac's own Meteor in the group container nor that of the user it runs as. The app keeps nothing in the keychain.
-- macOS gives no microphone to an app started from ssh, so the scenarios that record skip themselves there.
-- Each scenario learns from `tool/e2e/macos/audio_input.sh` whether the Mac has an audio input, and those that check recorded sound skip themselves if it has none.
-
 ### On Android
 
-`just e2e-android [filter]` does the same with the app on the Android emulator of a Mac:
+`just e2e-android [filter]` runs the scenarios with the app on the Android emulator of a Mac and the homeservers on this host, one scenario after another (`tool/e2e/remote.sh`):
 
 ```sh
 E2E_ANDROID=user@mac E2E_ANDROID_CHECKOUT=/path/to/meteor-e2e-android just e2e-android
 ```
 
-- The Mac: as for macOS, plus the Android SDK with the emulator, `adb`, the NDK and the Rust target `aarch64-linux-android` ([building](building.md)), and `ANDROID_HOME` set for a non-interactive ssh login. Give the run a checkout of its own; it builds there, an arm64 debug APK and `meteor-headless` for Android.
-- The emulator is that of the AVD `E2E_ANDROID_AVD` (`meteor-play` by default). The run uses it if it runs and otherwise starts it without a window, and stops it again at the end. It holds `~/gui.lock` as on macOS, and fails at once if a device session of agent-device, such as one of T3 Code, claimed the emulator.
+- The Mac: Flutter and Rust on the `PATH` of a non-interactive ssh login (for zsh, `~/.zshenv`), the Android SDK with the emulator, `adb`, the NDK and the Rust target `aarch64-linux-android` ([building](building.md)), and `ANDROID_HOME` set for such a login.
+- `E2E_ANDROID_CHECKOUT` is the Mac's copy of the checkout, which the run should have to itself. The run copies the files whose content differs into it and builds there, an arm64 debug APK and `meteor-headless` for Android. Files it copied there and that are gone here since are removed there, unless they changed there; nothing else is. The copy sums files with `sha1sum` where there is one and with `shasum` otherwise.
+- The emulator is that of the AVD `E2E_ANDROID_AVD` (`meteor-play` by default). The run uses it if it runs and otherwise starts it without a window, and stops it again at the end. It fails at once if a device session of agent-device, such as one of T3 Code, claimed the emulator.
+- The run holds `~/gui.lock` on the Mac (a directory, made by `mkdir`) from before the copy until it cleaned up, and fails at once if it exists, as something else then drives that desktop. It writes its process and the Mac's boot session into the lock, so that the next run takes over a lock left by a run that was killed or by a restart; a lock without that is never touched.
 - The app is a package of its own, `cc.lxy.meteor.e2e`, labelled Meteor E2E, which the build installs next to any Meteor on the emulator, so that clearing its data before and after each scenario leaves Meteor's alone. It gets the microphone, camera and notification permissions after each clearing.
-- The homeservers reach the emulator's 127.0.0.1 through the ssh connection and then `adb reverse`. The run records each forward it made and, at its end or once it is stopped, removes those that still lead where it made them lead; the adb server's other forwards stay.
+- The homeservers, and the launcher that starts them for the scenarios (`tool/e2e/remote/launcher.dart`), listen on 127.0.0.1 here. They reach the emulator's 127.0.0.1 through the ssh connection and then `adb reverse`. The run records each forward it made and, at its end or once it is stopped, removes those that still lead where it made them lead; the adb server's other forwards stay.
 - Sign-ins come back to the scheme `com.github.imnotlxy.meteor.e2e` rather than Meteor's.
 - An Android app gets no environment, so the scenario's settings are its arguments (`dart_entrypoint_args`), and its standard output goes nowhere, so it prints to the system log. `app.log` is the log of the app's process, and the exit status is the last line it prints. A headless device or notification process runs `meteor-headless` from the app's extracted libraries, as Android lets an app execute nothing else it brought.
-
-### On iOS
-
-`just e2e-ios [filter]` does the same with the app on an iOS simulator of a Mac:
-
-```sh
-E2E_IOS=user@mac E2E_IOS_CHECKOUT=/path/to/meteor-e2e-ios just e2e-ios
-```
-
-- The Mac: as for macOS, plus Xcode's iOS simulator runtime and the Rust target `aarch64-apple-ios-sim` ([building](building.md)). Give the run a checkout of its own; it builds there, a debug build of the app for the simulator and `meteor-headless` for the simulator.
-- The run has a simulator device of its own, named by `E2E_IOS_DEVICE` (`Meteor E2E` by default), which it makes with `simctl create` if the Mac has none, as other devices there hold the data of whatever else used them. It boots the device if it is shut down, without a window, and shuts it down again at the end. It holds `~/gui.lock` as on macOS, and fails at once if a device session of agent-device, such as one of T3 Code, claimed the device.
-- The app is one of its own, `cc.lxy.meteor.e2e`, labelled Meteor E2E: Meteor's simulator build with that bundle identifier, without the app extensions and without entitlements, so it never reaches the app group container. The Xcode project and Meteor's own builds stay as they are. It is installed anew before each scenario and uninstalled after it, which takes its data along, and gets the microphone, camera and photos permissions after each install.
-- The simulator shares the Mac's 127.0.0.1, so the homeservers forwarded there need nothing more.
-- simctl hands the scenario's settings to the app as its environment, which Dart on iOS reads only through `getenv`, and passes on what the app prints but not its exit status, which the last line it prints says.
-- Dart starts no processes on iOS, so the scenarios start `meteor-headless` there with `posix_spawn` (`integration_test/support/processes.dart`), with its standard streams through named pipes.
-- The simulator turns semantics on for every app once its view appeared, so the scenarios wait for that before they start.
-- The simulator records from the Mac's audio input, so scenarios that check recorded sound skip themselves if the Mac has none, as on macOS.
+- The app lays out at 1280×720, the size of the Linux scenarios' screen, whatever the size of the emulator's. The run copies each scenario's output to `build/e2e/<time>.<random>/` here, laid out as on Linux.
+- Scenarios that check something only Linux has, such as D-Bus or sway, skip themselves on Android and say why.
 
 ### Writing a scenario
 

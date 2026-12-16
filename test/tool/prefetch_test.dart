@@ -8,11 +8,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:code_assets/code_assets.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../packages/meteor_gstreamer/hook/src/windows_gstreamer.dart';
 
 late Directory _root;
 late Directory _checkout;
@@ -531,11 +528,9 @@ modules:
     expect(outside.readAsStringSync(), 'kept');
   });
 
-  test('the homeserver and the Windows runtime of this machine are fetched '
-      'as their scripts pin them, and without rules from where they pin '
-      'them', () async {
+  test('the homeserver of this machine is fetched as its script pins it, and '
+      'without rules from where it pins it', () async {
     final server = utf8.encode('#!/bin/sh\n');
-    final archive = utf8.encode('an archive');
     // The pins as they are, but of files this test has, on a server it plays.
     String onMirror(String path, List<int> contents) =>
         File(path)
@@ -544,17 +539,11 @@ modules:
             .replaceAll(RegExp(r'\b[0-9a-f]{64}\b'), _sha256(contents));
     const script = 'tool/e2e/homeservers/continuwuity.sh';
     _write(_in(_checkout, script), onMirror(script, server));
-    _write(
-      _in(_checkout, 'tool/libwebrtc/sources.json'),
-      onMirror('tool/libwebrtc/sources.json', archive),
-    );
     File(_in(_home, '.config/meteor-build/mirrors.toml')).deleteSync();
-    const groups = ['e2e', 'libwebrtc-windows'];
+    const groups = ['e2e'];
     final pins = _listed(await _prefetch(['--list', ...groups]));
-    for (final (url, sha256, _) in pins) {
-      _mirror.files[Uri.parse(url).path] = sha256 == _sha256(server)
-          ? server
-          : archive;
+    for (final (url, _, _) in pins) {
+      _mirror.files[Uri.parse(url).path] = server;
     }
 
     final result = await _prefetch(groups);
@@ -567,25 +556,7 @@ modules:
     );
 
     expect(result.exitCode, 0, reason: '${result.stderr}');
-    expect(result.stdout, contains('2 fetched, 0 already in place'));
-    expect(
-      {
-        for (final file in Directory(
-          _in(_home, '.cache/meteor-libwebrtc/downloads'),
-        ).listSync())
-          file.uri.pathSegments.last,
-      },
-      {
-        for (final (url, sha256, _) in pins)
-          if (sha256 == _sha256(archive)) Uri.parse(url).pathSegments.last,
-      },
-    );
-    // The compiler comes with the Flatpak SDK and builds for this machine's
-    // architecture only, so nothing of LLVM for Linux or for the other one.
-    final machine = (await Process.run('uname', ['-m'])).stdout.trim();
-    expect(pins.map((pin) => pin.$1).where((url) => url.contains('llvm')), [
-      endsWith('-$machine-pc-windows-msvc.tar.xz'),
-    ]);
+    expect(result.stdout, contains('1 fetched, 0 already in place'));
     // The script that runs the server takes it without downloading.
     expect(binary.exitCode, 0, reason: '${binary.stderr}');
     final path = (binary.stdout as String).trim();
@@ -694,102 +665,6 @@ modules:
         pins.map((pin) => pin.$1),
         contains(matches(RegExp(r'/crates/[\w-]+/[^/]+/download$'))),
       );
-    });
-
-    test('takes the libwebrtc of a Windows build from its own pins', () async {
-      final pinned = (jsonDecode(
-        File('flatpak/generated-sources/libwebrtc-windows.json')
-            .readAsStringSync(),
-      ) as List).cast<Map<String, dynamic>>();
-      for (final (machine, arch) in [
-        ('ARM64', 'aarch64'),
-        ('AMD64', 'x86_64'),
-      ]) {
-        final source = pinned.singleWhere(
-          (source) => (source['only-arches'] as List).contains(arch),
-        );
-        final url = source['url'] as String;
-        final result = await Process.run('python3', [
-          '-c',
-          '''
-import sys
-sys.path.insert(0, 'tool')
-import prefetch
-host = prefetch.Host('Windows', prefetch.FLATPAK_ARCHES[sys.argv[1].lower()], prefetch.Path('/home/me'), {'PUB_CACHE': '/pub'})
-for pin in prefetch.prebuilt_libwebrtc(host):
-    print(pin.url, pin.sha256, pin.path.as_posix(), sep='\\t')
-''',
-          machine,
-        ]);
-
-        expect(url, contains('libwebrtc-win-'));
-        expect(_listed(result), [
-          (
-            url,
-            source['sha256'],
-            '/pub/${(source['dest'] as String).substring('.pub-cache/'.length)}/${url.split('/').last}',
-          ),
-        ]);
-      }
-    });
-
-    test('finds the pub cache of Windows where pub does', () async {
-      Future<ProcessResult> pubCache(Map<String, String> environment) =>
-          Process.run('python3', [
-            '-c',
-            '''
-import json, sys
-sys.path.insert(0, 'tool')
-import prefetch
-host = prefetch.Host('Windows', 'aarch64', prefetch.Path('/home/me'), json.loads(sys.argv[1]))
-try:
-    print(host.pub_cache.as_posix())
-except prefetch.Problem as problem:
-    sys.exit(str(problem))
-''',
-            jsonEncode(environment),
-          ]);
-
-      final moved = await pubCache({'LOCALAPPDATA': '/data/local'});
-      final chosen = await pubCache({
-        'LOCALAPPDATA': '/data/local',
-        'PUB_CACHE': '/pub',
-      });
-      final neither = await pubCache({});
-
-      expect(moved.stdout, '/data/local/Pub/Cache\n');
-      expect(chosen.stdout, '/pub\n');
-      expect(neither.exitCode, 1);
-      expect(neither.stderr, contains('neither PUB_CACHE nor LOCALAPPDATA'));
-    });
-
-    test('reads the GStreamer installer as the hook pins it', () async {
-      for (final (machine, architecture) in [
-        ('ARM64', Architecture.arm64),
-        ('AMD64', Architecture.x64),
-      ]) {
-        final release = GStreamerRelease.of(architecture)!;
-        final result = await Process.run('python3', [
-          '-c',
-          '''
-import sys
-sys.path.insert(0, 'tool')
-import prefetch
-host = prefetch.Host('Windows', prefetch.FLATPAK_ARCHES[sys.argv[1].lower()], prefetch.Path('/home/me'), {'USERPROFILE': '/home/me'})
-for pin in prefetch.gstreamer_installer(host):
-    print(pin.url, pin.sha256, pin.path.as_posix(), sep='\\t')
-''',
-          machine,
-        ]);
-
-        expect(_listed(result), [
-          (
-            '${release.download}',
-            release.sha256,
-            '/home/me/AppData/Local/meteor-build/gstreamer/${release.installer}',
-          ),
-        ]);
-      }
     });
   });
 }

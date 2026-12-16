@@ -19,7 +19,7 @@ export G6_SESSION_ENV="<files setting WAYLAND_DISPLAY and the like>"
 ```
 
 Each side needs its profile bundle of the app in `$G6_WORK/bundle/<main|next>`, and its
-data prepared with `run.sh linux prepare` of tool/perf, with `PERF_WORK` set to
+data prepared with `run.sh prepare` of tool/perf, with `PERF_WORK` set to
 `$G6_WORK/<main|next>` and, for the memory runs, `$G6_WORK/mem-<main|next>`.
 `perf-proxy.json` next to `perf.json` is that file with the homeserver on
 `PROXY_PORT` (`MEM_PROXY_PORT` for the memory data). `notifyd.py` answers for the

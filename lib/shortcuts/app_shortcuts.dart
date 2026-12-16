@@ -58,100 +58,54 @@ class SwitchRoomIntent extends Intent {
 }
 
 bool isDesktopPlatform(TargetPlatform platform) => switch (platform) {
-  TargetPlatform.linux ||
-  TargetPlatform.macOS ||
-  TargetPlatform.windows => true,
-  TargetPlatform.android ||
-  TargetPlatform.fuchsia ||
-  TargetPlatform.iOS => false,
+  TargetPlatform.linux => true,
+  _ => false,
 };
 
-/// Whether the platform's primary modifier is Cmd rather than Ctrl.
-bool usesCommandKey(TargetPlatform platform) =>
-    platform == TargetPlatform.macOS || platform == TargetPlatform.iOS;
-
-/// The platform's primary modifier: Cmd on Apple platforms, Ctrl elsewhere.
-SingleActivator primaryShortcut(
-  LogicalKeyboardKey key,
-  TargetPlatform platform, {
-  bool shift = false,
-}) {
-  final useCommand = usesCommandKey(platform);
-  return SingleActivator(
-    key,
-    control: !useCommand,
-    meta: useCommand,
-    shift: shift,
-  );
-}
+/// A shortcut with the primary modifier, Ctrl.
+SingleActivator primaryShortcut(LogicalKeyboardKey key, {bool shift = false}) =>
+    SingleActivator(key, control: true, shift: shift);
 
 /// Formats a primary-modifier shortcut the way the formatting toolbar does.
-String primaryShortcutLabel(
-  String key,
-  TargetPlatform platform, {
-  bool shift = false,
-}) {
-  final useCommand = usesCommandKey(platform);
-  final primary = useCommand ? '⌘' : 'Ctrl+';
-  final shiftLabel = shift ? (useCommand ? '⇧' : 'Shift+') : '';
-  return '$primary$shiftLabel$key';
-}
+String primaryShortcutLabel(String key, {bool shift = false}) =>
+    'Ctrl+${shift ? 'Shift+' : ''}$key';
 
-String shiftShortcutLabel(String key, TargetPlatform platform) =>
-    usesCommandKey(platform) ? '⇧$key' : 'Shift+$key';
+String shiftShortcutLabel(String key) => 'Shift+$key';
 
-/// Alt with an arrow switches rooms, as in other chat apps. On Apple
-/// platforms Option+arrow moves the caret by paragraph and Ctrl+arrow belongs
-/// to Mission Control, so it is ⌥⌘ there, which is how browsers switch tabs.
+/// Alt with an arrow switches rooms, as in other chat apps.
 SingleActivator roomSwitchShortcut(
-  LogicalKeyboardKey key,
-  TargetPlatform platform, {
+  LogicalKeyboardKey key, {
   bool shift = false,
-}) => SingleActivator(
-  key,
-  alt: true,
-  meta: usesCommandKey(platform),
-  shift: shift,
-);
+}) => SingleActivator(key, alt: true, shift: shift);
 
-String roomSwitchShortcutLabel(
-  String key,
-  TargetPlatform platform, {
-  bool shift = false,
-}) {
-  if (usesCommandKey(platform)) {
-    return '⌥${shift ? '⇧' : ''}⌘$key';
-  }
-  return 'Alt+${shift ? 'Shift+' : ''}$key';
-}
+String roomSwitchShortcutLabel(String key, {bool shift = false}) =>
+    'Alt+${shift ? 'Shift+' : ''}$key';
 
-Map<ShortcutActivator, Intent> appShortcutBindings(TargetPlatform platform) {
+Map<ShortcutActivator, Intent> appShortcutBindings() {
   return {
-    primaryShortcut(LogicalKeyboardKey.keyK, platform):
-        const OpenRoomSwitcherIntent(),
-    primaryShortcut(LogicalKeyboardKey.keyF, platform):
-        const SearchRoomMessagesIntent(),
-    primaryShortcut(LogicalKeyboardKey.keyF, platform, shift: true):
+    primaryShortcut(LogicalKeyboardKey.keyK): const OpenRoomSwitcherIntent(),
+    primaryShortcut(LogicalKeyboardKey.keyF): const SearchRoomMessagesIntent(),
+    primaryShortcut(LogicalKeyboardKey.keyF, shift: true):
         const SearchAllMessagesIntent(),
-    primaryShortcut(LogicalKeyboardKey.keyN, platform): const NewChatIntent(),
-    primaryShortcut(LogicalKeyboardKey.slash, platform):
-        const ShowShortcutsHelpIntent(),
+    primaryShortcut(LogicalKeyboardKey.keyN): const NewChatIntent(),
+    primaryShortcut(LogicalKeyboardKey.slash): const ShowShortcutsHelpIntent(),
     const CharacterActivator('?'): const ShowShortcutsHelpIntent(),
     const SingleActivator(LogicalKeyboardKey.escape):
         const FocusComposerIntent(),
-    primaryShortcut(LogicalKeyboardKey.keyG, platform):
-        const JumpToDateIntent(),
-    primaryShortcut(LogicalKeyboardKey.arrowUp, platform):
+    primaryShortcut(LogicalKeyboardKey.keyG): const JumpToDateIntent(),
+    primaryShortcut(LogicalKeyboardKey.arrowUp):
         const ReplyToAdjacentMessageIntent(older: true),
-    primaryShortcut(LogicalKeyboardKey.arrowDown, platform):
+    primaryShortcut(LogicalKeyboardKey.arrowDown):
         const ReplyToAdjacentMessageIntent(older: false),
-    roomSwitchShortcut(LogicalKeyboardKey.arrowUp, platform):
-        const SwitchRoomIntent(forward: false),
-    roomSwitchShortcut(LogicalKeyboardKey.arrowDown, platform):
-        const SwitchRoomIntent(forward: true),
-    roomSwitchShortcut(LogicalKeyboardKey.arrowUp, platform, shift: true):
+    roomSwitchShortcut(LogicalKeyboardKey.arrowUp): const SwitchRoomIntent(
+      forward: false,
+    ),
+    roomSwitchShortcut(LogicalKeyboardKey.arrowDown): const SwitchRoomIntent(
+      forward: true,
+    ),
+    roomSwitchShortcut(LogicalKeyboardKey.arrowUp, shift: true):
         const SwitchRoomIntent(forward: false, unreadOnly: true),
-    roomSwitchShortcut(LogicalKeyboardKey.arrowDown, platform, shift: true):
+    roomSwitchShortcut(LogicalKeyboardKey.arrowDown, shift: true):
         const SwitchRoomIntent(forward: true, unreadOnly: true),
   };
 }
@@ -164,11 +118,10 @@ class AppShortcuts extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final platform = Theme.of(context).platform;
-    if (!isDesktopPlatform(platform)) {
+    if (!isDesktopPlatform(Theme.of(context).platform)) {
       return child;
     }
-    return Shortcuts(shortcuts: appShortcutBindings(platform), child: child);
+    return Shortcuts(shortcuts: appShortcutBindings(), child: child);
   }
 }
 

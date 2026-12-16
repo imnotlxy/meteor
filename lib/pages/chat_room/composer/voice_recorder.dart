@@ -162,10 +162,7 @@ class VoiceRecorder extends ChangeNotifier {
   );
 
   void _pauseVoiceRecordingOnPhones() {
-    final isPhone =
-        defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS;
-    if (isPhone) {
+    if (defaultTargetPlatform == TargetPlatform.android) {
       unawaited(_finishVoiceRecording());
     }
   }
@@ -308,22 +305,17 @@ class VoiceRecorder extends ChangeNotifier {
   }
 
   Future<_VoiceRecordingFormat> _preferredVoiceRecordingFormat() async {
-    final appleRecorder =
-        defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.macOS;
-    if (!appleRecorder) {
-      final supportsOpus = await _audioRecorder.isEncoderSupported(
-        AudioEncoder.opus,
+    final supportsOpus = await _audioRecorder.isEncoderSupported(
+      AudioEncoder.opus,
+    );
+    if (supportsOpus) {
+      return const _VoiceRecordingFormat(
+        encoder: AudioEncoder.opus,
+        extension: 'ogg',
+        mimeType: 'audio/ogg',
+        bitRate: 32000,
+        sampleRate: 48000,
       );
-      if (supportsOpus) {
-        return const _VoiceRecordingFormat(
-          encoder: AudioEncoder.opus,
-          extension: 'ogg',
-          mimeType: 'audio/ogg',
-          bitRate: 32000,
-          sampleRate: 48000,
-        );
-      }
     }
 
     return const _VoiceRecordingFormat(

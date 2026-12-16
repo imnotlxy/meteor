@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi' hide Size;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -12,15 +11,12 @@ import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChannels;
 import 'package:flutter/widgets.dart'
     show Navigator, Offset, Scrollable, Size, SizedBox, ValueKey, Widget;
-import 'package:ffi/ffi.dart'
-    show Utf16, Utf8, calloc, StringUtf16Pointer, StringUtf8Pointer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
     show
         Brightness,
         FilledButton,
         ListTile,
-        MenuItemButton,
         Scaffold,
         TextFormField,
         Theme,
@@ -121,35 +117,11 @@ class MeteorApp {
       } finally {
         shown.stop();
       }
-    } else if (Platform.isWindows) {
-      // The runner shows the window with the first frame the engine draws,
-      // and the engine draws no frame of another size than the window's.
-      await app.waitUntil('the window to show', () => _User32.ourWindow != 0);
-      // A user starts the app in the foreground. Started by a scheduled task,
-      // it is not, and focus changes would not reach it. Windows gives the
-      // foreground to a window the user clicks, whatever has it.
-      final window = _User32.ourWindow;
-      _User32.clickTitleBar(window);
-      await app.waitUntil(
-        'the window to be in the foreground',
-        () => _User32.foregroundWindow() == window,
-      );
-    } else if (Platform.isMacOS) {
-      // Started from a shell rather than by the Finder, the app is not
-      // activated on its own, and only an active app gets the keyboard and
-      // counts as resumed.
-      await app.waitUntil('the app to be active with its window', () {
-        if (!_AppKit.isActive) {
-          _AppKit.activate();
-        }
-        return _AppKit.isActive && _AppKit.hasKeyWindow;
-      });
-    }
-    // The size sway gave the window reached the app before sway showed it,
-    // and this lays the app out at it. Elsewhere the screen may be too small
-    // for the window, so the app lays out at the size of sway's screen
-    // regardless, which the window no longer shows.
-    if (!Platform.isLinux) {
+    } else {
+      // The size sway gave the window reached the app before sway showed it,
+      // and this lays the app out at it. A phone's screen is too small for
+      // the window, so there the app lays out at the size of sway's screen
+      // regardless, which the screen no longer shows.
       app._layOutAtScreenSize();
     }
     await tester.pump();
@@ -159,10 +131,7 @@ class MeteorApp {
   /// Refuses to start an app that would find another app's data, such as
   /// that of the user the scenario runs as.
   static void _requireScratch(String dataDir) {
-    String pathOf(String path) {
-      final normalized = Uri.directory(path).path;
-      return Platform.isWindows ? normalized.toLowerCase() : normalized;
-    }
+    String pathOf(String path) => Uri.directory(path).path;
 
     final scratch = pathOf(E2eEnvironment.workDir.absolute.path);
     if (!pathOf(dataDir).startsWith(scratch)) {
@@ -517,8 +486,7 @@ class MeteorApp {
     await _tester.pump();
   }
 
-  /// Goes back as Android's back gesture or button does, or the escape
-  /// gesture of VoiceOver on iOS, which the engine passes on as the same.
+  /// Goes back as Android's back gesture or button does.
   Future<void> pressSystemBack() async {
     await _tester.binding.handlePopRoute();
     await _tester.pump();
@@ -526,20 +494,10 @@ class MeteorApp {
 
   /// Leaves what is open on top as the user of the platform would: with
   /// Escape, which on Android goes back only as the system's fallback for a
-  /// key the app leaves alone, so there by going back. On iOS, where the
-  /// app's keyboard shortcuts are left out and a tap gives a menu no focus
-  /// for Escape, a menu closes with a tap beside it, in the screen's corner,
-  /// and anything else by going back.
+  /// key the app leaves alone, so there by going back.
   Future<void> dismiss() async {
     if (Platform.isAndroid) {
       await pressSystemBack();
-    } else if (Platform.isIOS) {
-      if (find.byType(MenuItemButton).hitTestable().tryEvaluate()) {
-        await _tester.tapAt(const Offset(1, 1));
-        await _tester.pump();
-      } else {
-        await pressSystemBack();
-      }
     } else {
       await pressKey(LogicalKeyboardKey.escape);
     }
@@ -559,18 +517,12 @@ class MeteorApp {
   /// Moves the keyboard focus away from the app's window: on Linux to the
   /// session's empty second screen, as another workspace would take the
   /// window off the screen, where it gets no frames and [waitUntil] would
-  /// never get to pump one; on Windows to a window of a process of its own;
-  /// on macOS to the Finder, which always runs. A phone app can put nothing
-  /// in front of itself, so on Android and iOS it gets the message the
-  /// system sends while something covers it without hiding it, such as the
-  /// notification shade.
+  /// never get to pump one. A phone app can put nothing in front of itself,
+  /// so on Android it gets the message the system sends while something
+  /// covers it without hiding it, such as the notification shade.
   Future<void> loseWindowFocus() async {
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (Platform.isAndroid) {
       await _sendLifecycle(ui.AppLifecycleState.inactive);
-    } else if (Platform.isWindows) {
-      _focusTaker = await _FocusTaker.start();
-    } else if (Platform.isMacOS) {
-      _AppKit.activateFinder();
     } else {
       await _focusOutput('HEADLESS-2');
     }
@@ -578,20 +530,13 @@ class MeteorApp {
   }
 
   Future<void> regainWindowFocus() async {
-    if (Platform.isAndroid || Platform.isIOS) {
+    if (Platform.isAndroid) {
       await _sendLifecycle(ui.AppLifecycleState.resumed);
-    } else if (Platform.isWindows) {
-      await _focusTaker?.stop();
-      _focusTaker = null;
-    } else if (Platform.isMacOS) {
-      _AppKit.activate();
     } else {
       await _focusOutput('HEADLESS-1');
     }
     await _waitForLifecycle(ui.AppLifecycleState.resumed);
   }
-
-  _FocusTaker? _focusTaker;
 
   Future<void> _sendLifecycle(ui.AppLifecycleState state) =>
       _tester.binding.defaultBinaryMessenger.handlePlatformMessage(
@@ -736,260 +681,5 @@ class _WindowShown {
       ...?node['nodes'] as List<Object?>?,
       ...?node['floating_nodes'] as List<Object?>?,
     ].any(_holdsOurs);
-  }
-}
-
-/// A window that takes the focus from the app on Windows, and gives it back
-/// as it closes. A process the app starts may take the foreground, as the
-/// app has it.
-class _FocusTaker {
-  _FocusTaker._(this._process);
-
-  final Process _process;
-
-  static Future<_FocusTaker> start() async {
-    // Windows lets a process take the foreground only with the leave of the
-    // one that has it.
-    const anyProcess = 0xFFFFFFFF;
-    _User32.allowSetForegroundWindow(anyProcess);
-    final process = await Process.start('powershell', [
-      '-NoProfile',
-      '-WindowStyle',
-      'Hidden',
-      '-Command',
-      'Add-Type -AssemblyName System.Windows.Forms; '
-          r'$form = New-Object System.Windows.Forms.Form; '
-          r'$form.Text = "Focus taker"; '
-          r'$form.Add_Shown({ $form.Activate() }); '
-          r'[System.Windows.Forms.Application]::Run($form)',
-    ]);
-    final taker = _FocusTaker._(process);
-    addTearDown(taker.stop);
-    return taker;
-  }
-
-  Future<void> stop() async {
-    _process.kill();
-    await _process.exitCode;
-  }
-}
-
-/// The few window functions of Windows the scenarios need.
-abstract final class _User32 {
-  static final _library = DynamicLibrary.open('user32.dll');
-
-  static final allowSetForegroundWindow = _library
-      .lookupFunction<Int32 Function(Uint32), int Function(int)>(
-        'AllowSetForegroundWindow',
-      );
-
-  static final _findWindowEx = _library
-      .lookupFunction<
-        IntPtr Function(IntPtr, IntPtr, Pointer<Utf16>, Pointer<Utf16>),
-        int Function(int, int, Pointer<Utf16>, Pointer<Utf16>)
-      >('FindWindowExW');
-
-  static final _getWindowThreadProcessId = _library
-      .lookupFunction<
-        Uint32 Function(IntPtr, Pointer<Uint32>),
-        int Function(int, Pointer<Uint32>)
-      >('GetWindowThreadProcessId');
-
-  static final _isWindowVisible = _library
-      .lookupFunction<Int32 Function(IntPtr), int Function(int)>(
-        'IsWindowVisible',
-      );
-
-  static final foregroundWindow = _library
-      .lookupFunction<IntPtr Function(), int Function()>('GetForegroundWindow');
-
-  static final _getWindowRect = _library
-      .lookupFunction<
-        Int32 Function(IntPtr, Pointer<Int32>),
-        int Function(int, Pointer<Int32>)
-      >('GetWindowRect');
-
-  static final _getSystemMetrics = _library
-      .lookupFunction<Int32 Function(Int32), int Function(int)>(
-        'GetSystemMetrics',
-      );
-
-  static final _setCursorPos = _library
-      .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
-        'SetCursorPos',
-      );
-
-  static final _mouseEvent = _library
-      .lookupFunction<
-        Void Function(Uint32, Uint32, Uint32, Uint32, UintPtr),
-        void Function(int, int, int, int, int)
-      >('mouse_event');
-
-  /// Clicks the middle of [window]'s title bar, where a click does nothing
-  /// but activate the window.
-  static void clickTitleBar(int window) {
-    final rect = calloc<Int32>(4);
-    try {
-      if (_getWindowRect(window, rect) == 0) {
-        throw StateError('GetWindowRect failed');
-      }
-      const captionHeight = 4;
-      const frameHeight = 33;
-      final x = (rect[0] + rect[2]) ~/ 2;
-      final y =
-          rect[1] +
-          _getSystemMetrics(frameHeight) +
-          _getSystemMetrics(captionHeight) ~/ 2;
-      if (_setCursorPos(x, y) == 0) {
-        throw StateError('SetCursorPos failed');
-      }
-      const leftDown = 0x0002;
-      const leftUp = 0x0004;
-      _mouseEvent(leftDown, 0, 0, 0, 0);
-      _mouseEvent(leftUp, 0, 0, 0, 0);
-    } finally {
-      calloc.free(rect);
-    }
-  }
-
-  /// This process's runner window once it is visible, or 0. Other processes
-  /// may have windows of the same class, such as the app the user runs.
-  static int get ourWindow {
-    final className = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();
-    final owner = calloc<Uint32>();
-    try {
-      var window = 0;
-      while ((window = _findWindowEx(0, window, className, nullptr)) != 0) {
-        _getWindowThreadProcessId(window, owner);
-        if (owner.value == pid) {
-          return _isWindowVisible(window) != 0 ? window : 0;
-        }
-      }
-      return 0;
-    } finally {
-      calloc
-        ..free(className)
-        ..free(owner);
-    }
-  }
-}
-
-/// The few calls into AppKit the scenarios need on macOS, made on the
-/// thread the Dart code runs on, which is the main thread there.
-abstract final class _AppKit {
-  static final _objc = DynamicLibrary.open('/usr/lib/libobjc.A.dylib');
-
-  static final _getClass = _objc
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Utf8>),
-        Pointer<Void> Function(Pointer<Utf8>)
-      >('objc_getClass');
-
-  static final _registerName = _objc
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Utf8>),
-        Pointer<Void> Function(Pointer<Utf8>)
-      >('sel_registerName');
-
-  static final _sendForObject = _objc
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Void>, Pointer<Void>),
-        Pointer<Void> Function(Pointer<Void>, Pointer<Void>)
-      >('objc_msgSend');
-
-  static final _sendForBool = _objc
-      .lookupFunction<
-        Bool Function(Pointer<Void>, Pointer<Void>),
-        bool Function(Pointer<Void>, Pointer<Void>)
-      >('objc_msgSend');
-
-  static final _sendWithObject = _objc
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Void>),
-        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Void>)
-      >('objc_msgSend');
-
-  static final _sendWithString = _objc
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Utf8>),
-        Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Pointer<Utf8>)
-      >('objc_msgSend');
-
-  static final _sendWithOptions = _objc
-      .lookupFunction<
-        Bool Function(Pointer<Void>, Pointer<Void>, UnsignedLong),
-        bool Function(Pointer<Void>, Pointer<Void>, int)
-      >('objc_msgSend');
-
-  static final _sendWithBool = _objc
-      .lookupFunction<
-        Void Function(Pointer<Void>, Pointer<Void>, Bool),
-        void Function(Pointer<Void>, Pointer<Void>, bool)
-      >('objc_msgSend');
-
-  static Pointer<Void> _class(String name) {
-    final native = name.toNativeUtf8();
-    try {
-      return _getClass(native);
-    } finally {
-      calloc.free(native);
-    }
-  }
-
-  static Pointer<Void> _selector(String name) {
-    final native = name.toNativeUtf8();
-    try {
-      return _registerName(native);
-    } finally {
-      calloc.free(native);
-    }
-  }
-
-  static final Pointer<Void> _application = _sendForObject(
-    _class('NSApplication'),
-    _selector('sharedApplication'),
-  );
-
-  static bool get isActive => _sendForBool(_application, _selector('isActive'));
-
-  static bool get hasKeyWindow =>
-      _sendForObject(_application, _selector('keyWindow')) != nullptr;
-
-  static void activate() => _sendWithBool(
-    _application,
-    _selector('activateIgnoringOtherApps:'),
-    true,
-  );
-
-  /// Hands the activation over to the Finder, as an app can no longer
-  /// just step back: macOS keeps it active until another one takes over.
-  static void activateFinder() {
-    final identifier = 'com.apple.finder'.toNativeUtf8();
-    try {
-      final string = _sendWithString(
-        _class('NSString'),
-        _selector('stringWithUTF8String:'),
-        identifier,
-      );
-      final running = _sendWithObject(
-        _class('NSRunningApplication'),
-        _selector('runningApplicationsWithBundleIdentifier:'),
-        string,
-      );
-      final finder = _sendForObject(running, _selector('firstObject'));
-      if (finder == nullptr) {
-        throw StateError('the Finder does not run');
-      }
-      _sendWithObject(
-        _application,
-        _selector('yieldActivationToApplication:'),
-        finder,
-      );
-      if (!_sendWithOptions(finder, _selector('activateWithOptions:'), 0)) {
-        throw StateError('the Finder was not activated');
-      }
-    } finally {
-      calloc.free(identifier);
-    }
   }
 }

@@ -109,7 +109,6 @@ abstract interface class ChatMessageActionsEffects implements RoomReports {
     required VoidCallback onCopyAll,
     required ValueChanged<String>? onReply,
   });
-  Future<void> transcribeAudio(ChatMessage message);
 }
 
 /// What the user can do with the messages a chat room shows: react, vote in

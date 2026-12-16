@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'e2e_environment.dart';
-import 'processes.dart';
 
 /// A process of its own that resolves pushes on the app's data directory
 /// while the app runs, as Linux's `meteor-unifiedpush` and Android's push
@@ -17,7 +16,10 @@ class NotificationProcess {
   var _nextCommand = 1;
 
   static Future<NotificationProcess> start() async {
-    final process = await startProcess(E2eEnvironment.headlessBinary, const []);
+    final process = await Process.start(
+      E2eEnvironment.headlessBinary,
+      const [],
+    );
     final log = File(
       '${E2eEnvironment.outputDir.path}/notification-process.log',
     ).openWrite();

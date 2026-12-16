@@ -8,7 +8,6 @@
 //! `tests/fixtures` hold on to.
 
 use crate::private_files::create_private_file;
-use crate::replaced_files::while_not_replaced;
 use meteor_faults::crash_point;
 use ruma::{OwnedDeviceId, OwnedUserId};
 use serde::{Deserialize, Serialize};
@@ -227,7 +226,8 @@ impl SessionStore {
     /// inner one its contents, invalid encoding included, which can never be
     /// parsed.
     pub fn parse(&self) -> io::Result<Result<StoredSession, serde_json::Error>> {
-        while_not_replaced(&self.dir.join(SESSION_LOCK_FILE), || self.parse_held())
+        let contents = fs::read(self.dir.join(SESSION_FILE))?;
+        Ok(serde_json::from_slice(&contents))
     }
 
     /// Unlike [`Self::read`], tells a session that is not there or can never
@@ -238,30 +238,13 @@ impl SessionStore {
 
     /// Whether a session file is there, whatever it holds.
     pub fn exists(&self) -> bool {
-        while_not_replaced(&self.dir.join(SESSION_LOCK_FILE), || {
-            self.dir.join(SESSION_FILE).is_file()
-        })
-    }
-
-    /// [`Self::parse`] for the holder of [`Self::lock`], whom nobody can
-    /// replace the file under, and who would wait for itself.
-    fn parse_held(&self) -> io::Result<Result<StoredSession, serde_json::Error>> {
-        let contents = fs::read(self.dir.join(SESSION_FILE))?;
-        Ok(serde_json::from_slice(&contents))
-    }
-
-    fn read_held(&self) -> Option<StoredSession> {
-        self.parse_held().ok()?.ok()
-    }
-
-    fn load_held(&self) -> io::Result<Option<StoredSession>> {
-        loaded(self.parse_held())
+        self.dir.join(SESSION_FILE).is_file()
     }
 
     /// Stores `session` and remembers which tokens that replaces.
     pub fn save(&self, homeserver_url: &str, session: StoredAuthSession) -> io::Result<()> {
         let _lock = self.lock()?;
-        let previous = self.read_held();
+        let previous = self.read();
         let refresh_in_flight = previous
             .as_ref()
             .filter(|previous| previous.session == session)
@@ -305,7 +288,7 @@ impl SessionStore {
         spent: &SessionTokens,
     ) -> io::Result<FlightStart> {
         let _lock = self.lock()?;
-        let Some(mut stored) = self.load_held()?.filter(|s| s.session.meta() == meta) else {
+        let Some(mut stored) = self.load()?.filter(|s| s.session.meta() == meta) else {
             return Ok(FlightStart::SignedOut);
         };
         if stored.session.tokens() != spent {
@@ -333,7 +316,7 @@ impl SessionStore {
     ) -> io::Result<FlightEnd> {
         let _lock = self.lock()?;
         let Some(mut stored) = self
-            .load_held()?
+            .load()?
             .filter(|stored| stored.refresh_in_flight.as_ref() == Some(flight))
         else {
             return Ok(FlightEnd::Superseded);
@@ -354,7 +337,7 @@ impl SessionStore {
     /// them, so a session that is really revoked still ends.
     pub fn adopt_other_tokens(&self, rejected: &SessionTokens) -> TokenAdoption {
         let adopted = self.lock().and_then(|_lock| {
-            let Some(mut stored) = self.load_held()? else {
+            let Some(mut stored) = self.load()? else {
                 return Ok(TokenAdoption::NoOtherTokens);
             };
             if stored.session.tokens() != rejected {
@@ -444,15 +427,8 @@ impl SessionFiles for DiskFiles {
         fs::rename(from, to)
     }
 
-    #[cfg(unix)]
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
         File::open(dir)?.sync_all()
-    }
-
-    /// Windows can't open a directory as a file, and its renames are journaled.
-    #[cfg(not(unix))]
-    fn sync_dir(&self, _dir: &Path) -> io::Result<()> {
-        Ok(())
     }
 }
 

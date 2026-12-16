@@ -12,11 +12,7 @@ import 'package:meteor/widgets/inline_error.dart';
 /// for someone who forgot the PIN. It needs an [AppLockScope] and a
 /// [Navigator] of its own above it.
 class AppLockScreen extends StatefulWidget {
-  const AppLockScreen({this.onCancel, super.key});
-
-  /// Where what is locked can be given up, as sharing into the app can, the
-  /// screen gets a close button that does this.
-  final VoidCallback? onCancel;
+  const AppLockScreen({super.key});
 
   @override
   State<AppLockScreen> createState() => _AppLockScreenState();
@@ -109,22 +105,15 @@ class _AppLockScreenState extends State<AppLockScreen> {
   Widget build(BuildContext context) {
     final controller = AppLockScope.of(context);
     final Widget body;
-    if (controller.signOut != AppLockSignOut.none ||
-        (controller.signOutOwed && controller.canSignOut)) {
+    if (controller.signOut != AppLockSignOut.none || controller.signOutOwed) {
       body = _SignOutProgress(
         failed: controller.signOut == AppLockSignOut.failed,
         onRetry: controller.signOutEverywhere,
       );
-    } else if (controller.signOutOwed) {
-      body = _OpenAppNotice(afterWrongPins: controller.remainingAttempts == 0);
     } else {
       body = _buildPinEntry(context, controller);
     }
-    final onCancel = widget.onCancel;
     return Scaffold(
-      appBar: onCancel == null
-          ? null
-          : AppBar(leading: CloseButton(onPressed: onCancel)),
       body: SafeArea(
         child: Center(
           child: Padding(
@@ -248,34 +237,6 @@ class _SignOutProgress extends StatelessWidget {
         InlineError(l10n.appLockSignOutFailed),
         const SizedBox(height: 24),
         FilledButton(onPressed: onRetry, child: Text(l10n.appLockSignOutRetry)),
-      ],
-    );
-  }
-}
-
-/// The share extension cannot sign accounts out, so once that is owed it
-/// sends the user to the app, which does.
-class _OpenAppNotice extends StatelessWidget {
-  const _OpenAppNotice({required this.afterWrongPins});
-
-  /// Whether the last wrong PIN brought this about, and not a sign-out the
-  /// app began and did not finish.
-  final bool afterWrongPins;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.lock_outline, size: 40, color: theme.colorScheme.error),
-        const SizedBox(height: 16),
-        Text(
-          afterWrongPins
-              ? context.l10n.appLockOpenApp
-              : context.l10n.appLockOpenAppToSignOut,
-          style: theme.textTheme.bodyLarge,
-        ),
       ],
     );
   }

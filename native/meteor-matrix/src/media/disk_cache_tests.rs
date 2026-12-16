@@ -217,7 +217,6 @@ fn leftovers_of_a_download_go_and_finished_copies_stay() {
     assert!(cache.path_of("b").exists());
 }
 
-#[cfg(unix)]
 #[test]
 fn the_cache_is_private_to_the_user() {
     use std::os::unix::fs::PermissionsExt;

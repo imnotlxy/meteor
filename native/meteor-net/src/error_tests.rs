@@ -141,9 +141,7 @@ async fn timed_out_request() -> reqwest::Error {
     .await
 }
 
-/// Port 1 is reserved and nothing listens there. A port that is only bound
-/// won't do: macOS drops the connection attempt instead of refusing it. No
-/// timeout, as Windows retries for seconds before it reports the refusal.
+/// Port 1 is reserved and nothing listens there.
 async fn refused_request() -> reqwest::Error {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
     failed_request(reqwest::Client::new().get(format!("http://{address}/"))).await

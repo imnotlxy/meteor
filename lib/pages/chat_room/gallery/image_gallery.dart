@@ -1809,7 +1809,6 @@ Future<void> _saveEditedImageToFile(
           label: l10n.chatRoomPngImageFileType,
           extensions: const <String>['png'],
           mimeTypes: const <String>['image/png'],
-          uniformTypeIdentifiers: const <String>['public.png'],
         ),
       ],
       suggestedName: _defaultEditedImageSaveName(),

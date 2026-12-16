@@ -25,7 +25,7 @@ mod pack_copy;
 mod replace;
 mod room_history;
 mod small_avatar;
-pub(crate) use small_avatar::{AvatarReach, small_avatar, small_avatar_once};
+pub(crate) use small_avatar::{small_avatar, small_avatar_once};
 #[cfg(test)]
 pub(crate) mod test_server;
 mod transfers;
@@ -37,8 +37,8 @@ pub use files::FileRequest;
 pub use images::MessageImageFormat;
 pub use outbox::Recipe;
 pub use outgoing::{
-    AttachmentBytes, Destination, FileAttachment, ImageAttachment, KeepMetadata, PictureAttachment,
-    VideoAttachment, VideoThumbnailFile, VoiceAttachment,
+    AttachmentBytes, Destination, FileAttachment, ImageAttachment, KeepMetadata, VideoAttachment,
+    VideoThumbnailFile, VoiceAttachment,
 };
 pub use pack_copy::PackCopy;
 
@@ -90,6 +90,7 @@ impl Emitter {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn new(
         event: impl Fn(AccountEvent) + Send + Sync + 'static,
         progress: impl Fn(MediaFileProgress) + Send + Sync + 'static,

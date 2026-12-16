@@ -44,39 +44,6 @@ class _FakePortal implements ScreenCastPortal {
   }
 }
 
-class _FakeWatch implements ScreenShareSourceWatch {
-  _FakeWatch(this.source);
-
-  final String source;
-  final _gone = Completer<void>();
-  var closes = 0;
-
-  @override
-  Future<void> get gone => _gone.future;
-
-  /// As the window is closed or the display goes away.
-  void goAway() {
-    if (!_gone.isCompleted) _gone.complete();
-  }
-
-  @override
-  void close() {
-    closes++;
-    goAway();
-  }
-}
-
-class _FakeWatcher implements ScreenShareSourceWatcher {
-  final watches = <_FakeWatch>[];
-
-  @override
-  ScreenShareSourceWatch watch(String source) {
-    final watch = _FakeWatch(source);
-    watches.add(watch);
-    return watch;
-  }
-}
-
 void main() {
   group('capturer', () {
     late _FakePortal portal;
@@ -131,13 +98,6 @@ void main() {
       portal.shares.single.answer(ScreenCastPick.failed);
 
       await expectLater(capturing, throwsA(isA<ScreenCastFailed>()));
-    });
-
-    test('a system that does not let the app record is told apart', () async {
-      final capturing = capturer.capture((source) async => fail('captured'));
-      portal.shares.single.answer(ScreenCastPick.denied);
-
-      await expectLater(capturing, throwsA(isA<ScreenShareDenied>()));
     });
 
     test('fails where there is no portal to ask', () async {
@@ -286,16 +246,6 @@ void main() {
       expect(share.sharing, isFalse);
     });
 
-    test('a system that does not let the app record fails the start as '
-        'that', () async {
-      final starting = share.start(capture);
-      await pumpEventQueue();
-      portal.shares.single.answer(ScreenCastPick.denied);
-
-      await expectLater(starting, throwsA(isA<ScreenShareDenied>()));
-      expect(share.sharing, isFalse);
-    });
-
     test('stopping while the portal asks closes its question', () async {
       final starting = share.start(capture);
       await pumpEventQueue();
@@ -437,26 +387,24 @@ void main() {
       expect(lost, isEmpty, reason: 'nothing went wrong');
     });
 
-    for (final end in [ScreenCastEnd.denied, ScreenCastEnd.failed]) {
-      test('a share the system ends as ${end.name} is taken back and told as '
-          'lost once it is not sent any more', () async {
-        final starting = share.start(capture);
-        await pumpEventQueue();
-        portal.shares.single.answer(ScreenCastPick.ready);
-        await starting;
-        unpublishing = Completer();
+    test('a share the system ends as failed is taken back and told as lost '
+        'once it is not sent any more', () async {
+      final starting = share.start(capture);
+      await pumpEventQueue();
+      portal.shares.single.answer(ScreenCastPick.ready);
+      await starting;
+      unpublishing = Completer();
 
-        portal.shares.single.end(end);
-        await pumpEventQueue();
-        expect(log.last, 'unpublish tracks of source-1');
-        expect(share.sharing, isFalse);
-        expect(lost, isEmpty);
+      portal.shares.single.end(ScreenCastEnd.failed);
+      await pumpEventQueue();
+      expect(log.last, 'unpublish tracks of source-1');
+      expect(share.sharing, isFalse);
+      expect(lost, isEmpty);
 
-        unpublishing!.complete();
-        await pumpEventQueue();
-        expect(lost, [end]);
-      });
-    }
+      unpublishing!.complete();
+      await pumpEventQueue();
+      expect(lost, [ScreenCastEnd.failed]);
+    });
 
     test(
       'a share the system ends while it is published is lost as well',
@@ -474,7 +422,7 @@ void main() {
         portal.shares.single.answer(ScreenCastPick.ready);
         await pumpEventQueue();
 
-        portal.shares.single.end(ScreenCastEnd.denied);
+        portal.shares.single.end(ScreenCastEnd.failed);
         await pumpEventQueue();
         publishing.complete();
         await starting;
@@ -482,7 +430,7 @@ void main() {
 
         expect(log, ['unpublish tracks of source-1']);
         expect(share.sharing, isFalse);
-        expect(lost, [ScreenCastEnd.denied]);
+        expect(lost, [ScreenCastEnd.failed]);
       },
     );
 
@@ -559,64 +507,25 @@ void main() {
   });
 
   group('room share of a source the app names', () {
-    late _FakeWatcher watcher;
     late List<String> log;
-    late List<ScreenCastEnd> lost;
     late RoomScreenShare<String> share;
     Future<String> capture(String source) async => 'tracks of $source';
-    RoomScreenShare<String> shareWith({
-      Future<void> Function(String tracks)? publish,
-    }) => RoomScreenShare<String>(
-      portal: null,
-      sources: watcher,
-      publish: publish ?? (tracks) async => log.add('publish $tracks'),
-      unpublish: (tracks) async => log.add('unpublish $tracks'),
-      release: (tracks) async => log.add('release $tracks'),
-      onLost: lost.add,
-    );
+
     setUp(() {
-      watcher = _FakeWatcher();
       log = [];
-      lost = [];
-      share = shareWith();
+      share = RoomScreenShare<String>(
+        portal: null,
+        publish: (tracks) async => log.add('publish $tracks'),
+        unpublish: (tracks) async => log.add('unpublish $tracks'),
+        release: (tracks) async => log.add('release $tracks'),
+      );
     });
 
-    test('is watched from before it is captured', () async {
-      final watched = <int>[];
-      await share.start((source) async {
-        watched.add(watcher.watches.length);
-        return capture(source);
-      }, source: 'window-7');
-
-      expect(watched, [1]);
-      expect(watcher.watches.single.source, 'window-7');
-      expect(watcher.watches.single.closes, 0);
+    test('is shared without asking the portal, until stopped', () async {
+      await share.start(capture, source: 'window-7');
       expect(share.sharing, isTrue);
-    });
 
-    test(
-      'ends, with nothing told as lost, once its source goes away',
-      () async {
-        await share.start(capture, source: 'window-7');
-
-        watcher.watches.single.goAway();
-        await pumpEventQueue();
-
-        expect(log, [
-          'publish tracks of window-7',
-          'unpublish tracks of window-7',
-        ]);
-        expect(share.sharing, isFalse);
-        expect(lost, isEmpty, reason: 'nothing went wrong');
-      },
-    );
-
-    test('that went away while it was captured ends once it is sent', () async {
-      await share.start((source) async {
-        watcher.watches.single.goAway();
-        return capture(source);
-      }, source: 'window-7');
-      await pumpEventQueue();
+      await share.stop();
 
       expect(log, [
         'publish tracks of window-7',
@@ -625,58 +534,7 @@ void main() {
       expect(share.sharing, isFalse);
     });
 
-    test(
-      'that went away while it was published ends once it is sent',
-      () async {
-        final publishing = Completer<void>();
-        final share = shareWith(
-          publish: (tracks) async {
-            await publishing.future;
-            log.add('publish $tracks');
-          },
-        );
-        final starting = share.start(capture, source: 'window-7');
-        await pumpEventQueue();
-
-        watcher.watches.single.goAway();
-        await pumpEventQueue();
-        publishing.complete();
-        await starting;
-        await pumpEventQueue();
-
-        expect(log, [
-          'publish tracks of window-7',
-          'unpublish tracks of window-7',
-        ]);
-        expect(share.sharing, isFalse);
-      },
-    );
-
-    for (final (name, giveUp) in [
-      ('stopping', (RoomScreenShare<String> share) => share.stop()),
-      ('closing', (RoomScreenShare<String> share) => share.close()),
-    ]) {
-      test('$name stops watching', () async {
-        await share.start(capture, source: 'window-7');
-
-        await giveUp(share);
-
-        expect(log.last, 'unpublish tracks of window-7');
-        expect(watcher.watches.single.closes, 1);
-      });
-    }
-
-    test('a source that cannot be captured is not watched any more', () async {
-      await expectLater(
-        share.start((_) async => throw StateError('no capture'), source: 's'),
-        throwsStateError,
-      );
-
-      expect(watcher.watches.single.closes, 1);
-    });
-
-    test('a capture given up meanwhile is released and not watched any '
-        'more', () async {
+    test('a capture given up meanwhile is released', () async {
       final captured = Completer<String>();
       final starting = share.start((_) => captured.future, source: 'window-7');
       await pumpEventQueue();
@@ -686,20 +544,6 @@ void main() {
       await starting;
 
       expect(log, ['release tracks of window-7']);
-      expect(watcher.watches.single.closes, 1);
-    });
-
-    test('a source gone after the share was stopped ends nothing started '
-        'since', () async {
-      await share.start(capture, source: 'window-7');
-      await share.stop();
-      await share.start(capture, source: 'window-8');
-
-      watcher.watches.first.goAway();
-      await pumpEventQueue();
-
-      expect(share.sharing, isTrue);
-      expect(log.last, 'publish tracks of window-8');
     });
   });
 }

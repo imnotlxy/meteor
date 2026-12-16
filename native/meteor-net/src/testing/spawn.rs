@@ -5,10 +5,7 @@
 //! stays locked by the copy, and that test finds it held. So the new process
 //! is started from a thread that has none of them open.
 
-#[cfg(unix)]
 use std::os::fd::OwnedFd as OwnedStream;
-#[cfg(windows)]
-use std::os::windows::io::OwnedHandle as OwnedStream;
 use std::{
     io,
     process::{Child, Command, Stdio},
@@ -256,7 +253,7 @@ pub fn spawn(mut command: Command, streams: Streams) -> io::Result<Child> {
 }
 
 // The processes these start are `sh` scripts.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::{Stream, Streams, spawn};
     use crate::testing::scratch_dir;

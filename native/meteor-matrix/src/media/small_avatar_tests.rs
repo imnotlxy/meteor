@@ -1,9 +1,9 @@
-//! What is kept of an avatar, and how far each process goes to have one.
+//! What is kept of an avatar, and how far the app goes to have one.
 
 use super::*;
 use crate::{
     crypto::pause,
-    media::test_server::{BodyEnd, Content, HeldBody, Rig, camera_photo, write_pattern_file},
+    media::test_server::{Content, Rig, camera_photo, write_pattern_file},
 };
 use image::{
     Delay, DynamicImage, Frame, GenericImageView, Rgb, RgbImage, Rgba, RgbaImage,
@@ -11,7 +11,7 @@ use image::{
 };
 use ruma::OwnedMxcUri;
 use serde_json::json;
-use std::{io::Cursor, sync::Arc};
+use std::io::Cursor;
 
 fn face() -> OwnedMxcUri {
     OwnedMxcUri::from("mxc://localhost/face")
@@ -192,7 +192,7 @@ async fn a_server_without_thumbnails_gives_the_whole_photo_which_is_drawn_small(
     rig.server.serve("face", Content::bytes(camera_photo()));
     no_thumbnail(&rig);
 
-    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let fetched = small_avatar(rig.net(), &face(), 128).await;
 
     let Some(picture) = fetched else {
         panic!("no avatar");
@@ -219,75 +219,6 @@ async fn a_whole_photo_sent_as_its_thumbnail_is_drawn_small() {
     assert_eq!(rig.server.count("/download/"), 0);
 }
 
-/// The share extension of iOS has no memory for a photo's pixels, and so it
-/// does not ask for one.
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn an_extension_goes_without_an_avatar_the_server_has_no_thumbnail_of() {
-    let rig = Rig::start("avatar-extension-no-thumbnail").await;
-    rig.server.serve("face", Content::bytes(camera_photo()));
-    no_thumbnail(&rig);
-
-    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::SmallThumbnail).await;
-
-    assert_eq!(fetched, None);
-    assert_eq!(rig.server.count("/thumbnail/"), 1);
-    assert_eq!(rig.server.count("/download/"), 0);
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn an_extension_does_not_read_a_whole_photo_sent_as_its_thumbnail() {
-    let rig = Rig::start("avatar-extension-whole-thumbnail").await;
-    rig.server.serve("face", Content::bytes(camera_photo()));
-    let held = Arc::new(HeldBody::default());
-    rig.server
-        .end_next_body("face", BodyEnd::HoldAt(0, held.clone()));
-
-    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::SmallThumbnail).await;
-
-    assert_eq!(fetched, None);
-    held.until_hung_up().await;
-    assert_eq!(rig.server.count("/download/"), 0);
-}
-
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn an_extension_takes_a_thumbnail_of_a_megapixel_and_no_more() {
-    let rig = Rig::start("avatar-extension-pixels").await;
-    rig.server.serve("face", Content::bytes(png(1024, 1024)));
-    rig.server.serve("more", Content::bytes(png(1025, 1024)));
-    let more = OwnedMxcUri::from("mxc://localhost/more");
-    let reach = AvatarReach::SmallThumbnail;
-
-    let taken = small_avatar(rig.net(), &face(), 128, reach).await;
-    let refused = small_avatar(rig.net(), &more, 128, reach).await;
-
-    assert_eq!(taken.as_deref().map(size_of), Some((128, 128)));
-    assert_eq!(refused, None);
-    assert_eq!(rig.server.count("/download/"), 0);
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test(crate = "crate::testing::scoped")]
-async fn an_extension_cuts_off_a_thumbnail_of_unknown_length_at_its_megabyte() {
-    use crate::media::heap_peak::{peak_growth, start_measuring};
-    // What the client and the server allocate besides the body.
-    const NOISE: usize = 1 << 20;
-    let rig = Rig::start("avatar-extension-unsized").await;
-    rig.server.send_no_length();
-    let endless = rig.path("endless");
-    write_pattern_file(&endless, 64 << 20);
-    rig.server.serve("face", Content::File(endless));
-
-    let start = start_measuring();
-    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::SmallThumbnail).await;
-    let added = peak_growth(start);
-
-    assert_eq!(fetched, None);
-    assert!(
-        added < EXTENSION_THUMBNAIL.bytes as usize + NOISE,
-        "the heap grew by {added} bytes"
-    );
-}
-
 #[tokio::test(crate = "crate::testing::scoped")]
 async fn an_avatar_larger_than_an_original_may_be_is_not_downloaded() {
     let rig = Rig::start("avatar-beyond-original").await;
@@ -299,11 +230,11 @@ async fn an_avatar_larger_than_an_original_may_be_is_not_downloaded() {
     rig.server.serve("fits", Content::File(fits));
     let fitting = OwnedMxcUri::from("mxc://localhost/fits");
 
-    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let fetched = small_avatar(rig.net(), &face(), 128).await;
     let once = small_avatar_once(rig.net(), &face(), 128).await;
     let read_for_refusals = rig.server.bytes_served();
     // More than a thumbnail may be, and no more than an original.
-    let whole = small_avatar(rig.net(), &fitting, 128, AvatarReach::Picture).await;
+    let whole = small_avatar(rig.net(), &fitting, 128).await;
 
     assert_eq!(fetched, None);
     assert!(once.is_err());
@@ -435,7 +366,7 @@ async fn an_avatar_whose_pixels_take_more_than_there_is_for_them_is_not_decoded(
     assert!(free < 6000 * 6000 * 4);
 
     let start = start_measuring();
-    let fetched = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let fetched = small_avatar(rig.net(), &face(), 128).await;
     let once = small_avatar_once(rig.net(), &face(), 128).await;
     let added = peak_growth(start);
 
@@ -455,13 +386,11 @@ async fn a_server_that_says_it_has_no_thumbnails_is_not_asked_for_one_again() {
     let other = OwnedMxcUri::from("mxc://localhost/other");
     no_thumbnails_at_all(&rig);
 
-    let first = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
-    let second = small_avatar(rig.net(), &other, 128, AvatarReach::Picture).await;
-    let beside = small_avatar(rig.net(), &other, 128, AvatarReach::SmallThumbnail).await;
+    let first = small_avatar(rig.net(), &face(), 128).await;
+    let second = small_avatar(rig.net(), &other, 128).await;
 
     assert_eq!(first.as_deref().map(size_of), Some((192, 128)));
     assert_eq!(second.as_deref().map(size_of), Some((128, 192)));
-    assert_eq!(beside, None);
     assert_eq!(rig.server.count("/thumbnail/"), 1);
     assert_eq!(rig.server.count("/download/"), 2);
 }
@@ -472,8 +401,8 @@ async fn a_server_without_the_thumbnail_of_one_picture_is_asked_for_the_next() {
     rig.server.serve("face", Content::bytes(png(300, 200)));
     no_thumbnail(&rig);
 
-    let first = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
-    let second = small_avatar(rig.net(), &face(), 128, AvatarReach::Picture).await;
+    let first = small_avatar(rig.net(), &face(), 128).await;
+    let second = small_avatar(rig.net(), &face(), 128).await;
 
     assert!(first.is_some() && second.is_some());
     assert_eq!(rig.server.count("/thumbnail/"), 2);

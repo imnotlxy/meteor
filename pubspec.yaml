@@ -14,8 +14,6 @@ workspace:
   - packages/meteor_gstreamer
   - packages/meteor_media
   - packages/meteor_plugin_support
-  - packages/meteor_screen_share
-  - packages/meteor_speech
   - packages/meteor_telecom
   - packages/meteor_unifiedpush
 
@@ -30,7 +28,6 @@ dependencies:
   image_picker_android: ^0.8.13+25
   image_picker_platform_interface: ^2.11.2
   just_audio: ^0.10.6
-  just_audio_windows: ^0.2.3
   # 2.14 brings in the new livekit_ffi package; held back until it is vetted.
   livekit_client: ">=2.13.2 <2.14.0"
   connectivity_plus: ^7.3.2
@@ -46,10 +43,6 @@ dependencies:
     path: packages/meteor_gstreamer
   meteor_media:
     path: packages/meteor_media
-  meteor_screen_share:
-    path: packages/meteor_screen_share
-  meteor_speech:
-    path: packages/meteor_speech
   meteor_telecom:
     path: packages/meteor_telecom
   meteor_unifiedpush:
@@ -108,5 +101,4 @@ flutter:
     - assets/icon/monochrome.svg
     - assets/licenses/rust_crates.json
     - assets/sounds/message.wav
-    - assets/sounds/phone_incoming_call.m4a
     - assets/sounds/phone_incoming_call.ogg

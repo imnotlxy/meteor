@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 /// Escape only.
 ///
 /// The menu takes the back event alone: a [BackScope] of the same page asks
-/// [hasOpenMenu] and leaves the event to the menu. Other platforms keep their
-/// own behaviour, as blocking the pop would disable iOS's swipe back.
+/// [hasOpenMenu] and leaves the event to the menu. Linux keeps its own
+/// behaviour.
 class CloseMenuOnBack extends StatefulWidget {
   final Widget child;
 

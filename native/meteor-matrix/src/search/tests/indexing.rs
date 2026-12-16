@@ -274,7 +274,6 @@ async fn read_up_to(index: &AccountSearchIndex, position: ReadPosition) {
     );
 }
 
-#[cfg(unix)]
 fn set_writable(dir: &Path, writable: bool) {
     use std::os::unix::fs::PermissionsExt;
     let mode = if writable { 0o700 } else { 0o500 };
@@ -358,7 +357,6 @@ async fn a_cancelled_catch_up_leaves_new_messages_to_the_next_one() {
     assert_eq!(hits(&index.index, ROOM_ID, "freshly"), ["$b"]);
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_failed_commit_leaves_new_messages_to_the_next_catch_up() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "settled", 1)]]);
@@ -377,7 +375,6 @@ async fn a_failed_commit_leaves_new_messages_to_the_next_catch_up() {
     assert_eq!(hits(&index.index, ROOM_ID, "freshly"), ["$b"]);
 }
 
-#[cfg(unix)]
 #[tokio::test(crate = "crate::testing::scoped", flavor = "current_thread")]
 async fn a_failed_commit_keeps_the_events_waiting_for_their_keys() {
     let source = FakeSource::with_chunks(vec![vec![message("$a", "readable by now", 1)]]);

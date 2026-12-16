@@ -72,11 +72,7 @@ class FileDownloads {
        _export = export ?? FileExporter.exportFile,
        _temporaryDirectory = temporaryDirectory ?? getTemporaryDirectory,
        exportsDownloads =
-           exportsDownloads ??
-           switch (defaultTargetPlatform) {
-             TargetPlatform.android || TargetPlatform.iOS => true,
-             _ => false,
-           };
+           exportsDownloads ?? defaultTargetPlatform == TargetPlatform.android;
 
   final TransferStore _store;
   final DownloadLocationPicker _pickLocation;

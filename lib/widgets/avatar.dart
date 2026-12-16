@@ -38,11 +38,6 @@ class Avatar extends StatefulWidget {
   @override
   State<Avatar> createState() => _AvatarState();
 
-  /// Replaces the avatar download where no account runs to ask, as in the
-  /// share extension.
-  static set fetcher(AvatarFetcher fetcher) =>
-      _AvatarState._avatarRepository.fetcher = fetcher;
-
   /// Replaces the avatar download so widget tests can run without Rust;
   /// `null` brings back the download from Rust.
   @visibleForTesting

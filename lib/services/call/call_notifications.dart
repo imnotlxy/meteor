@@ -11,18 +11,11 @@ abstract interface class CallNotifications {
   /// and go with the account in front.
   CallNotificationHandlers? callHandlers;
 
-  /// Whether the desktop rings with the system's own call sound for as long
-  /// as the notification of a call that [showCall] was told [ringsHere] is
-  /// up, so the app does not ring as well.
-  bool get ringsForCalls;
-
   /// Shows the notification of [call] ringing, which the [callHandlers] are
-  /// given back. [ringsHere] is for a call that rings on this device: unless
-  /// the desktop [ringsForCalls], the app rings for it itself, and the
-  /// desktop is not to add a sound to it.
+  /// given back. [ringsHere] is for a call that rings on this device: the
+  /// app rings for it itself, and the desktop is not to add a sound to it.
   ///
-  /// Completes with whether the desktop took the notification; one it
-  /// refused, or that could not reach it, does not ring.
+  /// Completes with whether the desktop took the notification.
   Future<bool> showCall({
     required NotifiedCall call,
     required String title,

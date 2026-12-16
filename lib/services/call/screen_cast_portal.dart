@@ -17,9 +17,6 @@ enum ScreenCastPick {
   /// The user said no, or the app closed the share first.
   cancelled,
 
-  /// The system does not let the app record the screen.
-  denied,
-
   /// The portal or PipeWire failed.
   failed,
 }
@@ -30,19 +27,7 @@ enum ScreenCastEnd {
   /// what was shared is not there any more.
   ended,
 
-  /// The system does not let the app record the screen any more.
-  denied,
-
   failed,
-}
-
-/// The system does not let the app record the screen, which only the user
-/// can change, in the system's settings.
-class ScreenShareDenied implements Exception {
-  const ScreenShareDenied();
-
-  @override
-  String toString() => 'ScreenShareDenied';
 }
 
 /// The portal or PipeWire failed to share the screen.

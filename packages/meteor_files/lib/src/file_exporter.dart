@@ -20,9 +20,8 @@ enum FileExportError {
 
 typedef FileExportException = PlatformCallException<FileExportError>;
 
-/// Saves a file where the user picks through the system's save dialog: the
-/// document creator on Android and the document picker on iOS. Other
-/// platforms have no implementation.
+/// Saves a file where the user picks through the system's save dialog, the
+/// document creator on Android. Other platforms have no implementation.
 class FileExporter {
   FileExporter._();
 

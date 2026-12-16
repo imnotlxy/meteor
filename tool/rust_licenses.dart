@@ -13,9 +13,8 @@ const rustLicensesPath = 'assets/licenses/rust_crates.json';
 /// the programs that ship beside the app: the UnifiedPush helper of the
 /// Flatpak (`flatpak/cc.lxy.meteor.yml`).
 const _libraries = {
-  'hub': {'android', 'ios', 'linux', 'macos', 'windows'},
-  'meteor_files': {'macos', 'windows'},
-  'meteor_gstreamer': {'linux', 'windows'},
+  'hub': {'android', 'linux'},
+  'meteor_gstreamer': {'linux'},
   'unifiedpush-helper': {'linux'},
 };
 
@@ -27,10 +26,7 @@ const _targets = {
     'armv7-linux-androideabi',
     'x86_64-linux-android',
   ],
-  'ios': ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'x86_64-apple-ios'],
   'linux': ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'],
-  'macos': ['aarch64-apple-darwin', 'x86_64-apple-darwin'],
-  'windows': ['aarch64-pc-windows-msvc', 'x86_64-pc-windows-msvc'],
 };
 
 /// Texts in tool/rust_licenses for crates whose packages leave out the
@@ -38,8 +34,6 @@ const _targets = {
 /// `name@version` for one version only. They are added to what the package
 /// ships when that lacks the full text of its licenses.
 const supplementedLicenses = {
-  'block2': ['objc2/LICENSE-MIT.txt'],
-  'dispatch2': _objc2Triple,
   'eyeball': ['MPL-2.0.txt'],
   'eyeball-im': ['MPL-2.0.txt'],
   'htmlescape': ['MPL-2.0.txt'],
@@ -49,21 +43,6 @@ const supplementedLicenses = {
   'matrix-sdk-crypto': ['Apache-2.0.txt'],
   'matrix-sdk-qrcode': ['Apache-2.0.txt'],
   'oauth2-reqwest': ['oauth2-rs/LICENSE-MIT', 'oauth2-rs/LICENSE-APACHE'],
-  'objc2': ['objc2/LICENSE-MIT.txt'],
-  'objc2-app-kit': _objc2Triple,
-  'objc2-cloud-kit': _objc2Triple,
-  'objc2-core-data': _objc2Triple,
-  'objc2-core-foundation': _objc2Triple,
-  'objc2-core-graphics': _objc2Triple,
-  'objc2-core-image': _objc2Triple,
-  'objc2-core-text': _objc2Triple,
-  'objc2-core-video': _objc2Triple,
-  'objc2-encode': ['objc2/LICENSE-MIT.txt'],
-  'objc2-foundation': ['objc2/LICENSE-MIT.txt'],
-  'objc2-image-io': _objc2Triple,
-  'objc2-metal': _objc2Triple,
-  'objc2-quartz-core': _objc2Triple,
-  'objc2-uniform-type-identifiers': _objc2Triple,
   'ownedbytes': ['tantivy/LICENSE'],
   'readlock': ['MPL-2.0.txt'],
   'ruma': ['ruma/LICENSE'],
@@ -84,12 +63,6 @@ const supplementedLicenses = {
   'tantivy-stacker': ['tantivy/LICENSE'],
   'tantivy-tokenizer-api': ['tantivy/LICENSE'],
 };
-
-const _objc2Triple = [
-  'objc2/LICENSE-MIT.txt',
-  'objc2/LICENSE-APACHE.txt',
-  'objc2/LICENSE-ZLIB.txt',
-];
 
 /// A crate of the dependency graph, by name and version.
 typedef Crate = ({String name, String version});

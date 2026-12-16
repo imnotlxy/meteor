@@ -10,10 +10,8 @@ compiler is not fetched: it comes with the Flatpak SDK (build.py).
 import argparse
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parent
@@ -84,39 +82,6 @@ def sha256_of(path):
         while chunk := archive.read(CHUNK):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def download(url, sha256, destination):
-    if destination.exists() and sha256_of(destination) == sha256:
-        return
-    print(f'download {url}', flush=True)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    partial = destination.with_name(destination.name + '.part')
-    with urllib.request.urlopen(url) as response, open(partial, 'wb') as out:
-        shutil.copyfileobj(response, out, CHUNK)
-    found = sha256_of(partial)
-    if found != sha256:
-        partial.unlink()
-        sys.exit(f'{url} has SHA-256 {found}, expected {sha256}')
-    partial.rename(destination)
-
-
-def unpack(archive, members, destination):
-    """Extracts `members`, given relative to the archive's only top directory."""
-    destination.mkdir(parents=True, exist_ok=True)
-    if archive.suffix == '.xz':
-        decompress = ['xz', '--decompress', '--stdout']
-    else:
-        # The releases are compressed with a window larger than zstd accepts by default.
-        decompress = ['zstd', '--decompress', '--long=31', '--stdout']
-    zstd = subprocess.Popen([*decompress, str(archive)], stdout=subprocess.PIPE)
-    tar = subprocess.run(
-        ['tar', '--extract', '--file', '-', '--directory', str(destination),
-         '--strip-components', '1', '--wildcards', *(f'*/{member}' for member in members)],
-        stdin=zstd.stdout)
-    zstd.stdout.close()
-    if zstd.wait() != 0 or tar.returncode != 0:
-        sys.exit(f'could not unpack {archive}')
 
 
 def fetch_all(work):

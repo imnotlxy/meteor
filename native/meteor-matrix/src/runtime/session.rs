@@ -214,7 +214,7 @@ impl Session {
     ///
     /// A start called off drops this, which must not leave the stores to
     /// close by themselves some time later: the account's files are only free
-    /// once they are, and Windows deletes no file that is open. So the opening
+    /// once they are. So the opening
     /// goes on under the account's lease, closes what nobody took, and once
     /// called off cuts a wait for the crypto lease short and opens no store
     /// after the one at hand.

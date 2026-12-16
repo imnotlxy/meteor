@@ -39,10 +39,10 @@ void main() {
   });
 
   test('reads the kind the platform names', () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
 
-    answer = 'faceId';
-    expect(await MeteorAppLock.biometricKind(), BiometricKind.faceId);
+    answer = 'biometrics';
+    expect(await MeteorAppLock.biometricKind(), BiometricKind.biometrics);
     answer = null;
     expect(await MeteorAppLock.biometricKind(), isNull);
   });
@@ -76,25 +76,16 @@ void main() {
   });
 
   test('only asks to show content where the plugin covers it', () async {
-    for (final platform in [
-      TargetPlatform.linux,
-      TargetPlatform.macOS,
-      TargetPlatform.windows,
-    ]) {
-      debugDefaultTargetPlatformOverride = platform;
-      expect(MeteorAppLock.coversContent, isFalse);
-      await MeteorAppLock.showContent(covering: 1);
-    }
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    expect(MeteorAppLock.coversContent, isFalse);
+    await MeteorAppLock.showContent(covering: 1);
     expect(calls, isEmpty);
 
-    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-      debugDefaultTargetPlatformOverride = platform;
-      calls.clear();
-      expect(MeteorAppLock.coversContent, isTrue);
-      await MeteorAppLock.showContent(covering: 4);
-      expect(calls.single.method, 'showContent');
-      expect(calls.single.arguments, {'covering': 4});
-    }
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    expect(MeteorAppLock.coversContent, isTrue);
+    await MeteorAppLock.showContent(covering: 4);
+    expect(calls.single.method, 'showContent');
+    expect(calls.single.arguments, {'covering': 4});
   });
 
   test('knows the covering the plugin began last', () async {

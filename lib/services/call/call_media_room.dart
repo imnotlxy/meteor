@@ -70,13 +70,10 @@ class CallMediaRoomReconnected extends CallMediaRoomEvent {
   const CallMediaRoomReconnected();
 }
 
-/// The system ended the screen share for something that went wrong, as
-/// when it does not let the app record any more ([denied]). A share that
-/// just ended is a [CallMediaRoomChanged].
+/// The system ended the screen share for something that went wrong. A share
+/// that just ended is a [CallMediaRoomChanged].
 class CallMediaRoomScreenShareLost extends CallMediaRoomEvent {
-  const CallMediaRoomScreenShareLost({required this.denied});
-
-  final bool denied;
+  const CallMediaRoomScreenShareLost();
 }
 
 class CallMediaRoomEnded extends CallMediaRoomEvent {
@@ -144,15 +141,10 @@ abstract interface class CallMediaRoom {
 
   /// Shares the screen or window [source] names, as listed by the screen
   /// share sources of the platform, or with `null`, the one the system asks
-  /// the user for, with what the system plays if [audio]; or stops
-  /// sharing.
+  /// the user for; or stops sharing.
   ///
   /// Throws [CallCaptureException].
-  Future<void> setScreenShareEnabled(
-    bool enabled, {
-    String? source,
-    bool audio = false,
-  });
+  Future<void> setScreenShareEnabled(bool enabled, {String? source});
 
   /// Where capture and playback go, now and for tracks made later. A camera
   /// that is off is not turned on by it. A camera being captured from that

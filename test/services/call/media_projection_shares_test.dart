@@ -349,7 +349,6 @@ void main() {
       portal: false,
     );
     expect(android.picker, ScreenSharePicker.system);
-    expect(android.systemAudio, isFalse);
     expect(
       ScreenSharePlatform.detect(
         linux: false,
